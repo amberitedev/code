@@ -75,7 +75,8 @@ impl Invitation {
                     };
                     proving.push(async move {
                         stream.set_nodelay(true)?;
-                        prove(&mut stream, self.port, token).await?;
+                        prove(&mut stream, &self.port.to_be_bytes(), token)
+                            .await?;
                         io::Result::Ok(stream)
                     });
                 }
@@ -89,17 +90,18 @@ impl Invitation {
     }
 }
 
-/// Both sides prove that they know the token, without telling it. The port is part of it, so that no
-/// program can sit in between and pass it on.
-async fn prove(
+/// Both sides prove that they know the token, without telling it. `Dialer.prove` in Java is the other
+/// one. `address` is where they meet, such as the name of a `Pipe`. It is part of the
+/// proof, so that no program can sit in between and pass it on. There is no time limit.
+pub async fn prove(
     stream: &mut (impl AsyncRead + AsyncWrite + Unpin),
-    port: u16,
+    address: &[u8],
     token: &str,
 ) -> io::Result<()> {
     let ours: [u8; 32] = random()?;
     let mut theirs = [0; 32];
     stream.read_exact(&mut theirs).await?;
-    let proof = |who| mac(token, who, port, &theirs, &ours);
+    let proof = |who| mac(token, who, address, &theirs, &ours);
     let program = proof("program").finalize().into_bytes();
     stream
         .write_all(&[&ours[..], &program[..]].concat())
@@ -114,14 +116,14 @@ async fn prove(
 fn mac(
     token: &str,
     who: &str,
-    port: u16,
+    address: &[u8],
     agent: &[u8; 32],
     program: &[u8; 32],
 ) -> Hmac<Sha256> {
     let mut mac = Hmac::<Sha256>::new_from_slice(token.as_bytes())
         .expect("any length will do");
     mac.update(format!("copal-run 1 {who}").as_bytes());
-    mac.update(&port.to_be_bytes());
+    mac.update(address);
     mac.update(agent);
     mac.update(program);
     mac
@@ -150,7 +152,7 @@ mod tests {
         stream.read_exact(&mut theirs).await.unwrap();
         let mut proof = [0; 32];
         stream.read_exact(&mut proof).await.unwrap();
-        let proves = |who| mac(token, who, port, &ours, &theirs);
+        let proves = |who| mac(token, who, &port.to_be_bytes(), &ours, &theirs);
         proves("program").verify_slice(&proof).ok()?;
         let answer = proves("agent").finalize().into_bytes();
         stream.write_all(&answer).await.unwrap();

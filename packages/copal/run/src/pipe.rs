@@ -3,7 +3,7 @@
 //! other end. It is two because Java does one thing at a time with an open pipe, so it could not
 //! write while it waits to read.
 //!
-//! Who opens them still has to prove itself: any program of our user can.
+//! Any program of our user can open them too, so who does still has to [`prove`](crate::prove) itself.
 
 use std::{ffi::c_void, io, ptr};
 

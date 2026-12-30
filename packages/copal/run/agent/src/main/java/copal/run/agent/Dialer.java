@@ -90,7 +90,8 @@ final class Dialer {
                 socket.setTcpNoDelay(true);
                 socket.setSoTimeout(PROVE_MILLIS);
                 DataInputStream in = new DataInputStream(socket.getInputStream());
-                prove(in, socket.getOutputStream(), port);
+                byte[] address = ByteBuffer.allocate(2).putShort((short) port).array();
+                prove(in, socket.getOutputStream(), address, token);
                 socket.setSoTimeout(0);
                 new Connection(socket, in, remote).serve();
                 return;
@@ -105,10 +106,12 @@ final class Dialer {
     }
 
     /**
-     * Any program could have taken the port, so both sides prove that they know the token, without
-     * telling it. The port is part of it, so that no program can sit in between and pass it on.
+     * Any program could have taken the port or opened the pipe, so both sides prove that they know the
+     * token, without telling it. The address is the port or the name of the pipe. It is part of the
+     * proof, so that no program can sit in between and pass it on.
      */
-    private void prove(DataInputStream in, OutputStream out, int port) throws IOException, GeneralSecurityException {
+    static void prove(DataInputStream in, OutputStream out, byte[] address, byte[] token)
+            throws IOException, GeneralSecurityException {
         byte[] ours = new byte[RANDOM_BYTES];
         new SecureRandom().nextBytes(ours);
         out.write(ours);
@@ -116,17 +119,18 @@ final class Dialer {
         in.readFully(theirs);
         byte[] proof = new byte[RANDOM_BYTES];
         in.readFully(proof);
-        if (!MessageDigest.isEqual(proof, proof("program", port, ours, theirs))) {
+        if (!MessageDigest.isEqual(proof, proof("program", address, token, ours, theirs))) {
             throw new IOException("This is not the program that asked");
         }
-        out.write(proof("agent", port, ours, theirs));
+        out.write(proof("agent", address, token, ours, theirs));
     }
 
-    private byte[] proof(String who, int port, byte[] ours, byte[] theirs) throws GeneralSecurityException {
+    private static byte[] proof(String who, byte[] address, byte[] token, byte[] ours, byte[] theirs)
+            throws GeneralSecurityException {
         Mac mac = Mac.getInstance("HmacSHA256");
         mac.init(new SecretKeySpec(token, "HmacSHA256"));
         mac.update(("copal-run 1 " + who).getBytes(StandardCharsets.UTF_8));
-        mac.update(ByteBuffer.allocate(2).putShort((short) port).array());
+        mac.update(address);
         mac.update(ours);
         return mac.doFinal(theirs);
     }
