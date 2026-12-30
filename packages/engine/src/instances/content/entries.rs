@@ -1,14 +1,12 @@
 //! What an instance's rows say about its content files.
 
-use super::ContentFiles;
-use crate::ErrorKind;
-use crate::state::ProjectType;
+use super::{ContentError, ContentFiles};
 use crate::state::instances::{
     ContentRequirement, ContentSourceKind, Instance, InstanceFile, RecordError,
     adapters::sqlite::{content_rows, instance_rows},
 };
+use crate::state::{ContentProblem, ProjectType};
 use crate::util::io;
-use anyhow::bail;
 use rsfx::sql_sqlite::SqliteClient;
 
 pub(crate) struct ContentScope {
@@ -25,16 +23,17 @@ pub(crate) struct InstalledContentFile {
 pub(crate) async fn resolve_content_scope(
     instance_id: &str,
     pool: &SqliteClient,
-) -> crate::Result<ContentScope> {
+) -> Result<ContentScope, ContentError> {
     let instance = instance_rows::get_instance_by_id(instance_id, pool)
         .await?
-        .ok_or(ErrorKind::InputError("unknown instance".to_string()))?;
-    let content_set_id = instance.applied_content_set_id.clone().ok_or(
-        ErrorKind::InputError(format!(
-            "instance {} has no applied content set",
-            instance.id
-        )),
-    )?;
+        .ok_or(RecordError::NoInstance)?;
+    let content_set_id =
+        instance.applied_content_set_id.clone().ok_or_else(|| {
+            RecordError::Stored(format!(
+                "instance {} has no applied content set",
+                instance.id
+            ))
+        })?;
 
     Ok(ContentScope {
         instance,
@@ -47,7 +46,7 @@ impl ContentFiles {
         &self,
         instance_id: &str,
         project_path: &str,
-    ) -> crate::Result<Option<ContentSourceKind>> {
+    ) -> Result<Option<ContentSourceKind>, ContentError> {
         let scope = resolve_content_scope(instance_id, &self.pool).await?;
         let Some(file) = content_rows::get_instance_file_by_relative_path(
             &scope.instance.id,
@@ -74,7 +73,7 @@ impl ContentFiles {
         &self,
         instance_id: &str,
         project_path: &str,
-    ) -> crate::Result<bool> {
+    ) -> Result<bool, ContentError> {
         let scope = resolve_content_scope(instance_id, &self.pool).await?;
         Ok(content_rows::is_instance_file_locked(
             &scope.instance.id,
@@ -89,7 +88,7 @@ impl ContentFiles {
         instance_id: &str,
         project_path: &str,
         locked: bool,
-    ) -> crate::Result<()> {
+    ) -> Result<(), ContentError> {
         self.instance_locks
             .content(instance_id, async {
                 let scope =
@@ -102,7 +101,7 @@ impl ContentFiles {
                 )
                 .await?;
                 if !found {
-                    bail!(crate::state::ContentProblem::NotFound);
+                    return Err(ContentProblem::NotFound.into());
                 }
                 Ok(())
             })
@@ -114,7 +113,7 @@ impl ContentFiles {
         instance_id: &str,
         old_project_path: &str,
         new_project_path: &str,
-    ) -> crate::Result<()> {
+    ) -> Result<(), ContentError> {
         let project_type =
             ProjectType::get_from_parent_folder(new_project_path);
         if project_type == Some(ProjectType::ShaderPack) {
@@ -153,7 +152,7 @@ impl ContentFiles {
     pub(crate) async fn list_project_files(
         &self,
         instance_id: &str,
-    ) -> crate::Result<Vec<InstalledContentFile>> {
+    ) -> Result<Vec<InstalledContentFile>, ContentError> {
         let scope = resolve_content_scope(instance_id, &self.pool).await?;
         let entries = content_rows::get_content_entries(
             &scope.content_set_id,

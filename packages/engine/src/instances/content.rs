@@ -19,8 +19,7 @@ pub(crate) use self::embedded::{
     Embedded, infer_project_type_path, names_client_only,
 };
 pub(crate) use self::entries::resolve_content_scope;
-pub use self::error::ContentError;
-pub(crate) use self::error::ProjectTypeError;
+pub use self::error::{ContentError, ProjectTypeError};
 pub use self::hashes::{FileHashes, FileStamp};
 pub(crate) use self::sync::project_type_for_file;
 use super::Icons;
