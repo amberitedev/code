@@ -17,6 +17,7 @@ use std::{
 
 use copal_run::{
     End, Event, Events, Output, RemoteError, Server, Start, StartError, State,
+    ping::Ping,
 };
 use rsfx::clock;
 use tokio::{sync::Mutex, task::LocalSet};
@@ -179,6 +180,7 @@ async fn takes_commands_and_stops(name: &'static str) {
     assert!(!stats.tick_time.is_zero(), "{name}: {stats:?}");
     assert!(stats.tick_time <= stats.longest_tick, "{name}: {stats:?}");
     assert!(stats.memory_used > 0 && stats.memory_used <= stats.memory_limit);
+    test.answers_a_ping().await;
     let player = player::join(test.port, "Steve");
     test.wait(&server, "show who is online", async |server| {
         server.stats().await.unwrap().players == ["Steve"]
@@ -361,6 +363,7 @@ async fn writes_everything_before_a_pause(name: &'static str) {
     })
     .await;
     test.wait_until_ready(&server).await;
+    test.answers_a_ping().await;
     let mut events = server.events().await.unwrap();
 
     // The chunks around the spawn of a new world, which nobody has saved yet. Their writer takes
@@ -707,6 +710,22 @@ impl Test {
 
     fn run_folder(&self) -> PathBuf {
         self.folder.join("run")
+    }
+
+    async fn answers_a_ping(&self) {
+        let version = self.name.split_once('-').unwrap().1;
+        let old = version.starts_with("1.6.");
+        let mut ping = Ping::new("127.0.0.1", self.port);
+        if old {
+            ping = ping.protocol_before_1_7(78);
+        }
+        let status = ping.send().await.unwrap();
+        let players = status.players.as_ref().unwrap();
+        assert_eq!((players.online, players.max), (0, 20), "{}", self.name);
+        assert!(status.description.is_some(), "{}", self.name);
+        let named = &status.version.as_ref().unwrap().name;
+        assert!(named.contains(version), "{} is {named}", self.name);
+        assert_eq!(status.ping.is_none(), old, "{}", self.name);
     }
 
     /// Waits until the server tells about it.
