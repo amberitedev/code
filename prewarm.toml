@@ -18,6 +18,11 @@ timings = ".data/timings.jsonl"
 SQLX_OFFLINE = "true"
 TAURI_CONFIG = { file = "apps/desktop/tauri-local.conf.json" }
 
+# Four threads check `engine`, which takes about a fifth off its full compiles on a 6-core PC. The flag
+# is unstable, and builds work the same without this.
+[rustc]
+engine = ["-Zunstable-options", "--jobs-frontend=4"]
+
 [programs]
 packages = ["amberite-app", "amberite-core"]
 # Without `custom-protocol` the App loads its frontend from the dev server.
