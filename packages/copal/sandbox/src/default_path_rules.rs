@@ -348,7 +348,7 @@ fn path_variable_rules() -> Vec<PathRule> {
 }
 
 #[cfg(windows)]
-fn get_known_folder(id: &windows::core::GUID) -> Option<PathBuf> {
+pub(crate) fn get_known_folder(id: &windows::core::GUID) -> Option<PathBuf> {
     use std::{ffi::OsString, os::windows::ffi::OsStringExt};
     use windows::Win32::{
         System::Com::CoTaskMemFree,

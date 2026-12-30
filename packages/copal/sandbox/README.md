@@ -91,18 +91,22 @@ On Linux and macOS each process gets its own rules. On Windows every sandbox has
 What every sandbox on Windows still shares:
 
 - The identity's own folder in `%LOCALAPPDATA%\Packages` and its registry. Nothing we set points there, but a program that asks Windows for its app data folder gets it.
-- The names of the files next to a granted folder, and next to each folder above it.
+- The names of the files next to a granted folder, and next to each folder above it, except in `C:\Users` and at the top of a drive.
 - Objects in memory that have a name, such as a mutex or a shared piece of memory. Another sandbox that knows the name can open them.
 - Window messages and the clipboard. Not tested.
 - Read-only files passed as shared, such as Java and the game's libraries.
 - Folders that are given to several of them, such as the skins every Minecraft instance downloads into.
 
-On Windows an administrator has to allow two things, once per `app_container_name`:
+On Windows an administrator has to allow this, once per `app_container_name`:
 
 - Connecting to programs outside of the sandbox on the same computer.
-- Listing the names, and only those, in folders such as `C:\` and `C:\Users` that are above something a sandbox was given. Java can't resolve a path or make a temporary file without it. Something moved to another drive needs that drive's top folder too, and asks again.
+- Reading a Java, or listing the names in a folder above something a sandbox was given, when that folder belongs to an administrator and is not in `Program Files`. Rare.
 
-A Java that is kept where only an administrator can change permissions, outside of `Program Files`, is made readable by the same prompt.
+No sandbox is let into the top of a drive or `C:\Users`. Java looks there to resolve a path, so on Windows every program with `is_jvm` gets our Java agent, which takes the names directly in those folders from the path instead. What is below is resolved and checked by Java as before. What still works differently in a sandbox:
+
+- A link inside a folder that a sandbox was given can't be resolved, so give it real paths. An administrator's permission does not help.
+- Java can't look at the top of a drive itself, and `Files.getFileStore` fails. `File.getUsableSpace` works.
+- `File.getCanonicalPath` keeps upper and lower case as they were typed.
 
 # License
 
