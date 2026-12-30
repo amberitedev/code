@@ -494,12 +494,13 @@ async fn never_runs_beside_another(name: &'static str) {
     test.wait_until_ready(&first).await;
     fs::remove_file(test.run_folder().join("process")).unwrap();
 
-    let second = test.start(Duration::ZERO).await;
-    let ended = until(Duration::from_secs(60), async || {
-        !second.is_running().unwrap()
+    let second = test.launch(Duration::ZERO).start().await;
+    let ended = until(Duration::from_secs(60), async || match &second {
+        Ok(second) => !second.is_running().unwrap(),
+        Err(_) => true,
     })
     .await;
-    let printed = fs::read_to_string(second.output()).unwrap();
+    let printed = fs::read_to_string(test.run_folder().join("output.log"));
     // Nobody can find it any more, so it goes before anything can fail.
     let answer = first.run("list").await;
     // As a backup does.
@@ -507,11 +508,18 @@ async fn never_runs_beside_another(name: &'static str) {
     first.stop().await.unwrap();
     test.wait(&first, "stop", async |server| !server.is_running().unwrap())
         .await;
+    assert!(answer.is_ok(), "{name}: {answer:?}");
+    lock.unwrap();
+    match second {
+        Ok(_) => {}
+        // Java 8 lets nobody replace our jar there, so there is no second Java at all.
+        Err(StartError::Io(_)) if cfg!(windows) => return,
+        Err(error) => panic!("{name}: {error}"),
+    }
+    let printed = printed.unwrap();
     assert!(ended, "{name}: {printed}");
     assert!(printed.contains("Another server runs"), "{name}: {printed}");
     assert!(!printed.contains("minecraft server"), "{name}: {printed}");
-    assert!(answer.is_ok(), "{name}: {answer:?}");
-    lock.unwrap();
     // The first one ended later, and says nothing about the second.
     assert_eq!(test.ended().await, End::NeverReady { report: None });
 }
