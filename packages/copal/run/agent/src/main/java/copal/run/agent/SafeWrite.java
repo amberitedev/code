@@ -76,7 +76,10 @@ final class SafeWrite {
             finish(written.toPath(), file.toPath());
             return;
         }
-        tryToForce(file);
+        // Another save of this file can have taken it, and then force() would make an empty one.
+        if (file.length() > 0) {
+            tryToForce(file);
+        }
     }
 
     /**
