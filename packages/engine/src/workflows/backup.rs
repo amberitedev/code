@@ -12,7 +12,7 @@ use super::{Kind, Steps};
 use crate::install::recovery::{
     discard_instance_update_backup, instance_update_backup_dir,
     instance_update_backup_is_complete, prepare_instance_update_backup,
-    restore_instance_update,
+    restore_instance_update, restore_to_its_end,
 };
 use crate::install::runner::lock_instance;
 use crate::state::InstanceMetadata;
@@ -105,14 +105,14 @@ pub(super) async fn take(
 /// Starts the change: restores the backup when a try before this one started, and refuses an
 /// instance whose game is open.
 pub(super) async fn start_change(
-    engine: &Engine,
+    engine: &Arc<Engine>,
     owner: &str,
     metadata: &InstanceMetadata,
 ) -> crate::Result<()> {
     let staging = instance_update_backup_dir(owner, &engine.directories);
     let started = staging.join(CHANGING);
     if tokio::fs::try_exists(&started).await? {
-        restore_instance_update(&staging, metadata, engine).await?;
+        restore_to_its_end(staging, metadata, engine).await?;
     }
     crate::util::io::write(&started, []).await?;
     lock_instance(&metadata.instance.id, engine).await

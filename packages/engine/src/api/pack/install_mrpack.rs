@@ -1361,12 +1361,7 @@ pub async fn remove_all_related_files(
         if saved_world(file.path.as_str()).is_some() {
             continue;
         }
-        match io::remove_file(instance_full_path.join(file.path.as_str())).await
-        {
-            Ok(_) => (),
-            Err(err) if err.kind() == ErrorKind::NotFound => (),
-            Err(err) => return Err(err.into()),
-        }
+        remove_file(&instance_full_path.join(file.path.as_str()))?;
     }
 
     // Iterate over each 'overrides' file and remove it
@@ -1404,18 +1399,22 @@ pub async fn remove_all_related_files(
         }
 
         // Remove this file if a corresponding one exists in the filesystem
-        match io::remove_file(
-            instance_full_path.join(relative_override_file_path.as_str()),
-        )
-        .await
-        {
-            Ok(_) => (),
-            Err(err) if err.kind() == ErrorKind::NotFound => (),
-            Err(err) => return Err(err.into()),
-        }
+        remove_file(
+            &instance_full_path.join(relative_override_file_path.as_str()),
+        )?;
     }
 
     Ok(())
+}
+
+/// On this task: another thread would still delete it after a cancel, while the undo puts it back.
+fn remove_file(path: &Path) -> crate::Result<()> {
+    match std::fs::remove_file(path) {
+        Err(error) if error.kind() != ErrorKind::NotFound => {
+            Err(io::IOError::with_path(error, path).into())
+        }
+        _ => Ok(()),
+    }
 }
 
 pub(crate) async fn remove_recorded_pack_files(
@@ -1437,11 +1436,7 @@ pub(crate) async fn remove_recorded_pack_files(
         {
             continue;
         }
-        match io::remove_file(instance_full_path.join(path.as_str())).await {
-            Ok(_) => (),
-            Err(err) if err.kind() == ErrorKind::NotFound => (),
-            Err(err) => return Err(err.into()),
-        }
+        remove_file(&instance_full_path.join(path.as_str()))?;
     }
 
     Ok(())

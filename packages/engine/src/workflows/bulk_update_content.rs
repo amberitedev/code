@@ -126,7 +126,7 @@ async fn take_backup(
 }
 
 async fn update(
-    engine: &Engine,
+    engine: &Arc<Engine>,
     owner: &str,
     metadata: &InstanceMetadata,
     payload: &BulkUpdateContent,
