@@ -9,6 +9,7 @@ use super::create_modpack_instance::location;
 use super::runs::{phase_details, phase_id};
 use super::{Kind, RunProgress, Steps, backup};
 use crate::api::pack::install_from::CreatePackLocation;
+use crate::install::new_worlds::NewWorlds;
 use crate::install::runner::{
     apply_post_install_edit, install_pack, instance_icon_is_replaceable,
     lock_instance, pack_backup_scope, remove_existing_pack_content,
@@ -132,6 +133,7 @@ async fn install(
                 !instance_icon_is_replaceable(id, engine).await?;
             let disabled =
                 remove_existing_pack_content(&progress, engine, id).await?;
+            let worlds = NewWorlds::of(engine, id).await?;
             install_pack(
                 &progress,
                 pack,
@@ -141,10 +143,12 @@ async fn install(
                 engine,
                 false,
                 preserve_icon,
+                &worlds,
             )
             .await?;
             restore_disabled_projects(id, disabled, engine).await?;
-            apply_post_install_edit(id, edit, engine).await
+            apply_post_install_edit(id, edit, engine).await?;
+            worlds.move_in(engine).await
         })
         .await
 }

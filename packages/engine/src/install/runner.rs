@@ -22,6 +22,7 @@ use crate::api::pack::install_mrpack::{
     install_zipped_mrpack_files_with_reporter, mrpack_instance_paths,
 };
 use crate::api::pack::sandboxed_install::{instance_dir, open_folder};
+use crate::install::new_worlds::NewWorlds;
 use crate::state::content_store::validate_relative;
 use crate::state::instances::adapters::sqlite::{content_rows, instance_rows};
 use crate::state::{
@@ -408,7 +409,8 @@ fn linked_modpack_project_id(link: &InstanceLink) -> Option<&str> {
     }
 }
 
-/// Boxes pack installation before its caller polls it.
+/// Boxes pack installation before its caller polls it. The pack's new worlds are gathered in
+/// `worlds`, for the caller to move in.
 #[inline(never)]
 pub(crate) fn install_pack<'a>(
     report: &'a RunProgress,
@@ -419,6 +421,7 @@ pub(crate) fn install_pack<'a>(
     state: &'a Engine,
     ignore_modpack_servers: bool,
     preserve_icon: bool,
+    worlds: &'a NewWorlds,
 ) -> impl Future<Output = crate::Result<()>> + Send + 'a {
     diagnostics::install_step(
         report.execution_id(),
@@ -433,6 +436,7 @@ pub(crate) fn install_pack<'a>(
                 state,
                 ignore_modpack_servers,
                 preserve_icon,
+                worlds,
             )
         },
     )
@@ -447,6 +451,7 @@ async fn install_pack_inner(
     state: &Engine,
     ignore_modpack_servers: bool,
     preserve_icon: bool,
+    worlds: &NewWorlds,
 ) -> crate::Result<()> {
     let reporter = InstallProgressReporter::run(report.clone());
     reporter
@@ -499,6 +504,7 @@ async fn install_pack_inner(
                 reporter,
                 ignore_modpack_servers,
                 preserve_icon,
+                worlds,
             )
         },
     )
@@ -530,7 +536,7 @@ pub(crate) async fn pack_backup_scope(
         None => recorded_pack_paths(metadata, state).await?,
     };
     let instance_id = &metadata.instance.id;
-    paths.extend(without_server_files(state, instance_id, old).await?);
+    paths.extend(undone_paths(state, instance_id, old).await?);
     paths.extend(SYNCED_OPTION_FILES.map(str::to_string));
     paths.extend(
         pack_paths(report, state, instance_id, location.clone()).await?,
@@ -539,8 +545,7 @@ pub(crate) async fn pack_backup_scope(
 }
 
 /// What a shared instance update can change, for its backup: its content folders and configs,
-/// and when it applies the whole share, its pack's files and the synced options. Each file is
-/// listed itself, never the folder it is in: one in `saves` must not bring the worlds along.
+/// and when it applies the whole share, its pack's files and the synced options.
 pub(crate) async fn shared_update_backup_scope(
     report: &RunProgress,
     state: &Engine,
@@ -549,17 +554,18 @@ pub(crate) async fn shared_update_backup_scope(
 ) -> crate::Result<Vec<String>> {
     let mut paths = content_folders();
     paths.push(crate::api::instance::CONFIG_DIRECTORY.to_string());
-    paths.extend(
-        data.external_files
-            .iter()
-            .filter(|file| {
-                file.file_type == crate::api::instance::CONFIG_FILE_TYPE
-            })
-            .map(|file| &file.file_name)
-            .chain(data.removed_config_files.iter().map(|file| &file.file_name))
-            .filter(|path| validate_relative(path).is_ok())
-            .cloned(),
-    );
+    let id = &metadata.instance.id;
+    let worlds = NewWorlds::of(state, id).await?;
+    let shared_files = data
+        .external_files
+        .iter()
+        .filter(|file| file.file_type == crate::api::instance::CONFIG_FILE_TYPE)
+        .map(|file| &file.file_name)
+        .chain(data.removed_config_files.iter().map(|file| &file.file_name))
+        .filter(|path| validate_relative(path).is_ok())
+        .collect::<Vec<_>>();
+    worlds.brings(shared_files.iter().map(|path| path.as_str()));
+    paths.extend(shared_files.iter().filter_map(|path| worlds.undone(path)));
     paths.sort_unstable();
     paths.dedup();
     if !shared_instance_update_requires_full_apply(metadata, data) {
@@ -568,7 +574,6 @@ pub(crate) async fn shared_update_backup_scope(
     paths.extend(SYNCED_OPTION_FILES.map(str::to_string));
     if let Some(pack) = data.modpack.clone().map(shared_instance_pack_location)
     {
-        let id = &metadata.instance.id;
         paths.extend(pack_paths(report, state, id, pack).await?);
     }
     Ok(paths)
@@ -607,28 +612,35 @@ async fn pack_paths(
     };
     let side = instance_rows::instance_side(instance_id, &state.pool).await?;
     let paths = mrpack_instance_paths(&pack.file, side).await?;
-    without_server_files(state, instance_id, paths).await
+    undone_paths(state, instance_id, paths).await
 }
 
-/// A pack's `paths` without the files a server owns and has, such as its world, and without its
-/// lists of players: no pack writes those, so no backup may hold them.
-pub(crate) async fn without_server_files(
+/// What undoing an install that brings `paths` puts back. No install writes to a world that is
+/// there, or to the files a server owns and has and its lists of players, so no backup may hold
+/// those.
+pub(crate) async fn undone_paths(
     state: &Engine,
     instance_id: &str,
     mut paths: Vec<String>,
 ) -> crate::Result<Vec<String>> {
     let metadata = instance_metadata(instance_id, state).await?;
-    if metadata.instance.kind.is_client() {
-        return Ok(paths);
-    }
+    let worlds = NewWorlds::of(state, instance_id).await?;
     let folder = open_folder(&instance_dir(state, &metadata)).await?;
     Ok(tokio::task::spawn_blocking(move || {
-        let level = server_files::level_name(&folder);
-        paths.retain(|path| {
-            !server_files::is_player_list(path)
-                && !(server_files::is_server_owned(path, &level)
-                    && folder.exists(path))
-        });
+        if metadata.instance.kind.is_server() {
+            let level = server_files::level_name(&folder);
+            paths.retain(|path| {
+                !server_files::is_player_list(path)
+                    && !(server_files::is_server_owned(path, &level)
+                        && folder.exists(path))
+            });
+        }
+        worlds.brings(paths.iter().map(String::as_str));
+        let mut paths = paths
+            .iter()
+            .filter_map(|path| worlds.undone(path))
+            .collect::<Vec<_>>();
+        paths.dedup();
         paths
     })
     .await?)

@@ -5,6 +5,7 @@ use super::model::{
     SharedInstanceExternalFileData, SharedInstanceInstallData,
     SharedInstanceInstallModpack,
 };
+use super::new_worlds::{Goes, NewWorlds};
 use super::runner::{install_pack, modpack_details};
 use crate::ErrorKind;
 use crate::api::instance::{
@@ -15,8 +16,8 @@ use crate::api::pack::install_from::CreatePackLocation;
 use crate::instances::files::InstanceFileWriter;
 use crate::state::instances::adapters::sqlite::content_rows;
 use crate::state::{
-    ContentSetSyncStatus, ContentSourceKind, Engine, InstanceLink, ProjectType,
-    SharedInstanceAttachmentInput, SharedInstanceRole,
+    CachedEntry, ContentSetSyncStatus, ContentSourceKind, Engine, InstanceLink,
+    ProjectType, SharedInstanceAttachmentInput, SharedInstanceRole,
 };
 use crate::util::fetch::{DownloadReason, REQWEST_CLIENT};
 use crate::workflows::RunProgress;
@@ -385,6 +386,8 @@ async fn apply_shared_instance_changes(
             .await?;
     }
 
+    let worlds = NewWorlds::of(state, instance_id).await?;
+    let partial = partial_worlds(&worlds, data, false, state).await?;
     install_shared_instance_downloads(
         report,
         state,
@@ -412,6 +415,8 @@ async fn apply_shared_instance_changes(
             .chain(&plan.config_files)
             .collect(),
         content_change_count,
+        &worlds,
+        &partial,
     )
     .await?;
     ensure_shared_instance_additions_enabled(instance_id, data, state).await?;
@@ -432,7 +437,7 @@ async fn apply_shared_instance_changes(
 }
 
 /// Delete the config files that left the share where the member's copy is still what the share
-/// sent. One the member edited stays theirs.
+/// sent. One the member edited stays theirs, and so does every world.
 async fn remove_left_configs(
     instance_id: &str,
     data: &SharedInstanceInstallData,
@@ -442,7 +447,11 @@ async fn remove_left_configs(
         return Ok(());
     }
     let writer = state.files.writer(instance_id).await?;
+    let worlds = NewWorlds::of(state, instance_id).await?;
     for file in &data.removed_config_files {
+        if worlds.world_of(&file.file_name).is_some() {
+            continue;
+        }
         let unedited = instance_has_shared_file(
             &writer,
             &file.file_name,
@@ -862,16 +871,33 @@ async fn apply_shared_instance_content_inner(
         },
     );
 
+    let worlds = NewWorlds::of(state, instance_id).await?;
     install_step(
         report.execution_id(),
         "install_shared_instance_base",
-        || install_shared_instance_base(report, state, instance_id, data),
+        || {
+            install_shared_instance_base(
+                report,
+                state,
+                instance_id,
+                data,
+                &worlds,
+            )
+        },
     )
     .await?;
     install_step(
         report.execution_id(),
         "install_shared_instance_additions",
-        || install_shared_instance_additions(report, state, instance_id, data),
+        || {
+            install_shared_instance_additions(
+                report,
+                state,
+                instance_id,
+                data,
+                &worlds,
+            )
+        },
     )
     .await
 }
@@ -881,6 +907,7 @@ async fn install_shared_instance_base(
     state: &Engine,
     instance_id: &str,
     data: &SharedInstanceInstallData,
+    worlds: &NewWorlds,
 ) -> crate::Result<()> {
     if let Some(modpack) = data.modpack.clone() {
         state
@@ -908,6 +935,7 @@ async fn install_shared_instance_base(
             state,
             data.linked_server.is_some(),
             data.linked_server.is_some(),
+            worlds,
         )
         .await?;
     } else {
@@ -970,6 +998,7 @@ async fn install_shared_instance_additions(
     state: &Engine,
     instance_id: &str,
     data: &SharedInstanceInstallData,
+    worlds: &NewWorlds,
 ) -> crate::Result<()> {
     let metadata = crate::state::instances::commands::get_instance_metadata(
         instance_id,
@@ -996,6 +1025,7 @@ async fn install_shared_instance_additions(
     if !data.modrinth_ids.is_empty() || !data.external_files.is_empty() {
         let content_change_count =
             data.modrinth_ids.len() as u64 + data.external_files.len() as u64;
+        let partial = partial_worlds(worlds, data, true, state).await?;
         install_shared_instance_downloads(
             report,
             state,
@@ -1010,8 +1040,12 @@ async fn install_shared_instance_additions(
                 .collect(),
             data.external_files.iter().collect(),
             content_change_count,
+            worlds,
+            &partial,
         )
         .await?;
+    } else {
+        worlds.move_in(state).await?;
     }
     ensure_shared_instance_additions_enabled(instance_id, data, state).await?;
 
@@ -1127,10 +1161,56 @@ struct SharedInstanceModInstall<'a> {
     replaces: Option<&'a CurrentSharedInstanceProject>,
 }
 
+/// The worlds this install has only some files of: the share's that stayed the same are not in
+/// `data`, nor the modpack's unless it is installed `with_modpack`. A member who deleted such a world
+/// does not get half of it back.
+async fn partial_worlds(
+    worlds: &NewWorlds,
+    data: &SharedInstanceInstallData,
+    with_modpack: bool,
+    state: &Engine,
+) -> crate::Result<HashSet<String>> {
+    let shared = data
+        .applied_files
+        .iter()
+        .filter(|file| file.file_type == CONFIG_FILE_TYPE)
+        .map(|file| file.file_name.as_str())
+        .collect::<Vec<_>>();
+    worlds.brings(shared.iter().copied());
+    let brought = data
+        .external_files
+        .iter()
+        .map(|file| file.file_name.as_str())
+        .collect::<HashSet<_>>();
+    let mut absent = shared
+        .into_iter()
+        .filter(|path| !brought.contains(path))
+        .map(str::to_owned)
+        .collect::<Vec<_>>();
+    if let Some(modpack) = data.modpack.as_ref().filter(|_| !with_modpack) {
+        let files = CachedEntry::get_modpack_files(
+            &modpack.version_id,
+            &state.pool,
+            &state.api_semaphore,
+            &state.sessions,
+        )
+        .await?;
+        let side = worlds.side();
+        absent.extend(files.into_iter().flat_map(|files| files.paths_on(side)));
+    }
+    worlds.brings(absent.iter().map(String::as_str));
+    Ok(absent
+        .iter()
+        .filter_map(|path| worlds.world_of(path))
+        .map(str::to_owned)
+        .collect())
+}
+
 /// Mods and content files are installed before individual shared files, so
-/// those files are checked against the content just installed. Larger
-/// downloads start first so a big download is not left running alone at the
-/// end.
+/// those files are checked against the content just installed. Data packs come
+/// last: a server has them in its world, and one in there first would keep the
+/// new world out. Larger downloads start first so a big download is not left
+/// running alone at the end.
 async fn install_shared_instance_downloads(
     report: &RunProgress,
     state: &Engine,
@@ -1138,6 +1218,8 @@ async fn install_shared_instance_downloads(
     mods: Vec<SharedInstanceModInstall<'_>>,
     files: Vec<&SharedInstanceExternalFileData>,
     total: u64,
+    worlds: &NewWorlds,
+    partial: &HashSet<String>,
 ) -> crate::Result<()> {
     let version_ids = mods
         .iter()
@@ -1148,97 +1230,124 @@ async fn install_shared_instance_downloads(
         .into_iter()
         .filter_map(|install| {
             let version = versions.get(install.version_id)?;
-            let size = version
+            let file = version
                 .files
                 .iter()
                 .find(|file| file.primary)
-                .or_else(|| version.files.first())
+                .or_else(|| version.files.first());
+            let size = file
                 .and_then(|file| u64::try_from(file.size).ok())
                 .unwrap_or(0);
-            Some((install, size))
+            let project_type = file.and_then(|file| {
+                ProjectType::get_from_version_file(
+                    version.loaders.clone(),
+                    &file.filename,
+                )
+            });
+            Some((install, size, project_type))
         })
         .collect::<Vec<_>>();
-    mods.sort_by_key(|(_, size)| Reverse(*size));
+    mods.sort_by_key(|(_, size, _)| Reverse(*size));
     let (mut shared_files, mut content_files): (Vec<_>, Vec<_>) = files
         .into_iter()
         .partition(|file| file.file_type == CONFIG_FILE_TYPE);
+    let listed = shared_files.len();
+    shared_files.retain(|file| match worlds.goes(&file.file_name) {
+        Goes::Nowhere => false,
+        Goes::IntoNew(world) => !partial.contains(world),
+        Goes::ToItsPath | Goes::IntoWorld => true,
+    });
     content_files.sort_by_key(|file| Reverse(file.file_size));
     shared_files.sort_by_key(|file| Reverse(file.file_size));
     let bytes = DownloadedBytes {
         current: AtomicU64::new(0),
-        total: mods.iter().map(|(_, size)| size).sum::<u64>()
+        total: mods.iter().map(|(_, size, _)| size).sum::<u64>()
             + content_files
                 .iter()
                 .chain(&shared_files)
                 .map(|file| file.file_size)
                 .sum::<u64>(),
     };
-    let mut completed = 0;
+    let mut completed = (listed - shared_files.len()) as u64;
 
-    report_shared_instance_installs(
-        futures::stream::iter(
-            mods.into_iter()
-                .map(|(install, size)| {
-                    install_shared_instance_mod(
-                        instance_id,
-                        install,
-                        size,
-                        state,
-                        &bytes,
-                    )
-                })
-                .collect::<Vec<_>>(),
-        )
-        .buffer_unordered(SHARED_INSTANCE_CONTENT_DOWNLOAD_CONCURRENCY),
-        report,
-        &mut completed,
-        total,
-        &bytes,
-    )
-    .await?;
-
-    report_shared_instance_installs(
-        futures::stream::iter(
-            content_files
-                .into_iter()
-                .map(|file| {
-                    install_shared_instance_external_file(
-                        instance_id,
-                        file,
-                        state,
-                        &bytes,
-                    )
-                })
-                .collect::<Vec<_>>(),
-        )
-        .buffer_unordered(SHARED_INSTANCE_CONTENT_DOWNLOAD_CONCURRENCY),
-        report,
-        &mut completed,
-        total,
-        &bytes,
-    )
-    .await?;
-
-    if shared_files.is_empty() {
-        return Ok(());
-    }
+    let (mod_packs, mods): (Vec<_>, Vec<_>) = mods
+        .into_iter()
+        .partition(|(_, _, kind)| *kind == Some(ProjectType::DataPack));
+    let (file_packs, content_files): (Vec<_>, Vec<_>) =
+        content_files.into_iter().partition(|file| {
+            ProjectType::from_name(&file.file_type)
+                == Some(ProjectType::DataPack)
+        });
     let writer = state.files.writer(instance_id).await?;
-    report_shared_instance_installs(
-        futures::stream::iter(
-            shared_files
-                .into_iter()
-                .map(|file| {
-                    install_shared_instance_file(&writer, file, state, &bytes)
-                })
-                .collect::<Vec<_>>(),
+    for (mods, content_files, shared_files) in [
+        (mods, content_files, shared_files),
+        (mod_packs, file_packs, Vec::new()),
+    ] {
+        report_shared_instance_installs(
+            futures::stream::iter(
+                mods.into_iter()
+                    .map(|(install, size, _)| {
+                        install_shared_instance_mod(
+                            instance_id,
+                            install,
+                            size,
+                            state,
+                            &bytes,
+                        )
+                    })
+                    .collect::<Vec<_>>(),
+            )
+            .buffer_unordered(SHARED_INSTANCE_CONTENT_DOWNLOAD_CONCURRENCY),
+            report,
+            &mut completed,
+            total,
+            &bytes,
         )
-        .buffer_unordered(SHARED_INSTANCE_FILE_DOWNLOAD_CONCURRENCY),
-        report,
-        &mut completed,
-        total,
-        &bytes,
-    )
-    .await
+        .await?;
+
+        report_shared_instance_installs(
+            futures::stream::iter(
+                content_files
+                    .into_iter()
+                    .map(|file| {
+                        install_shared_instance_external_file(
+                            instance_id,
+                            file,
+                            state,
+                            &bytes,
+                        )
+                    })
+                    .collect::<Vec<_>>(),
+            )
+            .buffer_unordered(SHARED_INSTANCE_CONTENT_DOWNLOAD_CONCURRENCY),
+            report,
+            &mut completed,
+            total,
+            &bytes,
+        )
+        .await?;
+
+        report_shared_instance_installs(
+            futures::stream::iter(
+                shared_files
+                    .into_iter()
+                    .map(|file| {
+                        install_shared_instance_file(
+                            &writer, file, state, &bytes, worlds,
+                        )
+                    })
+                    .collect::<Vec<_>>(),
+            )
+            .buffer_unordered(SHARED_INSTANCE_FILE_DOWNLOAD_CONCURRENCY),
+            report,
+            &mut completed,
+            total,
+            &bytes,
+        )
+        .await?;
+        worlds.move_in(state).await?;
+    }
+    Ok(())
 }
 
 async fn install_shared_instance_mod(
@@ -1476,6 +1585,7 @@ async fn install_shared_instance_file(
     file: &SharedInstanceExternalFileData,
     state: &Engine,
     downloaded: &DownloadedBytes,
+    worlds: &NewWorlds,
 ) -> crate::Result<()> {
     if !CONFIG_SYNC_ENABLED {
         downloaded.add(file.file_size);
@@ -1487,9 +1597,13 @@ async fn install_shared_instance_file(
             file.file_name
         )));
     }
+    let Some(target) = worlds.target(&file.file_name)? else {
+        downloaded.add(file.file_size);
+        return Ok(());
+    };
     if instance_has_shared_file(
         writer,
-        &file.file_name,
+        &target,
         file.file_size,
         file.sha1.as_deref(),
     )
@@ -1502,7 +1616,7 @@ async fn install_shared_instance_file(
         let reader = tokio::fs::File::open(path).await?;
         downloaded.add(file.file_size);
         return writer
-            .write_from_reader(&file.file_name, reader, file.file_size)
+            .write_from_reader(&target, reader, file.file_size)
             .await;
     }
     if let Some(pool) = &file.pool {
@@ -1510,13 +1624,7 @@ async fn install_shared_instance_file(
             &state.sessions,
             pool,
             &|bytes| downloaded.add(bytes),
-            |reader| {
-                writer.write_from_reader(
-                    &file.file_name,
-                    reader,
-                    file.file_size,
-                )
-            },
+            |reader| writer.write_from_reader(&target, reader, file.file_size),
         )
         .await;
     }
@@ -1547,7 +1655,7 @@ async fn install_shared_instance_file(
         }),
     );
     writer
-        .write_from_reader(&file.file_name, reader, file.file_size)
+        .write_from_reader(&target, reader, file.file_size)
         .await
 }
 
@@ -1600,45 +1708,74 @@ fn validate_shared_instance_external_file_name(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::state::tests::{add_instance, engine};
+    use crate::state::tests::{add_instance, add_server, engine};
 
     fn sha1(text: &str) -> String {
         sha1_smol::Sha1::from(text).digest().to_string()
     }
 
-    /// Members of an adventure map's share get the map once. Then it is theirs.
-    #[tokio::test]
-    async fn a_share_places_a_whole_world_and_leaves_one_played_in_alone() {
-        const ID: &str = "local:member";
-        let dir = tempfile::tempdir().unwrap();
-        let engine = engine(dir.path().join("app")).await;
-        add_instance(&engine, ID, "member").await;
-        let link = crate::state::EditInstance {
-            link: Some(shared_instance_link(None)),
-            ..Default::default()
-        };
-        crate::state::edit_instance(ID, link, &engine)
-            .await
-            .unwrap();
-        let metadata =
-            crate::state::get_instance(ID, &engine.pool).await.unwrap();
-        let set = metadata.unwrap().applied_content_set;
-        let instance = engine.directories.instances_dir().join("member");
-        std::fs::create_dir_all(&instance).unwrap();
-        let read =
-            |path: &str| std::fs::read_to_string(instance.join(path)).ok();
-        let write = |path: &str, text: &str| {
-            let path = instance.join(path);
+    /// An instance that follows a share.
+    struct Member {
+        dir: tempfile::TempDir,
+        engine: std::sync::Arc<Engine>,
+        instance: std::path::PathBuf,
+    }
+
+    const MEMBER: &str = "local:member";
+
+    impl Member {
+        async fn new(is_server: bool) -> Self {
+            let dir = tempfile::tempdir().unwrap();
+            let engine = engine(dir.path().join("app")).await;
+            if is_server {
+                add_server(&engine, MEMBER, "member", 25565).await;
+            } else {
+                add_instance(&engine, MEMBER, "member").await;
+            }
+            let link = crate::state::EditInstance {
+                link: Some(shared_instance_link(None)),
+                ..Default::default()
+            };
+            crate::state::edit_instance(MEMBER, link, &engine)
+                .await
+                .unwrap();
+            let instance = engine.directories.instances_dir().join("member");
+            std::fs::create_dir_all(&instance).unwrap();
+            Self {
+                dir,
+                engine,
+                instance,
+            }
+        }
+
+        fn read(&self, path: &str) -> Option<String> {
+            std::fs::read_to_string(self.instance.join(path)).ok()
+        }
+
+        fn write(&self, path: &str, text: &str) {
+            let path = self.instance.join(path);
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();
             std::fs::write(path, text).unwrap();
-        };
-        // Files the version sends, those it still shares, and those that left it.
-        let apply = async |sent: &[(&str, &str)], left: &[(&str, &str)]| {
-            let files = sent.iter().map(|(path, text)| {
-                let local = dir.path().join(sha1(text));
+        }
+
+        /// Applies a version: the files it sends with their type, the configs that `stayed` the
+        /// same and the ones that `left` it.
+        async fn apply(
+            &self,
+            sent: &[(&str, &str, &str)],
+            stayed: &[&str],
+            left: &[(&str, &str)],
+        ) {
+            let metadata =
+                crate::state::get_instance(MEMBER, &self.engine.pool)
+                    .await
+                    .unwrap();
+            let set = metadata.unwrap().applied_content_set;
+            let files = sent.iter().map(|(file_type, path, text)| {
+                let local = self.dir.path().join(sha1(text));
                 std::fs::write(&local, text).unwrap();
                 serde_json::json!({
-                    "file_name": path, "file_type": CONFIG_FILE_TYPE, "url": "",
+                    "file_name": path, "file_type": file_type, "url": "",
                     "file_size": text.len(), "sha1": sha1(text), "local": local,
                 })
             });
@@ -1647,38 +1784,80 @@ mod tests {
                     "file_name": path, "file_size": text.len(), "sha1": sha1(text),
                 })
             });
+            let stayed = stayed.iter().map(|path| {
+                serde_json::json!({
+                    "fileName": path, "fileType": CONFIG_FILE_TYPE, "fileSize": 1,
+                    "sha1": "0".repeat(40), "sha256": "0".repeat(64),
+                    "object": "0".repeat(64), "objectSize": 1,
+                })
+            });
             let data = serde_json::from_value(serde_json::json!({
                 "shared_instance_id": "share", "manager_id": null,
                 "name": "Friends", "version": 2, "modrinth_ids": [],
                 "external_files": files.collect::<Vec<_>>(),
                 "removed_config_files": left.collect::<Vec<_>>(),
+                "applied_files": stayed.collect::<Vec<_>>(),
                 "modpack": null, "game_version": set.game_version,
                 "loader": set.loader, "loader_version": set.loader_version,
             }))
             .unwrap();
-            let progress = engine.workflows.runs.progress("run");
-            apply_shared_instance_update(&progress, &engine, ID, &data)
-                .await
-                .unwrap();
-        };
+            let progress = self.engine.workflows.runs.progress("run");
+            apply_shared_instance_update(
+                &progress,
+                &self.engine,
+                MEMBER,
+                &data,
+            )
+            .await
+            .unwrap();
+        }
+    }
+
+    /// Members of an adventure map's share get the map once. Then it is theirs.
+    #[tokio::test]
+    async fn a_share_places_a_whole_world_and_leaves_one_played_in_alone() {
         const LEVEL: &str = "saves/Map/level.dat";
         const REGION: &str = "saves/Map/region/a.mca";
+        const PLAYER: &str = "saves/Map/playerdata/me.dat";
+        const CONFIG: &str = CONFIG_FILE_TYPE;
+        let member = Member::new(false).await;
+        let made = [
+            (CONFIG, LEVEL, "made"),
+            (CONFIG, REGION, "made"),
+            (CONFIG, "a.txt", "one"),
+        ];
+        member.apply(&made, &[], &[]).await;
+        assert_eq!(member.read(LEVEL).as_deref(), Some("made"));
+        assert_eq!(member.read(REGION).as_deref(), Some("made"));
 
-        apply(&[(LEVEL, "made"), (REGION, "made"), ("a.txt", "one")], &[])
-            .await;
-        assert_eq!(read(LEVEL).as_deref(), Some("made"));
-        assert_eq!(read(REGION).as_deref(), Some("made"));
+        member.write(LEVEL, "played");
+        member.write(PLAYER, "played");
+        let remade = [(CONFIG, LEVEL, "remade"), (CONFIG, "a.txt", "two")];
+        member.apply(&remade, &[], &[(REGION, "made")]).await;
+        assert_eq!(member.read("a.txt").as_deref(), Some("two"));
+        assert_eq!(member.read(LEVEL).as_deref(), Some("played"));
+        assert_eq!(member.read(REGION).as_deref(), Some("made"));
+        assert_eq!(member.read(PLAYER).as_deref(), Some("played"));
 
-        write(LEVEL, "played");
-        write("saves/Map/playerdata/me.dat", "played");
-        apply(&[(LEVEL, "remade"), ("a.txt", "two")], &[(REGION, "made")])
-            .await;
-        assert_eq!(read("a.txt").as_deref(), Some("two"));
-        assert_eq!(read(LEVEL).as_deref(), Some("played"));
-        assert_eq!(read(REGION).as_deref(), Some("made"));
-        assert_eq!(
-            read("saves/Map/playerdata/me.dat").as_deref(),
-            Some("played")
-        );
+        // Without the region that stayed the same, it would be half a world.
+        std::fs::remove_dir_all(member.instance.join("saves/Map")).unwrap();
+        let again = [(CONFIG, LEVEL, "again"), (CONFIG, "a.txt", "three")];
+        member.apply(&again, &[REGION], &[]).await;
+        assert_eq!(member.read("a.txt").as_deref(), Some("three"));
+        assert!(!member.instance.join("saves/Map").exists());
+    }
+
+    /// A data pack goes in the server's world, and the first one makes the folder.
+    #[tokio::test]
+    async fn a_servers_new_world_is_not_kept_out_by_the_shares_data_pack() {
+        let server = Member::new(true).await;
+        let sent = [
+            ("datapack", "a.zip", "pack"),
+            (CONFIG_FILE_TYPE, "world/level.dat", "made"),
+        ];
+        server.apply(&sent, &[], &[]).await;
+        assert_eq!(server.read("world/level.dat").as_deref(), Some("made"));
+        let pack = server.read("world/datapacks/a.zip");
+        assert_eq!(pack.as_deref(), Some("pack"));
     }
 }

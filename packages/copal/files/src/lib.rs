@@ -9,5 +9,5 @@ pub use folder::{
     is_held_elsewhere, open_child, open_plain,
 };
 pub use tx::{
-    Builder, Transaction, TransactionLog, TxError, TxFileSystem, TxId,
+    Builder, Transaction, TransactionLog, TxError, TxFileSystem, TxId, patient,
 };

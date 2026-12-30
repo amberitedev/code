@@ -12,6 +12,7 @@ use std::{fmt, future::Future, io::Read, pin::Pin, str::FromStr, sync::Arc};
 use rsfx::{PlatformError, SystemErrorTag, platform_error::Cause};
 use tokio::sync::{Mutex, OwnedMutexGuard};
 
+pub use self::disk::patient;
 use self::{
     disk::{Disk, Lock},
     open::{Open, Phase, bad_argument},

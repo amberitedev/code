@@ -2,8 +2,9 @@
 //! (`server_split`) and places them through the folder sandbox, after staging every download
 //! through its pack client, so a download that fails leaves the server as it was. The pack is kept,
 //! so repair and a client-only file turned on can read it again. An update overwrites the files the
-//! pack placed, edited or not, and never a file the server owns (`server_files::is_server_owned`). It
-//! only adds to `server.properties` what the server has not set.
+//! pack placed, edited or not, and never a file the server owns (`server_files::is_server_owned`) or
+//! one in a world it has (`NewWorlds`). It only adds to `server.properties` what the server has not
+//! set.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::{Cursor, ErrorKind, Read, Seek};
@@ -14,6 +15,7 @@ use futures::{StreamExt, TryStreamExt};
 
 use super::install_from::{CreatePackFile, PackFormat};
 use crate::Engine;
+use crate::install::new_worlds::{Goes, NewWorlds};
 use crate::install::{
     InstallPhaseDetails, InstallPhaseId, InstallProgressReporter,
 };
@@ -386,9 +388,9 @@ fn server_split(
 /// One thing a server's pack install does to a path.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Step {
-    /// Write the pack's file, then record `row`. `row` is `None` for a server-owned file, which
-    /// is placed only where none exists and then belongs to the server. `disabled`: the owner
-    /// turned the file off, so the pack's version replaces it at `<path>.disabled`.
+    /// Write the pack's file, then record `row`. `row` is `None` for a server-owned file or one in
+    /// a world, which is placed only where none exists and then belongs to the server. `disabled`:
+    /// the owner turned the file off, so the pack's version replaces it at `<path>.disabled`.
     Place {
         path: String,
         wanted: Wanted,
@@ -434,12 +436,13 @@ fn check_room(steps: &[Step], room: u64) -> Result<u64, PackError> {
 
 /// What installing `wanted` over a server's files does, given the rows recorded for them and
 /// `sha1`, the hash of the file at a path on disk. `kind` is the source kind of the pack being
-/// installed, which every file it places or keeps takes. Rows and wanted paths are matched the
-/// way the file system compares paths.
+/// installed, which every file it places or keeps takes. `goes` says which files are in a world.
+/// Rows and wanted paths are matched the way the file system compares paths.
 fn plan(
     rows: &[TrackedFile],
     wanted: &BTreeMap<String, Wanted>,
     sha1: &dyn Fn(&str) -> Option<String>,
+    goes: &dyn for<'a> Fn(&'a str) -> Goes<'a>,
     level_name: &str,
     case_insensitive: bool,
     kind: ContentSourceKind,
@@ -459,7 +462,10 @@ fn plan(
         if let Some(row) = row.filter(|row| row.relative_path != *path) {
             steps.push(Step::Forget(row.relative_path.clone()));
         }
-        if server_files::is_server_owned(path, level_name) {
+        let goes = goes(path);
+        if goes != Goes::ToItsPath
+            || server_files::is_server_owned(path, level_name)
+        {
             if copal_files::fold_case(path)
                 == copal_files::fold_case(PROPERTIES)
             {
@@ -467,7 +473,8 @@ fn plan(
                 if let Source::Override(entry) = want.source {
                     steps.push(Step::FillProperties { entry });
                 }
-            } else if !server_files::is_player_list(path)
+            } else if goes != Goes::Nowhere
+                && !server_files::is_player_list(path)
                 && sha1(path).is_none()
             {
                 steps.push(Step::Place {
@@ -612,20 +619,26 @@ pub(crate) async fn open_folder(dir: &Path) -> crate::Result<Arc<Folder>> {
 }
 
 /// A server's pack install, once the instance has the pack's information: keep the pack
-/// in `file`, install it over the server's files, then install the game.
+/// in `file`, install it over the server's files, then install the game. Its new worlds are gathered
+/// in `worlds`, for the caller to move in.
 pub(super) async fn install_pack(
     state: &Engine,
     instance_id: String,
     file: &CreatePackFile,
     reporter: &InstallProgressReporter,
     details: InstallPhaseDetails,
+    worlds: &NewWorlds,
 ) -> crate::Result<String> {
     keep_pack(file, &kept_pack(state, &instance_id)).await?;
     reporter
         .update(InstallPhaseId::DownloadingContent, None, details)
         .await?;
-    install_kept_pack(state, &instance_metadata(state, &instance_id).await?)
-        .await?;
+    install_kept_pack(
+        state,
+        &instance_metadata(state, &instance_id).await?,
+        worlds,
+    )
+    .await?;
     crate::launcher::install_minecraft_for_instance_id_with_reporter(
         &instance_id,
         false,
@@ -681,7 +694,9 @@ pub(crate) async fn repair_server_pack(
     state
         .instance_locks
         .content(instance_id, async {
-            install_kept_pack(state, &metadata).await
+            let worlds = NewWorlds::of(state, instance_id).await?;
+            install_kept_pack(state, &metadata, &worlds).await?;
+            worlds.move_in(state).await
         })
         .await
 }
@@ -689,6 +704,7 @@ pub(crate) async fn repair_server_pack(
 async fn install_kept_pack(
     state: &Engine,
     metadata: &InstanceMetadata,
+    worlds: &NewWorlds,
 ) -> crate::Result<()> {
     let id = metadata.instance.id.as_str();
     let set_id = metadata.applied_content_set.id.as_str();
@@ -710,12 +726,14 @@ async fn install_kept_pack(
     let kind = pack_kind(&metadata.link);
     let case_insensitive = folder.case_insensitive()?;
     let steps = {
-        let folder = Arc::clone(&folder);
+        let (folder, worlds) = (Arc::clone(&folder), worlds.clone());
         tokio::task::spawn_blocking(move || {
+            worlds.brings(wanted.keys().map(String::as_str));
             plan(
                 &rows,
                 &wanted,
                 &|path| folder.sha1(path).ok().flatten(),
+                &|path| worlds.goes(path),
                 &server_files::level_name(&folder),
                 case_insensitive,
                 kind,
@@ -728,7 +746,8 @@ async fn install_kept_pack(
     let staging = pack_staging(state, id);
     let result = async {
         let staged = stage_downloads(state, &staging, &index, &steps).await?;
-        apply_steps(state, metadata, &folder, &index, steps, &staged).await?;
+        apply_steps(state, metadata, &folder, worlds, &index, steps, &staged)
+            .await?;
         content_rows::set_server_overrides(&state.pool, id, &turned_on).await?;
         content_rows::set_skipped_files(&state.pool, id, set_id, &skipped).await
     }
@@ -894,6 +913,7 @@ async fn apply_steps(
     state: &Engine,
     metadata: &InstanceMetadata,
     folder: &Arc<Folder>,
+    worlds: &NewWorlds,
     index: &PackFormat,
     steps: Vec<Step>,
     staged: &HashMap<usize, PathBuf>,
@@ -903,10 +923,6 @@ async fn apply_steps(
     let archive_path = kept_pack(state, id);
     for step in steps {
         match step {
-            // A server-owned file someone made since the plan is theirs.
-            Step::Place {
-                path, row: None, ..
-            } if folder.exists(&path) => {}
             Step::Place {
                 path,
                 wanted,
@@ -915,6 +931,12 @@ async fn apply_steps(
             } => {
                 let target = if disabled {
                     format!("{path}.disabled")
+                } else if row.is_none() {
+                    // One someone made since the plan is theirs.
+                    match worlds.target(&path)? {
+                        Some(target) if !folder.exists(&target) => target,
+                        _ => continue,
+                    }
                 } else {
                     path
                 };
@@ -941,10 +963,11 @@ async fn apply_steps(
                     .await?
             }
             Step::Drop(row) => {
-                let server_owned = server_files::is_server_owned(
-                    &row.relative_path,
-                    &server_files::level_name(folder),
-                );
+                let server_owned =
+                    server_files::is_server_owned(
+                        &row.relative_path,
+                        &server_files::level_name(folder),
+                    ) || worlds.world_of(&row.relative_path).is_some();
                 // The owner may have turned the file off, as `plan` reads it too.
                 let mut on_disk = None;
                 for path in [
@@ -1653,7 +1676,7 @@ mod server_pack_tests {
     async fn a_pack_writes_its_server_files_and_not_the_world_a_server_has() {
         use crate::api::pack::install_from::CreatePackFile;
         use crate::api::pack::install_mrpack::mrpack_instance_paths;
-        use crate::install::runner::without_server_files;
+        use crate::install::runner::undone_paths;
 
         let server = server().await;
         server.write("world/level.dat", "mine");
@@ -1671,9 +1694,7 @@ mod server_pack_tests {
             .into(),
         );
         let paths = mrpack_instance_paths(&pack, Side::Server).await.unwrap();
-        let paths = without_server_files(&server.state, ID, paths)
-            .await
-            .unwrap();
+        let paths = undone_paths(&server.state, ID, paths).await.unwrap();
         assert_eq!(paths, ["icon.png", "eula.txt", "kubejs/a.js"]);
     }
 
@@ -1935,6 +1956,13 @@ mod server_plan_tests {
             rows,
             &wanted,
             &|path| on_disk.get(&fold(path, case_insensitive)).cloned(),
+            &|path| {
+                if server_files::is_in_level(path, "world") {
+                    Goes::Nowhere
+                } else {
+                    Goes::ToItsPath
+                }
+            },
             "world",
             case_insensitive,
             KIND,
