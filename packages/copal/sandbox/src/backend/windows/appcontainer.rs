@@ -1,12 +1,9 @@
 use std::{
-    collections::HashSet,
+    collections::{BTreeSet, HashSet},
     ffi::{OsStr, OsString},
     fs::OpenOptions,
     io::{Error, ErrorKind},
-    os::windows::{
-        ffi::{OsStrExt, OsStringExt},
-        fs::OpenOptionsExt,
-    },
+    os::windows::{ffi::OsStrExt, fs::OpenOptionsExt},
     path::{Path, PathBuf},
     sync::Arc,
 };
@@ -15,9 +12,10 @@ use tracing::info;
 use windows::{
     Win32::{
         Foundation::{
-            ERROR_ACCESS_DENIED, ERROR_ALREADY_EXISTS, ERROR_FILE_NOT_FOUND,
-            ERROR_INSUFFICIENT_BUFFER, ERROR_PATH_NOT_FOUND, ERROR_SUCCESS,
-            GetLastError, HANDLE, LocalFree,
+            ERROR_ACCESS_DENIED, ERROR_ALREADY_EXISTS, ERROR_CANCELLED,
+            ERROR_FILE_NOT_FOUND, ERROR_INSUFFICIENT_BUFFER,
+            ERROR_PATH_NOT_FOUND, ERROR_SUCCESS, GENERIC_EXECUTE, GENERIC_READ,
+            HANDLE, LocalFree,
         },
         NetworkManagement::WindowsFirewall::{
             NetworkIsolationGetAppContainerConfig,
@@ -26,7 +24,6 @@ use windows::{
         Security::{
             ACCESS_ALLOWED_ACE, ACCESS_DENIED_ACE, ACE_HEADER, ACL,
             Authorization::{
-                ConvertSidToStringSidW, ConvertStringSidToSidW,
                 EXPLICIT_ACCESS_W, GRANT_ACCESS, GetNamedSecurityInfoW,
                 GetSecurityInfo, NO_MULTIPLE_TRUSTEE, REVOKE_ACCESS,
                 SE_FILE_OBJECT, SE_OBJECT_TYPE, SE_REGISTRY_KEY,
@@ -35,13 +32,12 @@ use windows::{
                 TRUSTEE_IS_SID, TRUSTEE_W,
             },
             CONTAINER_INHERIT_ACE, CreateWellKnownSid,
-            DACL_SECURITY_INFORMATION, DeriveCapabilitySidsFromName, EqualSid,
-            FreeSid, GetAce, GetSecurityDescriptorControl, INHERITED_ACE,
+            DACL_SECURITY_INFORMATION, EqualSid, FreeSid, GetAce,
+            GetSecurityDescriptorControl, INHERIT_ONLY_ACE, INHERITED_ACE,
             InitializeSecurityDescriptor,
             Isolation::{
                 CreateAppContainerProfile,
                 DeriveAppContainerSidFromAppContainerName,
-                GetAppContainerFolderPath,
             },
             NO_INHERITANCE, OBJECT_INHERIT_ACE, PSECURITY_DESCRIPTOR, PSID,
             SE_DACL_AUTO_INHERIT_REQ, SE_DACL_AUTO_INHERITED,
@@ -58,7 +54,6 @@ use windows::{
             WRITE_DAC,
         },
         System::{
-            Com::CoTaskMemFree,
             Memory::{GetProcessHeap, HEAP_FLAGS, HeapFree},
             Registry::KEY_READ,
             StationsAndDesktops::OpenWindowStationW,
@@ -77,23 +72,27 @@ use anyhow::{Context, Result, anyhow, bail, ensure};
 use async_trait::async_trait;
 use derive_more::Debug;
 use parking_lot::Mutex;
+use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::{
-    SandboxArg, SandboxCommand, SandboxExitStatus,
+    SandboxCommand, SandboxError, SandboxExitStatus,
     backend::{
         Backend, ExposedPath, SandboxChild, SandboxChildOp, SandboxEnv,
-        SandboxHandle, SandboxHandleOp, pathset::ReadWritePathSet,
+        SandboxHandle, SandboxHandleOp,
+        pathset::{PathSet, ReadWritePathSet},
     },
     helper::MakeHelper,
-    path_access::{PathPermission, PathRule, PathRules},
+    path_access::{PathPermission, PathRules},
 };
 
 use super::{
-    WindowsChild,
+    Job, WindowsChild,
     acl::{AppliedAclLedger, Grant, GrantKind, PermissionType, paths_equal},
     drag_intercept::DragInterceptHandle,
     home::link_into_sandbox_home,
+    lock::ProcessLock,
+    sid::{Sid, wide},
 };
 
 #[derive(Debug)]
@@ -104,8 +103,6 @@ impl Backend for AppContainer {
     async fn init(make_helper: MakeHelper) -> Result<Box<dyn SandboxEnv>> {
         Ok(Box::new(AppContainerEnv {
             make_helper,
-            job_handle: super::create_job_object()
-                .context("error creating job object")?,
             null_device: super::open_null_device()
                 .context("error opening null device")?,
         }))
@@ -116,7 +113,6 @@ impl Backend for AppContainer {
 #[debug("AppContainerEnv")]
 pub struct AppContainerEnv {
     make_helper: MakeHelper,
-    job_handle: HANDLE,
     null_device: HANDLE,
 }
 
@@ -140,34 +136,50 @@ fn spawn(
     env: &AppContainerEnv,
     mut command: SandboxCommand,
 ) -> Result<crate::SandboxChild> {
-    let app_container_sid = create_app_container(
+    ensure!(
+        !command.app_container_name.as_os_str().is_empty(),
+        "a sandbox needs the name of its launcher"
+    );
+    let identity = create_app_container(
         command.app_container_name.as_os_str(),
         command.app_container_description.as_os_str(),
     )?;
-    scopeguard::defer! {
-        unsafe { FreeSid(app_container_sid) };
-    }
-
-    let app_container_sid_string =
-        app_container_sid_to_string(&app_container_sid)?;
-    let acl_ledger = AppliedAclLedger::open(&app_container_sid_string)
+    let identity_text = identity.to_text()?;
+    let label = label_sid(&command)?;
+    let label_text = label.to_text()?;
+    let acl_ledger = AppliedAclLedger::open(&identity_text)
         .context("opening AppContainer ACL ledger")?;
-    let app_container_folder =
-        get_app_container_folder(&app_container_sid_string)?;
-    let local_state = app_container_folder.join("LocalState");
-    let roaming_state = app_container_folder.join("RoamingState");
-    let temp_state = app_container_folder.join("TempState");
-    let sandbox_home = local_state.join("Home");
-    for path in [&local_state, &roaming_state, &temp_state, &sandbox_home] {
+
+    // The identity has its own folder for these, which every sandbox can reach.
+    ensure!(
+        !command.private_dir.as_os_str().is_empty(),
+        "a sandbox needs a private directory"
+    );
+    let private_dir = &command.private_dir;
+    let local_state = private_dir.join("local");
+    let roaming_state = private_dir.join("roaming");
+    let temp_state = private_dir.join("temp");
+    let sandbox_home = private_dir.join("home");
+    // Windows points an AppContainer's `TEMP` here itself, whatever we set, and does not create it.
+    let windows_temp = local_state
+        .join("Packages")
+        .join(command.app_container_name.as_os_str())
+        .join("AC")
+        .join("Temp");
+    for path in [
+        &local_state,
+        &roaming_state,
+        &temp_state,
+        &windows_temp,
+        &sandbox_home,
+    ] {
         std::fs::create_dir_all(path).with_context(|| {
-            format!("creating AppContainer storage directory {path:?}")
+            format!("creating the sandbox's own directory {path:?}")
         })?;
     }
 
-    // The sandbox always has access to this
-    command
-        .path_rules
-        .push(PathRule::Unblock(app_container_folder.clone()));
+    command.read_write_paths.push(command.private_dir.clone());
+    let shared = PathSet::from_paths(command.shared_read_only_paths.clone());
     let (path_set, path_rules) = command.take_paths()?;
     let real_home = std::env::home_dir();
     let home = real_home
@@ -213,68 +225,36 @@ fn spawn(
         })
         .collect::<Vec<_>>();
 
+    capabilities.push(SID_AND_ATTRIBUTES {
+        Sid: label.as_psid(),
+        Attributes: SE_GROUP_ENABLED as u32,
+    });
+
     // Ideally we could just add the appcontainer's sid to winsta0 directly,
     // but for some reason this triggers a bug in chrome.
     // See https://github.com/Moulberry/PandoraLauncher/issues/415
 
-    let mut group_sids = std::ptr::null_mut();
-    let mut group_sid_count = 0;
-    let mut capability_sids = std::ptr::null_mut();
-    let mut capability_sid_count = 0;
-    unsafe {
-        DeriveCapabilitySidsFromName(
-            windows::core::w!(
-                "modrinth.grantWinstaWriteAttributesCapability_ikU1gY09aHdb3PsX"
-            ),
-            &mut group_sids,
-            &mut group_sid_count,
-            &mut capability_sids,
-            &mut capability_sid_count,
-        )?
-    };
-
-    if capability_sid_count == 0 {
-        tracing::error!(
-            "DeriveCapabilitySidsFromName returned 0 for capabilitysidcount"
-        );
-    } else if capability_sids.is_null() {
-        tracing::error!(
-            "DeriveCapabilitySidsFromName returned null for capability_sids"
-        );
-    } else {
-        let derived_sid = unsafe { capability_sids.read() };
-        if let Err(err) = add_writeattributes_to_winsta(&derived_sid) {
-            tracing::error!("Unable to set WINSTA_WRITEATTRIBUTES: {err}");
-        } else {
-            capabilities.push(SID_AND_ATTRIBUTES {
-                Sid: derived_sid,
-                Attributes: SE_GROUP_ENABLED as u32,
-            });
-        }
-    }
-
-    scopeguard::defer! {
-        // https://github.com/microsoft/Windows-universal-samples/blob/082195895276903b6630d5cb4d03c9d365ec210c/Samples/CustomCapability/Service/Server/RpcServer.cpp#L33
-        if !group_sids.is_null() {
-            for i in 0..group_sid_count {
-                let group_sid = unsafe { group_sids.offset(i as isize).read() };
-                unsafe { LocalFree(Some(windows::Win32::Foundation::HLOCAL(group_sid.0))) };
-            }
-            unsafe { LocalFree(Some(windows::Win32::Foundation::HLOCAL(group_sids.cast()))) };
-        }
-        if !capability_sids.is_null() {
-            for i in 0..capability_sid_count {
-                let group_sid = unsafe { capability_sids.offset(i as isize).read() };
-                unsafe { LocalFree(Some(windows::Win32::Foundation::HLOCAL(group_sid.0))) };
-            }
-            unsafe { LocalFree(Some(windows::Win32::Foundation::HLOCAL(capability_sids.cast()))) };
+    let clip_cursor = Sid::of_capability(
+        "modrinth.grantWinstaWriteAttributesCapability_ikU1gY09aHdb3PsX",
+    )
+    .and_then(|sid| {
+        add_writeattributes_to_winsta(&sid.as_psid())?;
+        Ok(sid)
+    });
+    match &clip_cursor {
+        Ok(sid) => capabilities.push(SID_AND_ATTRIBUTES {
+            Sid: sid.as_psid(),
+            Attributes: SE_GROUP_ENABLED as u32,
+        }),
+        Err(err) => {
+            tracing::error!("Unable to set WINSTA_WRITEATTRIBUTES: {err:#}");
         }
     }
 
     let mut security_capabilities = SECURITY_CAPABILITIES::default();
     security_capabilities.CapabilityCount = capabilities.len() as u32;
     security_capabilities.Capabilities = capabilities.as_mut_ptr();
-    security_capabilities.AppContainerSid = app_container_sid;
+    security_capabilities.AppContainerSid = identity.as_psid();
 
     let mut attribute_list = Vec::new();
     attribute_list.push(super::ProcThreadAttribute {
@@ -332,23 +312,32 @@ fn spawn(
     // Read-only directories can contain a read-write, but not vice-versa. So we bind read then write
     let mut instance_grants = Vec::new();
     for path in path_set.iter_read_only() {
+        let sid = if shared.contains(path.clone()) {
+            &identity_text
+        } else {
+            &label_text
+        };
         instance_grants.extend(
-            Grant::from_path(path, PermissionType::Read)
+            Grant::from_path(sid, path, PermissionType::Read)
                 .with_context(|| anyhow!("creating read grant for {path:?}"))?,
         );
     }
     for path in path_set.iter_read_write() {
         instance_grants.extend(
-            Grant::from_path(path, PermissionType::Write).with_context(
-                || anyhow!("creating write grant for {path:?}"),
-            )?,
+            Grant::from_path(&label_text, path, PermissionType::Write)
+                .with_context(|| {
+                    anyhow!("creating write grant for {path:?}")
+                })?,
         );
     }
     for path in parents {
         instance_grants.extend(
-            Grant::from_path(&path, PermissionType::Traverse).with_context(
-                || anyhow!("creating traverse grant for {path:?}"),
-            )?,
+            // Only an administrator may change the top folders, such as C:\. Given to the
+            // identity, they are asked for once and not again for every label.
+            Grant::from_path(&identity_text, &path, PermissionType::Traverse)
+                .with_context(|| {
+                    anyhow!("creating traverse grant for {path:?}")
+                })?,
         );
     }
 
@@ -356,139 +345,144 @@ fn spawn(
         command
             .registry_read_keys
             .iter()
-            .filter_map(|key| Grant::from_registry_key(key)),
+            .filter_map(|key| Grant::from_registry_key(&identity_text, key)),
     );
 
+    let own_grants = instance_grants.clone();
     let locked_acl_ledger = acl_ledger
         .lock()
         .context("locking AppContainer ACL ledger")?;
     let mut prepared = locked_acl_ledger
         .prepare(instance_grants)
         .context("preparing AppContainer ACL instance")?;
-    let mut parents_to_elevate = Vec::new();
-    let mut read_paths_to_elevate = Vec::new();
-    let mut write_paths_to_elevate = Vec::new();
-    let mut remove_paths_to_elevate = Vec::new();
+    let mut to_elevate = ElevatedChanges {
+        identity: identity_text.clone(),
+        allow_localhost: false,
+        apply: Vec::new(),
+    };
     let mut not_revoked = Vec::new();
 
     for grant in prepared.old_effective() {
-        if !prepared
-            .desired_effective()
-            .iter()
-            .any(|desired| paths_equal(&desired.path, &grant.path))
+        // Giving less than before takes the old access from what is inside the folder too
+        if prepared.desired_effective().iter().any(|desired| {
+            desired.same_target(grant)
+                && (desired.permission != PermissionType::Traverse
+                    || grant.permission == PermissionType::Traverse)
+        }) {
+            continue;
+        }
+        // This has to be checked before revoking, since a failure could remove it
+        // from the path but not from everything inside of it
+        let was_listed = is_grant_listed(grant).unwrap_or(true);
+        if let Err(err) = revoke_grant(grant)
+            && was_listed
         {
-            let path = PathBuf::from(&grant.path);
-            // This has to be checked before revoking, since a failure could remove it
-            // from the path but not from everything inside of it
-            let was_listed =
-                is_grant_listed(&app_container_sid, grant).unwrap_or(true);
-            if let Err(err) = revoke_grant(&app_container_sid, grant)
-                && was_listed
-            {
-                if grant.kind == GrantKind::File && is_access_denied(&err) {
-                    remove_paths_to_elevate.push(path);
-                } else {
-                    tracing::warn!(
-                        "unable to revoke sandbox access from {path:?}: {err:#}"
-                    );
-                    not_revoked.push(grant.clone());
-                }
-            }
+            // An administrator is never asked to take something back. What one allowed is only for all
+            // sandboxes together, and the next start would have to ask for it again
+            tracing::warn!(
+                "unable to revoke sandbox access from {:?}: {err:#}",
+                grant.path
+            );
+            not_revoked.push(grant.clone());
         }
     }
 
     for grant in prepared.desired_effective() {
+        let is_own = own_grants.iter().any(|own| own.same_target(grant));
+        // Others that are running already have theirs, unless they are left with less now
+        if !is_own && prepared.old_effective().contains(grant) {
+            continue;
+        }
         let path = PathBuf::from(&grant.path);
-        if let Err(err) = apply_grant(&app_container_sid, grant) {
-            if grant.kind == GrantKind::RegistryKey {
-                tracing::warn!(
-                    "unable to grant sandbox access to registry key {path:?}: {err:#}"
-                );
-            } else if is_access_denied(&err) {
-                let mut permission = grant.permission;
-                if permission == PermissionType::Write
-                    && !can_access_ourselves(&path, permission)
-                {
-                    tracing::warn!(
-                        "unable to grant sandbox write access to {path:?}, since we can't write to it ourselves, falling back to read access"
-                    );
-                    permission = PermissionType::Read;
-                }
-                if !can_access_ourselves(&path, permission) {
-                    tracing::warn!(
-                        "unable to grant sandbox {permission:?} access to {path:?}, since we don't have access ourselves"
-                    );
-                    continue;
-                }
-                // Otherwise the user would be prompted for every launch
-                if is_already_granted(&app_container_sid, &path, permission)
-                    .unwrap_or(false)
-                {
-                    continue;
-                }
-                match permission {
-                    PermissionType::Traverse => parents_to_elevate.push(path),
-                    PermissionType::Read => read_paths_to_elevate.push(path),
-                    PermissionType::Write => write_paths_to_elevate.push(path),
-                }
-            } else {
-                return Err(err).with_context(|| {
-                    format!("granting sandbox access to {path:?}")
-                });
-            }
+        let Err(err) = apply_grant(grant) else {
+            continue;
+        };
+        if grant.kind == GrantKind::RegistryKey {
+            tracing::warn!(
+                "unable to grant sandbox access to registry key {path:?}: {err:#}"
+            );
+            continue;
         }
+        // What only another running sandbox uses never stops this one, or asks for an administrator
+        if !is_own {
+            tracing::warn!(
+                "unable to keep another sandbox's access to {path:?}: {err:#}"
+            );
+            continue;
+        }
+        if !is_access_denied(&err) {
+            return Err(err).with_context(|| {
+                format!("granting sandbox access to {path:?}")
+            });
+        }
+
+        let mut grant = grant.clone();
+        if grant.permission == PermissionType::Write
+            && !can_access_ourselves(&path, grant.permission)
+        {
+            tracing::warn!(
+                "unable to grant sandbox write access to {path:?}, since we can't write to it ourselves, falling back to read access"
+            );
+            grant.permission = PermissionType::Read;
+        }
+        if !can_access_ourselves(&path, grant.permission) {
+            tracing::warn!(
+                "unable to grant sandbox {:?} access to {path:?}, since we don't have access ourselves",
+                grant.permission
+            );
+            continue;
+        }
+        // Otherwise the user would be prompted for every launch
+        if is_already_granted(&grant).unwrap_or(false) {
+            continue;
+        }
+        // One prompt is for all sandboxes. For a label, every new game could bring another one
+        if grant.sid != identity_text {
+            return Err(SandboxError::ElevationNeeded(strip_verbatim_prefix(
+                &path,
+            ))
+            .into());
+        }
+        to_elevate.apply.push(grant);
     }
 
-    let mut need_set_network_isolation_elevated = false;
-    if command.allow_network {
-        if let Err(err) = try_set_network_isolation(&app_container_sid) {
-            if is_access_denied(&err) {
-                info!(
-                    "lacking permission to allow localhost access, elevating"
-                );
-                need_set_network_isolation_elevated = true;
-            } else {
-                return Err(err)
-                    .context("configuring AppContainer network isolation");
-            }
-        }
-    }
-
-    if !parents_to_elevate.is_empty()
-        || !read_paths_to_elevate.is_empty()
-        || !write_paths_to_elevate.is_empty()
-        || !remove_paths_to_elevate.is_empty()
-        || need_set_network_isolation_elevated
+    if command.allow_network
+        && let Err(err) = try_set_network_isolation(&identity.as_psid())
     {
-        let mut arguments = Vec::<SandboxArg>::new();
-        arguments.push(command.app_container_name.clone());
-        arguments.push(if need_set_network_isolation_elevated {
-            "true".into()
-        } else {
-            "false".into()
-        });
-        arguments.push(std::env::join_paths(parents_to_elevate)?.into());
-        arguments.push(std::env::join_paths(read_paths_to_elevate)?.into());
-        arguments.push(std::env::join_paths(write_paths_to_elevate)?.into());
-        arguments.push(std::env::join_paths(remove_paths_to_elevate)?.into());
+        if !is_access_denied(&err) {
+            return Err(err)
+                .context("configuring AppContainer network isolation");
+        }
+        info!("lacking permission to allow localhost access, elevating");
+        to_elevate.allow_localhost = true;
+    }
 
-        info!(?arguments, "spawning elevated helper command");
-        let mut elevated = super::runas::spawn(env.make_helper, arguments)
-            .context("spawning elevated helper command")?;
-        let elevated_status = elevated
-            .blocking_wait()
-            .context("running elevated helper")?;
-        info!("elevated helper command finished: {elevated_status}");
-        anyhow::ensure!(
-            elevated_status.success(),
-            "elevated helper failed with {elevated_status}"
-        );
+    if to_elevate.allow_localhost || !to_elevate.apply.is_empty() {
+        if command.may_elevate {
+            elevate(env.make_helper, &to_elevate)?;
+        } else if let Some(grant) = to_elevate
+            .apply
+            .iter()
+            .find(|grant| grant.permission != PermissionType::Traverse)
+        {
+            return Err(SandboxError::ElevationNeeded(strip_verbatim_prefix(
+                Path::new(&grant.path),
+            ))
+            .into());
+        } else {
+            tracing::warn!(
+                "starting a sandbox without what an administrator has to allow: {to_elevate:?}"
+            );
+        }
     }
 
     prepared
         .finalize_pruning(&not_revoked)
         .context("finalizing AppContainer ACL pruning")?;
 
+    let job = Job::create(command.die_with_parent)
+        .context("creating the sandbox's job object")?;
+    let lock = ProcessLock::new(&label)?;
     let (pipes, child) = super::spawn(
         command.executable.clone().into(),
         std::mem::take(&mut command.args),
@@ -497,32 +491,45 @@ fn spawn(
         command.stdout,
         command.stderr,
         command.working_directory,
-        env.job_handle.clone(),
+        job.clone(),
+        &lock,
         env.null_device.clone(),
         attribute_list,
     )
     .context("spawning child")?;
-    let process_identity = child
-        .process_identity()
-        .context("reading spawned child process identity")?;
+    if command.die_with_parent {
+        job.hold();
+    }
     let acl_instance_id = prepared.id();
-    prepared
-        .activate(process_identity)
-        .context("activating AppContainer ACL instance")?;
+    if let Err(err) = child
+        .process_identity()
+        .and_then(|process| prepared.activate(process))
+    {
+        // Nothing would know that its folders are still in use
+        child.terminate().context("stopping an untracked process")?;
+        return Err(err).context("recording the sandbox's access");
+    }
     drop(prepared);
 
     let handle = WindowsSandboxHandle {
         path_set: Arc::new(Mutex::new(path_set)),
         path_rules: Arc::new(path_rules),
-        app_container_sid: Arc::new(app_container_sid_string),
+        identity: identity_text.into(),
+        label: label_text.into(),
         acl_instance_id,
         expose_lock: Arc::new(Mutex::new(())),
     };
-    let drag_intercept = start_drag_intercept(
-        &child,
-        &command.app_container_name.as_os_str().to_string_lossy(),
-        handle.clone(),
-    );
+    // It runs in this program, so a child that outlives us goes without
+    let drag_intercept = command
+        .die_with_parent
+        .then(|| {
+            start_drag_intercept(
+                &child,
+                &command.app_container_name.as_os_str().to_string_lossy(),
+                handle.clone(),
+            )
+        })
+        .flatten();
 
     let mut child = crate::SandboxChild {
         stdin: pipes.stdin,
@@ -541,6 +548,56 @@ fn spawn(
     }
 
     Ok(child)
+}
+
+/// The label is given to the process as a capability, and to its folders.
+pub(super) fn label_sid(command: &SandboxCommand) -> Result<Sid> {
+    let label = command.label.as_os_str();
+    ensure!(!label.is_empty(), "a sandbox needs a label");
+    let mut name = command.app_container_name.as_os_str().to_owned();
+    name.push(".sandbox.");
+    name.push(label);
+    Sid::of_capability(name)
+}
+
+/// The identities an administrator did not help since this program started. Asking again on every
+/// start would only annoy.
+static REFUSED: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
+
+fn elevate(make_helper: MakeHelper, changes: &ElevatedChanges) -> Result<()> {
+    if REFUSED.lock().contains(&changes.identity) {
+        return Err(SandboxError::ElevationRefused.into());
+    }
+    run_elevated(make_helper, changes).inspect_err(|_| {
+        REFUSED.lock().insert(changes.identity.clone());
+    })
+}
+
+fn run_elevated(
+    make_helper: MakeHelper,
+    changes: &ElevatedChanges,
+) -> Result<()> {
+    let changes = serde_json::to_string(changes)?;
+    info!(changes, "spawning elevated helper command");
+    let mut elevated = super::runas::spawn(make_helper, vec![changes.into()])
+        .map_err(|err| {
+        let is_no =
+            err.downcast_ref::<windows::core::Error>()
+                .is_some_and(|err| {
+                    err.code() == HRESULT::from_win32(ERROR_CANCELLED.0)
+                });
+        if is_no {
+            SandboxError::ElevationRefused.into()
+        } else {
+            err.context("spawning elevated helper command")
+        }
+    })?;
+    let status = elevated
+        .blocking_wait()
+        .context("running elevated helper")?;
+    info!("elevated helper command finished: {status}");
+    ensure!(status.success(), "elevated helper failed with {status}");
+    Ok(())
 }
 
 fn start_drag_intercept(
@@ -587,7 +644,8 @@ impl SandboxChildOp for AppContainerChild {
 pub struct WindowsSandboxHandle {
     path_set: Arc<Mutex<ReadWritePathSet>>,
     path_rules: Arc<PathRules>,
-    app_container_sid: Arc<OsString>,
+    identity: Arc<str>,
+    label: Arc<str>,
     acl_instance_id: Uuid,
     expose_lock: Arc<Mutex<()>>,
 }
@@ -661,54 +719,44 @@ impl SandboxHandleOp for WindowsSandboxHandle {
             return Ok(exposed);
         }
 
-        let mut grants =
-            vec![Grant::from_path(&path, permission.into())?.ok_or_else(
-                || anyhow!("unable to canonicalize path: {path:?}"),
-            )?];
+        let mut grants = vec![
+            Grant::from_path(&self.label, &path, permission.into())?
+                .ok_or_else(|| {
+                    anyhow!("unable to canonicalize path: {path:?}")
+                })?,
+        ];
         let mut parent = path.parent();
         while let Some(parent_path) = parent {
             grants.extend(Grant::from_path(
+                &self.identity,
                 parent_path,
                 PermissionType::Traverse,
             )?);
             parent = parent_path.parent();
         }
 
-        let acl_ledger = AppliedAclLedger::open(&self.app_container_sid)
+        let acl_ledger = AppliedAclLedger::open(&self.identity)
             .context("opening AppContainer ACL ledger")?;
-        let sid = self
-            .app_container_sid
-            .encode_wide()
-            .chain([0])
-            .collect::<Vec<_>>();
-        let mut app_container_sid = PSID::default();
-        unsafe {
-            ConvertStringSidToSidW(
-                PCWSTR(sid.as_ptr()),
-                &mut app_container_sid,
-            )?
-        };
-        ensure!(
-            !app_container_sid.is_invalid(),
-            "ConvertStringSidToSidW returned invalid SID"
-        );
-        scopeguard::defer! {
-            unsafe { LocalFree(Some(windows::Win32::Foundation::HLOCAL(app_container_sid.0))) };
-        }
-
         acl_ledger
             .add_grants(
                 self.acl_instance_id,
                 grants,
                 |grant| {
-                    apply_grant(&app_container_sid, grant).with_context(|| {
+                    let applied = apply_grant(grant);
+                    // Such as the top folder of another drive. Only finding its real path needs that.
+                    if grant.permission == PermissionType::Traverse
+                        && applied.as_ref().is_err_and(is_access_denied)
+                    {
+                        return Ok(());
+                    }
+                    applied.with_context(|| {
                         format!(
                             "granting dynamic sandbox {:?} access to {:?}",
                             grant.permission, grant.path
                         )
                     })
                 },
-                |grant| revoke_grant(&app_container_sid, grant),
+                revoke_grant,
             )
             .context("adding dynamic AppContainer ACL grants")?;
 
@@ -781,72 +829,33 @@ impl OwnedCapability {
     }
 }
 
-fn app_container_sid_to_string(app_container_sid: &PSID) -> Result<OsString> {
-    let mut string_sid = PWSTR::default();
-    unsafe { ConvertSidToStringSidW(*app_container_sid, &mut string_sid)? };
-    if string_sid.is_null() {
-        return Err(anyhow!("ConvertSidToStringSidW returned a null SID"));
-    }
-    scopeguard::defer! {
-        unsafe {
-            LocalFree(Some(windows::Win32::Foundation::HLOCAL(
-                string_sid.0.cast(),
-            )))
-        };
-    }
-
-    Ok(OsString::from_wide(unsafe { string_sid.as_wide() }))
-}
-
-fn get_app_container_folder(app_container_sid: &OsStr) -> Result<PathBuf> {
-    let string_sid = app_container_sid
-        .encode_wide()
-        .chain([0])
-        .collect::<Vec<_>>();
-    let folder =
-        unsafe { GetAppContainerFolderPath(PCWSTR(string_sid.as_ptr()))? };
-    if folder.is_null() {
-        return Err(anyhow!("GetAppContainerFolderPath returned a null path"));
-    }
-    scopeguard::defer! {
-        unsafe { CoTaskMemFree(Some(folder.0.cast())) };
-    }
-
-    Ok(PathBuf::from(OsString::from_wide(unsafe {
-        folder.as_wide()
-    })))
-}
-
-fn create_app_container(
+pub(super) fn create_app_container(
     name: &OsStr,
     description: &OsStr,
-) -> windows::core::Result<PSID> {
-    let encoded_name = name.encode_wide().chain([0]).collect::<Vec<_>>();
-    let encoded_description =
-        description.encode_wide().chain([0]).collect::<Vec<_>>();
-
-    let mut result = unsafe {
+) -> Result<Sid> {
+    let name = wide(name);
+    let description = wide(description);
+    let created = unsafe {
         CreateAppContainerProfile(
-            PCWSTR(encoded_name.as_ptr()),
-            PCWSTR(encoded_name.as_ptr()),
-            PCWSTR(encoded_description.as_ptr()),
+            PCWSTR(name.as_ptr()),
+            PCWSTR(name.as_ptr()),
+            PCWSTR(description.as_ptr()),
             None,
         )
     };
-
-    if result
-        == Err(windows::core::Error::from_hresult(HRESULT::from_win32(
-            ERROR_ALREADY_EXISTS.0,
-        )))
-    {
-        result = unsafe {
-            DeriveAppContainerSidFromAppContainerName(PCWSTR(
-                encoded_name.as_ptr(),
-            ))
-        };
+    let sid = match created {
+        Err(err)
+            if err.code() == HRESULT::from_win32(ERROR_ALREADY_EXISTS.0) =>
+        unsafe {
+            DeriveAppContainerSidFromAppContainerName(PCWSTR(name.as_ptr()))
+        },
+        created => created,
     }
-
-    result
+    .context("creating the AppContainer identity")?;
+    scopeguard::defer! {
+        unsafe { FreeSid(sid) };
+    }
+    unsafe { Sid::copy_from(sid) }
 }
 
 fn try_set_network_isolation(app_container: &PSID) -> Result<()> {
@@ -1029,18 +1038,18 @@ fn can_access_ourselves(path: &Path, permission: PermissionType) -> bool {
     !result.is_err_and(|err| err.kind() == ErrorKind::PermissionDenied)
 }
 
-struct ExplicitAce {
+struct Ace {
     ace_type: u32,
     flags: u32,
     mask: u32,
 }
 
-/// Finds the entries for an AppContainer in an ACL, other than inherited ones.
-fn find_explicit_aces(
-    app_container: &PSID,
+/// Finds the entries for a SID in an ACL, inherited ones too.
+fn find_aces(
+    sid: &Sid,
     path: &Path,
     object_type: SE_OBJECT_TYPE,
-) -> Result<Vec<ExplicitAce>> {
+) -> Result<Vec<Ace>> {
     let encoded_path = path
         .as_os_str()
         .encode_wide()
@@ -1076,11 +1085,7 @@ fn find_explicit_aces(
         let ace_type = u32::from(header.AceType);
         let flags = u32::from(header.AceFlags);
 
-        if flags & INHERITED_ACE.0 != 0 {
-            continue;
-        }
-
-        let (sid, mask) = match ace_type {
+        let (ace_sid, mask) = match ace_type {
             ACCESS_ALLOWED_ACE_TYPE => {
                 let ace = ace.cast::<ACCESS_ALLOWED_ACE>();
                 unsafe { (&raw mut (*ace).SidStart, (*ace).Mask) }
@@ -1091,8 +1096,8 @@ fn find_explicit_aces(
             }
             _ => continue,
         };
-        if unsafe { EqualSid(PSID(sid.cast()), *app_container) }.is_ok() {
-            aces.push(ExplicitAce {
+        if unsafe { EqualSid(PSID(ace_sid.cast()), sid.as_psid()) }.is_ok() {
+            aces.push(Ace {
                 ace_type,
                 flags,
                 mask,
@@ -1102,29 +1107,62 @@ fn find_explicit_aces(
     Ok(aces)
 }
 
-/// Checks for an entry that exactly matches what [`set_acl`] would add.
-fn is_already_granted(
-    app_container: &PSID,
-    path: &Path,
-    permission: PermissionType,
-) -> Result<bool> {
-    let aces = find_explicit_aces(app_container, path, SE_FILE_OBJECT)?;
+/// The group of every AppContainer. Windows gives it read access to its own folders and to
+/// `Program Files`.
+const ALL_APPLICATION_PACKAGES: &str = "S-1-15-2-1";
+
+/// Checks for an entry that exactly matches what [`set_acl`] would add, or for one that lets every
+/// AppContainer read.
+pub(super) fn is_already_granted(grant: &Grant) -> Result<bool> {
+    let path = Path::new(&grant.path);
+    let mut aces = find_aces(&Sid::parse(&grant.sid)?, path, SE_FILE_OBJECT)?;
+    aces.retain(|ace| ace.flags & INHERITED_ACE.0 == 0);
 
     // Windows removes the inheritance flags from files
     let expected_flags =
-        if permission == PermissionType::Traverse || !path.is_dir() {
+        if grant.permission == PermissionType::Traverse || !path.is_dir() {
             0
         } else {
             (OBJECT_INHERIT_ACE | CONTAINER_INHERIT_ACE).0
         };
-    let expected_mask = access_rights(permission);
+    let expected_mask = access_rights(grant.permission);
 
-    Ok(!aces.is_empty()
-        && aces.iter().all(|ace| {
+    if !aces.is_empty() {
+        return Ok(aces.iter().all(|ace| {
             ace.ace_type == ACCESS_ALLOWED_ACE_TYPE
                 && ace.flags == expected_flags
                 && ace.mask == expected_mask
-        }))
+        }));
+    }
+    if grant.permission == PermissionType::Write {
+        return Ok(false);
+    }
+    let everyone = find_aces(
+        &Sid::parse(ALL_APPLICATION_PACKAGES)?,
+        path,
+        SE_FILE_OBJECT,
+    )?;
+    // Often two entries: one for the folder, and one in generic rights for what is inside
+    let allows = |ace: &Ace| {
+        let mut mask = ace.mask;
+        for (generic, rights) in [
+            (GENERIC_READ, FILE_GENERIC_READ),
+            (GENERIC_EXECUTE, FILE_GENERIC_EXECUTE),
+        ] {
+            if mask & generic.0 != 0 {
+                mask |= rights.0;
+            }
+        }
+        ace.ace_type == ACCESS_ALLOWED_ACE_TYPE
+            && mask & expected_mask == expected_mask
+    };
+    Ok(everyone
+        .iter()
+        .any(|ace| ace.flags & INHERIT_ONLY_ACE.0 == 0 && allows(ace))
+        && (expected_flags == 0
+            || everyone.iter().any(|ace| {
+                ace.flags & expected_flags == expected_flags && allows(ace)
+            })))
 }
 
 fn set_acl(
@@ -1208,68 +1246,8 @@ fn set_acl(
     }
 
     let err = if ea.grfInheritance == NO_INHERITANCE {
-        // We use SetFileSecurityW (obsolete) instead of SetNamedSecurityInfoW (recommended)
-        // because SetFileSecurityW doesn't automatically propagate changes to children.
-        // Ideally SetNamedSecurityInfoW would realize that the changes don't affect the
-        // children, but it's not smart enough.
-        // This is necessary because propagating to all children of C:\ (for example) is extremely slow
-
-        let mut security_buf = vec![0; 64]; // 64 is SECURITY_DESCRIPTOR_MIN_LENGTH
-
-        unsafe {
-            InitializeSecurityDescriptor(
-                PSECURITY_DESCRIPTOR(security_buf.as_mut_ptr() as *mut _),
-                SECURITY_DESCRIPTOR_REVISION,
-            )?;
-        }
-
-        unsafe {
-            SetSecurityDescriptorDacl(
-                PSECURITY_DESCRIPTOR(security_buf.as_mut_ptr() as *mut _),
-                true,
-                Some(new_acl),
-                false,
-            )?;
-        }
-
-        // SetFileSecurityW clears these flags unless they're requested. Without
-        // SE_DACL_AUTO_INHERITED, anything created in the directory won't inherit
-        // from its new parent after being moved. Without SE_DACL_PROTECTED, the
-        // directory can inherit from its parent even if the user disabled that
-        let mut old_control = 0;
-        let mut revision = 0;
-        unsafe {
-            GetSecurityDescriptorControl(
-                old_descriptor,
-                &mut old_control,
-                &mut revision,
-            )?;
-        }
-        let preserved = SE_DACL_AUTO_INHERITED | SE_DACL_PROTECTED;
-        let mut flags = SECURITY_DESCRIPTOR_CONTROL(old_control) & preserved;
-        if flags.contains(SE_DACL_AUTO_INHERITED) {
-            flags |= SE_DACL_AUTO_INHERIT_REQ;
-        }
-        unsafe {
-            SetSecurityDescriptorControl(
-                PSECURITY_DESCRIPTOR(security_buf.as_mut_ptr() as *mut _),
-                preserved | SE_DACL_AUTO_INHERIT_REQ,
-                flags,
-            )?;
-        }
-
-        unsafe {
-            let success = SetFileSecurityW(
-                PCWSTR(encoded_path.as_ptr()),
-                DACL_SECURITY_INFORMATION,
-                PSECURITY_DESCRIPTOR(security_buf.as_mut_ptr() as *mut _),
-            );
-            if success.as_bool() {
-                ERROR_SUCCESS
-            } else {
-                GetLastError()
-            }
-        }
+        set_dacl_without_children(&encoded_path, new_acl, old_descriptor)?;
+        ERROR_SUCCESS
     } else {
         unsafe {
             SetNamedSecurityInfoW(
@@ -1291,6 +1269,71 @@ fn set_acl(
         .into());
     }
 
+    Ok(())
+}
+
+/// We use SetFileSecurityW (obsolete) instead of SetNamedSecurityInfoW (recommended)
+/// because SetFileSecurityW doesn't automatically propagate changes to children.
+/// Ideally SetNamedSecurityInfoW would realize that the changes don't affect the
+/// children, but it's not smart enough.
+/// This is necessary because propagating to all children of C:\ (for example) is extremely slow
+fn set_dacl_without_children(
+    encoded_path: &[u16],
+    new_acl: *const ACL,
+    old_descriptor: PSECURITY_DESCRIPTOR,
+) -> Result<()> {
+    let mut security_buf = vec![0; 64]; // 64 is SECURITY_DESCRIPTOR_MIN_LENGTH
+
+    unsafe {
+        InitializeSecurityDescriptor(
+            PSECURITY_DESCRIPTOR(security_buf.as_mut_ptr() as *mut _),
+            SECURITY_DESCRIPTOR_REVISION,
+        )?;
+    }
+
+    unsafe {
+        SetSecurityDescriptorDacl(
+            PSECURITY_DESCRIPTOR(security_buf.as_mut_ptr() as *mut _),
+            true,
+            Some(new_acl),
+            false,
+        )?;
+    }
+
+    // SetFileSecurityW clears these flags unless they're requested. Without
+    // SE_DACL_AUTO_INHERITED, anything created in the directory won't inherit
+    // from its new parent after being moved. Without SE_DACL_PROTECTED, the
+    // directory can inherit from its parent even if the user disabled that
+    let mut old_control = 0;
+    let mut revision = 0;
+    unsafe {
+        GetSecurityDescriptorControl(
+            old_descriptor,
+            &mut old_control,
+            &mut revision,
+        )?;
+    }
+    let preserved = SE_DACL_AUTO_INHERITED | SE_DACL_PROTECTED;
+    let mut flags = SECURITY_DESCRIPTOR_CONTROL(old_control) & preserved;
+    if flags.contains(SE_DACL_AUTO_INHERITED) {
+        flags |= SE_DACL_AUTO_INHERIT_REQ;
+    }
+    unsafe {
+        SetSecurityDescriptorControl(
+            PSECURITY_DESCRIPTOR(security_buf.as_mut_ptr() as *mut _),
+            preserved | SE_DACL_AUTO_INHERIT_REQ,
+            flags,
+        )?;
+    }
+
+    unsafe {
+        SetFileSecurityW(
+            PCWSTR(encoded_path.as_ptr()),
+            DACL_SECURITY_INFORMATION,
+            PSECURITY_DESCRIPTOR(security_buf.as_mut_ptr() as *mut _),
+        )
+    }
+    .ok()?;
     Ok(())
 }
 
@@ -1358,30 +1401,32 @@ fn set_registry_acl(app_container: &PSID, path: &Path) -> Result<()> {
     Ok(())
 }
 
-fn apply_grant(app_container: &PSID, grant: &Grant) -> Result<()> {
+pub(super) fn apply_grant(grant: &Grant) -> Result<()> {
+    let sid = Sid::parse(&grant.sid)?;
     let path = Path::new(&grant.path);
     match grant.kind {
-        GrantKind::File => set_acl(app_container, path, grant.permission),
-        GrantKind::RegistryKey => set_registry_acl(app_container, path),
+        GrantKind::File => set_acl(&sid.as_psid(), path, grant.permission),
+        GrantKind::RegistryKey => set_registry_acl(&sid.as_psid(), path),
     }
 }
 
-fn revoke_grant(app_container: &PSID, grant: &Grant) -> Result<()> {
+pub(super) fn revoke_grant(grant: &Grant) -> Result<()> {
     remove_from_acl(
-        app_container,
+        &Sid::parse(&grant.sid)?.as_psid(),
         Path::new(&grant.path),
         object_type(grant.kind),
+        grant.permission != PermissionType::Traverse,
     )
 }
 
 /// Whether there's anything for [`revoke_grant`] to remove from the path itself.
-fn is_grant_listed(app_container: &PSID, grant: &Grant) -> Result<bool> {
-    let aces = find_explicit_aces(
-        app_container,
+pub(super) fn is_grant_listed(grant: &Grant) -> Result<bool> {
+    let aces = find_aces(
+        &Sid::parse(&grant.sid)?,
         Path::new(&grant.path),
         object_type(grant.kind),
     )?;
-    Ok(!aces.is_empty())
+    Ok(aces.iter().any(|ace| ace.flags & INHERITED_ACE.0 == 0))
 }
 
 fn object_type(kind: GrantKind) -> SE_OBJECT_TYPE {
@@ -1395,6 +1440,7 @@ fn remove_from_acl(
     app_container: &PSID,
     path: &Path,
     object_type: SE_OBJECT_TYPE,
+    is_inherited: bool,
 ) -> Result<()> {
     let encoded_path = path
         .as_os_str()
@@ -1451,6 +1497,14 @@ fn remove_from_acl(
             err.0,
         ))
         .into());
+    }
+
+    if !is_inherited {
+        return set_dacl_without_children(
+            &encoded_path,
+            new_acl,
+            old_descriptor,
+        );
     }
 
     let err = unsafe {
@@ -1537,94 +1591,67 @@ fn acl_eq(first: *const ACL, second: *const ACL) -> Result<bool> {
     Ok(true)
 }
 
+/// What the helper does as an administrator, handed to it as JSON. Only for all sandboxes of one
+/// identity together, and never to write.
+#[derive(Debug, Deserialize, Serialize)]
+struct ElevatedChanges {
+    identity: String,
+    allow_localhost: bool,
+    /// Reading files that are the same for all, and listing the folders above what one was given:
+    /// Java looks for each part of a path in the folder above it. Only drives that are in use, so
+    /// moving something to another drive asks again.
+    apply: Vec<Grant>,
+}
+
+/// Whether it is the SID of one AppContainer. `S-1-15-2-1` and `-2` are groups of all of them.
+fn is_app_container(sid: &str) -> bool {
+    sid.strip_prefix("S-1-15-2-")
+        .is_some_and(|rest| rest.split('-').count() == 7)
+}
+
 pub fn run_helper(
     args: impl IntoIterator<Item = OsString>,
 ) -> anyhow::Result<bool> {
     let mut args = args.into_iter();
-    let (
-        Some(app_container_name),
-        Some(need_set_network_isolation_elevated),
-        Some(traverse_paths),
-        Some(read_paths),
-        Some(write_paths),
-        Some(remove_paths),
-        None,
-    ) = (
-        args.next(),
-        args.next(),
-        args.next(),
-        args.next(),
-        args.next(),
-        args.next(),
-        args.next(),
-    )
-    else {
+    let (Some(changes), None) = (args.next(), args.next()) else {
         bail!("invalid arguments");
     };
-
-    let encoded_name = app_container_name
-        .as_os_str()
-        .encode_wide()
-        .chain([0])
-        .collect::<Vec<_>>();
-
-    let psid = unsafe {
-        DeriveAppContainerSidFromAppContainerName(PCWSTR(
-            encoded_name.as_ptr(),
-        ))?
-    };
-    scopeguard::defer! {
-        unsafe { FreeSid(psid) };
-    }
+    let changes: ElevatedChanges =
+        serde_json::from_slice(changes.as_encoded_bytes())
+            .context("reading the changes to make")?;
+    // An administrator's yes is for one sandbox and nobody else.
     ensure!(
-        !psid.is_invalid(),
-        "DeriveAppContainerSidFromAppContainerName returned invalid sid"
+        is_app_container(&changes.identity),
+        "{} is not a sandbox",
+        changes.identity
     );
-
-    let need_set_network_isolation_elevated =
-        need_set_network_isolation_elevated == OsStr::new("true");
-    if need_set_network_isolation_elevated {
-        try_set_network_isolation(&psid)?;
+    for grant in &changes.apply {
+        ensure!(
+            grant.sid == changes.identity
+                && grant.kind == GrantKind::File
+                && grant.permission != PermissionType::Write,
+            "an administrator can't be asked for {grant:?}"
+        );
     }
 
-    for path in std::env::split_paths(remove_paths.as_os_str()) {
-        if !path.as_os_str().is_empty() {
-            if let Err(err) = remove_from_acl(&psid, &path, SE_FILE_OBJECT) {
-                tracing::warn!(
-                    "unable to revoke sandbox access from {path:?}: {err:#}"
-                );
-            }
+    let applied =
+        changes
+            .apply
+            .iter()
+            .try_for_each(apply_grant)
+            .and_then(|()| {
+                if changes.allow_localhost {
+                    let identity = Sid::parse(&changes.identity)?;
+                    try_set_network_isolation(&identity.as_psid())?;
+                }
+                Ok(())
+            });
+    if let Err(err) = applied {
+        // Only an administrator can take these back, which nobody is asked for later
+        for grant in &changes.apply {
+            _ = revoke_grant(grant);
         }
+        return Err(err);
     }
-    apply_acl_paths(
-        &psid,
-        std::env::split_paths(traverse_paths.as_os_str()),
-        PermissionType::Traverse,
-    )?;
-    apply_acl_paths(
-        &psid,
-        std::env::split_paths(read_paths.as_os_str()),
-        PermissionType::Read,
-    )?;
-    apply_acl_paths(
-        &psid,
-        std::env::split_paths(write_paths.as_os_str()),
-        PermissionType::Write,
-    )?;
-
     Ok(true)
-}
-
-fn apply_acl_paths(
-    app_container: &PSID,
-    paths: impl IntoIterator<Item = std::path::PathBuf>,
-    permission: PermissionType,
-) -> Result<()> {
-    for path in paths {
-        if path.as_os_str().is_empty() {
-            continue;
-        }
-        set_acl(app_container, &path, permission)?;
-    }
-    Ok(())
 }

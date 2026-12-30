@@ -15,6 +15,15 @@ pub struct ReadWritePathSet {
 }
 
 impl PathSet {
+    #[cfg_attr(not(windows), allow(unused))]
+    pub fn from_paths(paths: Vec<PathBuf>) -> Self {
+        let mut set = Self::default();
+        for path in paths {
+            set.insert(path);
+        }
+        set
+    }
+
     pub fn insert(&mut self, path: PathBuf) -> bool {
         #[cfg(windows)]
         let path = normalize_path(path);

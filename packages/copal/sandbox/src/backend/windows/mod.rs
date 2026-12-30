@@ -6,47 +6,46 @@ use std::{
         io::{AsRawHandle, HandleOrInvalid, OwnedHandle},
     },
     path::PathBuf,
+    sync::Arc,
 };
 
 use anyhow::{Context, Result, anyhow};
 use async_trait::async_trait;
-use windows::{
-    Win32::{
-        Foundation::{
-            DUPLICATE_SAME_ACCESS, DuplicateHandle, ERROR_INSUFFICIENT_BUFFER,
-            GENERIC_READ, GENERIC_WRITE, HANDLE, HANDLE_FLAG_INHERIT,
-            SetHandleInformation, TRUE,
+use windows::Win32::{
+    Foundation::{
+        DUPLICATE_SAME_ACCESS, DuplicateHandle, ERROR_ACCESS_DENIED,
+        GENERIC_READ, GENERIC_WRITE, HANDLE, HANDLE_FLAG_INHERIT,
+        SetHandleInformation, TRUE,
+    },
+    Security::SECURITY_ATTRIBUTES,
+    Storage::FileSystem::{
+        CreateFileW, FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE,
+        OPEN_EXISTING,
+    },
+    System::{
+        Console::{
+            GetStdHandle, STD_ERROR_HANDLE, STD_INPUT_HANDLE, STD_OUTPUT_HANDLE,
         },
-        Security::SECURITY_ATTRIBUTES,
-        Storage::FileSystem::{
-            CreateFileW, FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE,
-            OPEN_EXISTING,
+        JobObjects::{
+            CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+            JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
+            JobObjectExtendedLimitInformation, SetInformationJobObject,
+            TerminateJobObject,
         },
-        System::{
-            Console::{
-                GetStdHandle, STD_ERROR_HANDLE, STD_INPUT_HANDLE,
-                STD_OUTPUT_HANDLE,
-            },
-            JobObjects::{
-                CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
-                JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
-                JobObjectExtendedLimitInformation, SetInformationJobObject,
-            },
-            Threading::{
-                CREATE_UNICODE_ENVIRONMENT, CreateProcessW,
-                DeleteProcThreadAttributeList, EXTENDED_STARTUPINFO_PRESENT,
-                GetCurrentProcess, InitializeProcThreadAttributeList,
-                LPPROC_THREAD_ATTRIBUTE_LIST,
-                PROC_THREAD_ATTRIBUTE_HANDLE_LIST,
-                PROC_THREAD_ATTRIBUTE_JOB_LIST, PROCESS_CREATION_FLAGS,
-                PROCESS_INFORMATION, STARTF_FORCEONFEEDBACK,
-                STARTF_USESTDHANDLES, STARTUPINFOEXW, STARTUPINFOW,
-                UpdateProcThreadAttribute,
-            },
+        Threading::{
+            CREATE_BREAKAWAY_FROM_JOB, CREATE_NEW_PROCESS_GROUP,
+            CREATE_NO_WINDOW, CREATE_SUSPENDED, CREATE_UNICODE_ENVIRONMENT,
+            CreateProcessW, DeleteProcThreadAttributeList,
+            EXTENDED_STARTUPINFO_PRESENT, GetCurrentProcess,
+            InitializeProcThreadAttributeList, LPPROC_THREAD_ATTRIBUTE_LIST,
+            PROC_THREAD_ATTRIBUTE_HANDLE_LIST, PROC_THREAD_ATTRIBUTE_JOB_LIST,
+            PROCESS_CREATION_FLAGS, PROCESS_INFORMATION, ResumeThread,
+            STARTF_FORCEONFEEDBACK, STARTF_USESTDHANDLES, STARTUPINFOEXW,
+            STARTUPINFOW, UpdateProcThreadAttribute,
         },
     },
-    core::{Free, HRESULT},
 };
+use windows::core::HRESULT;
 
 use crate::{
     SandboxArg, SandboxExitStatus, SandboxStdio,
@@ -58,7 +57,11 @@ mod acl;
 pub(crate) mod appcontainer;
 mod drag_intercept;
 mod home;
+mod lock;
 pub(crate) mod runas;
+mod sid;
+#[cfg(test)]
+mod tests;
 
 pub(crate) use appcontainer::AppContainerChild;
 pub use appcontainer::WindowsSandboxHandle;
@@ -69,7 +72,55 @@ pub(crate) struct ProcThreadAttribute {
     pub(crate) size: usize,
 }
 
-pub(crate) fn spawn(
+/// The attributes have to outlive the list, which only points at them.
+struct AttributeList(Vec<u64>);
+
+impl AttributeList {
+    fn new(attributes: &[ProcThreadAttribute]) -> Result<Self> {
+        let count = attributes.len() as u32;
+        let mut size = 0;
+        // Fails with the size it needs.
+        _ = unsafe {
+            InitializeProcThreadAttributeList(None, count, None, &mut size)
+        };
+        let mut buffer = vec![0_u64; size.div_ceil(size_of::<u64>())];
+        unsafe {
+            InitializeProcThreadAttributeList(
+                Some(LPPROC_THREAD_ATTRIBUTE_LIST(buffer.as_mut_ptr().cast())),
+                count,
+                None,
+                &mut size,
+            )?;
+        }
+        let list = Self(buffer);
+        for attribute in attributes {
+            unsafe {
+                UpdateProcThreadAttribute(
+                    list.as_raw(),
+                    0,
+                    attribute.attribute,
+                    Some(attribute.value),
+                    attribute.size,
+                    None,
+                    None,
+                )?;
+            }
+        }
+        Ok(list)
+    }
+
+    fn as_raw(&self) -> LPPROC_THREAD_ATTRIBUTE_LIST {
+        LPPROC_THREAD_ATTRIBUTE_LIST(self.0.as_ptr().cast_mut().cast())
+    }
+}
+
+impl Drop for AttributeList {
+    fn drop(&mut self) {
+        unsafe { DeleteProcThreadAttributeList(self.as_raw()) };
+    }
+}
+
+fn spawn(
     program: PathBuf,
     arguments: Vec<SandboxArg>,
     environment: BTreeMap<SandboxArg, SandboxArg>,
@@ -77,7 +128,8 @@ pub(crate) fn spawn(
     stdout: SandboxStdio,
     stderr: SandboxStdio,
     working_directory: Option<PathBuf>,
-    job_handle: HANDLE,
+    job: Job,
+    lock: &lock::ProcessLock,
     null_device: HANDLE,
     mut attributes: Vec<ProcThreadAttribute>,
 ) -> Result<(Pipes, WindowsChild)> {
@@ -244,6 +296,10 @@ pub(crate) fn spawn(
         handle_list.push(stderr_write);
     }
 
+    // Windows refuses a list that names a handle twice, such as the null device.
+    handle_list.sort_by_key(|handle| handle.0);
+    handle_list.dedup();
+
     si.dwFlags |= STARTF_FORCEONFEEDBACK;
 
     if !handle_list.is_empty() {
@@ -253,95 +309,84 @@ pub(crate) fn spawn(
             size: size_of::<HANDLE>() * handle_list.len(),
         });
     }
-    let job_list = &[job_handle];
+    let job_list = &[job.handle()];
     attributes.push(ProcThreadAttribute {
         attribute: PROC_THREAD_ATTRIBUTE_JOB_LIST as usize,
         value: job_list.as_ptr() as *const _,
         size: size_of::<HANDLE>() * job_list.len(),
     });
 
-    let attribute_count = attributes.len() as u32;
-    let mut lpsize = 0;
-    let result = unsafe {
-        InitializeProcThreadAttributeList(
-            None,
-            attribute_count,
-            None,
-            &mut lpsize,
-        )
-    };
+    let attributes = AttributeList::new(&attributes)?;
 
-    if result
-        != Err(windows::core::Error::from_hresult(HRESULT::from_win32(
-            ERROR_INSUFFICIENT_BUFFER.0,
-        )))
-    {
-        result?;
-    }
-
-    let mut proc_thread_attribute_list_alloc = vec![0; lpsize];
-    let lpproc_thread_attribute_list = LPPROC_THREAD_ATTRIBUTE_LIST(
-        proc_thread_attribute_list_alloc.as_mut_ptr() as *mut _,
-    );
-
-    unsafe {
-        InitializeProcThreadAttributeList(
-            Some(lpproc_thread_attribute_list),
-            attribute_count,
-            None,
-            &mut lpsize,
-        )?
-    };
-    scopeguard::defer! {
-        unsafe { DeleteProcThreadAttributeList(lpproc_thread_attribute_list) };
-    }
-
-    for attribute in attributes {
-        unsafe {
-            UpdateProcThreadAttribute(
-                lpproc_thread_attribute_list,
-                0,
-                attribute.attribute,
-                Some(attribute.value),
-                attribute.size,
-                None,
-                None,
-            )?
-        };
-    }
-
-    process_creation_flags |= EXTENDED_STARTUPINFO_PRESENT;
+    // Suspended until the lock is on its token, which nothing it starts could then escape.
+    process_creation_flags |= EXTENDED_STARTUPINFO_PRESENT | CREATE_SUSPENDED;
     si.cb = size_of::<STARTUPINFOEXW>() as u32;
     let si_ex = STARTUPINFOEXW {
         StartupInfo: si,
-        lpAttributeList: lpproc_thread_attribute_list,
+        lpAttributeList: attributes.as_raw(),
     };
 
-    let mut pi: PROCESS_INFORMATION = Default::default();
-    unsafe {
-        CreateProcessW(
-            windows::core::PCWSTR(application_name.as_ptr()),
-            Some(windows::core::PWSTR(command_line.as_mut_ptr())),
-            None,
-            None,
-            !handle_list.is_empty(),
-            process_creation_flags,
-            Some(env.as_ptr() as *mut c_void),
-            current_directory
-                .as_ref()
-                .map(|dir| windows::core::PCWSTR(dir.as_ptr()))
-                .unwrap_or_default(),
-            &si_ex.StartupInfo,
-            &mut pi,
-        )?
-    }
-
-    unsafe {
-        pi.hThread.free();
+    let lock_attributes = lock.attributes();
+    let mut create = |flags| {
+        let mut pi = PROCESS_INFORMATION::default();
+        unsafe {
+            CreateProcessW(
+                windows::core::PCWSTR(application_name.as_ptr()),
+                Some(windows::core::PWSTR(command_line.as_mut_ptr())),
+                Some(&lock_attributes),
+                Some(&lock_attributes),
+                !handle_list.is_empty(),
+                flags,
+                Some(env.as_ptr() as *mut c_void),
+                current_directory
+                    .as_ref()
+                    .map(|dir| windows::core::PCWSTR(dir.as_ptr()))
+                    .unwrap_or_default(),
+                &si_ex.StartupInfo,
+                &mut pi,
+            )
+        }
+        .map(|()| pi)
     };
-
-    if pi.hProcess.is_invalid() {
-        return Err(anyhow!("CreateProcessW returned invalid process handle"));
+    let pi = if job.dies_with_us {
+        create(process_creation_flags)?
+    } else {
+        // A console of its own, since closing the one we may be in ends every program in it.
+        let flags = process_creation_flags
+            | CREATE_NO_WINDOW
+            | CREATE_NEW_PROCESS_GROUP;
+        // A job this program is in itself may kill the child when it closes. Only a job that allows
+        // it can be left, and leaving one that doesn't is refused.
+        create(flags | CREATE_BREAKAWAY_FROM_JOB)
+            .or_else(|err| {
+                if err.code() != HRESULT::from_win32(ERROR_ACCESS_DENIED.0) {
+                    return Err(err);
+                }
+                let pi = create(flags)?;
+                tracing::warn!(
+                    "this program is in a job that lets nothing leave, so a detached sandbox may end when that job does"
+                );
+                Ok::<_, windows::core::Error>(pi)
+            })?
+    };
+    let thread = to_owned_handle(pi.hThread)?;
+    let child = WindowsChild {
+        process_handle: pi.hProcess,
+        job: Some(job),
+        exit_status: None,
+    };
+    if let Err(err) = lock.lock_token(child.process_handle).and_then(|()| {
+        let resumed = unsafe { ResumeThread(HANDLE(thread.as_raw_handle())) };
+        if resumed == u32::MAX {
+            return Err(std::io::Error::last_os_error())
+                .context("resuming the sandboxed process");
+        }
+        Ok(())
+    }) {
+        child
+            .terminate()
+            .context("stopping a process that could not be locked")?;
+        return Err(err);
     }
 
     drop(handles_to_close);
@@ -352,16 +397,15 @@ pub(crate) fn spawn(
             stdout: stdout_read,
             stderr: stderr_read,
         },
-        WindowsChild {
-            process_handle: pi.hProcess,
-            exit_status: None,
-        },
+        child,
     ));
 }
 
 #[derive(Debug)]
 pub(crate) struct WindowsChild {
     process_handle: HANDLE,
+    /// Missing for the elevated helper, which is not sandboxed.
+    job: Option<Job>,
     exit_status: Option<SandboxExitStatus>,
 }
 
@@ -410,9 +454,7 @@ impl SandboxChildOp for WindowsChild {
                 self.process_handle,
                 &mut code,
             )?;
-            self.exit_status = Some(SandboxExitStatus {
-                imp: WindowsSandboxExitStatus(code),
-            });
+            self.finished(code);
             return Ok(self.exit_status);
         }
     }
@@ -444,25 +486,42 @@ impl SandboxChildOp for WindowsChild {
         .await
         .context("joining process wait task")??;
 
-        let exit_status = SandboxExitStatus {
-            imp: WindowsSandboxExitStatus(code),
-        };
-        self.exit_status = Some(exit_status);
-        Ok(exit_status)
+        Ok(self.finished(code))
     }
 
     async fn kill(&mut self) -> Result<()> {
-        unsafe {
-            windows::Win32::System::Threading::TerminateProcess(
-                self.process_handle,
-                1,
-            )?;
-        }
-        Ok(())
+        self.terminate()
     }
 }
 
 impl WindowsChild {
+    /// Stops the process and everything it started.
+    fn terminate(&self) -> Result<()> {
+        match &self.job {
+            Some(job) => unsafe { TerminateJobObject(job.handle(), 1)? },
+            None => unsafe {
+                windows::Win32::System::Threading::TerminateProcess(
+                    self.process_handle,
+                    1,
+                )?;
+            },
+        }
+        Ok(())
+    }
+
+    /// Ends what it started too: the next start takes back the folders of a sandbox whose first
+    /// process is gone.
+    fn finished(&mut self, code: u32) -> SandboxExitStatus {
+        if self.job.is_some() {
+            _ = self.terminate();
+        }
+        let exit_status = SandboxExitStatus {
+            imp: WindowsSandboxExitStatus(code),
+        };
+        self.exit_status = Some(exit_status);
+        exit_status
+    }
+
     fn process_identity(&self) -> Result<acl::ProcessIdentity> {
         let pid = unsafe {
             windows::Win32::System::Threading::GetProcessId(self.process_handle)
@@ -492,12 +551,7 @@ impl WindowsChild {
                 self.process_handle,
                 &mut code,
             )?;
-            self.exit_status = Some(SandboxExitStatus {
-                imp: WindowsSandboxExitStatus(code),
-            });
-            return Ok(SandboxExitStatus {
-                imp: WindowsSandboxExitStatus(code),
-            });
+            return Ok(self.finished(code));
         }
     }
 }
@@ -588,23 +642,49 @@ pub fn join_windows_shell_arg(args: &[SandboxArg]) -> OsString {
     unsafe { OsString::from_encoded_bytes_unchecked(string) }
 }
 
-pub fn create_job_object() -> Result<HANDLE> {
-    let job_handle =
-        unsafe { CreateJobObjectW(None, windows::core::PCWSTR::default())? };
-    if job_handle.is_invalid() {
-        return Err(anyhow!("CreateJobObjectW returned invalid handle"));
+/// Holds a sandboxed process and everything it starts.
+#[derive(Clone, Debug)]
+pub(crate) struct Job {
+    handle: Arc<OwnedHandle>,
+    dies_with_us: bool,
+}
+
+impl Job {
+    pub fn create(dies_with_us: bool) -> Result<Self> {
+        let handle = to_owned_handle(unsafe {
+            CreateJobObjectW(None, windows::core::PCWSTR::default())?
+        })?;
+        let job = Self {
+            handle: Arc::new(handle),
+            dies_with_us,
+        };
+        if !dies_with_us {
+            return Ok(job);
+        }
+
+        let mut info = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
+        info.BasicLimitInformation.LimitFlags =
+            JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+        unsafe {
+            SetInformationJobObject(
+                job.handle(),
+                JobObjectExtendedLimitInformation,
+                &info as *const JOBOBJECT_EXTENDED_LIMIT_INFORMATION as _,
+                size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
+            )?
+        }
+        Ok(job)
     }
-    let mut info = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
-    info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
-    unsafe {
-        SetInformationJobObject(
-            job_handle,
-            JobObjectExtendedLimitInformation,
-            &info as *const JOBOBJECT_EXTENDED_LIMIT_INFORMATION as _,
-            size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
-        )?
+
+    /// Keeps the job open until this program ends. Windows kills what is in it when its last handle
+    /// closes, and the child's own can be dropped while the program runs on.
+    fn hold(&self) {
+        std::mem::forget(self.handle.clone());
     }
-    Ok(job_handle)
+
+    fn handle(&self) -> HANDLE {
+        HANDLE(self.handle.as_raw_handle())
+    }
 }
 
 pub fn open_null_device() -> Result<HANDLE> {

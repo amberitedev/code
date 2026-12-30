@@ -15,6 +15,7 @@
 pub mod api;
 mod backend;
 mod default_path_rules;
+mod error;
 pub mod helper;
 pub mod minecraft;
 mod path_access;
@@ -31,6 +32,7 @@ use anyhow::Result;
 use derive_more::Debug;
 
 pub use backend::SandboxExitStatus;
+pub use error::SandboxError;
 pub use path_access::{PathPermission, PathRule};
 pub use util::SandboxArg;
 
@@ -159,8 +161,18 @@ pub struct SandboxCommand {
     pub ensure_dirs_exist: Vec<PathBuf>,
     /// Host paths mounted read-only at the same path in the sandbox.
     pub read_only_paths: Vec<PathBuf>,
+    /// Read-only host paths that hold nothing private, such as the Java runtime and
+    /// the game's own files. On Windows every sandbox with the same
+    /// [`app_container_name`] can then read them, which saves taking access back
+    /// from thousands of files each time another one starts.
+    ///
+    /// [`app_container_name`]: Self::app_container_name
+    pub shared_read_only_paths: Vec<PathBuf>,
     /// Host paths mounted read-write at the same path in the sandbox.
     pub read_write_paths: Vec<PathBuf>,
+    /// (Windows only) Directory for the program's own home, app data and temporary
+    /// files. Created if missing, and has to be this sandbox's alone.
+    pub private_dir: PathBuf,
     /// Rules for which host paths can be exposed to the sandbox.
     ///
     /// [`read_only_paths`] and [`read_write_paths`] can be inside of a soft blocked
@@ -199,8 +211,21 @@ pub struct SandboxCommand {
     pub stdout: SandboxStdio,
     /// Default io behaviour for stderr.
     pub stderr: SandboxStdio,
+    /// (Windows only) Which sandbox this is, such as the ID of the instance.
+    /// Processes with a different label can't open each other or each other's paths. Upper and lower
+    /// case are the same label.
+    pub label: SandboxArg,
+    /// (Windows only) Whether an administrator may be asked for what only they can
+    /// allow: localhost access, and listing folders like `C:\`. Windows then shows a
+    /// prompt. After a no, every start that needs it fails with
+    /// [`SandboxError::ElevationRefused`] until this program restarts.
+    pub may_elevate: bool,
     /// (Windows only) Stable, machine-facing identifier for the [AppContainer]
     /// which this process runs in.
+    ///
+    /// Has no default, so that no two launchers share one by accident. Use the same one
+    /// for everything a launcher starts. Sandboxes with different ones can't connect to
+    /// each other on this computer, and each one asks for an administrator once.
     ///
     /// Must remain stable and unique, and may be displayed to users, but don't
     /// treat it as a localized string.
@@ -225,7 +250,9 @@ impl Default for SandboxCommand {
             args: Vec::new(),
             ensure_dirs_exist: Vec::new(),
             read_only_paths: Vec::new(),
+            shared_read_only_paths: Vec::new(),
             read_write_paths: Vec::new(),
+            private_dir: PathBuf::new(),
             path_rules: Vec::new(),
             registry_read_keys: Vec::new(),
             working_directory: None,
@@ -237,6 +264,8 @@ impl Default for SandboxCommand {
             stdin: SandboxStdio::Null,
             stdout: SandboxStdio::Inherit,
             stderr: SandboxStdio::Inherit,
+            label: SandboxArg::default(),
+            may_elevate: true,
             app_container_name: SandboxArg::default(),
             app_container_description: SandboxArg::default(),
             on_start: Vec::new(),
