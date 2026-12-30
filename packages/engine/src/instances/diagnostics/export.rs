@@ -2,10 +2,10 @@ use super::Diagnostics;
 use super::redactions::Redactor;
 use crate::ErrorKind;
 use crate::api::instance::InstanceContentSnapshot;
-use crate::state::InstanceLaunchOverrides;
 use crate::state::db_backup::{
     copy_db_files, create_sqlite_snapshot, remove_partial_backup,
 };
+use crate::state::{InstanceKind, InstanceLaunchOverrides};
 use crate::util::io::IOError;
 use flate2::read::GzDecoder;
 use serde::Serialize;
@@ -25,9 +25,10 @@ rsfx::import!({ ContentListFormat } from "@amberite/contracts/engine");
 
 /// The engine's tables a debug export leaves out: launch commands and variables, server addresses,
 /// and paths into the user's folders.
-const PRIVATE_TABLES: [&str; 4] = [
+const PRIVATE_TABLES: [&str; 5] = [
     "attached_world_data",
     "instance_launch_overrides",
+    "instance_servers",
     "java_versions",
     "processes",
 ];
@@ -270,6 +271,9 @@ impl Diagnostics {
             return Ok(false);
         }
         redact_launch_overrides(&mut metadata.launch_overrides);
+        if let InstanceKind::Server(server) = &mut metadata.instance.kind {
+            redact_launch_arguments(&mut server.java_args);
+        }
         let content = match tokio::select! {
             _ = cancel.cancelled() => return Ok(false),
             content = content => content,
@@ -373,9 +377,7 @@ fn redact_launch_overrides(overrides: &mut InstanceLaunchOverrides) {
     for (_, value) in overrides.custom_env_vars.iter_mut().flatten() {
         *value = REDACTED.to_string();
     }
-    for argument in overrides.extra_launch_args.iter_mut().flatten() {
-        *argument = redact_launch_argument(argument);
-    }
+    redact_launch_arguments(&mut overrides.extra_launch_args);
     let hooks = &mut overrides.hooks;
     for hook in [
         &mut hooks.pre_launch,
@@ -386,6 +388,12 @@ fn redact_launch_overrides(overrides: &mut InstanceLaunchOverrides) {
     .flatten()
     {
         *hook = REDACTED.to_string();
+    }
+}
+
+fn redact_launch_arguments(arguments: &mut Option<Vec<String>>) {
+    for argument in arguments.iter_mut().flatten() {
+        *argument = redact_launch_argument(argument);
     }
 }
 
@@ -782,7 +790,7 @@ fn collect_files(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::state::tests::{add_instance, engine};
+    use crate::state::tests::{add_instance, add_server, engine};
     use std::collections::BTreeMap;
 
     fn read_zip(path: &Path) -> BTreeMap<String, String> {
@@ -888,6 +896,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let state = engine(dir.path().join("app")).await;
         add_instance(&state, "mine", "mine").await;
+        add_server(&state, "server", "server", 25565).await;
         sqlx::raw_sql(
             r#"
             CREATE TABLE host_accounts (token TEXT);
@@ -895,6 +904,7 @@ mod tests {
             UPDATE instances SET icon_path = 'private-icon';
             UPDATE instance_launch_overrides
                 SET overrides = jsonb('{"custom_env_vars": [["API", "private-variable"]]}');
+            UPDATE instance_servers SET java_path = 'private-server-java';
             INSERT INTO attached_world_data (instance_id, world_type, world_id)
                 VALUES ('mine', 'server', 'private-address');
             INSERT INTO processes (pid, start_time, name, executable, instance_id, post_exit_command)
@@ -932,11 +942,12 @@ mod tests {
         )
         .await
         .unwrap();
-        let ids: Vec<String> = sqlx::query_scalar("SELECT id FROM instances")
-            .fetch_all(&mut copy)
-            .await
-            .unwrap();
-        assert_eq!(ids, ["mine"]);
+        let ids: Vec<String> =
+            sqlx::query_scalar("SELECT id FROM instances ORDER BY id")
+                .fetch_all(&mut copy)
+                .await
+                .unwrap();
+        assert_eq!(ids, ["mine", "server"]);
     }
 
     #[tokio::test(flavor = "multi_thread")]

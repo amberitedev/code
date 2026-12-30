@@ -2,14 +2,14 @@ use super::{InstanceError, Instances};
 use crate::api::instance::ensure_installation_content_unlocked;
 use crate::changes;
 use crate::state::instances::{
-    ContentSourceKind, Instance, InstanceLaunchOverrides, InstanceLink,
-    InstanceTabVisibility, RecordError,
+    ContentSourceKind, Instance, InstanceKind, InstanceLaunchOverrides,
+    InstanceLink, InstanceTabVisibility, RecordError,
     adapters::sqlite::{content_rows, instance_rows},
 };
 use crate::state::{
     ContentProblem, Hooks, InstanceInstallStage, InstanceMetadata,
     LauncherFeatureVersion, MemorySettings, ModLoader, ReleaseChannel,
-    SandboxOverrides, WindowSize,
+    SandboxOverrides, ServerConfig, WindowSize,
 };
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
@@ -35,7 +35,9 @@ pub struct EditInstance {
     pub icon_config: Option<Option<IconConfig>>,
     pub update_channel: Option<ReleaseChannel>,
     pub link: Option<InstanceLink>,
+    /// How a player's game starts. A server has [`Self::server`] instead.
     pub launch_overrides: Option<InstanceLaunchOverridesPatch>,
+    pub server: Option<ServerConfigPatch>,
     pub content_set_patch: Option<AppliedContentSetPatch>,
     #[serde(
         default,
@@ -88,6 +90,24 @@ pub struct InstanceLaunchOverridesPatch {
     pub hooks: Option<Hooks>,
     pub sandbox: Option<SandboxOverrides>,
     pub visible_tabs: Option<InstanceTabVisibility>,
+}
+
+/// Changes to a server's [`ServerConfig`].
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct ServerConfigPatch {
+    pub memory_mb: Option<u32>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        with = "serde_with::rust::double_option"
+    )]
+    pub java_args: Option<Option<Vec<String>>>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        with = "serde_with::rust::double_option"
+    )]
+    pub java_path: Option<Option<String>>,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -171,6 +191,16 @@ impl Instances {
         let now = Utc::now();
 
         apply_instance_patch(&mut instance, &patch, now);
+        let server = match (patch.server, &mut instance.kind) {
+            (None, _) => None,
+            (Some(server_patch), InstanceKind::Server(config)) => {
+                apply_server_patch(config, server_patch);
+                Some(config.clone())
+            }
+            (Some(_), InstanceKind::Client(_)) => {
+                return Err(InstanceError::NotAServer);
+            }
+        };
 
         let mut content_set = match patch.content_set_patch {
             Some(content_set_patch) => {
@@ -208,6 +238,11 @@ impl Instances {
 
         pool.with_transaction(async |tx| {
             instance_rows::update_instance(&instance, &mut *tx).await?;
+
+            if let Some(server) = &server {
+                instance_rows::update_server(&instance.id, server, &mut *tx)
+                    .await?;
+            }
 
             if let Some(content_set) = content_set.as_mut() {
                 content_rows::update_content_set(content_set, &mut *tx).await?;
@@ -288,6 +323,18 @@ fn apply_instance_patch(
     }
 
     instance.modified = now;
+}
+
+fn apply_server_patch(config: &mut ServerConfig, patch: ServerConfigPatch) {
+    if let Some(memory_mb) = patch.memory_mb {
+        config.memory_mb = memory_mb;
+    }
+    if let Some(java_args) = patch.java_args {
+        config.java_args = java_args;
+    }
+    if let Some(java_path) = patch.java_path {
+        config.java_path = java_path;
+    }
 }
 
 fn apply_content_set_patch(

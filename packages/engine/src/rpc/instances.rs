@@ -486,6 +486,7 @@ fn to_engine_edit(
                 }
             }),
         }),
+        server: None,
         content_set_patch: Some(state::AppliedContentSetPatch {
             source_kind: None,
             game_version: update.game_version,

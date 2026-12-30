@@ -2,7 +2,7 @@
 //! Minecraft version needs, or, as an advanced override, a custom Java path. Both run as
 //! `amberite-servers` like every server.
 
-use engine::state::InstanceLaunchOverridesPatch;
+use engine::state::ServerConfigPatch;
 use rsfx::rpc::{Failure, RpcContext, RpcServerBuilder};
 use shared::{ApiError, ErrorCode};
 
@@ -144,10 +144,10 @@ impl Core {
                 )));
             }
         }
-        super::performance::edit_launch(
+        super::performance::edit_server(
             self,
             &id,
-            InstanceLaunchOverridesPatch {
+            ServerConfigPatch {
                 java_path: Some(path),
                 ..Default::default()
             },

@@ -115,12 +115,13 @@ pub async fn remove(state: &Engine, instance_id: &str) -> crate::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::instances::InstanceError;
     use crate::instances::links::{self, LinkError};
     use crate::state::instances::adapters::sqlite::content_rows;
     use crate::state::tests::{add_instance, add_server, engine, write};
     use crate::state::{
         AccessState, AppliedContentSetPatch, AutoStart, ClientConfig,
-        EditInstance, ServerConfig,
+        EditInstance, ServerConfig, ServerConfigPatch,
     };
 
     #[tokio::test]
@@ -250,6 +251,27 @@ mod tests {
             .unwrap();
         assert_eq!(row.kind, kind);
 
+        let change = ServerConfigPatch {
+            memory_mb: Some(3072),
+            java_args: Some(None),
+            java_path: None,
+        };
+        let changed = EditInstance {
+            server: Some(change),
+            ..Default::default()
+        };
+        let server = engine
+            .instances
+            .edit("server", changed.clone())
+            .await
+            .unwrap();
+        let expected = InstanceKind::Server(ServerConfig {
+            memory_mb: 3072,
+            java_args: None,
+            ..config
+        });
+        assert_eq!(server.instance.kind, expected);
+
         // Two servers cannot listen on one port, and the one refused leaves nothing.
         let same_port = InstanceKind::Server(ServerConfig::new(25570));
         assert!(made(same_port, "second").await.is_err());
@@ -257,6 +279,8 @@ mod tests {
 
         let player = InstanceKind::Client(ClientConfig {});
         made(player, "player").await.unwrap();
+        let refused = engine.instances.edit("player", changed).await;
+        assert!(matches!(refused, Err(InstanceError::NotAServer)));
         for (id, kind) in [("server", "client"), ("player", "server")] {
             let changed =
                 sqlx::query("UPDATE instances SET kind = ? WHERE id = ?")

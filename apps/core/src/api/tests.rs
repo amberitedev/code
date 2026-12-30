@@ -1107,9 +1107,12 @@ async fn the_owner_sets_the_servers_name_channel_and_launch_settings_on_its_inst
         .unwrap()
         .unwrap();
     assert_eq!(instance.instance.name, "Survival");
-    let launch = instance.launch_overrides;
-    assert_eq!(launch.memory.map(|memory| memory.maximum), Some(3072));
-    assert_eq!(launch.extra_launch_args.unwrap(), ["-XX:+UseZGC"]);
+    let engine::state::InstanceKind::Server(config) = instance.instance.kind
+    else {
+        panic!("a server's instance is a server");
+    };
+    assert_eq!(config.memory_mb, 3072);
+    assert_eq!(config.java_args.unwrap(), ["-XX:+UseZGC"]);
 }
 
 #[tokio::test]

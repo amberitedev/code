@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "\n\t\tUPDATE instance_servers\n\t\tSET\n\t\t\tport = ?,\n\t\t\tmemory_mb = ?,\n\t\t\tjava_args = ?,\n\t\t\tjava_path = ?,\n\t\t\tauto_start = ?,\n\t\t\taccess_state = ?,\n\t\t\tpriority_order = ?,\n\t\t\teula_accepted_at = ?\n\t\tWHERE instance_id = ?\n\t\t",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 9
+    },
+    "nullable": []
+  },
+  "hash": "fc31bcaa8daf54e903dc052ca9cd67e585af2011f0f16f1c9178000e31241bd0"
+}
