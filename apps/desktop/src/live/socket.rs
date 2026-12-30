@@ -11,7 +11,6 @@ use chrono::Utc;
 use engine::changes::ShareChange;
 use futures::{SinkExt, StreamExt};
 use rand::RngExt;
-use reqwest::StatusCode;
 use reqwest::header::{AUTHORIZATION, HeaderValue, USER_AGENT};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex as SyncMutex};
@@ -267,14 +266,11 @@ impl MainSocket {
                     });
                 }
                 Err(e) => {
-                    // The session may have ended somewhere else, such as by unlinking the
-                    // Minecraft account it signed in with. A proxy can answer this too.
-                    let refused = matches!(
-                        &e,
-                        tungstenite::Error::Http(answer)
-                            if answer.status() == StatusCode::UNAUTHORIZED
-                    );
-                    if refused
+                    tracing::error!("Error connecting to main socket: {e:?}");
+                    let read = self.live.refresh(sessions).await;
+                    // The session may have ended, such as by unlinking the Minecraft account it
+                    // signed in with.
+                    if read.is_err()
                         && credentials
                             .check(state.accounts(), sessions)
                             .await?
@@ -283,8 +279,6 @@ impl MainSocket {
                         self.live.forget();
                         return Ok(());
                     }
-                    tracing::error!("Error connecting to main socket: {e:?}");
-                    let read = self.live.refresh(sessions).await;
                     self.live.connected(false);
                     return read;
                 }

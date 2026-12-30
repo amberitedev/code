@@ -65,19 +65,25 @@ const DAY = 86_400_000
 /** How long a session lasts after its account last used it. */
 const SESSION_LASTS = 60 * DAY
 
-/** How far a session's end falls behind before a use moves it, so most uses write nothing. */
-const MOVES_AFTER = 7 * DAY
+/** A use moves the end of a session with less left than this: at most once a week. */
+export const MOVES_UNDER = SESSION_LASTS - 7 * DAY
 
-/** Moves the end of the sessions `ids` that did not end yet, and answers which those are. */
-export const keepSessions = Effect.fn('common.auth.keepSessions')(function* (
-	ids: readonly string[],
-) {
-	const expires = yield* inIso(SESSION_LASTS)
-	const kept = yield* all<{
-		id: string
-	}>`UPDATE sessions SET expires = ${expires} WHERE id IN (SELECT value FROM json_each(${idList(ids)})) AND expires > ${yield* nowIso} RETURNING id`
-	return { expires, ids: kept.map(({ id }) => id) }
-})
+/**
+ * Moves the end of the sessions `ids` that did not end yet, and answers which those are, or `null`
+ * when the database took no write. That must not end a session that is in use.
+ */
+export const keepSessions = Effect.fn('common.auth.keepSessions')(
+	function* (ids: readonly string[]) {
+		const expires = yield* inIso(SESSION_LASTS)
+		const kept = yield* all<{
+			id: string
+		}>`UPDATE sessions SET expires = ${expires} WHERE id IN (SELECT value FROM json_each(${idList(ids)})) AND expires > ${yield* nowIso} RETURNING id`
+		return { expires, ids: kept.map(({ id }) => id) }
+	},
+	Effect.catchCause((cause) =>
+		Effect.as(Effect.logError('Could not keep sessions', Cause.squash(cause)), null),
+	),
+)
 
 /**
  * The account a session token belongs to, read with its session and locks in one statement, since
@@ -90,14 +96,11 @@ export const accountFor = Effect.fn('common.auth.accountFor')(function* (token: 
 	>`SELECT u.*, s.id AS session_id, s.created AS session_created, s.expires, EXISTS(SELECT 1 FROM user_locks l WHERE l.user_id = u.id) AS locked, EXISTS(SELECT 1 FROM sharing_blacklist b WHERE b.user_id = u.id) AS blacklisted FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = ${yield* digest(token)}`
 	if (!row || row.expires <= (yield* nowIso)) return yield* invalidCredentials()
 	if (row.locked) return yield* accountLocked()
-	if (row.expires < (yield* inIso(SESSION_LASTS - MOVES_AFTER))) {
-		// A database that takes no write today must not refuse the call: the next one tries again.
-		const kept = yield* keepSessions([row.session_id]).pipe(
-			Effect.catchCause((cause) =>
-				Effect.as(Effect.logError('Could not keep a session', Cause.squash(cause)), null),
-			),
-		)
-		if (kept?.ids.length) return { ...row, expires: kept.expires }
+	if (row.expires < (yield* inIso(MOVES_UNDER))) {
+		const kept = yield* keepSessions([row.session_id])
+		// It was ended meanwhile.
+		if (kept && !kept.ids.length) return yield* invalidCredentials()
+		if (kept) return { ...row, expires: kept.expires }
 	}
 	return row
 })

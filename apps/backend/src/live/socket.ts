@@ -12,7 +12,7 @@ import * as Option from 'effect/Option'
 import * as Schema from 'effect/Schema'
 import { Headers as HttpHeaders } from 'effect/http'
 
-import { accountFor, keepSessions, tokenOf } from '../common/auth'
+import { accountFor, keepSessions, MOVES_UNDER, tokenOf } from '../common/auth'
 import { listedShare } from '../sharing/read'
 import { type AccountPart, accountParts, wholeAccount } from './account'
 import { activityHidden } from '../social/preferences'
@@ -37,8 +37,8 @@ const AWAY_MS = 10_000
 /** How often an App may ask for the whole account again. */
 const REFRESH_MS = 60_000
 
-/** How long before its session ends an open socket moves that end, as it is in use. */
-const KEEP_MS = 24 * 60 * 60_000
+/** When a session could not be kept, how long until its open socket tries again. */
+const KEEP_AGAIN_MS = 60 * 60_000
 
 /** The longest name of a game an App may send. */
 const MAX_PROFILE = 256
@@ -60,12 +60,13 @@ export class AccountHub extends DurableObject<Env> {
 	/** The last change of the account's activity setting, for a socket opening meanwhile. */
 	private activityChange: { readonly hidden: boolean } | null = null
 
-	/** How often the account was told of a change, for the same. */
+	/** How often the account or its sessions changed, for the same. */
 	private changes = 0
 
 	async fetch(request: Request): Promise<Response> {
 		const changeBefore = this.activityChange
-		const account = await this.run(accountFor(tokenOf(HttpHeaders.fromInput(request.headers))))
+		const token = tokenOf(HttpHeaders.fromInput(request.headers))
+		const account = await this.latest(() => this.run(accountFor(token)))
 		const playing = new URL(request.url).searchParams.get('playing')
 		const pair = new WebSocketPair()
 		const connection: Connection = {
@@ -243,11 +244,11 @@ export class AccountHub extends DurableObject<Env> {
 	}
 
 	/**
-	 * Set for a day before the earliest session expiry, to move it or close the installations whose
-	 * session ended, or for when the last App to leave has been away for long enough.
+	 * Set for when an open socket is to move the end of its session, as a call would, or close as
+	 * that was ended. Or for when the last App to leave has been away for long enough.
 	 */
 	async alarm(): Promise<void> {
-		const soon = nowMillis() + KEEP_MS
+		const soon = nowMillis() + MOVES_UNDER
 		const due = this.ctx
 			.getWebSockets()
 			.filter(
@@ -257,6 +258,7 @@ export class AccountHub extends DurableObject<Env> {
 		const expired: WebSocket[] = []
 		if (due.length) {
 			const kept = await this.run(keepSessions(due.map((socket) => attachment(socket).sessionId)))
+			if (!kept) return this.ctx.storage.setAlarm(nowMillis() + KEEP_AGAIN_MS)
 			for (const socket of due) {
 				const connection = attachment(socket)
 				if (kept.ids.includes(connection.sessionId))
@@ -276,6 +278,8 @@ export class AccountHub extends DurableObject<Env> {
 
 	/** Closes the installations whose session was revoked, including idle hibernating sockets. */
 	async revalidateSessions(): Promise<void> {
+		// For a socket whose session is being read right now.
+		this.changes++
 		const sockets = this.online()
 		if (!sockets.length) return
 		const results = await this.run(
@@ -337,7 +341,7 @@ export class AccountHub extends DurableObject<Env> {
 
 	private async scheduleExpiry(): Promise<void> {
 		const expiries = this.online().map((socket) => Date.parse(attachment(socket).expires))
-		if (expiries.length) await this.ctx.storage.setAlarm(Math.min(...expiries) - KEEP_MS)
+		if (expiries.length) await this.ctx.storage.setAlarm(Math.min(...expiries) - MOVES_UNDER)
 	}
 }
 

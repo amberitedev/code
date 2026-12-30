@@ -120,11 +120,13 @@ NodeTest.test('an open socket keeps its session, and closes once that was ended'
 	try {
 		await backend.account('steve')
 		await backend.db.batch([
-			backend.db
-				.prepare(
-					"INSERT INTO sessions SELECT 'ended', ?, user_id, created, last_login, expires, user_agent, ip, minecraft_id FROM sessions",
-				)
-				.bind(NodeCrypto.createHash('sha256').update('mra_ended').digest('hex')),
+			...['ended', 'other'].map((name) =>
+				backend.db
+					.prepare(
+						"INSERT INTO sessions SELECT ?1, ?2, user_id, created, last_login, expires, user_agent, ip, minecraft_id FROM sessions WHERE id = 'steve'",
+					)
+					.bind(name, NodeCrypto.createHash('sha256').update(`mra_${name}`).digest('hex')),
+			),
 			backend.db.prepare(
 				"UPDATE sessions SET expires = strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '1 hour')",
 			),
@@ -142,10 +144,12 @@ NodeTest.test('an open socket keeps its session, and closes once that was ended'
 			backend.db.prepare("DELETE FROM sessions WHERE id = 'ended'"),
 			backend.db.prepare('DROP TRIGGER no_writes'),
 		])
+		// Another App connecting has them look again.
+		await connect(backend, 'other')
 		NodeAssert.equal(await closed, 4001)
 		NodeAssert.equal(kept.socket.readyState, WebSocket.OPEN)
 		const left = await backend.db
-			.prepare('SELECT julianday(expires) - julianday() AS days FROM sessions')
+			.prepare("SELECT julianday(expires) - julianday() AS days FROM sessions WHERE id = 'steve'")
 			.first('days')
 		NodeAssert.equal(Math.round(left), 60)
 	} finally {
