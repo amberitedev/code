@@ -1623,6 +1623,19 @@ dependencies = [
 [[package]]
 name = "copal-library"
 version = "0.0.0"
+dependencies = [
+ "copal-files",
+ "hex",
+ "rsfx-core",
+ "rsfx-sql-sqlite",
+ "sha2 0.11.1",
+ "sqlx",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+ "uuid 1.28.0",
+]
 
 [[package]]
 name = "copal-run"

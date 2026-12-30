@@ -7,6 +7,21 @@ description = "Keep each downloaded file once and place it where it is needed."
 
 # Stands alone: of our crates it imports only rsfx and the rest of copal. CI checks it.
 [dependencies]
+copal-files = { workspace = true }
+hex = { workspace = true }
+# Only rsfx's core: `rsfx` itself holds the Rust of every contract Amberite imports.
+rsfx = { package = "rsfx-core", path = "../../effect-rs/packages/effect/core", version = "0.1.0", default-features = false, features = ["sql-sqlite"] }
+rsfx-sql-sqlite = { path = "../../effect-rs/packages/sql/sqlite", version = "0.1.0" }
+sha2 = { workspace = true }
+sqlx = { workspace = true }
+thiserror = { workspace = true }
+tokio = { workspace = true, features = ["rt", "sync"] }
+tracing = { workspace = true }
+uuid = { workspace = true, features = ["v4"] }
+
+[dev-dependencies]
+tempfile = { workspace = true }
+tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
 
 [lints]
 workspace = true
