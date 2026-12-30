@@ -1,7 +1,6 @@
-//! The engine's install facts: which file each hash is, which Modrinth version each file is,
-//! and what a modpack version holds. Modrinth's own data lives in [`Modrinth`](crate::modrinth::Modrinth)'s store instead.
-use crate::ErrorKind;
-use crate::state::{EmbeddedContentMetadata, ProjectType, Sessions};
+//! The engine's install facts: which Modrinth version each file is, and what a modpack version
+//! holds. Modrinth's own data lives in [`Modrinth`](crate::modrinth::Modrinth)'s store instead.
+use crate::state::Sessions;
 use crate::util::fetch::FetchSemaphore;
 use anyhow::{Context, bail};
 use chrono::Utc;
@@ -11,7 +10,6 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use std::fmt::Display;
 use std::hash::Hash;
-use std::path::Path;
 
 const EXPIRED_CACHE_RETENTION_SECS: i64 = 7 * 24 * 60 * 60;
 
@@ -19,30 +17,20 @@ const EXPIRED_CACHE_RETENTION_SECS: i64 = 7 * 24 * 60 * 60;
 #[serde(rename_all = "snake_case")]
 pub enum CacheValueType {
     File,
-    FileHash,
     ModpackFiles,
-    EmbeddedContentMetadata,
 }
 
 impl CacheValueType {
     pub fn as_str(&self) -> &'static str {
         match self {
             CacheValueType::File => "file",
-            CacheValueType::FileHash => "file_hash",
             CacheValueType::ModpackFiles => "modpack_files",
-            CacheValueType::EmbeddedContentMetadata => {
-                "embedded_content_metadata"
-            }
         }
     }
 
     pub fn from_string(val: &str) -> CacheValueType {
         match val {
-            "file_hash" => CacheValueType::FileHash,
             "modpack_files" => CacheValueType::ModpackFiles,
-            "embedded_content_metadata" => {
-                CacheValueType::EmbeddedContentMetadata
-            }
             _ => CacheValueType::File,
         }
     }
@@ -51,10 +39,8 @@ impl CacheValueType {
     pub fn expiry(&self) -> i64 {
         match self {
             CacheValueType::File => 30 * 24 * 60 * 60, // 30 days
-            CacheValueType::FileHash => 30 * 24 * 60 * 60, // 30 days
             // ModpackFiles never expire - version_id is immutable so hashes never change
-            CacheValueType::ModpackFiles
-            | CacheValueType::EmbeddedContentMetadata => {
+            CacheValueType::ModpackFiles => {
                 100 * 365 * 24 * 60 * 60 // 100 years (effectively never)
             }
         }
@@ -67,13 +53,6 @@ impl CacheValueType {
             expires: Utc::now().timestamp() + self.expiry(),
             type_: self,
             data: None,
-        }
-    }
-
-    pub fn case_sensitive_alias(&self) -> Option<bool> {
-        match self {
-            CacheValueType::FileHash => Some(true),
-            _ => None,
         }
     }
 }
@@ -101,13 +80,6 @@ impl CachedModpackFiles {
     }
 }
 
-#[derive(Serialize, Deserialize, Clone, Debug)]
-pub struct CachedEmbeddedContentMetadata {
-    pub cache_key: String,
-    pub hash: String,
-    pub metadata: Option<EmbeddedContentMetadata>,
-}
-
 // De/serialization strategy:
 // - on serialize:
 //   - in the `cache` table, save the `data_type` (variant of this value) alongside
@@ -126,9 +98,7 @@ pub struct CachedEmbeddedContentMetadata {
 #[allow(clippy::large_enum_variant)]
 pub enum CacheValue {
     File(CachedFile),
-    FileHash(CachedFileHash),
     ModpackFiles(CachedModpackFiles),
-    EmbeddedContentMetadata(CachedEmbeddedContentMetadata),
 }
 
 /// Which Modrinth versions an instance's content updates to.
@@ -183,26 +153,6 @@ impl ReleaseChannel {
     }
 }
 
-#[derive(Serialize, Deserialize, Clone, Debug)]
-pub struct CachedFileHash {
-    pub path: String,
-    pub size: u64,
-    #[serde(default)]
-    pub modified_at_ns: u64,
-    pub hash: String,
-    pub project_type: Option<ProjectType>,
-    #[serde(default)]
-    pub project_id: Option<String>,
-    #[serde(default)]
-    pub version_id: Option<String>,
-}
-
-#[derive(Clone, Copy, Debug)]
-pub struct KnownModrinthFile<'a> {
-    pub project_id: &'a str,
-    pub version_id: &'a str,
-}
-
 /// Returns the file's modification time as signed nanoseconds since the Unix
 /// epoch, reinterpreted as `u64` so pre-1970 timestamps stay distinct from one
 /// another and cast back to the correct negative `i64`.
@@ -224,23 +174,6 @@ pub(crate) fn file_modified_at_ns(
     Ok(signed_ns as u64)
 }
 
-pub(crate) fn file_hash_cache_key(
-    size: u64,
-    modified_at_ns: u64,
-    path: &str,
-) -> String {
-    format!("v2-{size}-{modified_at_ns}-{path}")
-}
-
-fn file_hash_path_from_cache_key(key: &str) -> Option<&str> {
-    let mut parts = key.splitn(4, '-');
-    (parts.next()? == "v2").then_some(())?;
-    parts.next()?.parse::<u64>().ok()?;
-    parts.next()?.parse::<u64>().ok()?;
-    let path = parts.next()?;
-    (!path.is_empty()).then_some(path)
-}
-
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct CachedFile {
     pub hash: String,
@@ -252,7 +185,7 @@ impl CacheValue {
     pub fn get_entry(self) -> CachedEntry {
         CachedEntry {
             id: self.get_key(),
-            alias: self.get_alias(),
+            alias: None,
             type_: self.get_type(),
             expires: Utc::now().timestamp() + self.get_type().expiry(),
             data: Some(self),
@@ -262,46 +195,21 @@ impl CacheValue {
     pub fn get_type(&self) -> CacheValueType {
         match self {
             CacheValue::File(_) => CacheValueType::File,
-            CacheValue::FileHash(_) => CacheValueType::FileHash,
             CacheValue::ModpackFiles(_) => CacheValueType::ModpackFiles,
-            CacheValue::EmbeddedContentMetadata(_) => {
-                CacheValueType::EmbeddedContentMetadata
-            }
         }
     }
 
     fn get_key(&self) -> String {
         match self {
             CacheValue::File(file) => file.hash.clone(),
-            CacheValue::FileHash(hash) => file_hash_cache_key(
-                hash.size,
-                hash.modified_at_ns,
-                hash.path.trim_end_matches(".disabled"),
-            ),
             CacheValue::ModpackFiles(files) => files.version_id.clone(),
-            CacheValue::EmbeddedContentMetadata(metadata) => {
-                metadata.cache_key.clone()
-            }
-        }
-    }
-
-    fn get_alias(&self) -> Option<String> {
-        match self {
-            CacheValue::FileHash(_) => {
-                Some(format!("{}.disabled", self.get_key()))
-            }
-            _ => None,
         }
     }
 
     fn to_json_value(&self) -> crate::Result<serde_json::Value> {
         let value = match self {
             CacheValue::File(file) => serde_json::to_value(file),
-            CacheValue::FileHash(hash) => serde_json::to_value(hash),
             CacheValue::ModpackFiles(files) => serde_json::to_value(files),
-            CacheValue::EmbeddedContentMetadata(metadata) => {
-                serde_json::to_value(metadata)
-            }
         }
         .context("failed to serialize cache value")?;
 
@@ -363,7 +271,7 @@ macro_rules! impl_cache_methods {
                     ) -> crate::Result<Vec<$type>>
                     {
                         let entry =
-                            CachedEntry::get_many(CacheValueType::$variant, ids, None, cache_behaviour, pool, fetch_semaphore, sessions).await?;
+                            CachedEntry::get_many(CacheValueType::$variant, ids, cache_behaviour, pool, fetch_semaphore, sessions).await?;
 
                         Ok(entry.into_iter().filter_map(|x| if let Some(CacheValue::$variant(value)) = x.data {
                             Some(value)
@@ -393,10 +301,7 @@ macro_rules! impl_cache_methods {
     }
 }
 
-impl_cache_methods!(
-    (File, CachedFile),
-    (EmbeddedContentMetadata, CachedEmbeddedContentMetadata)
-);
+impl_cache_methods!((File, CachedFile));
 
 impl CachedEntry {
     #[tracing::instrument(skip(pool, fetch_semaphore, sessions))]
@@ -411,7 +316,6 @@ impl CachedEntry {
         Ok(Self::get_many(
             type_,
             &[key],
-            None,
             cache_behaviour,
             pool,
             fetch_semaphore,
@@ -422,41 +326,10 @@ impl CachedEntry {
         .next())
     }
 
-    /// Hash keys are paths relative to `instances_dir`.
-    #[tracing::instrument(skip(pool, fetch_semaphore, sessions))]
-    pub async fn get_file_hash_many(
-        keys: &[&str],
-        instances_dir: &Path,
-        cache_behaviour: Option<CacheBehaviour>,
-        pool: &SqliteClient,
-        fetch_semaphore: &FetchSemaphore,
-        sessions: &Sessions,
-    ) -> crate::Result<Vec<CachedFileHash>> {
-        let entries = Self::get_many(
-            CacheValueType::FileHash,
-            keys,
-            Some(instances_dir),
-            cache_behaviour,
-            pool,
-            fetch_semaphore,
-            sessions,
-        )
-        .await?;
-        Ok(entries
-            .into_iter()
-            .filter_map(|entry| match entry.data {
-                Some(CacheValue::FileHash(hash)) => Some(hash),
-                _ => None,
-            })
-            .collect())
-    }
-
-    /// `instances_dir` is needed only for `FileHash`.
     #[tracing::instrument(skip(pool, fetch_semaphore, sessions))]
     pub async fn get_many(
         type_: CacheValueType,
         keys: &[&str],
-        instances_dir: Option<&Path>,
         cache_behaviour: Option<CacheBehaviour>,
         pool: &SqliteClient,
         fetch_semaphore: &FetchSemaphore,
@@ -467,7 +340,7 @@ impl CachedEntry {
             keys,
             cache_behaviour,
             pool,
-            Some((instances_dir, fetch_semaphore, sessions)),
+            Some((fetch_semaphore, sessions)),
         )
         .await
     }
@@ -487,7 +360,7 @@ impl CachedEntry {
         keys: &[&str],
         cache_behaviour: Option<CacheBehaviour>,
         pool: &SqliteClient,
-        fetch: Option<(Option<&Path>, &FetchSemaphore, &Sessions)>,
+        fetch: Option<(&FetchSemaphore, &Sessions)>,
     ) -> crate::Result<Vec<Self>> {
         if keys.is_empty() {
             return Ok(Vec::new());
@@ -506,14 +379,6 @@ impl CachedEntry {
         if cache_behaviour != CacheBehaviour::Bypass {
             let type_str = type_.as_str();
             let serialized_keys = serde_json::to_string(&keys)?;
-            let alias_keys = if type_.case_sensitive_alias().unwrap_or(true) {
-                serialized_keys.clone()
-            } else {
-                serde_json::to_string(
-                    &keys.iter().map(|x| x.to_lowercase()).collect::<Vec<_>>(),
-                )?
-            };
-
             // unsupported type NULL of column #3 ("data"), so cannot be compile time type checked
             // https://github.com/launchbadge/sqlx/issues/1979
             let query = sqlx::query!(
@@ -530,7 +395,7 @@ impl CachedEntry {
                 "#,
                 type_str,
                 serialized_keys,
-                alias_keys
+                serialized_keys
             )
             .fetch_all(pool)
             .await?;
@@ -552,17 +417,7 @@ impl CachedEntry {
                 }
 
                 let row_id = row.id.clone();
-                let row_alias = row.alias.clone();
-                let remove_matching_key = |x: &&str| {
-                    x != &&*row_id
-                        && !row_alias.as_ref().is_some_and(|y| {
-                            if type_.case_sensitive_alias().unwrap_or(true) {
-                                x == y
-                            } else {
-                                y.to_lowercase() == x.to_lowercase()
-                            }
-                        })
-                };
+                let remove_matching_key = |x: &&str| x != &&*row_id;
 
                 if let Some(data) = parsed_data {
                     if data.get_type() != type_ {
@@ -589,13 +444,12 @@ impl CachedEntry {
             }
         }
 
-        if let Some((instances_dir, fetch_semaphore, sessions)) = fetch
+        if let Some((fetch_semaphore, sessions)) = fetch
             && !remaining_keys.is_empty()
         {
             let res = Self::fetch_many(
                 type_,
                 remaining_keys.clone(),
-                instances_dir,
                 fetch_semaphore,
                 sessions,
             )
@@ -625,7 +479,7 @@ impl CachedEntry {
             }
         }
 
-        if let Some((instances_dir, fetch_semaphore, sessions)) = fetch
+        if let Some((fetch_semaphore, sessions)) = fetch
             && !expired_keys.is_empty()
             && (cache_behaviour == CacheBehaviour::StaleWhileRevalidate
                 || cache_behaviour
@@ -634,12 +488,10 @@ impl CachedEntry {
             let pool = pool.clone();
             let fetch_semaphore = fetch_semaphore.clone();
             let sessions = sessions.clone();
-            let instances_dir = instances_dir.map(Path::to_path_buf);
             tokio::task::spawn(async move {
                 let values = Self::fetch_many(
                     type_,
                     expired_keys,
-                    instances_dir.as_deref(),
                     &fetch_semaphore,
                     &sessions,
                 )
@@ -662,7 +514,6 @@ impl CachedEntry {
     async fn fetch_many(
         type_: CacheValueType,
         keys: DashSet<impl Display + Eq + Hash + Serialize>,
-        instances_dir: Option<&Path>,
         fetch_semaphore: &FetchSemaphore,
         sessions: &Sessions,
     ) -> crate::Result<Vec<(Self, bool)>> {
@@ -710,76 +561,8 @@ impl CachedEntry {
 
                 vals
             }
-            CacheValueType::FileHash => {
-                let instances_dir =
-                    instances_dir.ok_or(ErrorKind::InputError(
-                        "file hashes are read with get_file_hash_many"
-                            .to_string(),
-                    ))?;
-
-                async fn hash_file(
-                    instances_dir: &Path,
-                    key: String,
-                ) -> crate::Result<(CachedEntry, bool)> {
-                    let path = file_hash_path_from_cache_key(&key).ok_or(
-                        ErrorKind::InputError(format!(
-                            "invalid file hash cache key {key}"
-                        )),
-                    )?;
-
-                    let full_path = instances_dir.join(path);
-
-                    let mut file = tokio::fs::File::open(&full_path).await?;
-                    let metadata = file.metadata().await?;
-                    let size = metadata.len();
-                    let modified_at_ns = file_modified_at_ns(&metadata)?;
-
-                    let mut hasher = sha1_smol::Sha1::new();
-
-                    let mut buffer = vec![0u8; 262144]; // 256KiB
-                    loop {
-                        use tokio::io::AsyncReadExt;
-                        let bytes_read = file.read(&mut buffer).await?;
-                        if bytes_read == 0 {
-                            break;
-                        }
-                        hasher.update(&buffer[..bytes_read]);
-                    }
-
-                    let hash = hasher.digest().to_string();
-
-                    Ok((
-                        CacheValue::FileHash(CachedFileHash {
-                            path: path.to_string(),
-                            size,
-                            modified_at_ns,
-                            hash,
-                            project_type: ProjectType::get_from_parent_folder(
-                                &full_path,
-                            ),
-                            project_id: None,
-                            version_id: None,
-                        })
-                        .get_entry(),
-                        true,
-                    ))
-                }
-
-                use futures::stream::StreamExt;
-                let results: Vec<_> = futures::stream::iter(keys)
-                    .map(|x| hash_file(instances_dir, x.to_string()))
-                    .buffer_unordered(64) // hash 64 files at once
-                    .collect::<Vec<_>>()
-                    .await
-                    .into_iter()
-                    .filter_map(|x| x.ok())
-                    .collect();
-
-                results
-            }
             // Written where they are learned, never fetched.
-            CacheValueType::ModpackFiles
-            | CacheValueType::EmbeddedContentMetadata => vec![],
+            CacheValueType::ModpackFiles => vec![],
         })
     }
 
@@ -803,18 +586,8 @@ impl CachedEntry {
 
         let value = match type_ {
             CacheValueType::File => CacheValue::File(parse(data, id, "file")?),
-            CacheValueType::FileHash => {
-                CacheValue::FileHash(parse(data, id, "file_hash")?)
-            }
             CacheValueType::ModpackFiles => {
                 CacheValue::ModpackFiles(parse(data, id, "modpack_files")?)
-            }
-            CacheValueType::EmbeddedContentMetadata => {
-                CacheValue::EmbeddedContentMetadata(parse(
-                    data,
-                    id,
-                    "embedded_content_metadata",
-                )?)
             }
         };
 
@@ -868,29 +641,25 @@ impl CachedEntry {
     /// Deletes per-item API entries that expired more than [`EXPIRED_CACHE_RETENTION_SECS`] ago.
     ///
     /// Recently expired entries stay so they can still be served offline or while revalidating.
-    /// `ModpackFiles` and `EmbeddedContentMetadata` are permanent by design and are left alone.
+    /// `ModpackFiles` is permanent by design and is left alone.
     pub(crate) async fn purge_long_expired(
         exec: impl sqlx::Executor<'_, Database = sqlx::Sqlite>,
     ) -> crate::Result<u64> {
         Self::purge_expired_before(
-            &[CacheValueType::File, CacheValueType::FileHash],
+            &[CacheValueType::File],
             Utc::now().timestamp() - EXPIRED_CACHE_RETENTION_SECS,
             exec,
         )
         .await
     }
 
-    /// Deletes what can be downloaded again, however fresh. What a modpack or a file itself said
-    /// never changes, so it stays.
+    /// Deletes what can be downloaded again, however fresh. What a modpack said never
+    /// changes, so it stays.
     pub(crate) async fn purge_downloaded(
         exec: impl sqlx::Executor<'_, Database = sqlx::Sqlite>,
     ) -> crate::Result<u64> {
-        Self::purge_expired_before(
-            &[CacheValueType::File, CacheValueType::FileHash],
-            i64::MAX,
-            exec,
-        )
-        .await
+        Self::purge_expired_before(&[CacheValueType::File], i64::MAX, exec)
+            .await
     }
 
     async fn purge_expired_before(
@@ -962,41 +731,4 @@ impl CachedEntry {
 
         Ok(None)
     }
-}
-
-pub async fn cache_file_hash_metadata(
-    instance_id: &str,
-    path: &str,
-    size: u64,
-    modified_at_ns: u64,
-    hash: String,
-    project_type: Option<ProjectType>,
-    known_modrinth_file: Option<KnownModrinthFile<'_>>,
-    exec: impl sqlx::Executor<'_, Database = sqlx::Sqlite>,
-) -> crate::Result<()> {
-    let (project_id, version_id) =
-        known_modrinth_file.map_or((None, None), |metadata| {
-            (
-                Some(metadata.project_id.to_string()),
-                Some(metadata.version_id.to_string()),
-            )
-        });
-
-    // Streamed extraction already computed these values, so avoid buffering the file just to cache them.
-    CachedEntry::upsert_many(
-        &[CacheValue::FileHash(CachedFileHash {
-            path: format!("{instance_id}/{path}"),
-            size,
-            modified_at_ns,
-            hash,
-            project_type,
-            project_id,
-            version_id,
-        })
-        .get_entry()],
-        exec,
-    )
-    .await?;
-
-    Ok(())
 }

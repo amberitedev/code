@@ -1,12 +1,13 @@
 use super::Content;
 use crate::ErrorKind;
 use crate::state::{
-    CacheValue, CachedEmbeddedContentMetadata, CachedEntry, ContentFile,
-    EmbeddedContentMetadata, Instance, ModLoader, ProjectType,
+    ContentFile, EmbeddedContentMetadata, Instance, ModLoader, ProjectType,
 };
 use anyhow::Context;
 use bytes::Bytes;
 use futures::stream::{self, StreamExt};
+use rsfx::persistence::{Persistable, PrimaryKey};
+use rsfx::{Exit, Never};
 use serde_json::Value as JsonValue;
 use std::collections::{HashMap, HashSet};
 use std::fs::File;
@@ -20,6 +21,24 @@ const MAX_ICON_BYTES: u64 = 8 * 1024 * 1024;
 const PREFERRED_ICON_SIZE: u32 = 96;
 const MAX_NAME_CHARS: usize = 256;
 const MAX_VERSION_CHARS: usize = 128;
+
+/// What a content file with this SHA-1 says about itself to `loader`: `None` when nothing.
+#[derive(Clone, Debug)]
+pub(crate) struct Embedded {
+    sha1: String,
+    loader: ModLoader,
+}
+
+impl PrimaryKey for Embedded {
+    fn primary_key(&self) -> String {
+        format!("{}-{}", self.sha1, self.loader.as_str())
+    }
+}
+
+impl Persistable for Embedded {
+    type Success = Option<EmbeddedContentMetadata>;
+    type Error = Never;
+}
 
 pub(crate) struct ArchiveInspection {
     pub metadata: Option<EmbeddedContentMetadata>,
@@ -532,32 +551,28 @@ impl Content {
             return Ok(HashMap::new());
         }
 
-        let cache_keys = candidates
+        let files = candidates
             .keys()
-            .map(|hash| metadata_cache_key(hash, loader))
+            .map(|sha1| Embedded {
+                sha1: sha1.clone(),
+                loader,
+            })
             .collect::<Vec<_>>();
-        let cache_key_refs =
-            cache_keys.iter().map(String::as_str).collect::<Vec<_>>();
-        let cached = CachedEntry::get_embedded_content_metadata_many(
-            &cache_key_refs,
-            None,
-            &self.pool,
-            &self.api_semaphore,
-            &self.sessions,
-        )
-        .await?;
+        let saved = self.embedded.get_many(&files).await?;
         let mut resolved = HashMap::new();
         let mut resolved_hashes = HashSet::new();
-        for cached in cached {
-            let icon_exists = cached
-                .metadata
+        for (file, saved) in files.into_iter().zip(saved) {
+            let Some(Exit::Success { value: metadata }) = saved else {
+                continue;
+            };
+            let icon_exists = metadata
                 .as_ref()
                 .and_then(|metadata| metadata.icon_path.as_deref())
                 .is_none_or(|path| Path::new(path).is_file());
             if icon_exists {
-                resolved_hashes.insert(cached.hash.clone());
-                if let Some(metadata) = cached.metadata {
-                    resolved.insert(cached.hash, metadata);
+                resolved_hashes.insert(file.sha1.clone());
+                if let Some(metadata) = metadata {
+                    resolved.insert(file.sha1, metadata);
                 }
             }
         }
@@ -620,25 +635,13 @@ impl Content {
             if let Some(metadata) = metadata.as_ref() {
                 resolved.insert(hash.clone(), metadata.clone());
             }
-            entries.push(
-                CacheValue::EmbeddedContentMetadata(
-                    CachedEmbeddedContentMetadata {
-                        cache_key: metadata_cache_key(&hash, loader),
-                        hash,
-                        metadata,
-                    },
-                )
-                .get_entry(),
-            );
+            let file = Embedded { sha1: hash, loader };
+            entries.push((file, Exit::succeed(metadata)));
         }
-        CachedEntry::upsert_many(&entries, &self.pool).await?;
+        self.embedded.set_many(&entries).await?;
 
         Ok(resolved)
     }
-}
-
-fn metadata_cache_key(hash: &str, loader: ModLoader) -> String {
-    format!("{hash}-{}", loader.as_str())
 }
 
 /// Whether a jar names itself client only, in the first metadata a server with `loader` reads (a

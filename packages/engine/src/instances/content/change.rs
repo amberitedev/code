@@ -1,16 +1,13 @@
-use super::Content;
 use super::install::{ContentScope, upsert_entry_for_file};
+use super::{Content, FileStamp};
 use crate::ErrorKind;
+use crate::state::ProjectType;
 use crate::state::content_store::{
     FileChangeRequest, FileContent, InstanceFileStatus, StoredFileHandle,
     content_file_path,
 };
 use crate::state::instances::adapters::sqlite::{content_rows, instance_rows};
 use crate::state::instances::{ContentSourceKind, InstanceFile};
-use crate::state::{
-    KnownModrinthFile, ProjectType, cache_file_hash_metadata,
-    file_modified_at_ns,
-};
 use anyhow::bail;
 use chrono::Utc;
 use std::path::Path;
@@ -157,18 +154,11 @@ impl<'a> InstanceContent<'a> {
             }
         };
 
-        if let PreparedChange::Install {
-            project_type,
-            origin,
-            ..
-        } = &prepared.change
+        if let PreparedChange::Install { .. } = &prepared.change
             && let ContentChangeResult::File(file) = &output
         {
-            if let Err(error) = self
-                .cache_install(file, *project_type, origin.as_ref())
-                .await
-            {
-                tracing::warn!(instance_id = %self.instance.id, %error, "Content installed, but metadata caching failed");
+            if let Err(error) = self.save_hash(file).await {
+                tracing::warn!(instance_id = %self.instance.id, %error, "Content installed, but its hash was not saved");
             }
             crate::changes::paths(
                 &self.content.pool,
@@ -632,12 +622,7 @@ impl<'a> InstanceContent<'a> {
         Ok(result)
     }
 
-    async fn cache_install(
-        &self,
-        file: &InstanceFile,
-        project_type: ProjectType,
-        origin: Option<&(String, String)>,
-    ) -> crate::Result<()> {
+    async fn save_hash(&self, file: &InstanceFile) -> crate::Result<()> {
         let physical_path = content_file_path(file);
         let metadata = fs::metadata(
             self.content
@@ -646,20 +631,9 @@ impl<'a> InstanceContent<'a> {
                 .await?,
         )
         .await?;
-        cache_file_hash_metadata(
-            &self.instance.path,
-            &physical_path,
-            metadata.len(),
-            file_modified_at_ns(&metadata)?,
-            file.sha1.clone(),
-            Some(project_type),
-            origin.map(|origin| KnownModrinthFile {
-                project_id: &origin.0,
-                version_id: &origin.1,
-            }),
-            &self.content.pool,
-        )
-        .await
+        let path = format!("{}/{physical_path}", self.instance.path);
+        let stamp = FileStamp::new(path, &metadata)?;
+        self.content.hashes.set(&stamp, file.sha1.clone()).await
     }
 }
 

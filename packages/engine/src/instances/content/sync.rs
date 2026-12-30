@@ -5,10 +5,7 @@ use crate::state::content_store::{
 };
 use crate::state::instances::adapters::{filesystem, sqlite};
 use crate::state::instances::{Instance, InstanceFile};
-use crate::state::{
-    CachedEntry, InstanceInstallStage, ModLoader, ProjectType,
-    file_hash_cache_key,
-};
+use crate::state::{InstanceInstallStage, ModLoader, ProjectType};
 use crate::util::server_files;
 use chrono::Utc;
 use copal_files::Folder;
@@ -112,36 +109,15 @@ impl Content {
             })
             .map(|file| file.relative_path.trim_end_matches(".disabled"))
             .collect::<HashSet<_>>();
-        let cache_keys = snapshot
+        let unmanaged = snapshot
             .values()
             .filter(|file| {
                 !managed_paths
                     .contains(file.relative_path.trim_end_matches(".disabled"))
             })
-            .map(|file| file.hash_cache_key.as_str())
-            .collect::<Vec<_>>();
-        let hashes = CachedEntry::get_file_hash_many(
-            &cache_keys,
-            &self.directories.instances_dir(),
-            None,
-            &self.pool,
-            &self.api_semaphore,
-            &self.sessions,
-        )
-        .await?;
-        let hashes_by_key = hashes
-            .into_iter()
-            .map(|hash| {
-                (
-                    file_hash_cache_key(
-                        hash.size,
-                        hash.modified_at_ns,
-                        hash.path.trim_end_matches(".disabled"),
-                    ),
-                    hash,
-                )
-            })
-            .collect::<HashMap<_, _>>();
+            .map(|file| file.stamp.clone())
+            .collect();
+        let hashes = self.hashes.get(unmanaged).await?;
 
         InstanceContent::with(&instance.id, self, |instance_content| async move {
     let instance = instance_content.instance();
@@ -272,13 +248,13 @@ impl Content {
             }
             continue;
         }
-        let Some(hash) = hashes_by_key
-            .get(scanned.hash_cache_key.trim_end_matches(".disabled"))
+        let Some(hash) = hashes
+            .get(&scanned.stamp)
             .filter(|_| {
                 snapshot
                     .get(&scanned.relative_path)
                     .is_some_and(|previous| {
-                        previous.hash_cache_key == scanned.hash_cache_key
+                        previous.stamp == scanned.stamp
                             && previous.is_symlink == scanned.is_symlink
                             && previous.has_linked_parent
                                 == scanned.has_linked_parent
@@ -300,7 +276,7 @@ impl Content {
             relative_path: scanned.relative_path.clone(),
             file_name: scanned.file_name.clone(),
             enabled: scanned.enabled,
-            sha1: hash.hash.clone(),
+            sha1: hash.clone(),
             size: scanned.size,
             missing: false,
             added_at: previous

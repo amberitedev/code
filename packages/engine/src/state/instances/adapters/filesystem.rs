@@ -1,4 +1,5 @@
-use crate::state::{ProjectType, file_hash_cache_key, file_modified_at_ns};
+use crate::instances::content::FileStamp;
+use crate::state::ProjectType;
 use crate::util::io::{self, IOError};
 use std::path::{Path, PathBuf};
 
@@ -8,7 +9,7 @@ pub struct ScannedContentFile {
     pub file_name: String,
     pub enabled: bool,
     pub size: u64,
-    pub hash_cache_key: String,
+    pub stamp: FileStamp,
     pub is_symlink: bool,
     pub has_linked_parent: bool,
 }
@@ -55,14 +56,12 @@ pub fn scan_content_files(
 
             let metadata = path.metadata().map_err(IOError::from)?;
             let size = metadata.len();
-            let modified_at_ns =
-                file_modified_at_ns(&metadata).map_err(IOError::from)?;
             let relative_path = format!("{folder}/{file_name}");
-            let hash_cache_key = file_hash_cache_key(
-                size,
-                modified_at_ns,
-                &format!("{instance_path}/{relative_path}"),
-            );
+            let stamp = FileStamp::new(
+                format!("{instance_path}/{relative_path}"),
+                &metadata,
+            )
+            .map_err(IOError::from)?;
 
             files.push(ScannedContentFile {
                 has_linked_parent,
@@ -70,7 +69,7 @@ pub fn scan_content_files(
                 file_name: file_name.to_string(),
                 enabled: !file_name.ends_with(".disabled"),
                 size,
-                hash_cache_key,
+                stamp,
                 is_symlink: path
                     .symlink_metadata()
                     .map_err(IOError::from)?

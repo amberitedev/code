@@ -10,6 +10,7 @@ use engine::ErrorKind;
 use engine::state::InstanceMetadata;
 use engine::state::instances::adapters::{filesystem, sqlite::content_rows};
 use parking_lot::Mutex;
+use rsfx::persistence::PrimaryKey;
 use std::collections::{BTreeMap, BTreeSet};
 use std::future::Future;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -286,7 +287,7 @@ async fn fingerprint(
     })
     .await??
     .into_iter()
-    .map(|file| (file.relative_path, file.hash_cache_key))
+    .map(|file| (file.relative_path, file.stamp.primary_key()))
     .collect::<Vec<_>>();
     let options = instance_dir(metadata, state).join("options.txt");
     match tokio::fs::read(options).await {

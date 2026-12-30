@@ -3,10 +3,9 @@ use super::archive::{self, ArchiveIndex};
 use crate::state::SyncedOptions;
 use anyhow::bail;
 use engine::ErrorKind;
-use engine::state::{CachedEntry, InstanceMetadata};
+use engine::state::InstanceMetadata;
 use engine::util::{fetch, io};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 rsfx::import!({ Project } from "@amberite/contracts/modrinth");
@@ -62,25 +61,13 @@ pub(super) async fn snapshot_instance(
         .into_iter()
         .filter(|f| f.enabled && f.relative_path.starts_with("mods/"))
         .collect();
-    let keys: Vec<_> =
-        scanned.iter().map(|f| f.hash_cache_key.as_str()).collect();
-    let hashes = CachedEntry::get_file_hash_many(
-        &keys,
-        &state.directories.instances_dir(),
-        None,
-        state.pool(),
-        &state.api_semaphore,
-        &state.sessions,
-    )
-    .await?;
-    let by_path: BTreeMap<_, _> =
-        hashes.into_iter().map(|h| (h.path, h.hash)).collect();
+    let stamps = scanned.iter().map(|f| f.stamp.clone()).collect();
+    let mut hashes = state.content.hashes.get(stamps).await?;
     let mut mods = Vec::new();
     for file in scanned {
         let path = instance_dir.join(&file.relative_path);
-        let key = format!("{}/{}", metadata.instance.path, file.relative_path);
-        let hash = match by_path.get(&key) {
-            Some(hash) => hash.clone(),
+        let hash = match hashes.remove(&file.stamp) {
+            Some(hash) => hash,
             None => fetch::sha1_file_async(&path).await?.1,
         };
         mods.push(ArchiveSource { hash, path });

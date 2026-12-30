@@ -7,7 +7,7 @@ use crate::install::{
     InstallPhaseDetails, InstallPhaseId, InstallProgress,
     InstallProgressReporter, InstallProgressSecondary,
 };
-use crate::instances::content::{ContentOrigin, InstallContent};
+use crate::instances::content::{ContentOrigin, FileStamp, InstallContent};
 use crate::pack::install_from::{
     EnvType, PackFile, PackFileHash, set_instance_information,
 };
@@ -1069,27 +1069,17 @@ async fn install_zipped_mrpack_files_with_reporter_inner(
                 .extract_entry(index, &path, &state.io_semaphore, None)
                 .await
         };
-        let (size, hash) = extract_result?;
-        let modified_at_ns =
-            crate::state::file_modified_at_ns(&io::metadata(&path).await?)?;
+        let (_, hash) = extract_result?;
+        let stamp = FileStamp::new(
+            format!("{instance_path}/{}", relative_override_file_path.as_str()),
+            &io::metadata(&path).await?,
+        )?;
 
         {
             state
                 .installs
                 .write_db(async {
-                    crate::state::cache_file_hash_metadata(
-                        &instance_path,
-                        relative_override_file_path.as_str(),
-                        size,
-                        modified_at_ns,
-                        hash.clone(),
-                        ProjectType::get_from_parent_folder(
-                            relative_override_file_path.as_str(),
-                        ),
-                        None,
-                        &state.pool,
-                    )
-                    .await?;
+                    state.content.hashes.set(&stamp, hash.clone()).await?;
 
                     if managed
                         && let Some(project_type) =

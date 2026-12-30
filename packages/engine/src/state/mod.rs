@@ -3,7 +3,7 @@ use crate::access::BoxFuture;
 use crate::api::metadata::GameVersions;
 use crate::feeds::Feeds;
 use crate::install::recovery::UpdateBackups;
-use crate::instances::content::Content;
+use crate::instances::content::{Content, FileHashes};
 use crate::instances::content_groups::ContentGroups;
 use crate::instances::diagnostics::{Diagnostics, NoSecrets, Secrets};
 use crate::instances::files::{Files, Uploads};
@@ -447,6 +447,9 @@ impl Engine {
             feeds: feeds.clone(),
             icons: icons.clone(),
             modrinth: modrinth.clone(),
+            hashes: FileHashes::new(&saved, directories.instances_dir()),
+            // What a file says about itself never changes.
+            embedded: saved.make("embedded_metadata", |_, _| None),
             sessions: sessions.clone(),
             api_semaphore: api_semaphore.clone(),
             fetch_semaphore: fetch_semaphore.clone(),
