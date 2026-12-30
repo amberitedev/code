@@ -1,0 +1,45 @@
+name: proof
+# Throwaway: what a power cut does to a world with both saving patches. Never merged.
+on:
+  push:
+    branches: [proof/copal-run-players]
+permissions:
+  contents: read
+concurrency:
+  group: proof-players
+  cancel-in-progress: true
+jobs:
+  players:
+    name: players ${{ matrix.server }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { server: vanilla-1.8.9, protocol: 47 }
+          - { server: forge-1.12.2, protocol: 340 }
+          - { server: paper-1.15.2, protocol: 578 }
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@b843ebf9b913146b38da2eaa7aeddf76074ae1ad # v6.1.0
+        with:
+          distribution: zulu
+          java-version: |
+            8
+            21
+      - run: (cd packages/copal/run/agent && rm copal-run-agent.jar && JAVA_HOME=$JAVA_HOME_21_X64 sh ./gradlew --no-daemon -q shadowJar && sha256sum copal-run-agent.jar)
+      - if: matrix.server == 'vanilla-1.8.9'
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with: { name: agent-players, path: packages/copal/run/agent/copal-run-agent.jar }
+      - run: (cd packages/copal/run/agent && grep -q "System.setIn(new NoInput());" src/main/java/copal/run/agent/Agent.java && sed -i "/System.setIn(new NoInput());/d" src/main/java/copal/run/agent/Agent.java && rm copal-run-agent.jar && JAVA_HOME=$JAVA_HOME_21_X64 sh ./gradlew --no-daemon -q shadowJar && sha256sum copal-run-agent.jar)
+      - run: |
+          bash proof/servers.sh "$RUNNER_TEMP/servers" ${{ matrix.server }}
+          mkdir -p "$RUNNER_TEMP/base"; port=25700; jar=$PWD/packages/copal/run/agent/copal-run-agent.jar
+          for run in "plain 1" "$jar 1" "$jar 2" "$jar 3"; do
+            port=$((port + 1))
+            sudo PORT=$port python3 proof/old.py "$RUNNER_TEMP/servers/${{ matrix.server }}" ${{ matrix.protocol }} 12 "$RUNNER_TEMP/base" $run > "$port.log" 2>&1 &
+          done
+          wait; tail -n 45 257*.log | cut -c1-900; [ "$(grep -l RESULT 257*.log | wc -l)" = 4 ]; ! grep -h "could not change" 257*.log
