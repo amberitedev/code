@@ -1,5 +1,6 @@
 //! How a program gets its connection to a server: it listens, leaves a note about that in the run
-//! folder, and the server connects to it. `Dialer.java` is the other end.
+//! folder, and the server connects to it. `Dialer.java` is the other end. A server in a Windows
+//! sandbox does that over a [`Pipe`].
 //!
 //! It is this way around because nobody can connect to a program in a Windows sandbox. A note is for
 //! one connection, so there is no address that has to be kept: whoever finds the server again leaves
@@ -10,6 +11,8 @@ use std::{
     net::Ipv4Addr,
     path::{Path, PathBuf},
 };
+#[cfg(windows)]
+use {rsfx::clock, std::time::Duration};
 
 use futures::{StreamExt, stream::FuturesUnordered};
 use hmac::{Hmac, KeyInit, Mac};
@@ -20,6 +23,8 @@ use tokio::{
 };
 
 use crate::files::{blocking, create_new};
+#[cfg(windows)]
+use crate::pipe::Pipe;
 
 /// What the name of a note starts with.
 pub const NOTE: &str = "dial-";
@@ -33,6 +38,16 @@ pub struct Invitation {
 
 struct Note(PathBuf);
 
+impl Note {
+    /// All of it is in the name, so the server never reads half of it, nor needs to be allowed to
+    /// read a file of ours.
+    async fn leave(run_folder: &Path, says: &str) -> io::Result<Self> {
+        let note = run_folder.join(format!("{NOTE}{says}"));
+        // Made in there, so that it is also taken away when nobody waits for it any more.
+        blocking(move || create_new(&note).map(|_| Self(note))).await
+    }
+}
+
 impl Drop for Note {
     fn drop(&mut self) {
         let _ = std::fs::remove_file(&self.0);
@@ -43,16 +58,13 @@ impl Invitation {
     pub async fn leave(run_folder: &Path) -> io::Result<Self> {
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await?;
         let port = listener.local_addr()?.port();
-        // All of it is in the name, so the server never reads half of it, nor needs to be allowed to
-        // read a file of ours. Nobody can know the name before it is there.
+        // Nobody can know the name before it is there.
         let name = u64::from_le_bytes(random()?);
-        let note = run_folder.join(format!("{NOTE}{port}-{name:016x}"));
-        // Made in there, so that it is also taken away when nobody waits for it any more.
-        let note = blocking(move || create_new(&note).map(|_| Note(note)));
+        let says = format!("{port}-{name:016x}");
         Ok(Self {
             listener,
             port,
-            _note: note.await?,
+            _note: Note::leave(run_folder, &says).await?,
         })
     }
 
@@ -86,6 +98,33 @@ impl Invitation {
                     }
                 }
             }
+        }
+    }
+}
+
+/// How long proving may take over a pipe, so that who says nothing does not take all the time there is.
+#[cfg(windows)]
+const PROVES_WITHIN: Duration = Duration::from_secs(2);
+
+/// The same as an [`Invitation`], over a [`Pipe`] that only `sandbox` and our own user can open. That
+/// is for one, so when another program of our user opens it first, the server gets a new one.
+#[cfg(windows)]
+pub async fn over_pipe(
+    run_folder: &Path,
+    sandbox: &str,
+    token: &str,
+) -> io::Result<impl AsyncRead + AsyncWrite + use<>> {
+    loop {
+        let random = format!("{:032x}", u128::from_le_bytes(random()?));
+        let name = format!("copal-run-{random}");
+        let pipe = Pipe::listen(&name, sandbox)?;
+        let _note = Note::leave(run_folder, &format!("pipe-{random}")).await?;
+        let Ok(mut stream) = pipe.opened().await else {
+            continue;
+        };
+        let proves = prove(&mut stream, name.as_bytes(), token);
+        if let Ok(Ok(())) = clock::timeout(PROVES_WITHIN, proves).await {
+            return Ok(stream);
         }
     }
 }
@@ -199,6 +238,58 @@ mod tests {
         // Nor does a note stay behind when nobody answered.
         drop(Invitation::leave(&folder).await.unwrap());
         assert!(notes().is_empty());
+        fs::remove_dir_all(&folder).unwrap();
+    }
+
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn only_who_knows_the_token_gets_the_pipe() {
+        use std::{fs::File, io::Write as _};
+
+        let folder = std::env::temp_dir()
+            .join(format!("copal-run-dial-pipe-{}", std::process::id()));
+        fs::create_dir_all(&folder).unwrap();
+        let looks = folder.clone();
+        // Java's own reading and writing waits too.
+        let server = tokio::task::spawn_blocking(move || {
+            let mut before = None;
+            let mut open = || {
+                let note = loop {
+                    let note = fs::read_dir(&looks).unwrap().next();
+                    let note = note.map(|note| note.unwrap().file_name());
+                    if note.is_some() && note != before {
+                        break note.unwrap();
+                    }
+                };
+                before = Some(note.clone());
+                let note = note.into_string().unwrap();
+                let name = note.strip_prefix("dial-pipe-").unwrap();
+                let name = format!("copal-run-{name}");
+                let at = |end| format!(r"\\.\pipe\{name}-{end}");
+                let from_us = File::open(at("in")).unwrap();
+                let to_us =
+                    File::options().write(true).open(at("out")).unwrap();
+                (name, from_us, to_us)
+            };
+            drop(open());
+            let _silent = open();
+            for known in ["another", "token"] {
+                let (name, mut from_us, mut to_us) = open();
+                let (ours, mut theirs) = ([7; 32], [0; 32]);
+                to_us.write_all(&ours).unwrap();
+                io::Read::read_exact(&mut from_us, &mut theirs).unwrap();
+                let answer =
+                    mac(known, "agent", name.as_bytes(), &ours, &theirs);
+                to_us.write_all(&answer.finalize().into_bytes()).unwrap();
+                let _ = to_us.write_all(known.as_bytes());
+            }
+        });
+        let connected = over_pipe(&folder, "S-1-15-3-1", "token").await;
+        let mut said = [0; 5];
+        connected.unwrap().read_exact(&mut said).await.unwrap();
+        assert_eq!(&said, b"token");
+        server.await.unwrap();
+        assert!(fs::read_dir(&folder).unwrap().next().is_none());
         fs::remove_dir_all(&folder).unwrap();
     }
 }
