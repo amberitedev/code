@@ -51,6 +51,7 @@ export type Net = typeof Net.Type
 
 export const ServerPower = Schema.Literals([
 	'stopped',
+	/** Until players can join: its Java starts, then its world loads. */
 	'starting',
 	'running',
 	'stopping',

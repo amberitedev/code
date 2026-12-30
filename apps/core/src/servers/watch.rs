@@ -55,6 +55,8 @@ pub struct Insight {
     pub frozen: bool,
     /// The world has loaded and the server takes commands.
     pub ready: bool,
+    /// Nobody can join yet. Not said of a server an earlier Core started until it says so itself.
+    pub loading: bool,
 }
 
 /// What Core knows about a running server, for the run `run`.
@@ -109,6 +111,7 @@ impl Insight {
             players_checked: true,
             frozen,
             ready: self.ready,
+            loading: self.loading,
         };
         changes
     }
@@ -131,20 +134,28 @@ impl Servers {
         earlier: bool,
     ) {
         let java = Arc::new(java);
-        let run = self.watch(id, Some(Arc::clone(&java)));
+        let run = self.watch(id, Some(Arc::clone(&java)), !earlier);
         if let Some(me) = self.me.upgrade() {
             tokio::spawn(me.follow(id.to_owned(), run, run_id, java, earlier));
         }
     }
 
-    pub(super) fn watch(&self, id: &str, java: Option<Arc<Server>>) -> u64 {
+    pub(super) fn watch(
+        &self,
+        id: &str,
+        java: Option<Arc<Server>>,
+        loading: bool,
+    ) -> u64 {
         let run = RUNS.fetch_add(1, Ordering::Relaxed);
         self.watched().insert(
             id.into(),
             Watched {
                 run,
                 java,
-                insight: Insight::default(),
+                insight: Insight {
+                    loading,
+                    ..Insight::default()
+                },
                 whitelist: None,
                 leaving: Vec::new(),
             },
@@ -495,11 +506,9 @@ impl Servers {
             }
             generation = actions;
             // A version that takes no commands says so when it gets one.
-            ready = ready
-                || matches!(
-                    java.state().await,
-                    Ok(State::Ready | State::Misfit(_))
-                );
+            let state = if ready { None } else { java.state().await.ok() };
+            ready =
+                ready || matches!(state, Some(State::Ready | State::Misfit(_)));
             let stats = java.stats().await;
             if stats.is_ok() {
                 answered_at = Some(Instant::now());
@@ -514,6 +523,8 @@ impl Servers {
                 };
                 let was = this.insight.clone();
                 this.insight.ready = ready;
+                this.insight.loading = !ready
+                    && (this.insight.loading || state == Some(State::Starting));
                 let changes = this.insight.update(stats, silent);
                 if this.insight != was {
                     self.list_changed();
@@ -570,7 +581,7 @@ impl Servers {
     /// so nothing ends it but [`pretend_ended`](Self::pretend_ended).
     pub(crate) fn pretend_running(&self, id: &str) {
         self.live().insert(id.into(), Phase::Running);
-        self.watch(id, None);
+        self.watch(id, None, false);
         if let Some(watched) = self.watched().get_mut(id) {
             watched.insight.ready = true;
         }
@@ -581,6 +592,12 @@ impl Servers {
         self.live().remove(id);
         self.watched().remove(id);
         let _ = self.events.send(Lifecycle::Ended(id.into()));
+    }
+
+    pub(crate) fn pretend_loading(&self, id: &str, loading: bool) {
+        if let Some(watched) = self.watched().get_mut(id) {
+            watched.insight.loading = loading;
+        }
     }
 
     pub(super) fn pretend_frozen(&self, id: &str, frozen: bool) {

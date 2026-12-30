@@ -979,7 +979,7 @@ pub async fn restart(
     let servers = all(client).await?;
     let on: Vec<Server> = servers
         .iter()
-        .filter(|server| server.power == ServerPower::Running)
+        .filter(|server| can_restart(&server.power))
         .cloned()
         .collect();
     let chosen = match names {
@@ -1015,7 +1015,7 @@ pub async fn restart(
                 }
             }
         };
-        if server.power != ServerPower::Running {
+        if !can_restart(&server.power) {
             ui.say(
                 Mark::Info,
                 format!(
@@ -1232,6 +1232,11 @@ pub fn is_up(state: &ServerPower) -> bool {
         state,
         ServerPower::Starting | ServerPower::Running | ServerPower::Stopping
     )
+}
+
+/// One that loads its world finishes that first.
+fn can_restart(state: &ServerPower) -> bool {
+    matches!(state, ServerPower::Starting | ServerPower::Running)
 }
 
 async fn power(

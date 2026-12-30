@@ -396,7 +396,7 @@ impl Servers {
                 Err(error) => {
                     warn!(server = %id, %error, "could not tell whether the server runs");
                     self.live().insert(id.clone(), Phase::Running);
-                    self.watch(&id, None);
+                    self.watch(&id, None, false);
                     if let Some(me) = self.me.upgrade() {
                         tokio::spawn(me.look_again(id));
                     }

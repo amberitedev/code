@@ -33,7 +33,7 @@ use crate::{
 
 rsfx::import!({
     Action, BackupStatus, LinkedPackState, OperationState, OperationType,
-    PowerAction, ServerState
+    PowerAction, ServerPower, ServerState
 } from "@amberite/contracts/core");
 rsfx::import!({ Instance, InstanceInstallStage, ReleaseChannel } from "@amberite/contracts/engine");
 
@@ -1358,6 +1358,19 @@ async fn a_version_that_failed_is_refused_a_second_and_applies_on_a_retry() {
     retry_update(&core).await;
     linked_until(&owner, None).await;
     assert_eq!(stub::left(&core.server), 0);
+}
+
+#[tokio::test]
+async fn a_server_is_starting_until_players_can_join() {
+    let core = core().await;
+    let owner = core.client(&core.sign_in("owner").await).await;
+    core.state.servers.pretend_running(&core.server);
+    for (loading, power) in
+        [(true, ServerPower::Starting), (false, ServerPower::Running)]
+    {
+        core.state.servers.pretend_loading(&core.server, loading);
+        assert_eq!(servers(&owner).await[0].power, power);
+    }
 }
 
 #[tokio::test]

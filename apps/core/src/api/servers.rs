@@ -418,6 +418,14 @@ async fn power_of(
 ) -> sqlx::Result<ServerPower> {
     Ok(match phase {
         Some(Phase::Starting) => ServerPower::Starting,
+        Some(Phase::Running)
+            if state
+                .servers
+                .insight(id)
+                .is_some_and(|insight| insight.loading) =>
+        {
+            ServerPower::Starting
+        }
         Some(Phase::Running) => ServerPower::Running,
         Some(Phase::Stopping) => ServerPower::Stopping,
         Some(Phase::Installing) => ServerPower::Stopped,
