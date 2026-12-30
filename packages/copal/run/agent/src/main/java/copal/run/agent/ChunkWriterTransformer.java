@@ -29,6 +29,8 @@ final class ChunkWriterTransformer implements ClassFileTransformer {
     private static final String KEEPS_ONE = "Set.contains Map.put ?()? ?(?)V";
     /** From then on Minecraft itself lets only one thread at a time do this. */
     private static final String SINCE_1_13 = "Map.entrySet Set.iterator Iterator.hasNext ";
+    /** Paper 1.9.4 to 1.11.2: only one thread gets a chunk, and a newer one stays in the queue. */
+    private static final String PAPERS_QUEUE = "ConcurrentLinkedQueue.poll ";
 
     @Override
     public byte[] transform(
@@ -54,7 +56,8 @@ final class ChunkWriterTransformer implements ClassFileTransformer {
             if (!method.desc.equals("()Z") || !logs(method)) {
                 continue;
             }
-            if (Calls.of(node, method).startsWith(SINCE_1_13)) {
+            String calls = Calls.of(node, method);
+            if (calls.startsWith(SINCE_1_13) || calls.startsWith(PAPERS_QUEUE)) {
                 return null;
             }
             if (writesOne != null) {
