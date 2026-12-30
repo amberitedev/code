@@ -1,6 +1,7 @@
 //! Real sandboxes, started from this test program, that say what Windows let them do.
 
 use std::{
+    ffi::OsStr,
     io::{BufRead, BufReader, PipeReader, PipeWriter, Read, Write},
     net::{Ipv4Addr, TcpListener, TcpStream},
     os::windows::{
@@ -73,13 +74,9 @@ struct Fixture {
 impl Fixture {
     fn new() -> Self {
         let turn = TURN.lock().unwrap_or_else(PoisonError::into_inner);
-        // `TMP` can be below a folder of an administrator, which would have to open it up for Java.
-        let temporary =
-            PathBuf::from(std::env::var_os("LOCALAPPDATA").unwrap())
-                .join("Temp");
         Self {
             identity: format!("CopalSandboxTest.{}", uuid::Uuid::now_v7()),
-            dir: tempfile::tempdir_in(temporary).unwrap(),
+            dir: tempfile::tempdir().unwrap(),
             _turn: turn,
         }
     }
@@ -397,18 +394,46 @@ async fn a_start_that_fails_takes_its_access_back() {
     assert_eq!(prepared.old_effective(), []);
 }
 
+fn run(program: &str, args: &[&OsStr]) {
+    let done = Command::new(program).args(args).output().unwrap();
+    assert!(done.status.success(), "{done:?}");
+}
+
 /// Runs the Java of this computer, which building the agent needs too.
 #[tokio::test]
-async fn java_finds_its_files_and_still_refuses_links() {
+async fn java_finds_its_files_below_a_folder_of_an_administrator() {
     let fixture = Fixture::new();
-    let folder = fixture.folder("Game");
+    let closed = fixture.folder(r"Own\Closed");
+    let user = std::env::var("USERNAME").unwrap();
+    // As in a folder that an administrator made, the user can do all but change its permissions
+    run(
+        "icacls",
+        &[
+            closed.as_os_str(),
+            "/inheritance:r".as_ref(),
+            "/grant:r".as_ref(),
+            "*S-1-3-4:M".as_ref(),
+            format!("{user}:(OI)(CI)(IO)F").as_ref(),
+        ],
+    );
+    let folder = fixture.folder(r"Own\Closed\Game").canonicalize().unwrap();
+    let folder = appcontainer::strip_verbatim_prefix(&folder);
     let outside = fixture.folder("outside");
-    let made = Command::new("cmd")
-        .args(["/C", "mklink", "/J"])
-        .args([&folder.join("link"), &outside])
-        .output()
-        .unwrap();
-    assert!(made.status.success(), "{made:?}");
+    for (link, to) in [
+        (folder.join("link"), &outside),
+        (closed.join("link"), &folder),
+    ] {
+        run(
+            "cmd",
+            &[
+                "/C".as_ref(),
+                "mklink".as_ref(),
+                "/J".as_ref(),
+                link.as_ref(),
+                to.as_ref(),
+            ],
+        );
+    }
     let program = folder.join("Paths.java");
     std::fs::write(&program, include_str!("tests/Paths.java")).unwrap();
 
@@ -421,8 +446,7 @@ async fn java_finds_its_files_and_still_refuses_links() {
     command.read_write_paths.push(folder.clone());
     let mut sandbox = fixture.start(command).await;
 
-    let real = folder.canonicalize().unwrap().join("file.txt");
-    let real = appcontainer::strip_verbatim_prefix(&real);
+    let real = folder.join("file.txt");
     assert_eq!(sandbox.next(), real.display().to_string());
     assert_eq!(sandbox.next(), "AccessDeniedException");
     assert_eq!(sandbox.next(), "NoSuchFileException");
@@ -431,6 +455,9 @@ async fn java_finds_its_files_and_still_refuses_links() {
     assert_eq!(sandbox.next(), "0", "free space of a missing file");
     assert_eq!(sandbox.next(), "true", "writing a zip");
     assert_eq!(sandbox.next(), "false", "writing to Java itself");
+    for what in ["a link in", "another file in", "the names in"] {
+        assert_eq!(sandbox.next(), "AccessDeniedException", "{what} Closed");
+    }
     sandbox.finish().await;
 }
 

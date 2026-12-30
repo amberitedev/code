@@ -4,6 +4,7 @@ import java.nio.file.FileSystems;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Map;
+import java.util.stream.Stream;
 
 /** Says what Java finds in the folder it is given. */
 public class Paths {
@@ -26,6 +27,14 @@ public class Paths {
             return Files.size(folder.resolve("made.zip")) > 0;
         });
         say(() -> Files.isWritable(Path.of(System.getProperty("java.home"), "release")));
+        Path closed = folder.getParent();
+        say(() -> closed.resolve("link").resolve("file.txt").toRealPath());
+        say(() -> Files.readString(closed.resolve("file.txt")));
+        say(() -> {
+            try (Stream<Path> files = Files.list(closed)) {
+                return files.count();
+            }
+        });
     }
 
     private static void say(Question question) {

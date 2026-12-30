@@ -91,7 +91,7 @@ On Linux and macOS each process gets its own rules. On Windows every sandbox has
 What every sandbox on Windows still shares:
 
 - The identity's own folder in `%LOCALAPPDATA%\Packages` and its registry. Nothing we set points there, but a program that asks Windows for its app data folder gets it.
-- The names of the files next to a granted folder, and next to each folder above it, except in `C:\Users` and at the top of a drive.
+- The names of the files next to a granted folder, and next to each folder above it, except at the top of a drive, in `C:\Users`, and in a folder that only an administrator can open up.
 - Objects in memory that have a name, such as a mutex or a shared piece of memory. Another sandbox that knows the name can open them.
 - Window messages and the clipboard. Not tested.
 - Read-only files passed as shared, such as Java and the game's libraries.
@@ -100,13 +100,13 @@ What every sandbox on Windows still shares:
 On Windows an administrator has to allow this, once per `app_container_name`:
 
 - Connecting to programs outside of the sandbox on the same computer.
-- Reading a Java, or listing the names in a folder above something a sandbox was given, when that folder belongs to an administrator and is not in `Program Files`. A folder on another drive that an installer made is one.
+- Reading a Java that belongs to an administrator and is not in `Program Files`. Rare.
 
-No sandbox is let into the top of a drive or `C:\Users`. Java looks there to resolve a path, so on Windows every program with `is_jvm` gets our Java agent, which takes the names directly in those folders from the path instead. What is below is resolved and checked by Java as before. What still works differently in a sandbox:
+No sandbox is let into the top of a drive or `C:\Users`, and nobody is asked for a folder above the sandbox's own that belongs to an administrator, such as a `D:\Games` that an installer made. Java looks in all of them to resolve a path, so on Windows every program with `is_jvm` gets our Java agent. It is told exactly which folders above this sandbox's paths are closed, resolved again at every start, and takes those from there instead of looking. This gives no access: Windows still refuses everything else in them. What is below is resolved and checked by Java as before, links too. What still works differently in a sandbox:
 
 - A link inside a folder that a sandbox was given can't be resolved, so give it real paths. An administrator's permission does not help.
 - Java can't look at the top of a drive itself, and `Files.getFileStore` fails. `File.getUsableSpace` works.
-- `File.getCanonicalPath` keeps upper and lower case as they were typed.
+- `File.getCanonicalPath` keeps upper and lower case as they were typed. So does `Path.toRealPath` for the name directly in a closed folder, also when it is a short one such as `RUNNER~1`.
 
 # License
 

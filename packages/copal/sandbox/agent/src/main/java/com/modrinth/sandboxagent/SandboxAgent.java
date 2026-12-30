@@ -51,7 +51,7 @@ public class SandboxAgent {
             AuthTransformation.register(transformerMap, minecraftVersionInfo);
         }
 
-        boolean hasClosedFolders = System.getProperty(ClosedFolderTransformation.USERS_FOLDER) != null;
+        boolean hasClosedFolders = System.getProperty(ClosedFolderTransformation.CLOSED_FOLDERS) != null;
         if (hasClosedFolders) {
             ClosedFolderTransformation.register(transformerMap);
         }

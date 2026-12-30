@@ -210,27 +210,6 @@ fn spawn(
             .canonicalize()
             .with_context(|| format!("resolving {users_folder:?}"))?,
     );
-    if command.is_jvm {
-        // The program can change this copy, but only for itself
-        let agent = create_sandbox_agent(&private_dir)
-            .context("writing the Java agent")?;
-        let options = [
-            (format!("{JAVA_AGENT_JVM_ARGUMENT}:"), agent),
-            (
-                "-Dmodrinth.sandboxagent.usersfolder=".to_owned(),
-                users_folder.clone(),
-            ),
-            ("-Duser.home=".to_owned(), home.clone()),
-        ];
-        command.args.splice(
-            0..0,
-            options.map(|(option, path)| {
-                let mut option = OsString::from(option);
-                option.push(path);
-                option.into()
-            }),
-        );
-    }
 
     let environment = command.take_environment();
 
@@ -363,8 +342,6 @@ fn spawn(
     }
     for path in parents {
         instance_grants.extend(
-            // Some of these can belong to an administrator. Given to the identity, they are asked for
-            // once and not again for every label.
             Grant::from_path(&identity_text, &path, PermissionType::Traverse)
                 .with_context(|| {
                     anyhow!("creating traverse grant for {path:?}")
@@ -396,6 +373,7 @@ fn spawn(
         apply: Vec::new(),
     };
     let mut not_revoked = Vec::new();
+    let mut closed_folders = vec![users_folder.clone()];
 
     for grant in prepared.old_effective() {
         // Giving less than before takes the old access from what is inside the folder too
@@ -450,6 +428,13 @@ fn spawn(
                 format!("granting sandbox access to {path:?}")
             });
         }
+        // Such as `D:\Games`, made by an installer. It stays closed, and the Java agent does without it
+        if grant.permission == PermissionType::Traverse {
+            if !is_already_granted(grant).unwrap_or(false) {
+                closed_folders.push(strip_verbatim_prefix(&path));
+            }
+            continue;
+        }
 
         let mut grant = grant.clone();
         if grant.permission == PermissionType::Write
@@ -481,6 +466,32 @@ fn spawn(
         to_elevate.apply.push(grant);
     }
 
+    if command.is_jvm {
+        // The program can change this copy, but only for itself
+        let agent = create_sandbox_agent(&private_dir)
+            .context("writing the Java agent")?;
+        let options = [
+            (format!("{JAVA_AGENT_JVM_ARGUMENT}:"), agent.into()),
+            (
+                "-Dmodrinth.sandboxagent.closedfolders=".to_owned(),
+                closed_folders
+                    .iter()
+                    .map(|folder| folder.as_os_str())
+                    .collect::<Vec<_>>()
+                    .join(OsStr::new("|")),
+            ),
+            ("-Duser.home=".to_owned(), home.clone().into_os_string()),
+        ];
+        command.args.splice(
+            0..0,
+            options.map(|(option, value)| {
+                let mut option = OsString::from(option);
+                option.push(value);
+                option.into()
+            }),
+        );
+    }
+
     if command.allow_network
         && let Err(err) = try_set_network_isolation(&identity.as_psid())
     {
@@ -495,11 +506,7 @@ fn spawn(
     if to_elevate.allow_localhost || !to_elevate.apply.is_empty() {
         if command.may_elevate {
             elevate(env.make_helper, &to_elevate)?;
-        } else if let Some(grant) = to_elevate
-            .apply
-            .iter()
-            .find(|grant| grant.permission != PermissionType::Traverse)
-        {
+        } else if let Some(grant) = to_elevate.apply.first() {
             return Err(SandboxError::ElevationNeeded(strip_verbatim_prefix(
                 Path::new(&grant.path),
             ))
@@ -586,8 +593,8 @@ fn spawn(
     Ok(child)
 }
 
-/// Only an administrator may open these up, and no sandbox is ever let into them: the top of a drive,
-/// and the folder with all users. The Java agent finds real paths without them.
+/// No sandbox is ever let into these, not even when this program could: the top of a drive, and the
+/// folder with all users. The Java agent finds real paths without them.
 fn is_closed(path: &Path, users_folder: &Path) -> bool {
     path.parent().is_none()
         || paths_equal(
@@ -1646,9 +1653,7 @@ fn acl_eq(first: *const ACL, second: *const ACL) -> Result<bool> {
 struct ElevatedChanges {
     identity: String,
     allow_localhost: bool,
-    /// Reading files that are the same for all, and listing the folders above what one was given:
-    /// Java looks for each part of a path in the folder above it. Only drives that are in use, so
-    /// moving something to another drive asks again.
+    /// Reading files that are the same for all, such as a Java that belongs to an administrator.
     apply: Vec<Grant>,
 }
 
@@ -1678,7 +1683,7 @@ pub fn run_helper(
         ensure!(
             grant.sid == changes.identity
                 && grant.kind == GrantKind::File
-                && grant.permission != PermissionType::Write,
+                && grant.permission == PermissionType::Read,
             "an administrator can't be asked for {grant:?}"
         );
     }

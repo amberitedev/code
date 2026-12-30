@@ -21,13 +21,13 @@ import java.util.Set;
 import java.util.function.BiFunction;
 
 /**
- * Only an administrator could let the sandbox list the top of a drive or the folder with all users, and Java asks both
- * when it resolves a path. For exactly those it now takes the name that is in the path. Everything below them is
- * resolved and checked by Java as before.
+ * Only an administrator could let the sandbox list the top of a drive, the folder with all users, or another folder of an
+ * administrator above the sandbox's own. Java asks all of them when it resolves a path. For exactly those it now takes the
+ * name that the launcher resolved. Everything below them is resolved and checked by Java as before.
  */
 public class ClosedFolderTransformation {
-    /** The folder with all users. The top of each drive is always closed. */
-    public static final String USERS_FOLDER = "modrinth.sandboxagent.usersfolder";
+    /** Real paths with a `|` between them, which no name can have. The top of each drive is always closed. */
+    public static final String CLOSED_FOLDERS = "modrinth.sandboxagent.closedfolders";
 
     private static final String LINK_SUPPORT = "sun/nio/fs/WindowsLinkSupport";
     private static final String FILE_SYSTEM = "java/io/WinNTFileSystem";
@@ -170,6 +170,7 @@ public class ClosedFolderTransformation {
 
     // Replaces a 0, which Java also returns when it could not ask, and which looks like a full disk
     private static boolean transformSpace(ListIterator<AbstractInsnNode> it) {
+        boolean isChanged = false;
         while (it.hasNext()) {
             if (it.next().getOpcode() != Opcodes.LRETURN) {
                 continue;
@@ -191,41 +192,52 @@ public class ClosedFolderTransformation {
             it.add(new MethodInsnNode(Opcodes.INVOKEVIRTUAL, "java/lang/Long", "longValue", "()J"));
             it.add(isKnown);
             it.next();
+            isChanged = true;
         }
-        return true;
-    }
-
-    /** `C:` for the top of a drive. */
-    private static boolean isClosed(String folder) {
-        return folder.length() == 2 || folder.equalsIgnoreCase(System.getProperty(USERS_FOLDER));
+        return isChanged;
     }
 
     /**
-     * Adds the parts of a path that are directly in a closed folder, and returns where the rest starts. Stops at a link
-     * or at something it can not look at, so that Java refuses it as before.
+     * Adds the part of a path that the sandbox can't look at, and returns where the rest starts. The first name in the
+     * last closed folder is taken as it is too, unless it is a link or can't be looked at. Java then refuses it as before.
      */
     public static class SkipClosed implements BiFunction<String, StringBuilder, Integer> {
+        private static final String[] CLOSED = System.getProperty(CLOSED_FOLDERS, "").split("\\|");
+
         @Override
         public Integer apply(String path, StringBuilder real) {
-            int at = 3;
-            String folder = path.substring(0, 2);
-            while (at < path.length() && isClosed(folder)) {
-                int next = path.indexOf('\\', at);
-                int end = next == -1 ? path.length() : next;
-                String name = path.substring(at, end);
-                String entry = folder + "\\" + name;
-                // The launcher looked at the folder with all users itself
-                if (!isClosed(entry) && !isPlain(entry)) {
-                    break;
+            String closed = path.substring(0, 2);
+            for (String folder : CLOSED) {
+                if (folder.length() > closed.length() && isIn(folder, path)) {
+                    closed = folder;
                 }
-                real.append(name);
-                if (next != -1) {
+            }
+            int at = 3;
+            if (closed.length() > 2) {
+                real.append(closed, at, closed.length());
+                at = closed.length() + 1;
+                if (at <= path.length()) {
                     real.append('\\');
                 }
-                folder = entry;
-                at = end + 1;
             }
-            return at;
+            if (at >= path.length()) {
+                return at;
+            }
+            int next = path.indexOf('\\', at);
+            int end = next == -1 ? path.length() : next;
+            if (!isPlain(path.substring(0, end))) {
+                return at;
+            }
+            real.append(path, at, end);
+            if (next != -1) {
+                real.append('\\');
+            }
+            return end + 1;
+        }
+
+        private static boolean isIn(String folder, String path) {
+            return path.regionMatches(true, 0, folder, 0, folder.length())
+                    && (path.length() == folder.length() || path.charAt(folder.length()) == '\\');
         }
 
         private static boolean isPlain(String entry) {
