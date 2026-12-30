@@ -40,6 +40,20 @@ impl ModrinthCredentials {
         let Some(api) = api(sessions) else {
             return Ok(Some(self));
         };
+        let _turn = db.renewing.lock().await;
+        // A session looks different each time it is sealed, so it is compared unsealed.
+        let sealed: Option<String> = sqlx::query_scalar(
+            "SELECT session_id FROM modrinth_users WHERE id = ?",
+        )
+        .bind(&self.user_id)
+        .fetch_optional(db.pool())
+        .await?;
+        let Some(sealed) = sealed
+            .filter(|sealed| db.unseal(sealed).as_ref() == Some(&self.session))
+        else {
+            // Another renewal was first, or the account left.
+            return Self::get_active(db).await;
+        };
         let renewed = client(api, &self.session)?
             .call(backend_rpcs::RefreshSession)
             .await;
@@ -61,22 +75,11 @@ impl ModrinthCredentials {
                 return Ok(Some(self));
             }
         };
-        // A session looks different each time it is sealed, so it is compared unsealed.
-        let sealed: Option<String> = sqlx::query_scalar(
-            "SELECT session_id FROM modrinth_users WHERE id = ?",
-        )
-        .bind(&self.user_id)
-        .fetch_optional(db.pool())
-        .await?;
-        if let Some(sealed) = sealed
-            && db.unseal(&sealed).as_ref() == Some(&self.session)
-        {
-            write
-                .bind(&self.user_id)
-                .bind(sealed)
-                .execute(db.pool())
-                .await?;
-        }
+        write
+            .bind(&self.user_id)
+            .bind(sealed)
+            .execute(db.pool())
+            .await?;
         changed(db);
         let active = Self::get_active(db).await?;
         set_sessions(sessions, active.as_ref());
@@ -177,6 +180,20 @@ impl ModrinthCredentials {
         Ok(())
     }
 
+    /// Makes a saved account the signed-in one. It leaves the sessions alone: a renewal may be
+    /// about to write over the one it sent.
+    pub async fn activate(
+        user_id: &str,
+        db: &AccountDb,
+    ) -> engine::Result<Option<Self>> {
+        sqlx::query("UPDATE modrinth_users SET active = (id = ?)")
+            .bind(user_id)
+            .execute(db.pool())
+            .await?;
+        changed(db);
+        Self::get_active(db).await
+    }
+
     pub async fn deactivate_all(db: &AccountDb) -> engine::Result<()> {
         sqlx::query!(
             "
@@ -266,5 +283,51 @@ mod tests {
                 ModrinthCredentials::get_active(desktop.accounts()).await;
             assert_eq!(saved.unwrap().is_some(), stays);
         }
+    }
+
+    #[tokio::test]
+    async fn two_renewals_at_once_send_the_session_once() {
+        engine::install_crypto_provider();
+        let fake = FakeBackend::default();
+        fake.succeed::<RefreshSession>(serde_json::json!({
+            "id": "session", "userId": "user", "session": "new",
+            "created": "", "lastLogin": "", "expires": "", "refreshExpires": "",
+            "userAgent": "", "ip": "", "current": true,
+        }))
+        .fail::<RefreshSession>(BackendError::InvalidCredentials(
+            InvalidCredentials {
+                message: "replaced".into(),
+            },
+        ));
+        let server = fake
+            .server::<Refresh>()
+            .handle(fake.handler::<RefreshSession>())
+            .build()
+            .unwrap();
+        let backend = fake.serve(server).await;
+        let dir = tempfile::tempdir().unwrap();
+        let desktop = crate::data_dir::tests::open(
+            dir.path(),
+            Some(engine::AccountEndpoints::new(&backend).unwrap()),
+        )
+        .await
+        .unwrap();
+        let (db, sessions) = (desktop.accounts(), &desktop.sessions);
+        let account = ModrinthCredentials {
+            session: "old".into(),
+            expires: Utc::now() - Duration::days(1),
+            user_id: "user".into(),
+            active: true,
+        };
+        account.upsert(db).await.unwrap();
+
+        let both = tokio::join!(
+            ModrinthCredentials::get_and_refresh(db, sessions),
+            ModrinthCredentials::get_and_refresh(db, sessions),
+        );
+        for renewed in [both.0, both.1] {
+            assert_eq!(renewed.unwrap().unwrap().session, "new");
+        }
+        assert_eq!(fake.tags().len(), 1);
     }
 }
