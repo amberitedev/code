@@ -40,6 +40,31 @@ impl ModrinthCredentials {
         let Some(api) = api(sessions) else {
             return Ok(Some(self));
         };
+        let _turn = db.renewing.lock().await;
+        // The session that was sent is dead once the backend answers, so a page that closes must
+        // not stop this before the new one is saved.
+        rsfx::uninterruptible(self.send(db, sessions, api)).await
+    }
+
+    async fn send(
+        self,
+        db: &AccountDb,
+        sessions: &Sessions,
+        api: &url::Url,
+    ) -> engine::Result<Option<Self>> {
+        // A session looks different each time it is sealed, so it is compared unsealed.
+        let sealed: Option<String> = sqlx::query_scalar(
+            "SELECT session_id FROM modrinth_users WHERE id = ?",
+        )
+        .bind(&self.user_id)
+        .fetch_optional(db.pool())
+        .await?;
+        let Some(sealed) = sealed
+            .filter(|sealed| db.unseal(sealed).as_ref() == Some(&self.session))
+        else {
+            // Another renewal was first, or the account left.
+            return Self::get_active(db).await;
+        };
         let renewed = client(api, &self.session)?
             .call(backend_rpcs::RefreshSession)
             .await;
@@ -58,25 +83,14 @@ impl ModrinthCredentials {
             ),
             Err(error) => {
                 tracing::warn!("Could not renew the session: {error}");
-                return Ok(Some(self));
+                return Self::get_active(db).await;
             }
         };
-        // A session looks different each time it is sealed, so it is compared unsealed.
-        let sealed: Option<String> = sqlx::query_scalar(
-            "SELECT session_id FROM modrinth_users WHERE id = ?",
-        )
-        .bind(&self.user_id)
-        .fetch_optional(db.pool())
-        .await?;
-        if let Some(sealed) = sealed
-            && db.unseal(&sealed).as_ref() == Some(&self.session)
-        {
-            write
-                .bind(&self.user_id)
-                .bind(sealed)
-                .execute(db.pool())
-                .await?;
-        }
+        write
+            .bind(&self.user_id)
+            .bind(sealed)
+            .execute(db.pool())
+            .await?;
         changed(db);
         let active = Self::get_active(db).await?;
         set_sessions(sessions, active.as_ref());
@@ -177,6 +191,22 @@ impl ModrinthCredentials {
         Ok(())
     }
 
+    /// Makes a saved account the signed-in one. It leaves the sessions alone: a renewal may be
+    /// about to write over the one it sent.
+    pub async fn activate(
+        user_id: &str,
+        db: &AccountDb,
+    ) -> engine::Result<Option<Self>> {
+        sqlx::query(
+            "UPDATE modrinth_users SET active = (id = ?1) WHERE EXISTS (SELECT 1 FROM modrinth_users WHERE id = ?1)",
+        )
+        .bind(user_id)
+        .execute(db.pool())
+        .await?;
+        changed(db);
+        Self::get_active(db).await
+    }
+
     pub async fn deactivate_all(db: &AccountDb) -> engine::Result<()> {
         sqlx::query!(
             "
@@ -266,5 +296,104 @@ mod tests {
                 ModrinthCredentials::get_active(desktop.accounts()).await;
             assert_eq!(saved.unwrap().is_some(), stays);
         }
+    }
+
+    /// A desktop with an account whose session `old` ran out.
+    async fn ran_out(
+        dir: &std::path::Path,
+        backend: &str,
+    ) -> (crate::state::Desktop, ModrinthCredentials) {
+        let desktop = crate::data_dir::tests::open(
+            dir,
+            Some(engine::AccountEndpoints::new(backend).unwrap()),
+        )
+        .await
+        .unwrap();
+        let account = ModrinthCredentials {
+            session: "old".into(),
+            expires: Utc::now() - Duration::days(1),
+            user_id: "user".into(),
+            active: true,
+        };
+        account.upsert(desktop.accounts()).await.unwrap();
+        (desktop, account)
+    }
+
+    /// A backend that gives a new session once, and then knows none.
+    fn renews_once() -> FakeBackend {
+        let fake = FakeBackend::default();
+        fake.succeed::<RefreshSession>(serde_json::json!({
+            "id": "session", "userId": "user", "session": "new",
+            "created": "", "lastLogin": "", "expires": "", "refreshExpires": "",
+            "userAgent": "", "ip": "", "current": true,
+        }))
+        .fail::<RefreshSession>(BackendError::InvalidCredentials(
+            InvalidCredentials {
+                message: "replaced".into(),
+            },
+        ));
+        fake
+    }
+
+    #[tokio::test]
+    async fn two_renewals_at_once_send_the_session_once() {
+        engine::install_crypto_provider();
+        let fake = renews_once();
+        let server = fake
+            .server::<Refresh>()
+            .handle(fake.handler::<RefreshSession>())
+            .build()
+            .unwrap();
+        let backend = fake.serve(server).await;
+        let dir = tempfile::tempdir().unwrap();
+        let (desktop, account) = ran_out(dir.path(), &backend).await;
+        let (db, sessions) = (desktop.accounts(), &desktop.sessions);
+
+        let both = tokio::join!(
+            account.clone().renew(db, sessions),
+            account.renew(db, sessions),
+        );
+        for renewed in [both.0, both.1] {
+            assert_eq!(renewed.unwrap().unwrap().session, "new");
+        }
+        assert_eq!(fake.tags().len(), 1);
+    }
+
+    /// As when the page that asked for it closes.
+    #[tokio::test]
+    async fn a_renewal_stopped_while_the_backend_answers_keeps_the_new_session()
+    {
+        engine::install_crypto_provider();
+        let fake = renews_once();
+        let renewal = std::sync::Arc::new(std::sync::OnceLock::new());
+        let answer = fake.handler::<RefreshSession>();
+        let server = fake
+            .server::<Refresh>()
+            .handle({
+                let renewal = renewal.clone();
+                move |call: RefreshSession, context: rsfx::rpc::RpcContext| {
+                    let renewal: &rsfx::InterruptHandle =
+                        renewal.get().unwrap();
+                    renewal.interrupt();
+                    answer(call, context)
+                }
+            })
+            .build()
+            .unwrap();
+        let backend = fake.serve(server).await;
+        let dir = tempfile::tempdir().unwrap();
+        let (desktop, account) = ran_out(dir.path(), &backend).await;
+        let desktop = std::sync::Arc::new(desktop);
+
+        let fiber = rsfx::Fiber::spawn({
+            let desktop = desktop.clone();
+            async move { account.renew(desktop.accounts(), &desktop.sessions).await }
+        });
+        renewal.set(fiber.handle()).ok().unwrap();
+        fiber.join().await;
+
+        let saved = ModrinthCredentials::get_active(desktop.accounts()).await;
+        assert_eq!(saved.unwrap().unwrap().session, "new");
+        assert_eq!(desktop.sessions.backend().unwrap().bearer, "new");
     }
 }

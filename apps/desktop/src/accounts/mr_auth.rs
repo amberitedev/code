@@ -52,15 +52,16 @@ pub async fn set_active(
 ) -> engine::Result<()> {
     let users =
         ModrinthCredentials::get_all(state.accounts(), &state.sessions).await?;
-    let Some(mut creds) =
-        users.into_iter().find(|creds| creds.user_id == user_id)
-    else {
+    if !users.iter().any(|creds| creds.user_id == user_id) {
         bail!("tried to activate nonexistent Modrinth user with ID {user_id}");
-    };
+    }
 
-    creds.active = true;
-    creds.upsert(state.accounts()).await?;
-    crate::accounts::self_hosted::set_sessions(&state.sessions, Some(&creds));
+    let active =
+        ModrinthCredentials::activate(user_id, state.accounts()).await?;
+    crate::accounts::self_hosted::set_sessions(
+        &state.sessions,
+        active.as_ref(),
+    );
     reconnect_friends(state, presence).await?;
 
     Ok(())
