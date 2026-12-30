@@ -1281,7 +1281,9 @@ mod tests {
             .unwrap();
 
         let servers = Servers::open_for_test(paths, db.clone()).await;
-        platform::create(&servers.engine, "a", "A").await.unwrap();
+        platform::create(&servers.engine, "a", "A", 25565)
+            .await
+            .unwrap();
         assert_eq!(servers.phase("a"), Some(Phase::Running));
         assert_eq!(server_rows::open_runs(&db, "a").await.unwrap(), ["run"]);
         assert!(matches!(
