@@ -1,19 +1,18 @@
-use anyhow::bail;
-
-use super::Instances;
-use crate::ErrorKind;
+use super::{InstanceError, Instances};
+use crate::state::instances::RecordError;
 use crate::state::instances::adapters::sqlite::instance_rows;
 use crate::util::io;
 
 impl Instances {
     /// Deletes the instance with its files. [`crate::instance::remove`] first ends what works on it.
-    pub(crate) async fn remove(&self, instance_id: &str) -> crate::Result<()> {
+    pub(crate) async fn remove(
+        &self,
+        instance_id: &str,
+    ) -> Result<(), InstanceError> {
         let instance =
             instance_rows::get_instance_by_id(instance_id, &self.pool)
                 .await?
-                .ok_or(crate::ErrorKind::InputError(
-                    "unknown instance".to_string(),
-                ))?;
+                .ok_or(RecordError::NoInstance)?;
         // A host pass in flight, such as the App's synced options, writes into the folder this deletes.
         let _host_guard = self.hooks.removing().await;
         self
@@ -24,13 +23,15 @@ impl Instances {
                 .with_files(async {
                     let _store_lease = self.store.lease().await;
                     if self.processes.is_running(instance_id)
-                    .await?
+                    .await
+                    .map_err(InstanceError::Host)?
                     {
-                        bail!(ErrorKind::InputError(
-                            "stop this instance before removing it".to_string(),
-                        ));
+                        return Err(InstanceError::Running);
                     }
-                    self.store.recover(Some(instance_id)).await?;
+                    self.store
+                        .recover(Some(instance_id))
+                        .await
+                        .map_err(InstanceError::Host)?;
 
                     let row = instance_rows::delete_instance_by_id(
                         &instance.id,
@@ -57,7 +58,7 @@ impl Instances {
                                     .and(io::remove_dir_all(&path).await);
                             }
                         }
-                        Ok::<_, crate::Error>(removed?)
+                        removed
                     };
                     // A player's instance can have servers, which its row then refuses to leave.
                     // A server's row stays until its files are gone, so the Core can try again.

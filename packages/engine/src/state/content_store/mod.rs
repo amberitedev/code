@@ -16,7 +16,7 @@ pub(crate) use adapters::sqlite::{
 };
 pub(crate) use commands::PendingFileChange;
 pub use domain::{
-    content_file_path, file_path_on_disk, validate_instance_path,
+    PathError, content_file_path, file_path_on_disk, validate_instance_path,
     validate_relative,
 };
 pub(crate) use domain::{

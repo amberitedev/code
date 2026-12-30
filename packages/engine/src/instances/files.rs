@@ -8,6 +8,7 @@
 //! declares what it can fail with. Anything else, such as the database failing or an I/O error
 //! no call names, is a defect.
 
+mod error;
 mod managed;
 mod uploads;
 
@@ -18,6 +19,7 @@ use rsfx::rpc::Failure;
 use rsfx::sql_sqlite::SqliteClient;
 use rsfx::{Fiber, Reason, Semaphore};
 
+pub use self::error::FilesError;
 pub(crate) use self::managed::{InstanceFileWriter, ManagedPaths};
 pub use self::uploads::Uploads;
 use crate::{
@@ -29,8 +31,8 @@ use crate::{
     state::{
         DirectoryInfo, InstanceLocks,
         content_store::{
-            ContentStore, validate_instance_path, validate_parent_directories,
-            validate_relative,
+            ContentStore, PathError, validate_instance_path,
+            validate_parent_directories, validate_relative,
         },
         instances::adapters::sqlite::instance_rows,
     },
@@ -187,7 +189,7 @@ impl Files {
         &self,
         instance_path: &str,
         relative_path: &str,
-    ) -> crate::Result<PathBuf> {
+    ) -> Result<PathBuf, PathError> {
         validate_instance_path(instance_path)?;
         if !relative_path.is_empty() {
             validate_relative(relative_path)?;

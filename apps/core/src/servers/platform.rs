@@ -232,8 +232,8 @@ async fn point_at(
                 ..Default::default()
             },
         )
-        .await
-        .map(drop)
+        .await?;
+    Ok(())
 }
 
 /// Record `platform` as installed without installing it.

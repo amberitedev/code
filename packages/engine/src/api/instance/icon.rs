@@ -1,4 +1,4 @@
-use crate::ErrorKind;
+use crate::state::instances::RecordError;
 use crate::state::instances::adapters::sqlite::instance_rows;
 use crate::state::{EditInstance, Engine};
 use crate::util::fetch;
@@ -51,9 +51,9 @@ pub async fn read_icon(
 ) -> crate::Result<Option<Vec<u8>>> {
     let instance = instance_rows::get_instance_by_id(instance_id, &state.pool)
         .await?
-        .ok_or(ErrorKind::InputError("unknown instance".to_string()))?;
+        .ok_or(RecordError::NoInstance)?;
     match instance.icon_path {
-        Some(path) => state.icons.read(&path).await,
+        Some(path) => Ok(state.icons.read(&path).await?),
         None => Ok(None),
     }
 }
@@ -65,7 +65,7 @@ pub async fn remove_icon(
 ) -> crate::Result<bool> {
     let instance = instance_rows::get_instance_by_id(instance_id, &state.pool)
         .await?
-        .ok_or(ErrorKind::InputError("unknown instance".to_string()))?;
+        .ok_or(RecordError::NoInstance)?;
     if instance.icon_path.is_none() {
         return Ok(false);
     }
@@ -95,7 +95,7 @@ pub(crate) async fn resolve_icon_path(
                 &state.sessions,
             )
             .await?;
-            state.icons.cache(bytes).await
+            Ok(state.icons.cache(bytes).await?)
         }
         .await;
         match cached {
@@ -128,7 +128,7 @@ async fn apply_instance_icon(
     let instance =
         instance_rows::get_instance_display_info(instance_id, &state.pool)
             .await?
-            .ok_or(ErrorKind::InputError("unknown instance".to_string()))?;
+            .ok_or(RecordError::NoInstance)?;
     state
         .instances
         .apply_edit(

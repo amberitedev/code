@@ -2,7 +2,7 @@ use crate::ErrorKind;
 use crate::state::instances::adapters::filesystem::{
     is_scannable_project_file, server_addon_type,
 };
-use anyhow::{Context, bail};
+use anyhow::bail;
 use itertools::Itertools;
 use std::path::{Component, Path, PathBuf};
 
@@ -17,7 +17,20 @@ pub(crate) fn validate_digest(hash: &str, length: usize) -> crate::Result<()> {
     Ok(())
 }
 
-pub fn validate_relative(path: &str) -> crate::Result<()> {
+/// Why a path cannot be one of an instance's folder or of a file in it.
+#[derive(Debug, thiserror::Error)]
+pub enum PathError {
+    #[error("invalid instance-relative path {0:?}")]
+    Relative(String),
+    #[error("invalid instance folder path {0:?}")]
+    Folder(String),
+    #[error("managed content directories must not be symbolic links or files")]
+    NotAFolder,
+    #[error(transparent)]
+    Io(#[from] std::io::Error),
+}
+
+pub fn validate_relative(path: &str) -> Result<(), PathError> {
     if path.is_empty()
         || path.contains('\\')
         || path.contains(':')
@@ -32,22 +45,19 @@ pub fn validate_relative(path: &str) -> crate::Result<()> {
             .components()
             .any(|part| !matches!(part, Component::Normal(_)))
     {
-        bail!(ErrorKind::ContentStoreError(format!(
-            "invalid instance-relative path {path:?}"
-        )));
+        return Err(PathError::Relative(path.to_owned()));
     }
     Ok(())
 }
 
-pub fn validate_instance_path(path: &str) -> crate::Result<()> {
+pub fn validate_instance_path(path: &str) -> Result<(), PathError> {
     // Legacy instance names can end in dots or spaces; preserve their on-disk path.
     let normalized = path
         .split('/')
         .map(|part| part.trim_end_matches(['.', ' ']))
         .join("/");
-    validate_relative(&normalized).context(ErrorKind::ContentStoreError(
-        format!("invalid instance folder path {path:?}"),
-    ))
+    validate_relative(&normalized)
+        .map_err(|_| PathError::Folder(path.to_owned()))
 }
 
 pub(crate) fn is_managed_content_path(path: &str) -> bool {

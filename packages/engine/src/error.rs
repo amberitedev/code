@@ -1,7 +1,10 @@
 //! Theseus error type
 use crate::data::ModLoader;
+use crate::instances::files::FilesError;
 use crate::instances::worlds::WorldsError;
+use crate::instances::{IconError, InstanceError};
 use crate::server_list::ServerListError;
+use crate::state::content_store::PathError;
 use crate::state::instances::RecordError;
 use crate::util;
 use crate::util::io::IOError;
@@ -409,11 +412,16 @@ pub fn error_code(error: &Error) -> &'static str {
     if let Some(ServerListError::Host(error)) = servers {
         return error_code(error);
     }
+    if let Some(InstanceError::Host(error)) = error.downcast_ref() {
+        return error_code(error);
+    }
     let permission_denied = error.chain().any(|cause| {
         // Transparent, so the chain does not have the error inside it.
         let io = match cause.downcast_ref() {
             Some(copal_run::JavaError::Io(io)) => Some(io),
-            _ => cause.downcast_ref::<std::io::Error>(),
+            _ => cause
+                .downcast_ref::<std::io::Error>()
+                .or_else(|| file_error(cause)),
         };
         io.is_some_and(|error| {
             error.kind() == std::io::ErrorKind::PermissionDenied
@@ -443,7 +451,10 @@ pub fn error_code(error: &Error) -> &'static str {
         }
     } else if error.is::<LabrinthError>() {
         "api_error"
-    } else if error.is::<reqwest::Error>() || error.is::<NetError>() {
+    } else if error.is::<reqwest::Error>()
+        || error.is::<NetError>()
+        || matches!(error.downcast_ref(), Some(IconError::Download(_)))
+    {
         "network_error"
     } else if let Some(error) = error.downcast_ref::<copal_run::JavaError>() {
         match error {
@@ -457,6 +468,15 @@ pub fn error_code(error: &Error) -> &'static str {
         record_error_code(error)
     } else if let Some(WorldsError::Records(error)) = error.downcast_ref() {
         record_error_code(error)
+    } else if let Some(InstanceError::Records(error)) = error.downcast_ref() {
+        record_error_code(error)
+    } else if let Some(FilesError::Records(error)) = error.downcast_ref() {
+        record_error_code(error)
+    } else if error.chain().any(|cause| file_error(cause).is_some())
+        || matches!(error.downcast_ref(), Some(InstanceError::Files(_)))
+        || matches!(error.downcast_ref(), Some(IconError::Files(_)))
+    {
+        "filesystem_error"
     } else if let Some(error) = servers {
         match error {
             ServerListError::Files(_) => "filesystem_error",
@@ -483,6 +503,21 @@ pub fn error_code(error: &Error) -> &'static str {
         "database_error"
     } else {
         "internal_error"
+    }
+}
+
+/// The disk's own error in one of ours, whose message is that error's.
+fn file_error<'a>(
+    error: &'a (dyn std::error::Error + 'static),
+) -> Option<&'a std::io::Error> {
+    let path = match error.downcast_ref() {
+        Some(FilesError::Io(io)) => return Some(io),
+        Some(FilesError::Path(path)) => Some(path),
+        _ => error.downcast_ref(),
+    };
+    match path {
+        Some(PathError::Io(io)) => Some(io),
+        _ => None,
     }
 }
 

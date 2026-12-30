@@ -411,15 +411,18 @@ pub(crate) fn failure_kind(error: &crate::Error) -> EngineFailureKind {
 fn input_reason(error: &crate::Error) -> Option<String> {
     crate::error_kinds(error)
         .any(|kind| matches!(kind, ErrorKind::InputError(_)))
-        .then(|| {
-            // Upstream's "invalid input: " tells the person reading the reason nothing.
-            let reason = format!("{error:#}").replace("invalid input: ", "");
-            let mut chars = reason.chars();
-            chars
-                .next()
-                .map(|first| first.to_uppercase().chain(chars).collect())
-                .unwrap_or(reason)
-        })
+        .then(|| reason(error))
+}
+
+/// What `error` says, as a sentence for the person reading it.
+fn reason(error: &crate::Error) -> String {
+    // Upstream's "invalid input: " tells that person nothing.
+    let reason = format!("{error:#}").replace("invalid input: ", "");
+    let mut chars = reason.chars();
+    chars
+        .next()
+        .map(|first| first.to_uppercase().chain(chars).collect())
+        .unwrap_or(reason)
 }
 
 /// A caller's path stays inside the instance's folder. A leading `/` is the folder itself, as the

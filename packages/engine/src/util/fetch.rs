@@ -1160,20 +1160,6 @@ pub async fn post_json(
     Ok(())
 }
 
-pub async fn write_atomic(
-    path: &Path,
-    bytes: &[u8],
-    semaphore: &IoSemaphore,
-) -> crate::Result<()> {
-    let _permit = semaphore.0.acquire().await?;
-    let parent = path.parent().ok_or(ErrorKind::InputError(
-        "write destination has no parent directory".to_string(),
-    ))?;
-    io::create_dir_all(parent).await?;
-
-    Ok(io::write(path, bytes).await?)
-}
-
 pub async fn copy(
     src: impl AsRef<Path>,
     dest: impl AsRef<Path>,
@@ -1197,7 +1183,7 @@ pub async fn copy(
     Ok(())
 }
 
-pub async fn sha1_async(bytes: Bytes) -> crate::Result<String> {
+pub async fn sha1_async(bytes: Bytes) -> std::io::Result<String> {
     let hash = tokio::task::spawn_blocking(move || {
         sha1_smol::Sha1::from(bytes).hexdigest()
     })

@@ -1,4 +1,5 @@
 use crate::ErrorKind;
+use crate::state::content_store::PathError;
 use crate::state::content_store::model::InstancePathContent;
 use crate::util::content_hash::hash_file;
 use anyhow::bail;
@@ -134,20 +135,17 @@ pub(crate) async fn remove_instance_file(path: &Path) -> crate::Result<()> {
 pub(crate) async fn validate_parent_directories(
     root: &Path,
     path: &Path,
-) -> crate::Result<()> {
-    let parent = path.parent().ok_or_else(|| {
-        ErrorKind::ContentStoreError("invalid content path".into())
-    })?;
+) -> Result<(), PathError> {
+    let outside = || PathError::Relative(path.display().to_string());
+    let parent = path.parent().ok_or_else(outside)?;
+    let below = parent.strip_prefix(root).map_err(|_| outside())?;
     let mut current = root.to_path_buf();
-    for component in parent.strip_prefix(root)?.components() {
+    for component in below.components() {
         current.push(component);
         if let Some(metadata) = symlink_metadata_if_exists(&current).await?
             && !metadata.is_dir()
         {
-            bail!(ErrorKind::ContentStoreError(
-                "managed content directories must not be symbolic links or files"
-                    .into(),
-            ));
+            return Err(PathError::NotAFolder);
         }
     }
     Ok(())
