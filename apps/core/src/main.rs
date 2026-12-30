@@ -1,5 +1,11 @@
 //! The Core, Amberite's self-hosted Minecraft server manager.
-
+#![cfg_attr(
+    test,
+    allow(
+        clippy::disallowed_methods,
+        reason = "no crash cuts off a test's files"
+    )
+)]
 // The engine's share and install futures nest deeper than the default allows.
 #![recursion_limit = "256"]
 

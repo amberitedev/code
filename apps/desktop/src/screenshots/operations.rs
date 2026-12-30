@@ -126,6 +126,7 @@ async fn delete_screenshot(
     Ok(())
 }
 
+#[expect(clippy::disallowed_methods, reason = "made again with a click")]
 pub async fn export_screenshots(
     state: &Desktop,
     keys: &[ScreenshotKey],

@@ -26,6 +26,10 @@ pub async fn sync_directory(path: &Path) -> crate::Result<()> {
     Ok(())
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the caller gives the copy its name once it is whole"
+)]
 pub(crate) async fn writable_copy(
     source: &Path,
     destination: &Path,

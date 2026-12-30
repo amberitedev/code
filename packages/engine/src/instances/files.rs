@@ -730,6 +730,10 @@ impl Files {
 
     /// Zip a folder into `<folder>.zip`, or paths inside `parent` into `target`. Never over something
     /// that exists.
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the staged zip is written whole into the folder"
+    )]
     pub(crate) async fn zip<E>(
         &self,
         id: &str,

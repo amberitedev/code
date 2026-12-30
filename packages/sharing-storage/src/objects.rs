@@ -295,6 +295,7 @@ impl Index {
 }
 
 /// Write `bytes` to `path` beside it and rename, so readers see the old file or the new one.
+#[expect(clippy::disallowed_methods, reason = "it is renamed over the old one")]
 pub async fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let part = path.with_extension("json.part");
     tokio::fs::write(&part, bytes).await?;
@@ -345,6 +346,10 @@ pub async fn write_object(
 
 /// Copy at most `size + 1` bytes into a new file at `path`, hashing them. Returns how many and
 /// their hash.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "it gets its name only once it is whole"
+)]
 async fn copy_hashed(
     reader: impl AsyncRead + Unpin,
     path: &Path,

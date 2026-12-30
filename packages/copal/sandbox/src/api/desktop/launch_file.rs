@@ -2,6 +2,10 @@ use std::path::PathBuf;
 
 use crate::SandboxHandle;
 
+#[cfg_attr(
+    target_os = "linux",
+    expect(clippy::disallowed_methods, reason = "a temporary copy to look at")
+)]
 pub async fn launch_file_safe(path: PathBuf, sandbox_handle: SandboxHandle) {
     let Some(extension) = path.extension() else {
         return;

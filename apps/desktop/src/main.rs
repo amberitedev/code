@@ -1,4 +1,11 @@
 #![cfg_attr(
+    test,
+    allow(
+        clippy::disallowed_methods,
+        reason = "no crash cuts off a test's files"
+    )
+)]
+#![cfg_attr(
     all(not(debug_assertions), target_os = "windows"),
     windows_subsystem = "windows"
 )]

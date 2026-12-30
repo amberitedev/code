@@ -273,6 +273,10 @@ impl Cores {
         self.forget_ended(&key, result).await
     }
 
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "it gets its name only once it is whole"
+    )]
     async fn download_as(
         &self,
         key: &Key,

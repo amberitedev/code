@@ -217,6 +217,10 @@ struct Saved {
 }
 
 impl Persist for JsonFile {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "it is renamed over the old one"
+    )]
     async fn save(
         &self,
         keys: &PublicKeys,

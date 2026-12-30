@@ -79,6 +79,10 @@ impl DirCache {
         Some(path)
     }
 
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "a cache, whose images are drawn again"
+    )]
     pub fn store(&self, key: &CacheKey, image: &[u8]) -> io::Result<PathBuf> {
         std::fs::create_dir_all(&self.directory)?;
         let path = self.path(key);

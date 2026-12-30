@@ -415,6 +415,10 @@ fn ensure_room<E: From<DiskFull>>(
 }
 
 /// Write `bytes` at `offset` of `staged`: a new file at offset 0, otherwise its end.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "an upload is placed only once all of it is there"
+)]
 async fn stage<E: From<DiskFull>>(
     staged: &std::path::Path,
     offset: u64,

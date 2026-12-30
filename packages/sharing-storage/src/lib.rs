@@ -14,6 +14,13 @@
 //! Its routes are `StoreApi` in `@amberite/contracts/store` ([`server`]), and [`client`] is how
 //! everyone else calls them. [`keys`] and [`tickets`] check the backend's tickets, for the store
 //! and for the Core's own sign-in.
+#![cfg_attr(
+    test,
+    allow(
+        clippy::disallowed_methods,
+        reason = "no crash cuts off a test's files"
+    )
+)]
 
 pub mod client;
 pub mod keys;

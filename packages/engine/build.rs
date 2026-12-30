@@ -1,3 +1,4 @@
+#![allow(clippy::disallowed_methods, reason = "a build runs again")]
 use std::env;
 use std::ffi::OsString;
 use std::fs;

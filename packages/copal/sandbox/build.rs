@@ -1,3 +1,4 @@
+#![allow(clippy::disallowed_methods, reason = "a build runs again")]
 use std::ffi::OsString;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::{Path, PathBuf};

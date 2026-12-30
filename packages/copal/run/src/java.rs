@@ -257,6 +257,10 @@ impl Java {
 }
 
 /// Unpacks a Java in `home`, marked as incomplete, in the place of what is there.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "an empty file, which is there or not"
+)]
 fn replace(home: &Path, archive: &[u8]) -> io::Result<()> {
     File::create(incomplete(home))?;
     if home.exists() {

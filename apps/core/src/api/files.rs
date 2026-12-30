@@ -314,6 +314,10 @@ async fn server_name<E: From<ServerNotFound> + From<FileFailed>>(
 
 /// Install the `.mrpack` sent over the stopped server, in the background. It is staged in the
 /// server's run folder, which the server cannot write, with the disk's free space as its cap.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "an upload that is installed right away and never read after a crash"
+)]
 async fn install_modpack(
     core: Core,
     request: ServerRequest<InstallModpack>,

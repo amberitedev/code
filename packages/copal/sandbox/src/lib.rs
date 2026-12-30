@@ -1,3 +1,10 @@
+#![cfg_attr(
+    test,
+    allow(
+        clippy::disallowed_methods,
+        reason = "no crash cuts off a test's files"
+    )
+)]
 #![doc = include_str!("../README.md")]
 // Modrinth lints this crate on Linux only, and its Windows code does not pass Clippy.
 #![cfg_attr(

@@ -1,5 +1,6 @@
 use crate::state::content_store::PathError;
 use crate::state::instances::RecordError;
+use crate::util::io::IOError;
 
 /// Why something was not done to an instance's files. What a caller of the protocol can act on,
 /// such as a file that is in use, is that call's own typed error instead.
@@ -34,5 +35,15 @@ pub enum FilesError {
 impl From<sqlx::Error> for FilesError {
     fn from(error: sqlx::Error) -> Self {
         Self::Records(error.into())
+    }
+}
+
+impl From<IOError> for FilesError {
+    fn from(error: IOError) -> Self {
+        match error {
+            IOError::IOPathError { source, .. } | IOError::IOError(source) => {
+                Self::Io(source)
+            }
+        }
     }
 }

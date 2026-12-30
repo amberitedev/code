@@ -15,9 +15,13 @@ use std::{
     path::{Path, PathBuf},
 };
 
+use engine::util::io::sync_dir;
 use serde::{Deserialize, Serialize};
 
-use crate::{daemon::paths::Paths, util::if_present};
+use crate::{
+    daemon::paths::Paths,
+    util::{if_present, write_json},
+};
 
 /// Which version the launcher runs. Launchers are never updated, so a field never changes its
 /// meaning and new fields must be optional.
@@ -166,33 +170,17 @@ pub fn save(paths: &Paths, state: Option<&State>) -> io::Result<()> {
         return sync_dir(&paths.versions());
     };
     std::fs::create_dir_all(paths.versions())?;
-    let staged = path.with_extension("json.new");
-    write_synced(&staged, &serde_json::to_vec_pretty(state)?)?;
-    std::fs::rename(&staged, &path)?;
-    sync_dir(&paths.versions())
-}
-
-/// Write a file and wait until its bytes are on disk.
-fn write_synced(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    let mut file = std::fs::File::create(path)?;
-    std::io::Write::write_all(&mut file, bytes)?;
-    file.sync_all()
+    write_json(&path, state)
 }
 
 /// Copy a file and wait until the copy is on disk.
-fn copy_synced(from: &Path, to: &Path) -> io::Result<()> {
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the caller gives the copy its name once it is whole"
+)]
+pub fn copy_synced(from: &Path, to: &Path) -> io::Result<()> {
     std::fs::copy(from, to)?;
     std::fs::File::options().write(true).open(to)?.sync_all()
-}
-
-/// Make the renames and removals in `dir` durable. Windows cannot open a folder this way; NTFS
-/// journals the rename itself.
-fn sync_dir(dir: &Path) -> io::Result<()> {
-    #[cfg(unix)]
-    std::fs::File::open(dir)?.sync_all()?;
-    #[cfg(not(unix))]
-    let _ = dir;
-    Ok(())
 }
 
 /// Each database's folder and its file name: Core's, which also holds the engine's tables.
@@ -274,8 +262,9 @@ pub fn keep_running(paths: &Paths, version: &str) -> io::Result<()> {
     let dir = paths.version(version);
     std::fs::create_dir_all(&dir)?;
     let staged = dir.join("core-cli.new");
-    std::fs::copy(std::env::current_exe()?, &staged)?;
-    std::fs::rename(staged, target)
+    copy_synced(&std::env::current_exe()?, &staged)?;
+    std::fs::rename(staged, target)?;
+    sync_dir(&dir)
 }
 
 /// Remove every version folder but `keep`, and downloads that never finished. One that cannot go
