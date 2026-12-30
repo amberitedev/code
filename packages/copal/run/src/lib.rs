@@ -17,6 +17,7 @@ mod process;
 mod remote;
 mod server;
 
+pub use dial::prove;
 pub use end::End;
 pub use java::{Java, JavaError};
 pub use output::Output;
