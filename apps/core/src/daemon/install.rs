@@ -23,6 +23,7 @@ use crate::{
         ui::{Mark, Ui},
     },
     network::firewall,
+    util::write_private,
 };
 
 /// The helper `amberite-core` runs through `sudo` to become `amberite-servers`, and the only program the
@@ -84,24 +85,22 @@ impl InstallRecord {
     }
 
     fn save(&self, paths: &Paths, accounts: &Accounts) -> Result<()> {
-        let path = paths.install_record();
-        std::fs::write(&path, toml::to_string(self)?)?;
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            std::os::unix::fs::chown(
-                &path,
-                Some(accounts.core.uid),
-                Some(accounts.core.gid),
-            )?;
-            std::fs::set_permissions(
-                &path,
-                std::fs::Permissions::from_mode(0o600),
-            )?;
-        }
         // Windows: `db/` lets only `amberite-core` and admins in, and the file inherits that.
         #[cfg(windows)]
         let _ = accounts;
+        write_private(
+            &paths.install_record(),
+            toml::to_string(self)?.as_bytes(),
+            |_file| {
+                #[cfg(unix)]
+                std::os::unix::fs::fchown(
+                    _file,
+                    Some(accounts.core.uid),
+                    Some(accounts.core.gid),
+                )?;
+                Ok(())
+            },
+        )?;
         Ok(())
     }
 }

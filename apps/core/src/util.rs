@@ -6,6 +6,7 @@ use std::{
     path::Path,
 };
 
+use copal_files::patient;
 use engine::util::io::sync_dir;
 use serde::Serialize;
 
@@ -18,6 +19,29 @@ pub fn write_json(path: &Path, value: &impl Serialize) -> io::Result<()> {
     file.sync_all()?;
     drop(file);
     std::fs::rename(&staged, path)?;
+    sync_dir(path.parent().expect("a file is in a folder"))
+}
+
+/// Write a file that only its owner may read, whole or not at all. `prepare` gets the new file before
+/// it has its name, to give it another owner. Windows keeps the folder's own permissions.
+pub fn write_private(
+    path: &Path,
+    contents: &[u8],
+    prepare: impl FnOnce(&File) -> io::Result<()>,
+) -> io::Result<()> {
+    let mut staged = path.as_os_str().to_owned();
+    staged.push(".new");
+    if_present(std::fs::remove_file(&staged))?;
+    let mut options = File::options();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    let mut file = options.open(&staged)?;
+    file.write_all(contents)?;
+    prepare(&file)?;
+    file.sync_all()?;
+    drop(file);
+    patient(&path.to_string_lossy(), || std::fs::rename(&staged, path))?;
     sync_dir(path.parent().expect("a file is in a folder"))
 }
 
