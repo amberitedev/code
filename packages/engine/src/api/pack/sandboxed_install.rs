@@ -681,31 +681,38 @@ async fn keep_pack(file: &CreatePackFile, kept: &Path) -> crate::Result<()> {
 }
 
 /// Install the pack the server follows again, placing every file of it that is missing or
-/// changed.
+/// changed. Waits for an install that runs, and is refused while a failed one waits.
 pub(crate) async fn repair_server_pack(
     state: &Engine,
     instance_id: &str,
 ) -> crate::Result<()> {
-    let metadata = instance_metadata(state, instance_id).await?;
-    // The pack stays kept after the server moved on from it, and would replace what it has now.
-    if matches!(
-        metadata.link,
-        InstanceLink::Unmanaged
-            | InstanceLink::SharedInstance {
-                modpack_version_id: None,
-                ..
-            }
-    ) {
-        return Err(crate::state::ContentProblem::NoPack.into());
-    }
-    state
-        .instance_locks
-        .content(instance_id, async {
-            let worlds = NewWorlds::of(state, instance_id).await?;
-            install_kept_pack(state, &metadata, &worlds).await?;
-            worlds.move_in(state).await
-        })
-        .await
+    // An install gathers its new worlds in the same folder, and may change which pack this is.
+    crate::workflows::between(state, instance_id, async {
+        if state.workflows.runs.paused(instance_id) {
+            return Err(crate::ErrorKind::InstallPaused.into());
+        }
+        let metadata = instance_metadata(state, instance_id).await?;
+        // The pack stays kept after the server moved on from it, and would replace what it has now.
+        if matches!(
+            metadata.link,
+            InstanceLink::Unmanaged
+                | InstanceLink::SharedInstance {
+                    modpack_version_id: None,
+                    ..
+                }
+        ) {
+            return Err(crate::state::ContentProblem::NoPack.into());
+        }
+        state
+            .instance_locks
+            .content(instance_id, async {
+                let worlds = NewWorlds::of(state, instance_id).await?;
+                install_kept_pack(state, &metadata, &worlds).await?;
+                worlds.move_in(state).await
+            })
+            .await
+    })
+    .await
 }
 
 async fn install_kept_pack(

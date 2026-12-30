@@ -21,6 +21,7 @@ import {
 	Remote,
 	SessionEnded,
 } from './shared'
+import { EarlierInstallFailed } from './workflows'
 
 /** What a project is installed as. */
 export const ContentType = Schema.Literals([
@@ -592,7 +593,13 @@ export const ContentRpcs = RpcGroup.make(
 	/** Installs the followed pack again, placing every file of it that is missing or changed. */
 	Rpc.make('RepairContent', {
 		payload: Instance,
-		error: Schema.Union([...access, ModrinthUnavailable, NotForThisKind, FollowsNoPack]),
+		error: Schema.Union([
+			...access,
+			ModrinthUnavailable,
+			NotForThisKind,
+			FollowsNoPack,
+			EarlierInstallFailed,
+		]),
 	}).annotate(Remote, true),
 	/** The instance's content groups in the order they are shown, now and after each change. */
 	Rpc.make('WatchContentGroups', {
