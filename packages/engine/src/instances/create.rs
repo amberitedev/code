@@ -160,7 +160,7 @@ impl Instances {
             crate::state::instances::watcher::watch_instance_folder(
                 &instance,
                 &self.watcher,
-                &self.directories,
+                &self.folders.instances,
             )
             .await;
 
@@ -190,7 +190,7 @@ impl Instances {
     ) -> Result<(String, std::path::PathBuf), InstanceError> {
         if let Some(path) = path {
             crate::state::content_store::validate_relative(path)?;
-            let full_path = self.directories.instances_dir().join(path);
+            let full_path = self.folders.instances.join(path);
             if !path_available(path, &full_path, &self.pool).await? {
                 return Err(InstanceError::FolderInUse(path.to_owned()));
             }
@@ -200,7 +200,7 @@ impl Instances {
         let base_path = sanitize_instance_name(name);
         crate::state::content_store::validate_relative(&base_path)?;
         let mut path = base_path.clone();
-        let mut full_path = self.directories.instances_dir().join(&path);
+        let mut full_path = self.folders.instances.join(&path);
 
         if path_available(&path, &full_path, &self.pool).await? {
             return Ok((path, full_path));
@@ -209,7 +209,7 @@ impl Instances {
         let mut which = 1;
         loop {
             path = format!("{base_path} ({which})");
-            full_path = self.directories.instances_dir().join(&path);
+            full_path = self.folders.instances.join(&path);
 
             if path_available(&path, &full_path, &self.pool).await? {
                 return Ok((path, full_path));

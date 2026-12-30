@@ -25,11 +25,11 @@ pub(crate) use self::sync::project_type_for_file;
 use super::Icons;
 use crate::feeds::Feeds;
 use crate::state::content_store::ContentStore;
-use crate::state::{DirectoryInfo, InstanceLocks, ProcessManager};
+use crate::state::{InstanceFolders, InstanceLocks, ProcessManager};
 
 pub struct ContentFiles {
     pub(crate) pool: SqliteClient,
-    pub(crate) directories: DirectoryInfo,
+    pub(crate) folders: InstanceFolders,
     pub(crate) content_store: Arc<ContentStore>,
     pub(crate) instance_locks: Arc<InstanceLocks>,
     pub(crate) process_manager: Arc<ProcessManager>,

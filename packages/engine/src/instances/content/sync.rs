@@ -53,7 +53,7 @@ impl ContentFiles {
                     return Ok(ControlFlow::Break(files));
                 }
                 let snapshot = filesystem::scan_content_files(
-                    &self.directories.instances_dir(),
+                    &self.folders.instances,
                     &instance.path,
                 )?
                 .into_iter()
@@ -146,7 +146,7 @@ impl ContentFiles {
     .map(|binding| (binding.file_id.clone(), binding))
     .collect::<HashMap<_, _>>();
     let scanned = filesystem::scan_content_files(
-        &self.directories.instances_dir(),
+        &self.folders.instances,
         &instance.path,
     )?;
     let normalized = self.normalize_legacy_content_files(
@@ -437,7 +437,7 @@ impl ContentFiles {
             return Ok(false);
         }
         let scanned = filesystem::scan_content_files(
-            &self.directories.instances_dir(),
+            &self.folders.instances,
             &instance.path,
         )?;
         let mut renames = Vec::new();
@@ -588,11 +588,8 @@ impl ContentFiles {
                 continue;
             }
             let opposite = file_path_on_disk(canonical, !scanned.enabled);
-            let opposite = self
-                .directories
-                .instances_dir()
-                .join(&instance.path)
-                .join(opposite);
+            let opposite =
+                self.folders.instances.join(&instance.path).join(opposite);
             match tokio::fs::symlink_metadata(opposite).await {
                 Ok(_) => continue,
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
@@ -661,7 +658,7 @@ impl ContentFiles {
                 )
                 .await?
                 .map_or(ModLoader::Vanilla, |set| set.loader);
-                let dir = self.directories.instances_dir().join(&instance.path);
+                let dir = self.folders.instances.join(&instance.path);
                 let existing = sqlite::content_rows::get_instance_files(
                     &instance.id,
                     &self.pool,

@@ -40,13 +40,9 @@ impl Instances {
                             &self.watcher,
                         )
                         .await;
-                        let path = self
-                            .directories
-                            .instances_dir()
+                        let path = self.folders.instances
                             .join(&instance.path);
-                        let private = self
-                            .directories
-                            .instance_private_dir(&instance.id);
+                        let private = self.folders.private(&instance.id);
                         let mut removed = Ok(());
                         for path in [path, private] {
                             if path.exists() {

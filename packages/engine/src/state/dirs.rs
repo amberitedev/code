@@ -26,6 +26,36 @@ pub struct DirectoryInfo {
     metadata_dir: Option<PathBuf>,
 }
 
+/// The folders the parts of an instance work in.
+#[derive(Clone, Debug)]
+pub struct InstanceFolders {
+    /// Holds each instance's folder.
+    pub instances: PathBuf,
+    pub store: PathBuf,
+    pub synced_options: PathBuf,
+    /// Files on their way into an instance.
+    pub staging: PathBuf,
+    private: PathBuf,
+}
+
+impl InstanceFolders {
+    pub fn content_store(&self) -> PathBuf {
+        self.store.join("content")
+    }
+
+    /// An instance's own home, app data and temporary files, which no other instance reaches.
+    ///
+    /// This must not be used by the launcher, since anything in it can be tampered
+    /// with by the game.
+    pub fn private(&self, instance_id: &str) -> PathBuf {
+        // An ID such as `local:<uuid>` can't be a folder name on Windows, and removing the instance
+        // deletes this folder, so it is never the one above.
+        let name = instance_id
+            .replace(|letter: char| !letter.is_ascii_alphanumeric(), "-");
+        self.private.join(format!("instance-{name}"))
+    }
+}
+
 impl DirectoryInfo {
     /// Get all paths needed for Theseus to operate properly
     #[tracing::instrument]
@@ -69,8 +99,14 @@ impl DirectoryInfo {
         self.config_dir.join(STORE_FOLDER_NAME)
     }
 
-    pub fn content_store_dir(&self) -> PathBuf {
-        self.store_dir().join("content")
+    pub fn instance_folders(&self) -> InstanceFolders {
+        InstanceFolders {
+            instances: self.instances_dir(),
+            store: self.store_dir(),
+            synced_options: self.synced_options_dir(),
+            staging: self.caches_dir().join("staging"),
+            private: self.instance_data_dir(),
+        }
     }
 
     /// Get the Minecraft instance metadata directory
@@ -202,17 +238,10 @@ impl DirectoryInfo {
         self.config_dir.join(INSTANCE_DATA_FOLDER_NAME)
     }
 
-    /// An instance's own home, app data and temporary files, which no other instance reaches.
-    ///
-    /// This must not be used by the launcher, since anything in it can be tampered
-    /// with by the game.
+    /// See [`InstanceFolders::private`].
     #[inline]
     pub fn instance_private_dir(&self, instance_id: &str) -> PathBuf {
-        // An ID such as `local:<uuid>` can't be a folder name on Windows, and removing the instance
-        // deletes this folder, so it is never the one above.
-        let name = instance_id
-            .replace(|letter: char| !letter.is_ascii_alphanumeric(), "-");
-        self.instance_data_dir().join(format!("instance-{name}"))
+        self.instance_folders().private(instance_id)
     }
 
     #[inline]

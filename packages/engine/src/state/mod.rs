@@ -372,9 +372,10 @@ impl Engine {
         let api_semaphore =
             FetchSemaphore(Arc::new(Semaphore::new(max_concurrent_downloads)));
 
+        let folders = directories.instance_folders();
         let content_store = Arc::new(
             content_store::ContentStore::new(
-                &directories,
+                &folders,
                 pool.clone(),
                 store_lock,
             )
@@ -423,11 +424,11 @@ impl Engine {
         };
         let installs = Arc::new(Installs::default());
         let workflows = crate::workflows::Workflows::new(&pool).await?;
-        let uploads = Uploads::new(&directories);
+        let uploads = Uploads::new(folders.staging.clone());
         let instance_locks = Arc::new(InstanceLocks::default());
         let files = Files::new(
             pool.clone(),
-            directories.clone(),
+            folders.clone(),
             &content_store,
             Arc::clone(&instance_locks),
             UpdateBackups {
@@ -461,7 +462,7 @@ impl Engine {
         );
         let instances = Instances {
             pool: pool.clone(),
-            directories: directories.clone(),
+            folders: folders.clone(),
             store: Arc::clone(&content_store),
             locks: Arc::clone(&instance_locks),
             watcher: Arc::clone(&file_watcher),
@@ -470,7 +471,7 @@ impl Engine {
         };
         let content_files = Arc::new(ContentFiles {
             pool: pool.clone(),
-            directories: directories.clone(),
+            folders,
             content_store: Arc::clone(&content_store),
             instance_locks: Arc::clone(&instance_locks),
             process_manager: Arc::clone(&process_manager),
@@ -484,7 +485,6 @@ impl Engine {
             files: Arc::clone(&content_files),
             host,
             pool: pool.clone(),
-            directories: directories.clone(),
             content_store: Arc::clone(&content_store),
             hooks: Arc::clone(&hooks),
             modrinth: modrinth.clone(),
@@ -578,7 +578,7 @@ impl Engine {
             };
             instances::watcher::watch_instances_init(
                 &state.file_watcher,
-                &state.directories,
+                &state.directories.instances_dir(),
                 &state.pool,
             )
             .await;

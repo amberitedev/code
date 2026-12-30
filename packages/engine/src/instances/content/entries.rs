@@ -118,8 +118,7 @@ impl ContentFiles {
             ProjectType::get_from_parent_folder(new_project_path);
         if project_type == Some(ProjectType::ShaderPack) {
             let scope = resolve_content_scope(instance_id, &self.pool).await?;
-            let base =
-                self.directories.instances_dir().join(&scope.instance.path);
+            let base = self.folders.instances.join(&scope.instance.path);
 
             let old_txt_path = base.join(format!(
                 "{}.txt",

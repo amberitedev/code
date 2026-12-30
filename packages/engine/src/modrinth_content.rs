@@ -22,7 +22,7 @@ use crate::Host;
 use crate::instances::content::ContentFiles;
 use crate::modrinth::Modrinth;
 use crate::state::content_store::ContentStore;
-use crate::state::{DirectoryInfo, InstanceHooks, Sessions};
+use crate::state::{InstanceHooks, Sessions};
 use crate::util::fetch::{
     DownloadMeta, DownloadedFile, FetchProgressFn, FetchSemaphore,
 };
@@ -31,7 +31,6 @@ pub struct ModrinthContent {
     pub(crate) files: Arc<ContentFiles>,
     pub(crate) host: Host,
     pub(crate) pool: SqliteClient,
-    pub(crate) directories: DirectoryInfo,
     pub(crate) content_store: Arc<ContentStore>,
     pub(crate) hooks: Arc<dyn InstanceHooks>,
     pub(crate) modrinth: Modrinth,

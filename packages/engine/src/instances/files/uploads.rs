@@ -8,14 +8,11 @@ use tokio::io::AsyncWriteExt;
 use rsfx::rpc::Failure;
 use rsfx::{RcMap, Scope, Semaphore, SubscriptionRef, rc_map};
 
-use super::{
-    DiskFull, Files, InstanceNotFound, InvalidPath, inner_path, staging,
-};
+use super::{DiskFull, Files, InstanceNotFound, InvalidPath, inner_path};
 use crate::{
     access::Caller,
     disk_room,
     failure::{die, fail},
-    state::DirectoryInfo,
 };
 
 rsfx::import!({
@@ -172,11 +169,8 @@ fn not_found<E: OnUpload>(upload_id: &str) -> Failure<E> {
 pub struct Uploads(RcMap<String, Upload, String>);
 
 impl Uploads {
-    pub(crate) fn new(directories: &DirectoryInfo) -> Self {
-        Self::in_folder(staging(directories))
-    }
-
-    fn in_folder(staging: PathBuf) -> Self {
+    /// The files wait in `staging`, which no instance's folder holds.
+    pub(crate) fn new(staging: PathBuf) -> Self {
         let lookup = move |upload_id: String, scope: Scope| {
             let dir = staging.join(format!("upload-{upload_id}"));
             async move {
@@ -516,7 +510,7 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn an_upload_an_hour_without_a_request_goes_with_its_folder() {
         let dir = tempfile::tempdir().unwrap();
-        let uploads = &Uploads::in_folder(dir.path().into());
+        let uploads = &Uploads::new(dir.path().into());
         let upload = rsfx::scoped(|held| async move {
             uploads.0.get("u".to_owned(), &held).await.unwrap()
         });

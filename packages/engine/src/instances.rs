@@ -27,14 +27,14 @@ pub(crate) use self::icons::{IconError, Icons};
 use crate::state::content_store::ContentStore;
 use crate::state::instances::watcher::FileWatcher;
 use crate::state::{
-    DirectoryInfo, InstanceHooks, InstanceLocks, ProcessManager,
+    InstanceFolders, InstanceHooks, InstanceLocks, ProcessManager,
 };
 
 /// Makes, edits and deletes instances. Reading them needs only the database:
 /// [`crate::state::get_instance`] and [`crate::state::list_instances`].
 pub struct Instances {
     pub(crate) pool: SqliteClient,
-    pub(crate) directories: DirectoryInfo,
+    pub(crate) folders: InstanceFolders,
     pub(crate) store: Arc<ContentStore>,
     pub(crate) locks: Arc<InstanceLocks>,
     pub(crate) watcher: Arc<FileWatcher>,
