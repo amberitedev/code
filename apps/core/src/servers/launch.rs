@@ -2,12 +2,13 @@
 //! and the command line: the engine's command for the server, after Core's own JVM flags.
 
 use std::{
-    io::{self, Read, Write},
+    io::{self, Read},
     net::IpAddr,
     path::{Path, PathBuf},
 };
 
 use color_eyre::eyre::{Result, eyre};
+use copal_files::{Folder, patient};
 pub use engine::server_files::property_key;
 use engine::{Engine, games::JavaProgress, server::ServerCommand};
 
@@ -200,30 +201,18 @@ pub fn server_file_text(bytes: Vec<u8>) -> String {
     })
 }
 
-/// Create or replace a file in a server folder, once the open handle is known to be a plain file,
-/// never through a link. It is cut to its new length last, so a failed write leaves no empty file
-/// behind that reads as an empty list. Minecraft can write it too, which Core's umask would keep it
-/// from. Same limits as [`read_server_file`].
+/// Create or replace a file in a server folder, whole: it is made beside the old one, then takes its
+/// name, so neither a power cut nor a Minecraft that reads it meanwhile gets half of it. What a mod
+/// planted there, such as a link, is replaced and never followed. Minecraft can write the new one
+/// too. An error on Windows while another program keeps the old one open.
 pub fn write_server_file(path: &Path, contents: &[u8]) -> io::Result<()> {
-    let mut options = std::fs::File::options();
-    options.write(true).create(true).truncate(false);
-    let mut file = no_follow(&mut options).open(path).and_then(regular)?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::{MetadataExt, PermissionsExt};
-        let metadata = file.metadata()?;
-        // A mod may have linked a file of Core here.
-        if metadata.nlink() > 1 {
-            return Err(io::Error::other("the file has another name too"));
-        }
-        // One that Minecraft made is its own, and open to Core already.
-        if metadata.uid() == nix::unistd::geteuid().as_raw() {
-            file.set_permissions(std::fs::Permissions::from_mode(0o660))?;
-        }
-    }
-    file.write_all(contents)?;
-    file.set_len(contents.len() as u64)?;
-    file.sync_all()
+    let name = path.file_name().and_then(|name| name.to_str());
+    let (Some(folder), Some(name)) = (path.parent(), name) else {
+        return Err(io::ErrorKind::InvalidFilename.into());
+    };
+    let folder = Folder::open(folder)?;
+    patient(name, || folder.write(name, &mut &contents[..]))?;
+    Ok(())
 }
 
 fn no_follow(options: &mut std::fs::OpenOptions) -> &mut std::fs::OpenOptions {
@@ -335,36 +324,33 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn a_planted_link_is_not_followed() {
+    fn what_a_mod_planted_is_replaced_and_never_followed() {
         let dir = tempfile::tempdir().unwrap();
-        let target = dir.path().join("db");
-        std::fs::write(&target, "secret").unwrap();
-        std::os::unix::fs::symlink(&target, dir.path().join("eula.txt"))
-            .unwrap();
-        assert!(
-            write_server_file(&dir.path().join("eula.txt"), b"eula=true\n")
-                .is_err()
-        );
-        assert_eq!(std::fs::read_to_string(&target).unwrap(), "secret");
-        std::fs::hard_link(&target, dir.path().join("ops.json")).unwrap();
-        assert!(
-            write_server_file(&dir.path().join("ops.json"), b"[]\n").is_err()
-        );
-        assert_eq!(std::fs::read_to_string(&target).unwrap(), "secret");
+        let [secret, link, name, pipe] =
+            ["db", "eula.txt", "ops.json", "whitelist.json"]
+                .map(|file| dir.path().join(file));
+        std::fs::write(&secret, "secret").unwrap();
+        std::os::unix::fs::symlink(&secret, &link).unwrap();
+        std::fs::hard_link(&secret, &name).unwrap();
+        let mode = nix::sys::stat::Mode::from_bits_truncate(0o600);
+        nix::unistd::mkfifo(&pipe, mode).unwrap();
+
+        for planted in [link, name, pipe] {
+            write_server_file(&planted, b"[]").unwrap();
+            assert_eq!(read_server_file(&planted).unwrap(), "[]");
+        }
+        assert_eq!(std::fs::read_to_string(&secret).unwrap(), "secret");
     }
 
     #[cfg(unix)]
     #[test]
-    fn a_planted_fifo_is_refused_without_waiting() {
+    fn a_planted_fifo_is_not_read() {
         let dir = tempfile::tempdir().unwrap();
-        for name in ["eula.txt", "server.properties"] {
-            nix::unistd::mkfifo(
-                &dir.path().join(name),
-                nix::sys::stat::Mode::from_bits_truncate(0o600),
-            )
-            .unwrap();
-        }
-        assert!(write_server_file(&dir.path().join("eula.txt"), b"x").is_err());
+        nix::unistd::mkfifo(
+            &dir.path().join("server.properties"),
+            nix::sys::stat::Mode::from_bits_truncate(0o600),
+        )
+        .unwrap();
         assert!(set_address(dir.path(), 25565, None).is_err());
     }
 

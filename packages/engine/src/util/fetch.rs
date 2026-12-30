@@ -1171,23 +1171,7 @@ pub async fn write_atomic(
     ))?;
     io::create_dir_all(parent).await?;
 
-    let (mut file, temporary) = temporary_file(Some(parent)).await?;
-    file.write_all(bytes)
-        .await
-        .map_err(|e| IOError::with_path(e, path))?;
-    file.flush()
-        .await
-        .map_err(|e| IOError::with_path(e, path))?;
-    drop(file);
-
-    let path = path.to_path_buf();
-    tokio::task::spawn_blocking(move || {
-        temporary
-            .persist(&path)
-            .map_err(|error| IOError::with_path(error.error, &path))
-    })
-    .await??;
-    Ok(())
+    Ok(io::write(path, bytes).await?)
 }
 
 pub async fn copy(

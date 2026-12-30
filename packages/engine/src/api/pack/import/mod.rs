@@ -528,6 +528,7 @@ async fn copy_dotminecraft_with_reporter_inner(
         }
     }
     let total = subfiles.len() as u64;
+    let mut copied = Vec::new();
     for (index, source) in subfiles.into_iter().enumerate() {
         let relative = source
             .strip_prefix(&dotminecraft)?
@@ -573,12 +574,12 @@ async fn copy_dotminecraft_with_reporter_inner(
                     },
                 )
                 .await?;
-        } else if let Some(relative) = worlds.target(&relative)? {
+        } else if let Some(placed) = worlds.target(&relative)? {
             let target_instance = crate::state::instances::adapters::sqlite::instance_rows::get_instance_by_id(instance_id, &state.pool).await?
 				.ok_or(ErrorKind::InputError("unknown destination instance".to_string()))?;
             let target = state
                 .content_store
-                .instance_path(&target_instance.path, &relative)
+                .instance_path(&target_instance.path, &placed)
                 .await?;
             if tokio::fs::symlink_metadata(&target)
                 .await
@@ -592,6 +593,10 @@ async fn copy_dotminecraft_with_reporter_inner(
                 && same_file::is_same_file(&source, &target)?;
             if !same_file {
                 fetch::copy(&source, &target, io_semaphore).await?;
+                // A new world's files are waited for as it moves in.
+                if placed == relative {
+                    copied.push(target);
+                }
             }
         }
         reporter
@@ -606,6 +611,9 @@ async fn copy_dotminecraft_with_reporter_inner(
             )
             .await?;
     }
+    let instances = state.directories.instances_dir();
+    tokio::task::spawn_blocking(move || io::sync_files(&instances, &copied))
+        .await??;
     reporter
         .update(
             InstallPhaseId::PreparingInstance,

@@ -1,12 +1,13 @@
 // IO error
 // A wrapper around the tokio IO functions that adds the path to the error message, instead of the uninformative std::io::Error.
 
-use anyhow::{Context, Result};
+use copal_files::patient;
 use std::{
+    collections::BTreeSet,
     io::{ErrorKind, Read, Write},
-    path::Path,
+    path::{Path, PathBuf},
 };
-use tempfile::NamedTempFile;
+use tempfile::{NamedTempFile, TempPath};
 use tokio::{io::AsyncWriteExt, task::spawn_blocking};
 
 #[derive(Debug, thiserror::Error)]
@@ -337,28 +338,105 @@ pub async fn write(
     data: impl AsRef<[u8]>,
 ) -> Result<(), IOError> {
     let path = path.as_ref();
-    let failed = |error| IOError::with_path(error, path);
-    let stopped = |_| std::io::Error::other("background task failed");
-    let parent = path.parent().ok_or_else(|| {
-        failed(std::io::Error::other(
-            "could not get parent directory for temporary file",
-        ))
-    })?;
-
-    let (folder, data) = (parent.to_owned(), data.as_ref().to_owned());
+    let (folder, data) =
+        (folder_of(path)?.to_owned(), data.as_ref().to_owned());
     let written = spawn_blocking(move || {
         let mut file = NamedTempFile::new_in(folder)?;
         file.write_all(&data)?;
         file.as_file().sync_all()?;
         std::io::Result::Ok(file.into_temp_path())
     });
-    let written = written.await.map_err(stopped)?.map_err(failed)?;
-    written.persist(path).map_err(|error| failed(error.error))?;
-    let folder = parent.to_owned();
+    let written = written
+        .await
+        .map_err(|_| std::io::Error::other("background task failed"))?
+        .map_err(|error| IOError::with_path(error, path))?;
+    place(written, path).await
+}
+
+/// Renames `made`, which is beside `path`, over it.
+async fn place(made: TempPath, path: &Path) -> Result<(), IOError> {
+    let mut made = Some(made);
+    patient(&path.to_string_lossy(), || {
+        let beside = made.take().expect("a failed rename gives it back");
+        beside.persist(path).map_err(|failed| {
+            made = Some(failed.path);
+            failed.error
+        })
+    })
+    .map_err(|error| IOError::with_path(error, path))?;
+    let folder = folder_of(path)?.to_owned();
     spawn_blocking(move || sync_dir(&folder))
         .await
-        .map_err(stopped)?
-        .map_err(failed)
+        .map_err(|_| std::io::Error::other("background task failed"))?
+        .map_err(|error| IOError::with_path(error, path))
+}
+
+fn folder_of(path: &Path) -> Result<&Path, IOError> {
+    path.parent().ok_or_else(|| {
+        IOError::with_path(std::io::Error::other("it is in no folder"), path)
+    })
+}
+
+/// Puts what `make` makes at the path it gets, a file or a link, over what is at `path`, as whole
+/// as [`write`] does. `make` waits for the disk itself.
+pub async fn replace<R: Send + 'static>(
+    path: impl AsRef<Path>,
+    make: impl Fn(&Path) -> std::io::Result<R> + Send + 'static,
+) -> Result<R, IOError> {
+    let path = path.as_ref();
+    let folder = folder_of(path)?.to_owned();
+    let (made, beside) = spawn_blocking(move || {
+        tempfile::Builder::new()
+            .make_in(folder, |new| {
+                make(new).inspect_err(|error| {
+                    // `make_in` tries another name when there is something at this one.
+                    if error.kind() != ErrorKind::AlreadyExists {
+                        let _ = std::fs::remove_file(new);
+                    }
+                })
+            })
+            .map(NamedTempFile::into_parts)
+    })
+    .await
+    .map_err(|_| std::io::Error::other("background task failed"))?
+    .map_err(|error| IOError::with_path(error, path))?;
+    place(beside, path).await?;
+    Ok(made)
+}
+
+/// Copies a file as whole as [`write`] writes one. The copy can be changed also when `from` is
+/// read-only.
+pub async fn copy_whole(
+    from: impl AsRef<Path>,
+    to: impl AsRef<Path>,
+) -> Result<(), IOError> {
+    let from = from.as_ref().to_owned();
+    replace(to, move |new| copy_to_disk(&from, new)).await
+}
+
+/// Copies a file to `new`, where nothing is, and waits until it is on disk.
+pub fn copy_to_disk(from: &Path, new: &Path) -> std::io::Result<()> {
+    let mut from = std::fs::File::open(from)?;
+    let mut to = std::fs::File::create_new(new)?;
+    std::io::copy(&mut from, &mut to)?;
+    to.set_modified(from.metadata()?.modified()?)?;
+    to.sync_all()
+}
+
+/// Moves a file, also to another disk: there it is a whole copy before this one goes.
+pub async fn move_file(
+    from: impl AsRef<Path>,
+    to: impl AsRef<Path>,
+) -> Result<(), IOError> {
+    let from = from.as_ref();
+    let moved = match std::fs::rename(from, &to) {
+        Err(error) if error.kind() == ErrorKind::CrossesDevices => {
+            copy_whole(from, to).await?;
+            std::fs::remove_file(from)
+        }
+        moved => moved,
+    };
+    moved.map_err(|error| IOError::with_path(error, from))
 }
 
 /// Waits until the names in a folder are on disk: files made in it, renamed into it or removed.
@@ -378,108 +456,42 @@ pub async fn finish(file: &mut tokio::fs::File) -> std::io::Result<()> {
     file.sync_all().await
 }
 
-pub fn is_same_disk(old_dir: &Path, new_dir: &Path) -> Result<bool> {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::MetadataExt;
-
-        // we need to use `symlink_metadata` instead of `metadata`, because
-        // if this file is a symlink, we need to query the symlink file itself,
-        // rather than the target.
-        // downloaded JREs use symlinks to point to certain stuff like LICENSE
-        // files.
-        // this fixes moving JRE dirs.
-
-        let old_meta = std::fs::symlink_metadata(old_dir)
-            .with_context(|| format!("getting meta of old dir {old_dir:?}"))?;
-        let new_meta = std::fs::symlink_metadata(new_dir)
-            .with_context(|| format!("getting meta of new dir {new_dir:?}"))?;
-
-        Ok(old_meta.dev() == new_meta.dev())
+/// Waits until `files`, which are in `root`, and their names are on disk.
+pub fn sync_files(root: &Path, files: &[PathBuf]) -> std::io::Result<()> {
+    let mut folders = BTreeSet::new();
+    for file in files {
+        sync_file(file)?;
+        let above = file.ancestors().skip(1);
+        folders.extend(above.take_while(|folder| folder.starts_with(root)));
     }
-
-    #[cfg(windows)]
-    {
-        let old_dir = canonicalize(old_dir)
-            .with_context(|| format!("canonicalizing {old_dir:?}"))?;
-        let new_dir = canonicalize(new_dir)
-            .with_context(|| format!("canonicalizing {new_dir:?}"))?;
-
-        let old_component = old_dir.components().next();
-        let new_component = new_dir.components().next();
-
-        match (old_component, new_component) {
-            (
-                Some(std::path::Component::Prefix(old)),
-                Some(std::path::Component::Prefix(new)),
-            ) => Ok(old.as_os_str() == new.as_os_str()),
-            _ => Ok(false),
-        }
-    }
+    folders.into_iter().try_for_each(sync_dir)
 }
 
-pub async fn rename_or_move(
-    from: impl AsRef<std::path::Path>,
-    to: impl AsRef<std::path::Path>,
-) -> Result<()> {
-    let from = from.as_ref();
-    let to = to.as_ref();
-
-    let to_parent = to
-        .parent()
-        .with_context(|| format!("getting parent of `to` dir {to:?}"))?;
-    let same_disk = is_same_disk(from, to_parent).with_context(|| {
-        format!("checking if `to_parent` ({to_parent:?}) and `from` ({from:?}) are on the same disk")
-    })?;
-
-    if same_disk {
-        tokio::fs::rename(from, to)
-            .await
-            .map_err(|e| IOError::IOPathError {
-                source: e,
-                path: from.to_string_lossy().to_string(),
-            })
-            .with_context(|| format!("moving {from:?} to {to:?} on same disk"))
-    } else {
-        move_recursive(from, to).await.with_context(|| {
-            format!("moving {from:?} to {to:?} on different disks")
-        })
+/// Waits until everything at `path` is on disk.
+pub fn sync_tree(path: &Path) -> std::io::Result<()> {
+    if !std::fs::symlink_metadata(path)?.is_dir() {
+        return sync_file(path);
     }
+    for entry in std::fs::read_dir(path)? {
+        sync_tree(&entry?.path())?;
+    }
+    sync_dir(path)
 }
 
-#[async_recursion::async_recursion]
-async fn move_recursive(from: &Path, to: &Path) -> Result<()> {
-    if from.is_file() {
-        copy(from, to)
-            .await
-            .with_context(|| format!("copying {from:?} to {to:?}"))?;
-        remove_file(from).await.with_context(|| {
-            format!("removing {from:?} after copying to {to:?}")
-        })?;
+fn sync_file(path: &Path) -> std::io::Result<()> {
+    // Windows syncs only a file opened for writing, which a read-only one cannot be.
+    if cfg!(windows)
+        && std::fs::symlink_metadata(path)?.permissions().readonly()
+    {
         return Ok(());
     }
-
-    create_dir(to)
-        .await
-        .with_context(|| format!("creating dir for {to:?}"))?;
-
-    let mut dir = read_dir(from)
-        .await
-        .with_context(|| format!("reading dir {from:?}"))?;
-    while let Some(entry) = dir
-        .next_entry()
-        .await
-        .with_context(|| format!("reading dir entry in {from:?}"))?
-    {
-        let new_path = to.join(entry.file_name());
-        move_recursive(&entry.path(), &new_path)
-            .await
-            .with_context(|| {
-                format!("moving {:?} to {new_path:?}", entry.path())
-            })?;
-    }
-
-    Ok(())
+    patient(&path.to_string_lossy(), || {
+        std::fs::File::options()
+            .read(true)
+            .write(cfg!(windows))
+            .open(path)?
+            .sync_all()
+    })
 }
 
 pub async fn copy(
@@ -551,9 +563,41 @@ pub fn format_bytes(bytes: u64) -> String {
     }
 }
 
-#[cfg(all(test, unix))]
+#[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn a_file_is_replaced_only_by_a_whole_one() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("options.txt");
+        std::fs::write(&path, "mine").unwrap();
+        let cut_off = replace(&path, |new| {
+            std::fs::write(new, "ha")?;
+            std::io::Result::<()>::Err(ErrorKind::StorageFull.into())
+        });
+
+        assert!(cut_off.await.is_err());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "mine");
+        assert_eq!(std::fs::read_dir(folder.path()).unwrap().count(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_copy_of_a_read_only_file_can_be_replaced() {
+        let folder = tempfile::tempdir().unwrap();
+        let [from, to] =
+            ["stored", "kept"].map(|name| folder.path().join(name));
+        std::fs::write(&from, "pack").unwrap();
+        let mut read_only = std::fs::metadata(&from).unwrap().permissions();
+        read_only.set_readonly(true);
+        std::fs::set_permissions(&from, read_only).unwrap();
+
+        for _ in 0..2 {
+            copy_whole(&from, &to).await.unwrap();
+        }
+        assert_eq!(std::fs::read_to_string(&to).unwrap(), "pack");
+        std::fs::write(&to, "changed").unwrap();
+    }
 
     #[test]
     fn a_cancelled_write_does_not_replace_the_file_later() {
@@ -580,6 +624,7 @@ mod tests {
         assert_eq!(std::fs::read_dir(folder.path()).unwrap().count(), 1);
     }
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn a_file_whose_last_write_failed_is_not_finished() {
         let folder = tempfile::tempdir().unwrap();

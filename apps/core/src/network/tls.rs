@@ -29,9 +29,9 @@ use tokio::{
     sync::Semaphore,
 };
 use tokio_rustls::TlsAcceptor;
-use tracing::debug;
+use tracing::{debug, warn};
 
-use crate::{access::Peer, daemon::paths::Paths};
+use crate::{access::Peer, daemon::paths::Paths, util::write_private};
 
 /// How long a new connection may take to finish the TLS handshake.
 pub(super) const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
@@ -48,32 +48,44 @@ pub struct Identity {
 }
 
 impl Identity {
-    /// Load the certificate from `db/`, making it only when neither file exists. Every App pins
-    /// this certificate, so anything else that goes wrong is an error, never a new identity.
-    pub fn load_or_create(paths: &Paths) -> Result<Self> {
-        let cert_path = paths.tls_cert();
-        let key_path = paths.tls_key();
-        let (cert, key) = match (read(&cert_path)?, read(&key_path)?) {
-            (Some(cert), Some(key)) => (cert, key),
-            (None, None) => {
-                let made = rcgen::generate_simple_self_signed(vec![
-                    engine::CORE_PROTOCOL.server_name.to_string(),
-                ])
-                .wrap_err("could not make the Core certificate")?;
-                let cert = made.cert.der().to_vec();
-                let key = made.signing_key.serialize_der();
-                // Key first: a crash between the writes leaves no certificate without its key.
-                write_private(&key_path, &key).wrap_err_with(|| {
-                    format!("could not write {}", key_path.display())
-                })?;
-                std::fs::write(&cert_path, &cert).wrap_err_with(|| {
-                    format!("could not write {}", cert_path.display())
-                })?;
-                (cert, key)
-            }
-            (Some(_), None) => return Err(half_identity(&key_path)),
-            (None, Some(_)) => return Err(half_identity(&cert_path)),
+    /// Load the certificate from `db/`, making it when there is none. A first start that was cut
+    /// short can leave half of it, which is made again while nobody trusts it. Once this Core is
+    /// `paired`, every App pins it, so anything wrong with it is an error, never a new identity.
+    pub fn load_or_create(paths: &Paths, paired: bool) -> Result<Self> {
+        let (cert, key) = (paths.tls_cert(), paths.tls_key());
+        let found = match (read(&cert)?, read(&key)?) {
+            (Some(cert), Some(key)) => Self::new(cert, key),
+            (None, None) => return Self::make(paths),
+            (Some(_), None) => Err(half_identity(&key)),
+            (None, Some(_)) => Err(half_identity(&cert)),
         };
+        match found {
+            Err(error) if !paired => {
+                warn!(%error, "making the Core certificate again");
+                Self::make(paths)
+            }
+            found => found,
+        }
+    }
+
+    fn make(paths: &Paths) -> Result<Self> {
+        let made = rcgen::generate_simple_self_signed(vec![
+            engine::CORE_PROTOCOL.server_name.to_string(),
+        ])
+        .wrap_err("could not make the Core certificate")?;
+        let cert = made.cert.der().to_vec();
+        let key = made.signing_key.serialize_der();
+        for (path, contents) in
+            [(paths.tls_key(), &key), (paths.tls_cert(), &cert)]
+        {
+            write_private(&path, contents, |_| Ok(())).wrap_err_with(|| {
+                format!("could not write {}", path.display())
+            })?;
+        }
+        Self::new(cert, key)
+    }
+
+    fn new(cert: Vec<u8>, key: Vec<u8>) -> Result<Self> {
         let fingerprint = hex::encode(Sha256::digest(&cert));
         let connect = connect::Identity::new(cert.clone(), key.clone());
         let config = ServerConfig::builder_with_provider(Arc::new(
@@ -113,15 +125,6 @@ fn half_identity(missing: &Path) -> color_eyre::Report {
          making a new identity would break every App that trusts this Core",
         missing.display()
     )
-}
-
-/// Write a file only its owner may read. Windows keeps the data directory's own permissions.
-fn write_private(path: &Path, contents: &[u8]) -> std::io::Result<()> {
-    let mut options = std::fs::OpenOptions::new();
-    options.write(true).create(true).truncate(true);
-    #[cfg(unix)]
-    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-    std::io::Write::write_all(&mut options.open(path)?, contents)
 }
 
 /// Serve `router` over HTTPS on `listener` until the process ends.
@@ -288,20 +291,38 @@ mod tests {
     #[test]
     fn the_identity_is_made_once_and_kept() {
         let (_dir, paths) = paths();
-        let first = Identity::load_or_create(&paths).unwrap();
-        let again = Identity::load_or_create(&paths).unwrap();
-        assert_eq!(first.fingerprint, again.fingerprint);
+        let first = Identity::load_or_create(&paths, false).unwrap();
+        for paired in [false, true] {
+            let again = Identity::load_or_create(&paths, paired).unwrap();
+            assert_eq!(first.fingerprint, again.fingerprint);
+        }
     }
 
+    /// What a cut-off first start or a power cut leaves: a file missing, empty, or from another pair.
     #[test]
-    fn half_an_identity_is_an_error_not_a_new_one() {
-        let (_dir, paths) = paths();
-        Identity::load_or_create(&paths).unwrap();
-        let cert = std::fs::read(paths.tls_cert()).unwrap();
-        std::fs::remove_file(paths.tls_key()).unwrap();
-        let error = Identity::load_or_create(&paths).err().unwrap();
-        assert!(error.to_string().contains("tls-key.der"));
-        assert_eq!(std::fs::read(paths.tls_cert()).unwrap(), cert);
-        assert!(!paths.tls_key().exists());
+    fn a_broken_identity_is_made_again_only_while_nobody_trusts_it() {
+        let (_other, other) = paths();
+        Identity::load_or_create(&other, false).unwrap();
+        let another = std::fs::read(other.tls_cert()).unwrap();
+        for file in [Paths::tls_cert, Paths::tls_key] {
+            for left in [None, Some(&b""[..]), Some(another.as_slice())] {
+                let (_dir, paths) = paths();
+                Identity::load_or_create(&paths, false).unwrap();
+                std::fs::remove_file(file(&paths)).unwrap();
+                if let Some(left) = left {
+                    std::fs::write(file(&paths), left).unwrap();
+                }
+                let before = [paths.tls_cert(), paths.tls_key()]
+                    .map(|path| std::fs::read(path).ok());
+                assert!(Identity::load_or_create(&paths, true).is_err());
+                let after = [paths.tls_cert(), paths.tls_key()]
+                    .map(|path| std::fs::read(path).ok());
+                assert_eq!(before, after);
+
+                let made = Identity::load_or_create(&paths, false).unwrap();
+                let kept = Identity::load_or_create(&paths, true).unwrap();
+                assert_eq!(made.fingerprint, kept.fingerprint);
+            }
+        }
     }
 }
