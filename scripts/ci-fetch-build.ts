@@ -38,7 +38,7 @@ const found = ((await listed.json()) as { artifacts: ReadonlyArray<Artifact> }).
 )
 if (!found) throw new Error('main has no build to start from')
 const { id, size_in_bytes: size } = found
-// Each build keeps what the one before it left, such as crates of old versions.
+// `ci-drop-unused.ts` keeps a build well below this.
 if (size > MAX_SIZE) throw new Error("main's build has grown too large to start from")
 
 let link: { readonly url: Promise<string>; readonly at: number } | undefined

@@ -70,6 +70,8 @@ jobs:
       # Scanning every file written is most of an install's time here.
       - run: Set-MpPreference -DisableRealtimeMonitoring $true
         shell: pwsh
+      # `ci-drop-unused.ts` goes by when a file was last read, which Windows does not keep by default.
+      - run: fsutil behavior set disablelastaccess 0
       # Without one, everything compiles.
       - name: Restore the build of main
         env:
@@ -81,6 +83,7 @@ jobs:
             rm -rf target
           fi
       - run: node scripts/ci-restore-mtimes.ts target/dev/ci-mtimes.json
+      - run: node scripts/ci-drop-unused.ts mark target/dev/debug
       # The dev runner imports Effect and rsfx, and `import!` loads the contracts with `@rsfx/codegen`.
       - run: corepack enable && pnpm install --frozen-lockfile --filter . --filter '@amberite/contracts...' --filter '@amberite/prewarm...' --filter '@rsfx/codegen...'
       - run: rustup toolchain install
@@ -104,6 +107,7 @@ jobs:
       - name: Pack the build
         if: github.ref == 'refs/heads/main'
         run: |
+          node scripts/ci-drop-unused.ts drop target/dev/debug
           # Every edit links these again.
           rm -f target/dev/debug/{,deps/}{amberite_app,amberite-app,core_cli,core-cli}.{exe,pdb}
           mkdir -p target/home/.cargo/registry target/home/.cargo/git
