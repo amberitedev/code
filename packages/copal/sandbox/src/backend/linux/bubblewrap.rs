@@ -812,7 +812,7 @@ impl SandboxChildOp for BubblewrapChild {
         let Some(inside) = self.inside else {
             return self.child.kill().await;
         };
-        // Its id can belong to another process once Bubblewrap has ended.
+        // Bubblewrap ends right after this one. From then on, its id can belong to another process.
         if self.child.try_wait()?.is_none() {
             unsafe { libc::kill(inside, libc::SIGKILL) };
         }
