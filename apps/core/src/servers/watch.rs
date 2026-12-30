@@ -174,24 +174,27 @@ impl Servers {
     pub(super) async fn look_again(self: Arc<Self>, id: String) {
         loop {
             tokio::time::sleep(EVERY).await;
-            let Ok(found) = Server::find(&self.paths.minecraft(&id)).await
-            else {
-                continue;
-            };
-            let runs = found.is_some();
-            let recorded = self.found(&id, found).await;
-            if let Err(error) = &recorded {
-                warn!(server = %id, %error, "could not record whether the server runs");
-            }
-            if !runs {
-                self.let_go(&id);
-                return;
-            }
-            // Without its record nobody watches it yet, and it could not be stopped.
-            if recorded.is_ok() {
+            if self.look(&id).await {
                 return;
             }
         }
+    }
+
+    /// Whether Core could tell whether the server runs, and recorded it. Until then it counts as
+    /// running, with nobody to watch or stop it.
+    pub(super) async fn look(&self, id: &str) -> bool {
+        let Ok(found) = Server::find(&self.paths.minecraft(id)).await else {
+            return false;
+        };
+        let runs = found.is_some();
+        if let Err(error) = self.found(id, found).await {
+            warn!(server = %id, %error, "could not record whether the server runs");
+            return false;
+        }
+        if !runs {
+            self.let_go(id);
+        }
+        true
     }
 
     pub(super) fn watched(&self) -> MutexGuard<'_, HashMap<String, Watched>> {
