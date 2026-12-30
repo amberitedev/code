@@ -160,10 +160,6 @@ impl Disk {
 
     /// Whether the plain file with this SHA-256 is at `path`.
     pub fn is_file(&self, path: &str, sha256: &str) -> io::Result<bool> {
-        // Windows says "access denied" for opening a folder.
-        if !matches!(self.look(path)?, There::File { .. }) {
-            return Ok(false);
-        }
         let found = patient(path, || {
             self.folder
                 .open_file(path)?
@@ -367,7 +363,18 @@ impl Disk {
         let file = file.into_std();
         file.lock()?;
         // The last holder removed the file it held, so this may be one that nobody else can find.
-        let there = home.symlink_metadata(LOCK)?;
+        // Windows may say "access denied" for it while others still wait for it.
+        let there = match home.symlink_metadata(LOCK) {
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    io::ErrorKind::NotFound | io::ErrorKind::PermissionDenied
+                ) =>
+            {
+                return Ok(None);
+            }
+            there => there?,
+        };
         Ok(((ours.dev(), ours.ino()) == (there.dev(), there.ino()))
             .then_some(file))
     }

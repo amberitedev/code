@@ -190,6 +190,14 @@ pub fn open_plain(
         {
             return Err(error);
         }
+        // Before the next one: Windows says "access denied" for opening a folder.
+        Err(_)
+            if dir
+                .symlink_metadata(name)
+                .is_ok_and(|found| !found.is_file()) =>
+        {
+            return Err(not_plain());
+        }
         // Another account may have written a file only it can read. Say so, instead of calling it
         // something other than a plain file.
         Err(error) if error.kind() == io::ErrorKind::PermissionDenied => {
@@ -197,13 +205,6 @@ pub fn open_plain(
                 io::ErrorKind::PermissionDenied,
                 format!("this account may not read {path}"),
             ));
-        }
-        Err(_)
-            if dir
-                .symlink_metadata(name)
-                .is_ok_and(|found| !found.is_file()) =>
-        {
-            return Err(not_plain());
         }
         Err(error) => return Err(error),
     };
@@ -596,6 +597,16 @@ mod tests {
         let error = folder.open_file("world/level.dat").unwrap_err();
         assert_eq!(error.kind(), std::io::ErrorKind::PermissionDenied);
         assert!(error.to_string().contains("may not read"));
+    }
+
+    #[test]
+    fn a_folder_is_no_plain_file() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir(dir.path().join("mods")).unwrap();
+        let folder = Folder::open(dir.path()).unwrap();
+        let error = folder.open_file("mods").unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::InvalidInput);
+        assert_eq!(folder.sha1("mods").unwrap(), None);
     }
 
     #[test]

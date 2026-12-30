@@ -596,11 +596,14 @@ impl Open {
                     return Ok(true);
                 }
                 (There::Directory, Origin::Directory) => {
-                    // What someone put in it since stays, and so does the folder.
+                    // What someone put in it since stays, and so does the folder. Or they removed it.
                     return match self.disk.remove_empty_dir(path, touched) {
                         Err(error)
-                            if error.kind()
-                                == io::ErrorKind::DirectoryNotEmpty =>
+                            if matches!(
+                                error.kind(),
+                                io::ErrorKind::DirectoryNotEmpty
+                                    | io::ErrorKind::NotFound
+                            ) =>
                         {
                             Ok(true)
                         }
