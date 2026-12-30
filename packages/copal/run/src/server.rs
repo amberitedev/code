@@ -151,7 +151,8 @@ impl Start {
 
     /// The output starts over when it is bigger than this many bytes, and the part before that is
     /// kept, so it takes up twice this at most. 16 MiB by default. [`Output`](crate::Output) reads
-    /// on. Only what Java itself prints at that very moment, not Minecraft, can get lost.
+    /// on. Only what is printed at that very moment around `System.out` can get lost, as by Java
+    /// itself and by Paper since 26.4.
     pub fn output_limit(mut self, bytes: u64) -> Self {
         self.output_limit = bytes;
         self

@@ -22,7 +22,7 @@ final class Remote {
 
     static void start(File folder, Properties settings) throws IOException {
         Remote remote = new Remote(settings);
-        Events.start();
+        Events.start(Output.file(folder));
         Dialer.start(folder, settings.getProperty("token"), remote);
         if (remote.idleMillis > 0) {
             thread("copal-run idle stop", remote::stopWhenIdle);
