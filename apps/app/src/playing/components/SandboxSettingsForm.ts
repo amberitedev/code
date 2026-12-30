@@ -17,6 +17,7 @@ import ClipboardCopyIcon from '@modrinth/assets/icons/clipboard-copy.svg?view'
 import ExternalIcon from '@modrinth/assets/icons/external.svg?view'
 import FolderSearchIcon from '@modrinth/assets/icons/folder-search.svg?view'
 import PlusIcon from '@modrinth/assets/icons/plus.svg?view'
+import ShieldIcon from '@modrinth/assets/icons/shield.svg?view'
 import ShieldOffIcon from '@modrinth/assets/icons/shield-off.svg?view'
 import TrashIcon from '@modrinth/assets/icons/trash.svg?view'
 import XIcon from '@modrinth/assets/icons/x.svg?view'
@@ -56,6 +57,20 @@ const messages = defineMessages({
 		id: 'app.settings.sandbox.network.description',
 		defaultMessage: 'Allows connections to the internet, multiplayer servers, and online services.',
 	},
+	thisComputer: {
+		id: 'app.settings.sandbox.this-computer',
+		defaultMessage: 'Connect to other programs on this PC',
+	},
+	thisComputerDescription: {
+		id: 'app.settings.sandbox.this-computer.description',
+		defaultMessage:
+			'Some mods talk to programs such as OBS. Windows asks an administrator once, for all your instances.',
+	},
+	thisComputerRefused: {
+		id: 'app.settings.sandbox.this-computer.refused',
+		defaultMessage: 'Windows did not allow it. Everything else still works, and you can try again.',
+	},
+	allow: { id: 'app.settings.sandbox.this-computer.allow', defaultMessage: 'Allow' },
 	downloads: {
 		id: 'app.settings.sandbox.downloads',
 		defaultMessage: 'Read-only access to downloads folder',
@@ -159,6 +174,38 @@ class SandboxUnavailableReason extends Query.Service<SandboxUnavailableReason>()
 	)
 }
 
+/** Whether an administrator still has to let sandboxed games reach other programs on this PC. */
+class ThisComputerNeedsAllowing extends Query.Service<ThisComputerNeedsAllowing>()(
+	'playing/ThisComputerNeedsAllowing',
+	{ success: Schema.Boolean, staleTime: '0 millis' },
+) {
+	static readonly layer = this.toLayer(
+		Effect.map(
+			Desktop,
+			(desktop) => () =>
+				desktop.GetThisComputerNeedsAllowing().pipe(Effect.orElseSucceed(() => false)),
+		),
+	)
+}
+
+/** Asks an administrator for it, and answers whether they said yes. */
+export class AllowThisComputer extends Command.Service<AllowThisComputer>()(
+	'playing/AllowThisComputer',
+	{ success: Schema.Boolean, invalidates: () => [ThisComputerNeedsAllowing.entry({})] },
+) {
+	static readonly layer = this.toLayer(
+		Effect.map(
+			Desktop,
+			(desktop) => () =>
+				desktop.AllowThisComputer().pipe(
+					Effect.as(true),
+					Effect.tapError((error) => Effect.logWarning('Could not allow this computer', error)),
+					Effect.orElseSucceed(() => false),
+				),
+		),
+	)
+}
+
 /** Copies a sandbox folder's path. */
 class CopyFolder extends Command.Service<CopyFolder>()('playing/CopyFolder', {
 	args: { folder: Schema.String },
@@ -179,6 +226,8 @@ class CopyFolder extends Command.Service<CopyFolder>()('playing/CopyFolder', {
 const Message = UiSchema.TaggedEnum({
 	ToggledSandbox: { on: Schema.Boolean },
 	ToggledPermission: { key: Permission, value: Schema.Boolean },
+	ClickedAllowThisComputer: {},
+	AskedForThisComputer: { allowed: Schema.Boolean },
 	TypedFolder: { folder: Schema.String },
 	ClickedBrowse: {},
 	PickedFolder: { folder: Schema.NullOr(Schema.String) },
@@ -222,15 +271,26 @@ export const SandboxSettingsFormNoDeps = Html.component({
 		folder: Schema.String,
 		/** The folder just copied, while its check shows. */
 		copied: Schema.NullOr(Schema.String),
+		/** An administrator's answer about this PC: none yet, being asked, or a no. */
+		thisComputer: Schema.Literals(['idle', 'asking', 'refused']),
 		disabling: Schema.Boolean,
 		acknowledged: Schema.Array(Schema.Boolean),
 	}),
 	message: Message,
 	events: SandboxSettingsFormEvents,
 	reads: { intl: I18n },
-	queries: { unavailable: { query: SandboxUnavailableReason, args: () => ({}) } },
+	queries: {
+		unavailable: { query: SandboxUnavailableReason, args: () => ({}) },
+		needsAllowing: { query: ThisComputerNeedsAllowing, args: () => ({}) },
+	},
 }).make({
-	init: () => ({ folder: '', copied: null, disabling: false, acknowledged: NO_RISKS }),
+	init: () => ({
+		folder: '',
+		copied: null,
+		thisComputer: 'idle',
+		disabling: false,
+		acknowledged: NO_RISKS,
+	}),
 	update: {
 		ToggledSandbox: ($, { on }) =>
 			on
@@ -244,6 +304,14 @@ export const SandboxSettingsFormNoDeps = Html.component({
 			$.emit(
 				SandboxSettingsFormEvents.Changed({ settings: { ...$.props.settings, [key]: value } }),
 			),
+		ClickedAllowThisComputer: ($) =>
+			$.evolve({ thisComputer: 'asking' }).run(
+				AllowThisComputer.make().pipe(
+					Command.map((allowed) => Message.AskedForThisComputer({ allowed })),
+				),
+			),
+		AskedForThisComputer: ($, { allowed }) =>
+			$.evolve({ thisComputer: allowed ? 'idle' : 'refused' }),
 		TypedFolder: ($, { folder }) => $.evolve({ folder }),
 		ClickedBrowse: ($) =>
 			$.run(PickFolder.make().pipe(Command.map((folder) => Message.PickedFolder({ folder })))),
@@ -292,6 +360,12 @@ export const SandboxSettingsFormNoDeps = Html.component({
 		const unavailableReason = AsyncResult.isSuccess(h.queries.unavailable)
 			? h.queries.unavailable.value
 			: null
+		// Windows gives it to every instance at once, so it is only in the App's own settings.
+		const needsAllowing =
+			!instance &&
+			settings.allowNetwork &&
+			AsyncResult.isSuccess(h.queries.needsAllowing) &&
+			h.queries.needsAllowing.value
 		const folder = model.folder.trim()
 		const canAddFolder = folder !== '' && !settings.extraPaths.includes(folder)
 		const row = (
@@ -377,6 +451,31 @@ export const SandboxSettingsFormNoDeps = Html.component({
 									(value) => Message.ToggledPermission({ key: permission.key, value }),
 								),
 							),
+							needsAllowing &&
+								h.div
+									.key('this-computer')
+									.class('flex items-center justify-between gap-4')
+									.children(
+										h.div.class('flex min-w-0 flex-col gap-1').children(
+											h.h3
+												.class('m-0 text-lg font-semibold text-contrast')
+												.children(intl.formatMessage(messages.thisComputer)),
+											h.p
+												.class('m-0')
+												.attr('aria-live', 'polite')
+												.children(
+													intl.formatMessage(
+														model.thisComputer === 'refused'
+															? messages.thisComputerRefused
+															: messages.thisComputerDescription,
+													),
+												),
+										),
+										Button(h, { disabled: model.thisComputer === 'asking' })
+											.class('shrink-0')
+											.on('click', Message.ClickedAllowThisComputer())
+											.children(ShieldIcon(h), ` ${intl.formatMessage(messages.allow)}`),
+									),
 							h.div.class('flex flex-col gap-2.5').children(
 								h.div
 									.class('flex min-w-0 flex-col gap-1')
@@ -533,6 +632,12 @@ export const SandboxSettingsFormNoDeps = Html.component({
 
 export const SandboxSettingsForm = SandboxSettingsFormNoDeps.pipe(
 	Component.provide(
-		Layer.mergeAll(SandboxUnavailableReason.layer, CopyFolder.layer, PickFolder.layer),
+		Layer.mergeAll(
+			SandboxUnavailableReason.layer,
+			ThisComputerNeedsAllowing.layer,
+			AllowThisComputer.layer,
+			CopyFolder.layer,
+			PickFolder.layer,
+		),
 	),
 )

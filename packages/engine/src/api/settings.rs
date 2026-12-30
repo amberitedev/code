@@ -1,6 +1,7 @@
 //! Theseus settings management interface
 
 use crate::feeds::Feeds;
+use crate::launcher::SANDBOX_NAME;
 use crate::state::DirectoryInfo;
 use crate::state::content_store::ContentStore;
 pub use crate::state::content_store::StoreUsage;
@@ -14,6 +15,24 @@ use std::path::{Path, PathBuf};
 /// Why sandboxing can't be set up on this system, or [`None`] if it's available.
 pub fn sandbox_unavailable_reason(state: &Engine) -> Option<String> {
     state.sandbox_env.as_ref().err().cloned()
+}
+
+/// Whether an administrator still has to let sandboxed games connect to other programs on this
+/// computer.
+pub fn this_computer_needs_allowing(state: &Engine) -> crate::Result<bool> {
+    Ok(match &state.sandbox_env {
+        Ok(env) => !env.this_computer_is_allowed(SANDBOX_NAME)?,
+        Err(_) => false,
+    })
+}
+
+/// Asks an administrator for that, with a prompt on Windows.
+pub async fn allow_this_computer(state: &Engine) -> crate::Result<()> {
+    if let Ok(env) = &state.sandbox_env {
+        env.allow_this_computer(SANDBOX_NAME, "Sandbox for Minecraft")
+            .await?;
+    }
+    Ok(())
 }
 
 pub async fn store_usage(state: &Engine) -> crate::Result<StoreUsage> {

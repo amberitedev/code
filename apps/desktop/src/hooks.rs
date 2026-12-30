@@ -68,6 +68,13 @@ impl InstanceHooks for DesktopHooks {
         })
     }
 
+    fn before_sandboxed_launch<'a>(
+        &'a self,
+        engine: &'a Engine,
+    ) -> BoxFuture<'a, ()> {
+        Box::pin(crate::sandbox::ask_for_this_computer(engine))
+    }
+
     fn after_pack_update<'a>(
         &'a self,
         _: &'a Engine,

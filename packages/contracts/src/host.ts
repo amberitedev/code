@@ -122,6 +122,12 @@ export class NotJava extends Schema.TaggedError<NotJava>()('NotJava', {
 	detail: Schema.String,
 }) {}
 
+/** Windows did not let sandboxed games connect to other programs on this computer. */
+export class ThisComputerNotAllowed extends Schema.TaggedError<ThisComputerNotAllowed>()(
+	'ThisComputerNotAllowed',
+	{ detail: Schema.String },
+) {}
+
 /** A job could not read or write its files. */
 export class JobFailed extends Schema.TaggedError<JobFailed>()('JobFailed', {
 	detail: Schema.String,
@@ -179,6 +185,13 @@ export const HostRpcs = RpcGroup.make(
 	Rpc.make('ClearCache', {}),
 	/** Why instances cannot run sandboxed on this computer, or null when they can. */
 	Rpc.make('GetSandboxUnavailableReason', { success: Schema.NullOr(Schema.String) }),
+	/**
+	 * Whether an administrator still has to let sandboxed games connect to other programs on this
+	 * computer. Only on Windows.
+	 */
+	Rpc.make('GetThisComputerNeedsAllowing', { success: Schema.Boolean }),
+	/** Asks an administrator for that, once for every instance. Windows shows a prompt. */
+	Rpc.make('AllowThisComputer', { error: ThisComputerNotAllowed }),
 
 	/**
 	 * Zips what helps find a problem to `path`, with accounts, addresses and passwords hidden: one

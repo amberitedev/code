@@ -130,6 +130,15 @@ pub trait InstanceHooks: Send + Sync {
         Box::pin(async { Ok(()) })
     }
 
+    /// Runs before a game that may use the network starts in the sandbox, so the host can ask for
+    /// what a sandbox needs an administrator for. The game starts either way.
+    fn before_sandboxed_launch<'a>(
+        &'a self,
+        _engine: &'a Engine,
+    ) -> BoxFuture<'a, ()> {
+        Box::pin(async {})
+    }
+
     /// Held while an instance's folder is deleted.
     fn removing<'a>(&'a self) -> BoxFuture<'a, Box<dyn Send + 'a>> {
         Box::pin(async { Box::new(()) as Box<dyn Send> })

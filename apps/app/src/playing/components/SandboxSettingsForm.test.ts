@@ -7,7 +7,11 @@ import { Checkbox } from 'effect/ui/kit'
 import { Locator } from 'effect/ui/testing'
 
 import { englishIntl } from '../../i18n.ts'
-import { SandboxSettingsFormEvents, SandboxSettingsFormNoDeps } from './SandboxSettingsForm.ts'
+import {
+	AllowThisComputer,
+	SandboxSettingsFormEvents,
+	SandboxSettingsFormNoDeps,
+} from './SandboxSettingsForm.ts'
 
 const settings = {
 	mode: 'always',
@@ -18,7 +22,11 @@ const settings = {
 } as const
 
 const scene = Effect.map(HtmlScene.make(SandboxSettingsFormNoDeps, { settings }), (scene) =>
-	scene.shared(I18n, englishIntl).loaded('unavailable', null).expectMount(FocusInputOnClick({})),
+	scene
+		.shared(I18n, englishIntl)
+		.loaded('unavailable', null)
+		.loaded('needsAllowing', true)
+		.expectMount(FocusInputOnClick({})),
 )
 
 const acknowledge = { _tag: 'Toggled', checked: true } as const
@@ -39,6 +47,21 @@ it.effect('turns the sandbox off only once every risk is acknowledged', () =>
 			.click(disable)
 			.emitted(SandboxSettingsFormEvents.Changed({ settings: { ...settings, mode: 'never' } })),
 	),
+)
+
+it.effect('says when Windows did not allow this PC, and can ask again', () =>
+	Effect.map(scene, (s) => {
+		const allow = HtmlLocator.role('button', { name: 'Allow' })
+		return s
+			.click(allow)
+			.expect(allow)
+			.toBeDisabled()
+			.resolve(AllowThisComputer, false)
+			.expect(Locator.text(/^Windows did not allow it/))
+			.toExist()
+			.expect(allow)
+			.toBeDisabled(false)
+	}),
 )
 
 it.effect('adds a typed folder', () =>
