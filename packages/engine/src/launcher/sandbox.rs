@@ -176,6 +176,7 @@ pub(super) struct CommandInput<'a> {
     pub java_agent: PathBuf,
     pub classpath: Vec<PathBuf>,
     pub rpc_address: SocketAddr,
+    pub rpc_token: Uuid,
     pub instance_path: PathBuf,
     pub jvm_args: Vec<String>,
     pub game_args: Vec<String>,
@@ -213,6 +214,7 @@ pub(super) fn prepare_command(
     jvm_args.extend([
         format!("-Dmodrinth.internal.ipc.host={}", rpc_address.ip()),
         format!("-Dmodrinth.internal.ipc.port={}", rpc_address.port()),
+        format!("-Dmodrinth.internal.ipc.token={}", input.rpc_token),
     ]);
 
     // Theseus needs reflective access to the game's main class across modules.

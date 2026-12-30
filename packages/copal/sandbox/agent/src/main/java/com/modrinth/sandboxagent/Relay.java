@@ -7,6 +7,7 @@ import java.io.DataInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.net.BindException;
 import java.net.InetAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
@@ -23,7 +24,8 @@ final class Relay {
     private static final String TOKEN = "modrinth.sandboxagent.relay.token";
     private static final String ADDRESSES = "modrinth.sandboxagent.relay.addresses";
 
-    private static final int ATTEMPTS = 10;
+    /** Longer than another program can hold a pipe before the launcher takes it back. */
+    private static final int ATTEMPTS = 100;
     private static final int RETRY_MILLIS = 200;
 
     private final byte[] token;
@@ -39,8 +41,13 @@ final class Relay {
         Relay relay = new Relay(System.getProperty(PIPE), System.getProperty(TOKEN));
         for (String address : System.getProperty(ADDRESSES).split(",")) {
             String[] parts = address.split(":");
-            ServerSocket listener = new ServerSocket(Integer.parseInt(parts[1]), 0, InetAddress.getByName(parts[0]));
-            thread(() -> relay.listen(listener));
+            try {
+                ServerSocket listener = new ServerSocket(Integer.parseInt(parts[1]), 0, InetAddress.getByName(parts[0]));
+                thread(() -> relay.listen(listener));
+            } catch (BindException e) {
+                // A game that starts itself again passes these options on. Then the first one still listens
+                System.err.println("Another Java in this sandbox passes on connections to " + address);
+            }
         }
     }
 

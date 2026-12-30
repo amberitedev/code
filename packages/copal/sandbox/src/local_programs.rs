@@ -5,12 +5,17 @@ use rand::RngExt;
 /// Programs on this computer that a sandbox may connect to, such as its launcher.
 ///
 /// Windows closes the whole computer to a sandbox. There these are the only ones it reaches, and only
-/// a program with [`is_jvm`](crate::SandboxCommand::is_jvm) can have them.
+/// a program with [`is_jvm`](crate::SandboxCommand::is_jvm) can have them. Another sandbox that knows
+/// the address inside can connect there too, so each program still has to check who it talks to.
 #[derive(Clone, Debug, Default)]
 pub struct LocalPrograms {
-    addresses: Vec<SocketAddr>,
-    /// Of one sandbox alone, so that each can listen on the same ports.
-    inside: Option<Ipv4Addr>,
+    pub(crate) programs: Vec<LocalProgram>,
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct LocalProgram {
+    pub(crate) real: SocketAddr,
+    pub(crate) inside: SocketAddr,
 }
 
 impl LocalPrograms {
@@ -19,21 +24,19 @@ impl LocalPrograms {
         if !cfg!(windows) {
             return program;
         }
-        self.addresses.push(program);
-        let inside = *self.inside.get_or_insert_with(|| {
-            let part = || rand::rng().random_range(1..=254);
-            Ipv4Addr::new(127, part(), part(), part())
+        // One of its own for every sandbox, so that each can listen on the same ports.
+        let ip = self.programs.first().map_or_else(
+            || {
+                let part = || rand::rng().random_range(1..=254);
+                IpAddr::V4(Ipv4Addr::new(127, part(), part(), part()))
+            },
+            |first| first.inside.ip(),
+        );
+        let inside = SocketAddr::new(ip, program.port());
+        self.programs.push(LocalProgram {
+            real: program,
+            inside,
         });
-        SocketAddr::new(IpAddr::V4(inside), program.port())
-    }
-
-    #[cfg(windows)]
-    pub(crate) fn addresses(&self) -> &[SocketAddr] {
-        &self.addresses
-    }
-
-    #[cfg(windows)]
-    pub(crate) fn inside(&self) -> Option<Ipv4Addr> {
-        self.inside
+        inside
     }
 }

@@ -1270,6 +1270,7 @@ pub async fn launch_minecraft(
                 java_agent: main_class_path,
                 classpath,
                 rpc_address: rpc_server.address(),
+                rpc_token: rpc_server.token(),
                 instance_path: instance_path.clone(),
                 jvm_args,
                 game_args,

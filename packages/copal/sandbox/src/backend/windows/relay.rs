@@ -3,7 +3,7 @@
 //! passes each connection on to us over a pipe that only this sandbox can open. `Relay.java` is the
 //! other end.
 
-use std::{ffi::OsString, io, net::SocketAddr, time::Duration};
+use std::{ffi::OsString, io, time::Duration};
 
 use anyhow::{Context, Result};
 use copal_run::{Pipe, prove};
@@ -14,11 +14,12 @@ use tokio::{
     task::JoinSet,
 };
 
-use crate::LocalPrograms;
+use crate::{LocalPrograms, local_programs::LocalProgram};
 
-/// More than a game needs, and few enough that it can't use up what this program can open.
-const MAX_CONNECTIONS: usize = 64;
-const PROVE_TIMEOUT: Duration = Duration::from_secs(10);
+/// More than a game needs, and few enough to leave the others some of what this program can open.
+const MAX_CONNECTIONS: usize = 16;
+/// The agent keeps trying for longer than another program can hold a pipe with this.
+const PROVE_TIMEOUT: Duration = Duration::from_secs(5);
 const LISTEN_AGAIN: Duration = Duration::from_millis(100);
 
 /// Runs for as long as what it returns is kept. The options are for Java.
@@ -29,11 +30,9 @@ pub(super) fn start(
     let name = random_name();
     let token = random();
     let addresses = programs
-        .addresses()
+        .programs
         .iter()
-        .filter_map(|program| {
-            Some(format!("{}:{}", programs.inside()?, program.port()))
-        })
+        .map(|program| program.inside.to_string())
         .collect::<Vec<_>>()
         .join(",");
     let options = [
@@ -47,7 +46,7 @@ pub(super) fn start(
     let relay = Relay {
         token,
         label: label.to_owned(),
-        programs: programs.addresses().to_vec(),
+        programs: programs.programs.clone(),
     };
     let mut task = JoinSet::new();
     task.spawn(relay.run(first, name));
@@ -67,7 +66,7 @@ fn random_name() -> String {
 struct Relay {
     token: String,
     label: String,
-    programs: Vec<SocketAddr>,
+    programs: Vec<LocalProgram>,
 }
 
 impl Relay {
@@ -140,9 +139,9 @@ impl Relay {
         let program = self
             .programs
             .iter()
-            .find(|program| program.port() == port)
+            .find(|program| program.inside.port() == port)
             .ok_or(io::ErrorKind::PermissionDenied)?;
-        let program = TcpStream::connect(program).await?;
+        let program = TcpStream::connect(program.real).await?;
         program.set_nodelay(true)?;
 
         let (mut from_program, mut to_program) = program.into_split();

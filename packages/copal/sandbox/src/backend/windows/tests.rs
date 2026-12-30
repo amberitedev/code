@@ -500,46 +500,38 @@ async fn java_reaches_only_the_local_programs_it_is_given() {
     let mut local_programs = LocalPrograms::default();
     let [first, second] =
         programs.map(|program| local_programs.allow(program).to_string());
-    let command = |label, addresses: &[&str], options: &[&str]| {
-        let mut command = fixture.command(label, &[]);
-        command.is_jvm = true;
-        command.executable = java.join("bin").join("java.exe");
-        command.args = options
-            .iter()
-            .map(|option| (*option).to_owned().into())
-            .chain([program.clone().into()])
-            .chain(addresses.iter().map(|address| (*address).to_owned().into()))
-            .collect();
-        command.shared_read_only_paths.push(java.clone());
-        command.read_write_paths.push(folder.clone());
-        command.allow_network = true;
-        command.local_programs = local_programs.clone();
-        command
-    };
+    let mut command = fixture.command("a", &[]);
+    command.is_jvm = true;
+    command.executable = java.join("bin").join("java.exe");
+    command.args = [first.clone(), second, first, other.to_string()]
+        .map(Into::into)
+        .into();
+    command.args.insert(0, program.into());
+    command.shared_read_only_paths.push(java);
+    command.read_write_paths.push(folder);
+    command.local_programs = local_programs;
+    let mut sandbox = fixture.start(command).await;
 
-    let mut sandbox = fixture
-        .start(command(
-            "a",
-            &[&first, &second, &first, &other.to_string()],
-            &[],
-        ))
-        .await;
+    // Outside of a sandbox a program can be first, but gets nothing and does not keep the game out.
+    let pipe = format!(r"\\.\pipe\{}", sandbox.next());
+    let mut from_us = std::fs::File::open(format!("{pipe}-in")).unwrap();
+    let mut to_us = std::fs::File::options()
+        .write(true)
+        .open(format!("{pipe}-out"))
+        .unwrap();
+    to_us.write_all(&[7; 64]).unwrap();
+    let mut heard = Vec::new();
+    _ = from_us.read_to_end(&mut heard);
+    assert_eq!(heard.len(), 64, "only what the launcher proves itself with");
+    drop((from_us, to_us));
+
+    let input = sandbox.stdin.as_mut().unwrap();
+    input.write_all(b"\n").unwrap();
     for name in ["first", "second", "first"] {
         assert_eq!(sandbox.next(), format!("{name} heard hello"));
     }
     assert_eq!(sandbox.next(), "ConnectException", "another local program");
     sandbox.finish().await;
-
-    // Later options of Java win, so this agent does not know the token.
-    let mut stranger = fixture
-        .start(command(
-            "a",
-            &[&first],
-            &["-Dmodrinth.sandboxagent.relay.token=wrong"],
-        ))
-        .await;
-    assert!(!stranger.next().contains("heard"));
-    stranger.finish().await;
 }
 
 #[tokio::test]

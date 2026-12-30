@@ -474,12 +474,12 @@ fn spawn(
 
     let mut relay = None;
     ensure!(
-        command.is_jvm || command.local_programs.addresses().is_empty(),
+        command.is_jvm || command.local_programs.programs.is_empty(),
         "only our Java agent can bring a sandbox to a local program"
     );
     if command.is_jvm {
         let mut relay_options = Vec::new();
-        if !command.local_programs.addresses().is_empty() {
+        if !command.local_programs.programs.is_empty() {
             let (task, options) =
                 super::relay::start(&label_text, &command.local_programs)?;
             relay = Some(task);

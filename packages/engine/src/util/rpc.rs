@@ -9,6 +9,8 @@ use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::pin::Pin;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
+use tokio::io::AsyncReadExt;
 use tokio::net::TcpListener;
 use tokio::sync::{mpsc, oneshot};
 use tokio::task::AbortHandle;
@@ -20,6 +22,8 @@ type HandlerMethod = Box<dyn Send + Sync + Fn(Vec<Value>) -> HandlerFuture>;
 type HandlerMap = HashMap<&'static str, HandlerMethod>;
 type WaitingResponsesMap =
     Arc<Mutex<HashMap<Uuid, oneshot::Sender<Result<Value>>>>>;
+
+const TOKEN_TIMEOUT: Duration = Duration::from_secs(5);
 
 pub struct RpcServerBuilder {
     handlers: HandlerMap,
@@ -55,6 +59,7 @@ impl RpcServerBuilder {
             .context("binding rpc server socket")?;
         let address = socket.local_addr()?;
         tracing::info!(%address, "Minecraft launcher RPC server listening");
+        let token = Uuid::new_v4();
         let (message_sender, message_receiver) = mpsc::unbounded_channel();
         let waiting_responses = Arc::new(Mutex::new(HashMap::new()));
 
@@ -66,7 +71,7 @@ impl RpcServerBuilder {
                     handlers: self.handlers,
                     waiting_responses: waiting_responses.clone(),
                 };
-                if let Err(e) = server.run(socket).await {
+                if let Err(e) = server.run(socket, token).await {
                     tracing::error!("Failed to run RPC server: {e}");
                 }
                 waiting_responses.lock().unwrap().clear();
@@ -74,6 +79,7 @@ impl RpcServerBuilder {
         };
         Ok(RpcServer {
             address,
+            token,
             message_sender,
             waiting_responses,
             abort_handle: join_handle.abort_handle(),
@@ -84,6 +90,7 @@ impl RpcServerBuilder {
 #[derive(Debug, Clone)]
 pub struct RpcServer {
     address: SocketAddr,
+    token: Uuid,
     message_sender: mpsc::UnboundedSender<RpcMessage>,
     waiting_responses: WaitingResponsesMap,
     abort_handle: AbortHandle,
@@ -92,6 +99,11 @@ pub struct RpcServer {
 impl RpcServer {
     pub fn address(&self) -> SocketAddr {
         self.address
+    }
+
+    /// What the game has to say first, and a line break.
+    pub fn token(&self) -> Uuid {
+        self.token
     }
 
     pub async fn call_method<R: DeserializeOwned>(
@@ -163,9 +175,23 @@ struct RunningRpcServer {
 }
 
 impl RunningRpcServer {
-    async fn run(&mut self, listener: TcpListener) -> Result<()> {
-        let (socket, peer_address) = listener.accept().await?;
-        tracing::info!(%peer_address, "Minecraft launcher RPC client connected");
+    async fn run(&mut self, listener: TcpListener, token: Uuid) -> Result<()> {
+        // Any program on this computer can connect, and so can another game's sandbox.
+        let expected = format!("{token}\n").into_bytes();
+        let socket = loop {
+            let (mut socket, peer_address) = listener.accept().await?;
+            let mut said = vec![0; expected.len()];
+            let read = tokio::time::timeout(
+                TOKEN_TIMEOUT,
+                socket.read_exact(&mut said),
+            )
+            .await;
+            if matches!(read, Ok(Ok(_))) && said == expected {
+                tracing::info!(%peer_address, "Minecraft launcher RPC client connected");
+                break socket;
+            }
+            tracing::warn!(%peer_address, "Turned away a program that is not the game");
+        };
         drop(listener);
 
         let mut socket = LinesCodec::new().framed(socket);
@@ -257,4 +283,45 @@ enum RpcMessageBody {
     Error {
         error: String,
     },
+}
+
+#[cfg(test)]
+mod tests {
+    use tokio::io::AsyncWriteExt;
+    use tokio::net::TcpStream;
+
+    use super::*;
+
+    #[tokio::test]
+    async fn only_the_game_gets_the_launchers_messages() {
+        let server = RpcServerBuilder::new().launch().await.unwrap();
+        let mut stranger = TcpStream::connect(server.address()).await.unwrap();
+        let guess = format!("{}\n", Uuid::new_v4());
+        stranger.write_all(guess.as_bytes()).await.unwrap();
+
+        let mut game = TcpStream::connect(server.address()).await.unwrap();
+        let token = format!("{}\n", server.token());
+        game.write_all(token.as_bytes()).await.unwrap();
+        let answer = async {
+            let mut game = LinesCodec::new().framed(game);
+            let call = game.next().await.unwrap().unwrap();
+            assert!(call.contains("launch"), "{call}");
+            let RpcMessage { id, .. } = serde_json::from_str(&call).unwrap();
+            let response = RpcMessageBody::Respond {
+                response: Value::Null,
+            };
+            let done = RpcMessage { id, body: response };
+            game.send(serde_json::to_string(&done).unwrap())
+                .await
+                .unwrap();
+            game
+        };
+        let (launched, _game) =
+            tokio::join!(server.call_method::<()>("launch"), answer);
+        launched.unwrap();
+
+        let mut heard = String::new();
+        stranger.read_to_string(&mut heard).await.unwrap();
+        assert_eq!(heard, "");
+    }
 }

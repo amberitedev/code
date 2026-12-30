@@ -20,6 +20,7 @@ public final class MinecraftLaunch {
         TheseusRpc.connectAndStart(
                 System.getProperty("modrinth.internal.ipc.host"),
                 Integer.getInteger("modrinth.internal.ipc.port"),
+                System.getProperty("modrinth.internal.ipc.token"),
                 new RpcHandlers()
                         .handler("set_system_property", String.class, String.class, System::setProperty)
                         .handler("launch", () -> waitForLaunch.complete(null)));

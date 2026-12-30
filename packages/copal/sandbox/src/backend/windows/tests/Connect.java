@@ -2,9 +2,14 @@ import java.io.DataInputStream;
 import java.io.IOException;
 import java.net.Socket;
 
-/** Says "hello" to each address it is given, several at once, and what comes back until the end. */
+/**
+ * Says which pipe its agent opens first, and waits for a line. Then says "hello" to each address it is
+ * given, several at once, and what comes back until the end.
+ */
 public class Connect {
     public static void main(String[] args) throws Exception {
+        System.out.println("result:" + System.getProperty("modrinth.sandboxagent.relay.pipe"));
+        System.in.read();
         String[] answers = new String[args.length];
         Thread[] threads = new Thread[args.length];
         for (int i = 0; i < args.length; i++) {
