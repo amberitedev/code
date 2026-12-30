@@ -19,6 +19,7 @@ use super::super::engine_rpcs::{
 };
 use super::{Ended, FakeModrinth, Host, config, failed, serve};
 use crate::Engine;
+use crate::api::pack::sandboxed_install::repair_server_pack;
 use crate::self_hosted::accounts::AccountEndpoints;
 use crate::state::instances::adapters::sqlite::instance_rows;
 use crate::state::tests::{add_instance, add_server, engine};
@@ -500,6 +501,23 @@ async fn hanging(
     })
     .await;
     execution_id
+}
+
+/// One that did not wait would find the instance, which the cancel deletes.
+#[tokio::test]
+async fn a_repair_waits_for_a_running_install() {
+    let dir = tempfile::tempdir().unwrap();
+    let engine = engine(dir.path().to_path_buf()).await;
+    let client = serve(Arc::clone(&engine), Arc::new(Host));
+    let execution_id = hanging(&engine, &client, "local:repaired").await;
+
+    let (repair, cancel) = tokio::join!(
+        repair_server_pack(&engine, "local:repaired"),
+        client.call(CancelWorkflow { execution_id }),
+    );
+    cancel.unwrap();
+    let error = repair.unwrap_err().to_string();
+    assert!(error.contains("unknown instance"), "{error}");
 }
 
 #[tokio::test]
@@ -1099,6 +1117,11 @@ async fn a_paused_pack_install_blocks_launching_and_a_cancel_restores_its_backup
         .unwrap_err();
     assert!(matches!(
         launch.downcast_ref::<crate::ErrorKind>(),
+        Some(crate::ErrorKind::InstallPaused)
+    ));
+    let repair = repair_server_pack(&engine, over.id).await.unwrap_err();
+    assert!(matches!(
+        repair.downcast_ref::<crate::ErrorKind>(),
         Some(crate::ErrorKind::InstallPaused)
     ));
 

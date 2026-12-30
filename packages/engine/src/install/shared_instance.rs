@@ -20,6 +20,7 @@ use crate::state::{
     ProjectType, SharedInstanceAttachmentInput, SharedInstanceRole,
 };
 use crate::util::fetch::{DownloadReason, REQWEST_CLIENT};
+use crate::util::server_files;
 use crate::workflows::RunProgress;
 use anyhow::{Context, bail};
 use futures::StreamExt;
@@ -437,7 +438,7 @@ async fn apply_shared_instance_changes(
 }
 
 /// Delete the config files that left the share where the member's copy is still what the share
-/// sent. One the member edited stays theirs, and so does every world.
+/// sent. One the member edited stays theirs, and so do every world and what a server is run by.
 async fn remove_left_configs(
     instance_id: &str,
     data: &SharedInstanceInstallData,
@@ -449,7 +450,9 @@ async fn remove_left_configs(
     let writer = state.files.writer(instance_id).await?;
     let worlds = NewWorlds::of(state, instance_id).await?;
     for file in &data.removed_config_files {
-        if worlds.world_of(&file.file_name).is_some() {
+        if worlds.world_of(&file.file_name).is_some()
+            || server_files::is_never_shared(&file.file_name)
+        {
             continue;
         }
         let unedited = instance_has_shared_file(
@@ -1252,6 +1255,7 @@ async fn install_shared_instance_downloads(
         .into_iter()
         .partition(|file| file.file_type == CONFIG_FILE_TYPE);
     let listed = shared_files.len();
+    shared_files.retain(|file| !server_files::is_never_shared(&file.file_name));
     shared_files.retain(|file| match worlds.goes(&file.file_name) {
         Goes::Nowhere => false,
         Goes::IntoNew(world) => !partial.contains(world),
@@ -1843,6 +1847,46 @@ mod tests {
         member.apply(&again, &[REGION], &[]).await;
         assert_eq!(member.read("a.txt").as_deref(), Some("three"));
         assert!(!member.instance.join("saves/Map").exists());
+    }
+
+    /// They say who may join and run commands, so a friend's share must not have a say in them.
+    #[tokio::test]
+    async fn a_share_never_writes_or_removes_the_files_a_server_is_run_by() {
+        const CONFIG: &str = CONFIG_FILE_TYPE;
+        let sent = [
+            (CONFIG, "ops.json", "sent"),
+            (CONFIG, "Whitelist.json", "sent"),
+            (CONFIG, "banned-players.json", "sent"),
+            (CONFIG, "banned-ips.json", "sent"),
+            (CONFIG, "server.properties", "sent"),
+            (CONFIG, "eula.txt", "sent"),
+            (CONFIG, "permissions.yml", "sent"),
+            // What Windows also calls `banned-players.json`.
+            (CONFIG, "BANNED~1.JSO", "sent"),
+            (CONFIG, "config/ops.json", "sent"),
+        ];
+        let server = Member::new(true).await;
+        server.apply(&sent, &[], &[]).await;
+        for (_, path, _) in &sent[..8] {
+            assert_eq!(server.read(path), None, "a new server got {path}");
+        }
+
+        let own = [
+            "ops.json",
+            "whitelist.json",
+            "banned-players.json",
+            "server.properties",
+        ];
+        for path in own {
+            server.write(path, "own");
+        }
+        server.apply(&sent, &[], &[]).await;
+        let left = own.map(|path| (path, "own"));
+        server.apply(&[], &[], &left).await;
+        for path in own {
+            assert_eq!(server.read(path).as_deref(), Some("own"), "{path}");
+        }
+        assert_eq!(server.read("config/ops.json").as_deref(), Some("sent"));
     }
 
     /// A data pack goes in the server's world, and the first one makes the folder. A server gets a

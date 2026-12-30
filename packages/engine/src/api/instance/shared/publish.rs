@@ -1713,28 +1713,22 @@ mod tests {
             listed(Side::Client).await,
             [
                 "config/a.toml",
-                "ops.json",
                 "options.txt",
-                "server.properties",
                 "world/level.dat",
                 "world/region/r.0.0.mca",
             ]
         );
-        for path in ["server.properties", "ops.json", "world/level.dat"] {
-            assert!(
-                push::build_version(
-                    share_scope(Side::Server),
-                    version_with(path)
-                )
-                .is_err()
-            );
-            assert!(
-                push::build_version(
-                    share_scope(Side::Client),
-                    version_with(path)
-                )
-                .is_ok()
-            );
+        for (path, from_instance) in [
+            ("server.properties", false),
+            ("ops.json", false),
+            ("world/level.dat", true),
+        ] {
+            let builds = |side| {
+                push::build_version(share_scope(side), version_with(path))
+                    .is_ok()
+            };
+            assert!(!builds(Side::Server), "{path}");
+            assert_eq!(builds(Side::Client), from_instance, "{path}");
         }
     }
 }

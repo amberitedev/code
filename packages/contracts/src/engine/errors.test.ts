@@ -165,7 +165,10 @@ describe('the content calls', () => {
 		['CountLinkedModpackContent', []],
 		['UnlinkModpack', []],
 		['ListPackExportCandidates', ['InvalidPath']],
-		['RepairContent', ['FollowsNoPack', 'ModrinthUnavailable', 'NotForThisKind']],
+		[
+			'RepairContent',
+			['EarlierInstallFailed', 'FollowsNoPack', 'ModrinthUnavailable', 'NotForThisKind'],
+		],
 		[
 			'SetSide',
 			['ContentNotFound', 'FollowsSharedInstance', 'InvalidPath', 'NotAnAddon', 'NotForThisKind'],

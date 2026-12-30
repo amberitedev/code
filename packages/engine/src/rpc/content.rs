@@ -36,14 +36,14 @@ use crate::instances::content::no_preferences;
 use crate::instances::content_groups::ContentGroupError;
 use crate::util::io::IOError;
 use crate::{
-    Engine, instance,
+    Engine, ErrorKind, error_kinds, instance,
     state::{self, ContentItem, ContentProblem, InstanceLink},
 };
 
 import!({
     ContentGroup, ContentGroupRefused,
     ContentDamaged, ContentLockReason, ContentLocked, ContentNotFound, ContentRow, ContentSide,
-    DownloadReason, FileBusy, InstanceNotFound,
+    DownloadReason, EarlierInstallFailed, FileBusy, InstanceNotFound,
     FollowsNoPack, FollowsSharedInstance, InvalidPath, ManagedBySharedInstance,
     ModrinthUnavailable, NoCompatibleVersion, NoUpdate, NotAnAddon, ProjectFrozen,
     ResolveContentPlan,
@@ -646,11 +646,19 @@ impl Handlers {
             .await?;
         instance::repair_content(&self.engine, &instance_id)
             .await
-            .map_err(|error| match problem::<ContentProblem>(&error) {
-                Some(ContentProblem::NoPack) => fail(FollowsNoPack {
-                    instance_id: instance_id.clone(),
-                }),
-                _ => offline(&error).unwrap_or_else(|| other(&error)),
+            .map_err(|error| {
+                let instance_id = instance_id.clone();
+                if error_kinds(&error)
+                    .any(|kind| matches!(kind, ErrorKind::InstallPaused))
+                {
+                    return fail(EarlierInstallFailed { instance_id });
+                }
+                match problem::<ContentProblem>(&error) {
+                    Some(ContentProblem::NoPack) => {
+                        fail(FollowsNoPack { instance_id })
+                    }
+                    _ => offline(&error).unwrap_or_else(|| other(&error)),
+                }
             })
     }
 

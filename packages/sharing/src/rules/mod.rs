@@ -46,9 +46,8 @@ const EXECUTABLE_EXTENSIONS: &[&str] = &[
 /// Where a share's picked files come from.
 #[derive(Clone, Copy, Debug)]
 pub enum ShareScope {
-    /// An App instance: any path its `.mrpack` export would include, as `exportable` decides
-    /// (app-lib's `export_mrpack::is_exportable_path`), outside the content folders, whose
-    /// files the content set shares.
+    /// An App instance: any path that `exportable` takes, outside the content folders, whose files
+    /// the content set shares.
     Instance { exportable: fn(&str) -> bool },
     /// A Core's server: config files under `config/`.
     Server,

@@ -8,6 +8,7 @@ use crate::state::{
     ContentSourceKind, EditInstance, Engine, ModLoader, ProjectType,
     SharedInstanceRole,
 };
+use crate::util::server_files;
 use anyhow::{Context, bail};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
@@ -32,9 +33,13 @@ use sharing::versions::SharedVersion;
 pub(crate) const CONFIG_SYNC_ENABLED: bool = true;
 pub(crate) const CONFIG_DIRECTORY: &str = "config";
 
-/// Where an instance's shared files come from: any path its `.mrpack` export includes.
+/// Where an instance's shared files come from: any path its `.mrpack` export includes, except
+/// what a server is run by. Those can hold players' addresses and a password, and no member takes them.
 pub(crate) const INSTANCE_SCOPE: ShareScope = ShareScope::Instance {
-    exportable: super::export_mrpack::is_exportable_path,
+    exportable: |path| {
+        super::export_mrpack::is_exportable_path(path)
+            && !server_files::is_never_shared(path)
+    },
 };
 
 /// Where a share pushed from `side` takes its picked files: an App instance's export, or a Core

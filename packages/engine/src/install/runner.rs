@@ -564,7 +564,10 @@ pub(crate) async fn shared_update_backup_scope(
         .filter(|file| file.file_type == crate::api::instance::CONFIG_FILE_TYPE)
         .map(|file| &file.file_name)
         .chain(data.removed_config_files.iter().map(|file| &file.file_name))
-        .filter(|path| validate_relative(path).is_ok())
+        .filter(|path| {
+            validate_relative(path).is_ok()
+                && !server_files::is_never_shared(path)
+        })
         .collect::<Vec<_>>();
     worlds.brings(shared_files.iter().map(|path| path.as_str()));
     paths.extend(shared_files.iter().filter_map(|path| worlds.undone(path)));
@@ -633,7 +636,8 @@ pub(crate) async fn undone_paths(
             let level = server_files::level_name(&folder);
             paths.retain(|path| {
                 !server_files::is_player_list(path)
-                    && !(server_files::is_server_owned(path, &level)
+                    && !((server_files::is_never_shared(path)
+                        || server_files::is_server_owned(path, &level))
                         && folder.exists(path))
             });
         }
@@ -799,6 +803,7 @@ mod tests {
             "removed_config_files": [
                 { "file_name": "kubejs/a.js", "file_size": 1, "sha1": "" },
                 { "file_name": "saves/map/a.txt", "file_size": 1, "sha1": "" },
+                { "file_name": "ops.json", "file_size": 1, "sha1": "" },
             ],
             "modpack": null,
             "game_version": "1.21.1",
@@ -813,6 +818,7 @@ mod tests {
                 .unwrap();
         let holds = |path: &str| scope.contains(&path.to_owned());
         assert!(holds("kubejs/a.js"), "{scope:?}");
+        assert!(!holds("ops.json"), "no share changes it: {scope:?}");
         assert!(
             !scope
                 .iter()

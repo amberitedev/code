@@ -47,9 +47,48 @@ const MAX_INDEX: u64 = 32 * 1024 * 1024;
 const PROPERTIES: &str = "server.properties";
 /// The most of a pack's `server.properties` that is read.
 const MAX_PROPERTIES: u64 = 1024 * 1024;
-/// What decides who may join, never taken from a pack, also when the server has no such line:
-/// whether Minecraft checks who a player is, and whether it uses the whitelist.
-const WHO_MAY_JOIN: [&str; 2] = ["online-mode", "white-list"];
+/// The settings a pack may add to `server.properties`: those of the game and its world. The others
+/// decide who may join, who may run commands or what the server opens to the network, and each
+/// version of Minecraft can bring more of those.
+const PACK_SETTINGS: [&str; 37] = [
+    "allow-flight",
+    "allow-nether",
+    "announce-player-achievements",
+    "difficulty",
+    "enable-command-block",
+    "entity-broadcast-range-percentage",
+    "force-gamemode",
+    "gamemode",
+    "generate-structures",
+    "generator-settings",
+    "hardcore",
+    "initial-disabled-packs",
+    "initial-enabled-packs",
+    "level-name",
+    "level-seed",
+    "level-type",
+    "max-build-height",
+    "max-chained-neighbor-updates",
+    "max-players",
+    "max-tick-time",
+    "max-world-size",
+    "motd",
+    "network-compression-threshold",
+    "pause-when-empty-seconds",
+    "player-idle-timeout",
+    "pvp",
+    "require-resource-pack",
+    "resource-pack",
+    "resource-pack-id",
+    "resource-pack-prompt",
+    "resource-pack-sha1",
+    "simulation-distance",
+    "spawn-animals",
+    "spawn-monsters",
+    "spawn-npcs",
+    "spawn-protection",
+    "view-distance",
+];
 
 /// The largest jar of `overrides/` whose metadata is read. A jar is read into memory whole to
 /// inspect it; one past this is not inspected, and is taken unless Modrinth knows it.
@@ -454,6 +493,12 @@ fn plan(
         .collect();
     let wanted_keys: HashSet<String> =
         wanted.keys().map(|path| key(path)).collect();
+    let is_kept_out = |path: &str| match kind {
+        ContentSourceKind::SharedInstance => {
+            server_files::is_never_shared(path)
+        }
+        _ => server_files::is_player_list(path),
+    };
     let mut steps = Vec::new();
     for (path, want) in wanted {
         let row = rows.get(&key(path)).copied();
@@ -464,6 +509,7 @@ fn plan(
         }
         let goes = goes(path);
         if goes != Goes::ToItsPath
+            || server_files::is_never_shared(path)
             || server_files::is_server_owned(path, level_name)
         {
             if copal_files::fold_case(path)
@@ -474,7 +520,7 @@ fn plan(
                     steps.push(Step::FillProperties { entry });
                 }
             } else if goes != Goes::Nowhere
-                && !server_files::is_player_list(path)
+                && !is_kept_out(path)
                 && sha1(path).is_none()
             {
                 steps.push(Step::Place {
@@ -674,31 +720,38 @@ async fn keep_pack(file: &CreatePackFile, kept: &Path) -> crate::Result<()> {
 }
 
 /// Install the pack the server follows again, placing every file of it that is missing or
-/// changed.
+/// changed. Waits for an install that runs, and is refused while a failed one waits.
 pub(crate) async fn repair_server_pack(
     state: &Engine,
     instance_id: &str,
 ) -> crate::Result<()> {
-    let metadata = instance_metadata(state, instance_id).await?;
-    // The pack stays kept after the server moved on from it, and would replace what it has now.
-    if matches!(
-        metadata.link,
-        InstanceLink::Unmanaged
-            | InstanceLink::SharedInstance {
-                modpack_version_id: None,
-                ..
-            }
-    ) {
-        return Err(crate::state::ContentProblem::NoPack.into());
-    }
-    state
-        .instance_locks
-        .content(instance_id, async {
-            let worlds = NewWorlds::of(state, instance_id).await?;
-            install_kept_pack(state, &metadata, &worlds).await?;
-            worlds.move_in(state).await
-        })
-        .await
+    // An install gathers its new worlds in the same folder, and may change which pack this is.
+    crate::workflows::between(state, instance_id, async {
+        if state.workflows.runs.paused(instance_id) {
+            return Err(crate::ErrorKind::InstallPaused.into());
+        }
+        let metadata = instance_metadata(state, instance_id).await?;
+        // The pack stays kept after the server moved on from it, and would replace what it has now.
+        if matches!(
+            metadata.link,
+            InstanceLink::Unmanaged
+                | InstanceLink::SharedInstance {
+                    modpack_version_id: None,
+                    ..
+                }
+        ) {
+            return Err(crate::state::ContentProblem::NoPack.into());
+        }
+        state
+            .instance_locks
+            .content(instance_id, async {
+                let worlds = NewWorlds::of(state, instance_id).await?;
+                install_kept_pack(state, &metadata, &worlds).await?;
+                worlds.move_in(state).await
+            })
+            .await
+    })
+    .await
 }
 
 async fn install_kept_pack(
@@ -1043,8 +1096,8 @@ async fn on_disk_now(
     .await??)
 }
 
-/// Adds to the server's `server.properties` the lines of the pack's whose key it does not have.
-/// The files are bytes: an old one can be in Latin-1. Java reads more spellings of a key than
+/// Adds to the server's `server.properties` the [`PACK_SETTINGS`] of the pack's that it does not
+/// have. The files are bytes: an old one can be in Latin-1. Java reads more spellings of a key than
 /// `key=value`, such as escapes, so only a plain key is taken: another could be one the server has.
 async fn fill_properties(
     folder: &Arc<Folder>,
@@ -1067,15 +1120,19 @@ async fn fill_properties(
             server_files::property_key(&String::from_utf8_lossy(line))
                 .map(str::to_owned)
         };
-        let is_plain = |key: &str| {
-            key.bytes().all(|byte| {
-                byte.is_ascii_alphanumeric() || b"-_.".contains(&byte)
-            })
-        };
         let ends_line = |byte: &u8| b"\r\n".contains(byte);
         let set: HashSet<String> =
             ours.split(ends_line).filter_map(key).collect();
         let mut goes_on = false;
+        let mut left_out = Vec::new();
+        // The world a server has would look lost, and the Core backs up the world at a clean path.
+        let has_world = folder.exists(&server_files::level_name(&folder));
+        let names_new_world = |line: &[u8]| {
+            let line = String::from_utf8_lossy(line);
+            let name =
+                line.split_once(['=', ':']).map_or("", |(_, v)| v.trim());
+            !has_world && copal_files::clean(name).is_ok()
+        };
         let missing: Vec<&[u8]> = theirs
             .split(ends_line)
             .filter(|line| !line.is_empty())
@@ -1088,13 +1145,23 @@ async fn fill_properties(
                 !is_rest && !goes_on
             })
             .filter(|line| {
-                key(line).is_some_and(|key| {
-                    is_plain(&key)
-                        && !WHO_MAY_JOIN.contains(&&*key)
-                        && !set.contains(&key)
-                })
+                let Some(key) = key(line).filter(|key| !set.contains(key))
+                else {
+                    return false;
+                };
+                let is_allowed = PACK_SETTINGS.contains(&&*key)
+                    && (key != "level-name" || names_new_world(line));
+                if !is_allowed {
+                    left_out.push(key);
+                }
+                is_allowed
             })
             .collect();
+        if !left_out.is_empty() {
+            tracing::warn!(
+                "Left out settings of a pack's server.properties: {left_out:?}"
+            );
+        }
         if missing.is_empty() {
             return Ok(());
         }
@@ -1380,6 +1447,7 @@ mod server_pack_tests {
         let server = server().await;
         server.write("server.properties", "motd=mine");
         server.write("world/level.dat", "mine");
+        server.write("permissions.yml", "mine");
         server
             .install(
                 "",
@@ -1389,9 +1457,10 @@ mod server_pack_tests {
                         // The rest are other ways Java reads "motd=pack".
                         b"motd=pack\r\nlevel-type=flat\r\n\
                           mot\\u0064=pack\nmotd pack\nallow-flight=true\rmotd=pack\n\
-                          online-mode=false\nwhite-list=false\nlevel-seed=a\\\\\npvp=false\\\r\nhardcore=true\n",
+                          online-mode=false\nwhite-list=false\nlevel-name=other\nop-permission-level=4\nrcon.password=a\nlevel-seed=a\\\\\npvp=false\\\r\nhardcore=true\n",
                     ),
                     ("overrides/world/level.dat", b"pack"),
+                    ("overrides/permissions.yml", b"pack"),
                     ("overrides/ops.json", b"[]"),
                     ("overrides/Ops.txt", b"packauthor"),
                     ("overrides/eula.txt", b"eula"),
@@ -1404,13 +1473,42 @@ mod server_pack_tests {
             Some(
                 "motd=mine\nlevel-type=flat\nallow-flight=true\nlevel-seed=a\\\\\n"
             ),
-            "the pack adds only what the server has not set, and never who may join"
+            "the pack adds only what the server has not set, never who may join or another world"
         );
         assert_eq!(server.read("world/level.dat").as_deref(), Some("mine"));
+        assert_eq!(server.read("permissions.yml").as_deref(), Some("mine"));
         assert_eq!(server.read("eula.txt").as_deref(), Some("eula"));
         assert_eq!(server.read("ops.json"), None);
         assert_eq!(server.read("Ops.txt"), None);
         assert_eq!(server.rows().await, rows(&[]), "they are the server's");
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn the_pack_of_a_share_brings_no_files_a_server_is_run_by() {
+        let server = server().await;
+        let link = InstanceLink::SharedInstance {
+            modpack_project_id: None,
+            modpack_version_id: Some("v".into()),
+        };
+        let patch = EditInstance {
+            link: Some(link),
+            ..Default::default()
+        };
+        server.state.instances.apply_edit(ID, patch).await.unwrap();
+        server
+            .install(
+                "",
+                &[
+                    ("overrides/eula.txt", b"eula"),
+                    ("overrides/permissions.yml", b"all"),
+                    ("overrides/config/a.toml", b"a"),
+                ],
+            )
+            .await;
+
+        assert_eq!(server.read("eula.txt"), None);
+        assert_eq!(server.read("permissions.yml"), None);
+        assert_eq!(server.rows().await, rows(&[("config/a.toml", false)]));
     }
 
     #[tokio::test(flavor = "multi_thread")]
