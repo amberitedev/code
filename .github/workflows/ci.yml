@@ -83,7 +83,7 @@ jobs:
     # blacksmith-2vcpu-ubuntu-2604, with no change here.
     runs-on: ${{ vars.CHECKS_RUNNER || 'ubuntu-latest' }}
     env:
-      # rsfx only asks cargo about the workspace, so the image's Rust saves installing ours.
+      # The prewarm tests only need some Rust, so the image's saves installing ours.
       RUSTUP_TOOLCHAIN: stable
       # A pull request runs the unit tests its changes reach; every other run is the full suite, which
       # catches what Vitest's import graph misses.
@@ -125,15 +125,6 @@ jobs:
           path: ${{ steps.pnpm.outputs.store }}
           key: pnpm-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml') }}
           restore-keys: pnpm-${{ runner.arch }}-
-      # What rsfx saved of the last install, so this one downloads no crates, and compiles
-      # none unless their Rust changed.
-      - id: rsfx-cache
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.cache/rsfx
-          key: rsfx-${{ github.sha }}
-          restore-keys: rsfx-
-      # Also writes the packages the contracts import the Modrinth crates as, with cargo.
       - run: pnpm install --frozen-lockfile
       - run: pnpm lint
       - run: pnpm knip
@@ -167,11 +158,6 @@ jobs:
         with:
           path: ${{ steps.pnpm.outputs.store }}
           key: pnpm-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml') }}
-      - if: github.event_name == 'push' && steps.rsfx-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.cache/rsfx
-          key: rsfx-${{ github.sha }}
       - if: github.event_name == 'push' && steps.typecheck-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -184,9 +170,6 @@ jobs:
   live:
     name: Modrinth compatibility
     runs-on: ${{ vars.CHECKS_RUNNER || 'ubuntu-latest' }}
-    env:
-      # As in "Lint, typecheck, and test".
-      RUSTUP_TOOLCHAIN: stable
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
@@ -202,12 +185,6 @@ jobs:
           path: ${{ steps.pnpm.outputs.store }}
           key: pnpm-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml') }}
           restore-keys: pnpm-${{ runner.arch }}-
-      # What rsfx saved of the last install, so this one downloads and compiles no crates.
-      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.cache/rsfx
-          key: rsfx-${{ github.sha }}
-          restore-keys: rsfx-
       - run: pnpm install --frozen-lockfile
       - run: pnpm test:live
 
@@ -284,7 +261,7 @@ jobs:
       # Tauri only checks that the frontend build folder exists; an empty one is enough to compile,
       # and an old one never looks changed.
       - run: mkdir -p apps/app/dist && touch -d @0 apps/app/dist
-      # `import!` loads the contracts, which import the Modrinth crates as packages rsfx writes.
+      # `import!` loads the contracts.
       - run: corepack enable && pnpm install --frozen-lockfile
       - run: cargo fmt --all --check
       - run: node scripts/check-rust-tests.ts

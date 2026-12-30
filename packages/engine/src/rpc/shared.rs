@@ -4,7 +4,7 @@ use std::fmt::Display;
 
 use rsfx::import;
 use rsfx::rpc::Failure;
-use rsfx::schema::{self, Json, JsonCodec, Schema};
+use rsfx::schema::{Json, JsonCodec};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
@@ -65,20 +65,6 @@ pub(super) fn to_engine_project_type(kind: ProjectType) -> state::ProjectType {
         ProjectType::Shaderpack => Kind::ShaderPack,
         ProjectType::Plugin => Kind::Plugin,
     }
-}
-
-/// Moves a value from a Modrinth crate's type to the copy `import!` generates of it, or back:
-/// both have one schema. Goes away once `import!` reuses the Modrinth type itself.
-pub(crate) fn modrinth<T, U>(value: &T) -> U
-where
-    T: Schema + Serialize + 'static,
-    U: Schema + DeserializeOwned + 'static,
-{
-    schema::encode(value)
-        .and_then(schema::decode)
-        .unwrap_or_else(|error| {
-            rsfx::die(format!("a Modrinth type and its copy disagree: {error}"))
-        })
 }
 
 /// Moves an engine value into the contract's copy of the same JSON shape, such as a Modrinth API

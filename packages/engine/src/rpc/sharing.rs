@@ -28,7 +28,7 @@ use super::engine_rpcs::{
     WatchSharedInstanceUsersError,
 };
 use super::instances::shared_instance;
-use super::shared::{cause, die, fail, modrinth, problem, to_wire};
+use super::shared::{cause, die, fail, problem, to_wire};
 use super::{EngineRpcs, Handlers, streams, unary};
 use crate::changes::keys;
 use crate::state::SharingProblem;
@@ -624,7 +624,7 @@ fn remote_failure<
         .and_then(BackendCallError::refused);
     if let Some(refused) = refused {
         return fail(BackendRefused {
-            error: modrinth(refused),
+            error: refused.clone(),
         });
     }
     if crate::error_kinds(error)

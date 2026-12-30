@@ -6,10 +6,6 @@ rust-version.workspace = true
 description = "The Amberite Core, a self-hosted Minecraft server manager"
 repository.workspace = true
 
-[package.metadata.cargo-shear]
-# Only the code rsfx generates for `CoreRpcs` names its types, and cargo-shear can't see it.
-ignored = ["minecraft-meta-manifest"]
-
 [[bin]]
 name = "core-cli"
 path = "src/main.rs"
@@ -43,7 +39,6 @@ hyper = { workspace = true, features = ["client", "http1"] }
 hyper-util = { workspace = true, features = ["client-legacy", "http1", "http2", "server-auto", "service", "tokio"] }
 # The ids Minecraft gives players on a server with `online-mode=false`.
 md-5 = "0.11.0"
-minecraft-meta-manifest = { workspace = true }
 # Checks the signature on the Core's release manifests.
 minisign-verify = "0.2.4"
 rand = { workspace = true }
