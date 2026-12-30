@@ -137,6 +137,16 @@ pub trait InstanceHooks: Send + Sync {
         Box::pin(async {})
     }
 
+    /// `copy` was made as a duplicate of `source`, whose files it gets next. A copy that stopped
+    /// half-way runs this again.
+    fn copied<'a>(
+        &'a self,
+        _source: &'a str,
+        _copy: &'a str,
+    ) -> BoxFuture<'a, crate::Result<()>> {
+        Box::pin(async { Ok(()) })
+    }
+
     /// Held while an instance's folder is deleted.
     fn removing<'a>(&'a self) -> BoxFuture<'a, Box<dyn Send + 'a>> {
         Box::pin(async { Box::new(()) as Box<dyn Send> })

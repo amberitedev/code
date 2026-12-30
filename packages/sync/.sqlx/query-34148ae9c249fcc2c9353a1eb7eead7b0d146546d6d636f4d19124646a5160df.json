@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "\n\t\tINSERT INTO instance_server_list\n\t\t\t(instance_id, id, source, excluded_synced_server_id, nbt, position)\n\t\tSELECT ?, id, source, excluded_synced_server_id, nbt, position\n\t\tFROM instance_server_list\n\t\tWHERE instance_id = ?\n\t\t",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "34148ae9c249fcc2c9353a1eb7eead7b0d146546d6d636f4d19124646a5160df"
+}

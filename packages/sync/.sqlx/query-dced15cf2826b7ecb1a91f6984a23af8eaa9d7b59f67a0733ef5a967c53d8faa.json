@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "\n\t\tINSERT INTO instance_sync_checkpoints\n\t\t\t(instance_id, feature, variant, expected_sha1,\n\t\t\t merge_base, source_revision, status, link_mode)\n\t\tSELECT ?, feature, variant, expected_sha1,\n\t\t\tmerge_base, source_revision, status, link_mode\n\t\tFROM instance_sync_checkpoints\n\t\tWHERE instance_id = ?\n\t\t",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "dced15cf2826b7ecb1a91f6984a23af8eaa9d7b59f67a0733ef5a967c53d8faa"
+}

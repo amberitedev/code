@@ -1,7 +1,9 @@
+mod copies;
 mod game_option_model;
 mod game_options;
 mod preferences;
 
+pub use self::copies::copy_instance_rows;
 pub use self::game_option_model::{CanonicalValue, GameOptionKind};
 pub(crate) use self::game_option_model::{StoredOption, StoredPreference};
 pub use self::game_options::game_options_sync_is_enabled;

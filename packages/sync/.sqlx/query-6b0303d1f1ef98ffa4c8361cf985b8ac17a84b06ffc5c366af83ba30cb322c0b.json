@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "\n\t\tINSERT INTO instance_server_pack_state\n\t\t\t(instance_id, version_id)\n\t\tSELECT ?, version_id\n\t\tFROM instance_server_pack_state\n\t\tWHERE instance_id = ?\n\t\t",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "6b0303d1f1ef98ffa4c8361cf985b8ac17a84b06ffc5c366af83ba30cb322c0b"
+}
