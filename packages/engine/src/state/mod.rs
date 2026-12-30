@@ -1,11 +1,11 @@
 //! Theseus state management system
 use crate::access::BoxFuture;
-use crate::api::server_list::{self, DesyncServerMode, ServerRecord};
 use crate::feeds::Feeds;
 use crate::install::recovery::UpdateBackups;
 use crate::instances::content_groups::ContentGroups;
 use crate::instances::files::{Files, Uploads};
 use crate::instances::links::Links;
+use crate::instances::worlds::{LocalServerLists, ServerLists, Worlds};
 use crate::util::fetch::{FetchSemaphore, IoSemaphore};
 use copal_sandbox::SandboxEnv;
 use std::path::PathBuf;
@@ -61,8 +61,6 @@ pub use self::sessions::*;
 pub mod db;
 pub mod db_backup;
 
-pub mod attached_world_data;
-
 /// The program an engine runs in. What an instance is comes from its own
 /// [`InstanceKind`](instances::InstanceKind).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -85,6 +83,8 @@ pub struct EngineConfig {
     pub feeds: Feeds,
     pub accounts: Option<AccountEndpoints>,
     pub hooks: Option<Arc<dyn InstanceHooks>>,
+    /// `None` keeps each instance's servers in its own `servers.dat`.
+    pub server_lists: Option<Arc<dyn ServerLists>>,
     /// What every request from this process sends as its user agent; the first engine sets it.
     pub user_agent: String,
     /// The stores [`Modrinth`](crate::modrinth::Modrinth) caches in. The App passes the ones its
@@ -94,9 +94,8 @@ pub struct EngineConfig {
     pub modrinth_api: Option<String>,
 }
 
-/// Host work the engine's own instance changes wait on, the host's view of an instance's server
-/// list, and the saved secrets logs hide. The App keeps synced options, packs and servers here;
-/// the defaults are an engine with nothing synced or saved, which edits `servers.dat` directly.
+/// Host work the engine's own instance changes wait on, and the saved secrets logs hide. The App
+/// keeps synced options and packs here; the defaults are an engine with nothing synced or saved.
 pub trait InstanceHooks: Send + Sync {
     /// Called once as the engine is built, before any other hook, with the engine they serve.
     fn bind(&self, _engine: std::sync::Weak<Engine>) {}
@@ -171,142 +170,6 @@ pub trait InstanceHooks: Send + Sync {
         _paths: &'a [&'a str],
     ) -> BoxFuture<'a, ()> {
         Box::pin(async {})
-    }
-
-    /// When this machine last joined each server of the instance. The host keeps them.
-    fn server_joins<'a>(
-        &'a self,
-        _engine: &'a Engine,
-        _instance_id: &'a str,
-    ) -> BoxFuture<'a, crate::Result<crate::worlds::ServerJoins>> {
-        Box::pin(async { Ok(crate::worlds::ServerJoins::new()) })
-    }
-
-    /// A game in the instance joined a server. The engine reports the join once this returns, so
-    /// a list read on the report sees it.
-    fn record_join<'a>(
-        &'a self,
-        _engine: &'a Engine,
-        _instance_id: &'a str,
-        _host: &'a str,
-        _port: u16,
-        _time: chrono::DateTime<chrono::Utc>,
-    ) -> BoxFuture<'a, ()> {
-        Box::pin(async {})
-    }
-
-    fn list_servers<'a>(
-        &'a self,
-        engine: &'a Engine,
-        metadata: &'a InstanceMetadata,
-    ) -> BoxFuture<'a, crate::Result<Vec<ServerRecord>>> {
-        Box::pin(async move {
-            server_list::list_local(&engine.servers_file(metadata)).await
-        })
-    }
-
-    /// Adds a server and returns its id.
-    fn add_server<'a>(
-        &'a self,
-        engine: &'a Engine,
-        metadata: &'a InstanceMetadata,
-        data: quartz_nbt::NbtCompound,
-    ) -> BoxFuture<'a, crate::Result<String>> {
-        Box::pin(async move {
-            server_list::add_local(&engine.servers_file(metadata), data)
-                .await?;
-            Ok(uuid::Uuid::new_v4().to_string())
-        })
-    }
-
-    /// Adds a server a linked server project needs, unless one at its address is listed.
-    fn ensure_managed_server<'a>(
-        &'a self,
-        engine: &'a Engine,
-        metadata: &'a InstanceMetadata,
-        data: quartz_nbt::NbtCompound,
-    ) -> BoxFuture<'a, crate::Result<()>> {
-        Box::pin(async move {
-            let path = engine.servers_file(metadata);
-            let address = server_list::server_identity_address(&data);
-            let listed =
-                server_list::read_servers(&path)
-                    .await?
-                    .iter()
-                    .any(|server| {
-                        server_list::server_identity_address(server) == address
-                    });
-            if listed {
-                return Ok(());
-            }
-            server_list::add_local(&path, data).await
-        })
-    }
-
-    fn update_server<'a>(
-        &'a self,
-        engine: &'a Engine,
-        metadata: &'a InstanceMetadata,
-        index: usize,
-        name: String,
-        address: String,
-        accept_textures: Option<bool>,
-    ) -> BoxFuture<'a, crate::Result<()>> {
-        Box::pin(async move {
-            server_list::update_local(
-                &engine.servers_file(metadata),
-                index,
-                name,
-                address,
-                accept_textures,
-            )
-            .await
-        })
-    }
-
-    fn remove_server<'a>(
-        &'a self,
-        engine: &'a Engine,
-        metadata: &'a InstanceMetadata,
-        index: usize,
-    ) -> BoxFuture<'a, crate::Result<()>> {
-        Box::pin(async move {
-            server_list::remove_local(&engine.servers_file(metadata), index)
-                .await
-        })
-    }
-
-    /// Removes the servers `ensure_managed_server` added.
-    fn remove_managed_servers<'a>(
-        &'a self,
-        _engine: &'a Engine,
-        _instance_id: &'a str,
-    ) -> BoxFuture<'a, crate::Result<()>> {
-        Box::pin(async { Ok(()) })
-    }
-
-    /// Drops the servers a modpack supplied.
-    fn discard_modpack_servers<'a>(
-        &'a self,
-        _engine: &'a Engine,
-        _instance_id: &'a str,
-    ) -> BoxFuture<'a, crate::Result<()>> {
-        Box::pin(async { Ok(()) })
-    }
-
-    fn desync_server<'a>(
-        &'a self,
-        _engine: &'a Engine,
-        _instance_id: &'a str,
-        _server_id: &'a str,
-        _mode: DesyncServerMode,
-    ) -> BoxFuture<'a, crate::Result<()>> {
-        Box::pin(async {
-            Err(crate::ErrorKind::InputError(
-                "server syncing is not available".to_string(),
-            )
-            .into())
-        })
     }
 }
 
@@ -414,6 +277,7 @@ pub struct Engine {
 
     pub content_groups: ContentGroups,
     pub links: Links,
+    pub worlds: Worlds,
 
     pub sessions: Sessions,
 
@@ -451,13 +315,6 @@ impl Engine {
         &*self.hooks
     }
 
-    fn servers_file(&self, metadata: &InstanceMetadata) -> PathBuf {
-        self.directories
-            .instances_dir()
-            .join(&metadata.instance.path)
-            .join(server_list::SERVERS_FILE)
-    }
-
     /// The fallible part of `new`; it spawns nothing.
     #[tracing::instrument(skip_all)]
     async fn open(
@@ -478,6 +335,7 @@ impl Engine {
             feeds,
             accounts,
             hooks,
+            server_lists,
             user_agent,
             persistence,
             modrinth_api,
@@ -550,6 +408,11 @@ impl Engine {
                 io_semaphore: Arc::clone(&io_semaphore),
             },
         );
+        let worlds = Worlds::new(
+            pool.clone(),
+            directories.instances_dir(),
+            server_lists.unwrap_or_else(|| Arc::new(LocalServerLists)),
+        );
         let state = Arc::new_cyclic(|engine| {
             hooks.bind(engine.clone());
             Self {
@@ -570,6 +433,7 @@ impl Engine {
                 process_manager: ProcessManager::new(),
                 content_groups: ContentGroups::new(pool.clone()),
                 links: Links::new(pool.clone()),
+                worlds,
                 pool,
                 file_watcher,
                 feeds,
@@ -775,6 +639,7 @@ pub(crate) mod tests {
             feeds: Feeds::new(),
             accounts: None,
             hooks: None,
+            server_lists: None,
             user_agent: "engine-test".to_owned(),
             persistence: rsfx::persistence::BackingPersistence::memory(),
             modrinth_api: None,

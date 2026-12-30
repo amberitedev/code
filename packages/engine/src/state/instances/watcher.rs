@@ -4,9 +4,7 @@ use crate::changes;
 use crate::feeds::{Feeds, emit_warning};
 use crate::state::{
     DirectoryInfo, Instance, InstanceInstallStage, ProjectType,
-    attached_world_data,
 };
-use crate::worlds::WorldType;
 use dashmap::{DashMap, mapref::entry::Entry};
 use notify::event::{AccessKind, AccessMode};
 use notify::{
@@ -324,7 +322,9 @@ pub(crate) fn watch_instance_events(
                                         .as_ref()
                                         .is_some_and(|x| *x == "servers.dat")
                                     {
-                                        Some(changes::worlds)
+                                        Some(|engine, id| {
+                                            changes::worlds(&engine.pool, id)
+                                        })
                                     } else if first_file_name
                                         .as_ref()
                                         .is_some_and(|x| *x == "screenshots")
@@ -358,19 +358,24 @@ pub(crate) fn watch_instance_events(
                                         if !event_path.is_file() {
                                             let instance_id =
                                                 instance_id.clone();
-                                            let pool = state.pool.clone();
+                                            let worlds = state.worlds.clone();
                                             tokio::spawn(async move {
-                                                if let Err(e) = attached_world_data::AttachedWorldData::remove_for_world(
-												&instance_id,
-												WorldType::Singleplayer,
-												&world,
-												&pool
-											).await {
-												tracing::warn!("Failed to remove AttachedWorldData for '{world}': {e}")
-											}
+                                                if let Err(e) = worlds
+                                                    .forget_singleplayer(
+                                                        &instance_id,
+                                                        &world,
+                                                    )
+                                                    .await
+                                                {
+                                                    tracing::warn!(
+                                                        "Failed to remove AttachedWorldData for '{world}': {e}"
+                                                    )
+                                                }
                                             });
                                         }
-                                        Some(changes::worlds)
+                                        Some(|engine, id| {
+                                            changes::worlds(&engine.pool, id)
+                                        })
                                     } else if first_file_name
                                         .as_ref()
                                         .is_none_or(|x| {

@@ -1,7 +1,3 @@
-use std::path::{Component, Path};
-use std::sync::Arc;
-
-use either::Either;
 use futures::{Stream, StreamExt, TryStreamExt, stream};
 use rsfx::import;
 use rsfx::rpc::{Failure, RpcContext, RpcServerBuilder};
@@ -19,22 +15,21 @@ use super::engine_rpcs::{
     WatchInstanceWorlds, WatchInstanceWorldsError,
 };
 use super::shared::{cause, die, fail, problem};
-use super::{EngineRpcs, Handlers, streams, unary};
-use crate::Engine;
-use crate::changes::keys;
-use crate::server_address::parse_server_address;
-use crate::server_list::ServerListProblem;
-use crate::state::instances::adapters::sqlite::instance_rows;
-use crate::worlds::WorldProblem;
-use crate::{instance::get_full_path, server_list, worlds};
+use super::{EngineRpcs, Handlers, defect, streams, unary};
+use crate::launcher::{
+    get_loader_version_from_profile, read_protocol_version_from_jar,
+    resolve_minecraft_manifest,
+};
+use crate::server_address::{parse_server_address, resolve_server_address};
+use crate::server_list::{self, ServerListProblem};
+use crate::state::{InstanceMetadata, ModLoader};
+use crate::util::{protocol_version, server_ping};
 
 import!({
-    DesyncServerMode, DisplayStatus, GameMode, InstanceNotFound, InstanceNotSyncing, InstanceWorld,
-    WorldKind, InvalidServerAddress, ServerSource,
-    InvalidServerList, InvalidWorld, InvalidWorldName, ProtocolVersion, ServerNotFound,
-    ServerPackStatus, ServerPlayer, ServerPlayers, ServerStatus, ServerUnreachable, ServerVersion,
-    SingleplayerWorld, SyncedServerNotFound, VersionDataUnavailable, WorldInUse, WorldNotFound,
-    WorldType,
+    DesyncServerMode, InstanceNotFound, InstanceNotSyncing, InstanceWorld, InvalidServerAddress,
+    InvalidServerList, ProtocolVersion, ServerNotFound, ServerPlayer, ServerPlayers, ServerStatus,
+    ServerUnreachable, ServerVersion, SingleplayerWorld, SyncedServerNotFound,
+    VersionDataUnavailable,
 } from "@amberite/contracts/engine");
 
 pub(super) fn register(
@@ -76,7 +71,7 @@ impl Handlers {
         stream::once(async move {
             rpc.on_played_instance(&call, &instance_id, "WatchInstanceWorlds")
                 .await?;
-            let worlds = watch(&rpc.engine, &instance_id);
+            let worlds = rpc.engine.worlds.watch(&instance_id);
             Ok::<_, Failure<WatchInstanceWorldsError>>(worlds.map(
                 move |worlds| match worlds {
                     Ok(Some(worlds)) => Ok(worlds),
@@ -99,22 +94,32 @@ impl Handlers {
         call: RpcContext,
     ) -> Result<ServerStatus, Failure<GetServerStatusError>> {
         self.on_host(&call).await?;
-        if parse_server_address(&address).is_err() {
+        let Ok((host, port)) = parse_server_address(&address) else {
             return Err(fail(InvalidServerAddress { address }));
-        }
-        let protocol_version =
-            protocol_version.map(|version| worlds::ProtocolVersion {
+        };
+        let version =
+            protocol_version.map(|version| protocol_version::ProtocolVersion {
                 version: version.version,
                 legacy: version.legacy,
             });
-        let status = worlds::get_server_status(&address, protocol_version)
+        tracing::debug!("Pinging {address} with protocol version {version:?}");
+        let status = async {
+            let (resolved, resolved_port) =
+                resolve_server_address(host, port).await?;
+            server_ping::get_server_status(
+                &(resolved.as_str(), resolved_port),
+                (host, port),
+                version,
+            )
             .await
-            .map_err(|error| {
-                fail(ServerUnreachable {
-                    cause: cause(&error),
-                    address,
-                })
-            })?;
+        }
+        .await;
+        let status = status.map_err(|error| {
+            fail(ServerUnreachable {
+                cause: cause(&error),
+                address: address.clone(),
+            })
+        })?;
         Ok(server_status(status))
     }
 
@@ -130,24 +135,16 @@ impl Handlers {
     ) -> Result<(), Failure<SetWorldDisplayStatusError>> {
         self.on_played_instance(&call, &instance_id, "SetWorldDisplayStatus")
             .await?;
-        let world_type = match world_type {
-            WorldType::Singleplayer => worlds::WorldType::Singleplayer,
-            WorldType::Server => worlds::WorldType::Server,
-        };
-        let display_status = match display_status {
-            DisplayStatus::Normal => worlds::DisplayStatus::Normal,
-            DisplayStatus::Hidden => worlds::DisplayStatus::Hidden,
-            DisplayStatus::Favorite => worlds::DisplayStatus::Favorite,
-        };
-        worlds::set_world_display_status(
-            &self.engine,
-            &instance_id,
-            world_type,
-            &world_id,
-            display_status,
-        )
-        .await
-        .map_err(|error| die(format!("{error:#}")))
+        self.engine
+            .worlds
+            .set_display_status(
+                &instance_id,
+                &world_type,
+                &world_id,
+                &display_status,
+            )
+            .await
+            .map_err(defect)
     }
 
     async fn get_instance_protocol_version(
@@ -162,17 +159,13 @@ impl Handlers {
             "GetInstanceProtocolVersion",
         )
         .await?;
-        let version =
-            worlds::get_instance_protocol_version(&self.engine, &instance_id)
-                .await
-                .map_err(|error| match problem(&error) {
-                    Some(WorldProblem::VersionData) => {
-                        fail(VersionDataUnavailable {
-                            cause: cause(&error),
-                        })
-                    }
-                    _ => die(format!("{error:#}")),
-                })?;
+        let version = self
+            .engine
+            .worlds
+            .protocol_version(&instance_id, |instance| {
+                self.installed_protocol_version(instance)
+            })
+            .await?;
         Ok(version.map(|version| ProtocolVersion {
             version: version.version,
             legacy: version.legacy,
@@ -186,37 +179,7 @@ impl Handlers {
     ) -> Result<SingleplayerWorld, Failure<GetSingleplayerWorldError>> {
         self.on_played_instance(&call, &instance_id, "GetSingleplayerWorld")
             .await?;
-        let named = OfWorld(&world);
-        let found = worlds::get_singleplayer_world(
-            &self.engine,
-            &instance_id,
-            named.folder()?,
-        )
-        .await
-        .map_err(|error| match problem(&error) {
-            Some(WorldProblem::Missing) => named.missing(),
-            Some(WorldProblem::Damaged) => named.damaged(&error),
-            _ => die(format!("{error:#}")),
-        })?;
-        let worlds::WorldDetails::Singleplayer {
-            path,
-            game_mode,
-            hardcore,
-            locked,
-        } = found.details
-        else {
-            return Err(die("a singleplayer world read as a server"));
-        };
-        Ok(SingleplayerWorld {
-            name: found.name,
-            path,
-            last_played: found.last_played.map(Into::into),
-            icon: found.icon.map(icon),
-            display_status: display_status(found.display_status),
-            game_mode: wire_game_mode(game_mode),
-            hardcore,
-            locked,
-        })
+        self.engine.worlds.singleplayer(&instance_id, &world).await
     }
 
     async fn delete_world(
@@ -226,18 +189,7 @@ impl Handlers {
     ) -> Result<(), Failure<DeleteWorldError>> {
         self.on_played_instance(&call, &instance_id, "DeleteWorld")
             .await?;
-        let named = OfWorld(&world);
-        let folder = named.folder()?;
-        let path = self.instance_folder(&instance_id).await?;
-        worlds::delete_world(&path, folder).await.map_err(
-            |error| match problem(&error) {
-                Some(WorldProblem::Missing) => named.missing(),
-                Some(WorldProblem::InUse) => named.in_use(),
-                _ => die(format!("{error:#}")),
-            },
-        )?;
-        crate::changes::worlds(&self.engine, &instance_id);
-        Ok(())
+        self.engine.worlds.delete(&instance_id, &world).await
     }
 
     async fn rename_world(
@@ -251,19 +203,7 @@ impl Handlers {
     ) -> Result<(), Failure<RenameWorldError>> {
         self.on_played_instance(&call, &instance_id, "RenameWorld")
             .await?;
-        let named = OfWorld(&world);
-        let folder = named.folder()?;
-        let path = self.instance_folder(&instance_id).await?;
-        worlds::rename_world(&path, folder, &name)
-            .await
-            .map_err(|error| match problem(&error) {
-                Some(WorldProblem::Missing) => named.missing(),
-                Some(WorldProblem::InUse) => named.in_use(),
-                Some(WorldProblem::Damaged) => named.damaged(&error),
-                _ => die(format!("{error:#}")),
-            })?;
-        crate::changes::worlds(&self.engine, &instance_id);
-        Ok(())
+        self.engine.worlds.rename(&instance_id, &world, &name).await
     }
 
     async fn reset_world_icon(
@@ -273,17 +213,7 @@ impl Handlers {
     ) -> Result<(), Failure<ResetWorldIconError>> {
         self.on_played_instance(&call, &instance_id, "ResetWorldIcon")
             .await?;
-        let named = OfWorld(&world);
-        let folder = named.folder()?;
-        let path = self.instance_folder(&instance_id).await?;
-        worlds::reset_world_icon(&path, folder)
-            .await
-            .map_err(|error| match problem(&error) {
-                Some(WorldProblem::Missing) => named.missing(),
-                _ => die(format!("{error:#}")),
-            })?;
-        crate::changes::worlds(&self.engine, &instance_id);
-        Ok(())
+        self.engine.worlds.reset_icon(&instance_id, &world).await
     }
 
     async fn backup_world(
@@ -293,17 +223,11 @@ impl Handlers {
     ) -> Result<BackupWorldSuccess, Failure<BackupWorldError>> {
         self.on_played_instance(&call, &instance_id, "BackupWorld")
             .await?;
-        let named = OfWorld(&world);
-        let folder = named.folder()?;
-        let path = self.instance_folder(&instance_id).await?;
-        worlds::backup_world(&path, folder)
+        self.engine
+            .worlds
+            .backup(&instance_id, &world)
             .await
             .map(BackupWorldSuccess)
-            .map_err(|error| match problem(&error) {
-                Some(WorldProblem::Missing) => named.missing(),
-                Some(WorldProblem::InUse) => named.in_use(),
-                _ => die(format!("{error:#}")),
-            })
     }
 
     async fn add_instance_server(
@@ -320,17 +244,19 @@ impl Handlers {
     ) -> Result<AddInstanceServerSuccess, Failure<AddInstanceServerError>> {
         self.on_played_instance(&call, &instance_id, "AddInstanceServer")
             .await?;
-        let index = worlds::add_server_to_instance(
-            &self.engine,
-            &instance_id,
-            name,
-            address,
-            to_engine_pack_status(pack_status),
-            project_id,
-            content_kind,
-        )
-        .await
-        .map_err(list_failure)?;
+        let index = self
+            .engine
+            .worlds
+            .add_server(
+                &instance_id,
+                name,
+                address,
+                pack_status,
+                project_id,
+                content_kind,
+            )
+            .await
+            .map_err(list_failure)?;
         Ok(AddInstanceServerSuccess(index as u32))
     }
 
@@ -349,14 +275,11 @@ impl Handlers {
             "EnsureManagedInstanceServer",
         )
         .await?;
-        worlds::ensure_managed_server_in_instance(
-            &self.engine,
-            &instance_id,
-            name,
-            address,
-        )
-        .await
-        .map_err(list_failure)
+        self.engine
+            .worlds
+            .ensure_managed_server(&instance_id, name, address)
+            .await
+            .map_err(list_failure)
     }
 
     async fn desync_instance_server(
@@ -380,8 +303,9 @@ impl Handlers {
             }
         };
         self.engine
-            .hooks()
-            .desync_server(&self.engine, &instance_id, &server_id, mode)
+            .worlds
+            .lists()
+            .desync_server(&instance_id, &server_id, mode)
             .await
             .map_err(|error| match problem(&error) {
                 Some(ServerListProblem::NotSyncing) => {
@@ -390,7 +314,7 @@ impl Handlers {
                 Some(ServerListProblem::NoSyncedServer) => {
                     fail(SyncedServerNotFound { server_id })
                 }
-                _ => die(format!("{error:#}")),
+                _ => defect(error),
             })
     }
 
@@ -407,21 +331,22 @@ impl Handlers {
     ) -> Result<(), Failure<EditInstanceServerError>> {
         self.on_played_instance(&call, &instance_id, "EditInstanceServer")
             .await?;
-        worlds::edit_server_in_instance(
-            &self.engine,
-            &instance_id,
-            index as usize,
-            name,
-            address,
-            to_engine_pack_status(pack_status),
-        )
-        .await
-        .map_err(|error| match problem(&error) {
-            Some(ServerListProblem::NoServerThere) => {
-                fail(ServerNotFound { index })
-            }
-            _ => list_failure(error),
-        })
+        self.engine
+            .worlds
+            .edit_server(
+                &instance_id,
+                index as usize,
+                name,
+                address,
+                pack_status,
+            )
+            .await
+            .map_err(|error| match problem(&error) {
+                Some(ServerListProblem::NoServerThere) => {
+                    fail(ServerNotFound { index })
+                }
+                _ => list_failure(error),
+            })
     }
 
     async fn remove_instance_server(
@@ -431,28 +356,58 @@ impl Handlers {
     ) -> Result<(), Failure<RemoveInstanceServerError>> {
         self.on_played_instance(&call, &instance_id, "RemoveInstanceServer")
             .await?;
-        worlds::remove_server_from_instance(
-            &self.engine,
-            &instance_id,
-            index as usize,
-        )
-        .await
-        .map_err(|error| match problem(&error) {
-            Some(ServerListProblem::NoServerThere) => {
-                fail(ServerNotFound { index })
-            }
-            _ => list_failure(error),
-        })
+        self.engine
+            .worlds
+            .remove_server(&instance_id, index as usize)
+            .await
+            .map_err(|error| match problem(&error) {
+                Some(ServerListProblem::NoServerThere) => {
+                    fail(ServerNotFound { index })
+                }
+                _ => list_failure(error),
+            })
     }
 
-    /// The instance's folder.
-    async fn instance_folder<E>(
+    /// Reads the version from the game in Minecraft's files, as the instance runs it.
+    async fn installed_protocol_version(
         &self,
-        instance_id: &str,
-    ) -> Result<std::path::PathBuf, Failure<E>> {
-        get_full_path(&self.engine, instance_id)
-            .await
-            .map_err(|error| die(format!("{error:#}")))
+        instance: InstanceMetadata,
+    ) -> Result<Option<u32>, Failure<GetInstanceProtocolVersionError>> {
+        let content = instance.applied_content_set;
+        let (minecraft, index) =
+            resolve_minecraft_manifest(&content.game_version, &self.engine)
+                .await
+                .map_err(|error| {
+                    fail(VersionDataUnavailable {
+                        cause: cause(&error),
+                    })
+                })?;
+        let loader = get_loader_version_from_profile(
+            &self.engine,
+            &content.game_version,
+            content.loader,
+            content.loader_version.as_deref(),
+            instance.instance.kind.side(),
+        )
+        .await
+        .map_err(defect)?;
+        if content.loader != ModLoader::Vanilla && loader.is_none() {
+            return Ok(None);
+        }
+
+        let mut version = minecraft.versions[index].id.to_string();
+        if let Some(loader) = loader {
+            version = format!("{version}-{}", loader.id);
+        }
+        let jar = self
+            .engine
+            .directories
+            .version_dir(&version)
+            .join(format!("{version}.jar"));
+        if !jar.exists() {
+            return Ok(None);
+        }
+        read_protocol_version_from_jar(jar).await.map_err(defect)
     }
 }
 
@@ -463,57 +418,11 @@ fn list_failure<E: From<InvalidServerList>>(error: crate::Error) -> Failure<E> {
         Some(ServerListProblem::Damaged) => fail(InvalidServerList {
             cause: cause(&error),
         }),
-        _ => die(format!("{error:#}")),
+        _ => defect(error),
     }
 }
 
-/// A world the caller named, for the errors that are about it.
-struct OfWorld<'a>(&'a str);
-
-impl OfWorld<'_> {
-    /// The world's folder in `saves`, refused when the name is any other path.
-    fn folder<E: From<InvalidWorldName>>(&self) -> Result<&str, Failure<E>> {
-        let mut components = Path::new(self.0).components();
-        match (components.next(), components.next()) {
-            (Some(Component::Normal(_)), None) => Ok(self.0),
-            _ => Err(fail(InvalidWorldName {
-                world: self.0.to_owned(),
-            })),
-        }
-    }
-
-    fn missing<E: From<WorldNotFound>>(&self) -> Failure<E> {
-        fail(WorldNotFound {
-            world: self.0.to_owned(),
-        })
-    }
-
-    fn in_use<E: From<WorldInUse>>(&self) -> Failure<E> {
-        fail(WorldInUse {
-            world: self.0.to_owned(),
-        })
-    }
-
-    fn damaged<E: From<InvalidWorld>>(
-        &self,
-        error: &crate::Error,
-    ) -> Failure<E> {
-        fail(InvalidWorld {
-            world: self.0.to_owned(),
-            cause: cause(error),
-        })
-    }
-}
-
-fn to_engine_pack_status(status: ServerPackStatus) -> worlds::ServerPackStatus {
-    match status {
-        ServerPackStatus::Enabled => worlds::ServerPackStatus::Enabled,
-        ServerPackStatus::Disabled => worlds::ServerPackStatus::Disabled,
-        ServerPackStatus::Prompt => worlds::ServerPackStatus::Prompt,
-    }
-}
-
-fn server_status(status: worlds::ServerStatus) -> ServerStatus {
+fn server_status(status: server_ping::ServerStatus) -> ServerStatus {
     ServerStatus {
         description: status
             .description
@@ -538,128 +447,5 @@ fn server_status(status: worlds::ServerStatus) -> ServerStatus {
         favicon: status.favicon.map(|url| url.to_string()),
         enforces_secure_chat: status.enforces_secure_chat,
         ping: status.ping,
-    }
-}
-
-/// An instance's worlds and servers, now and again after each change to the instance or them.
-/// `None` once the instance is gone. An error ends the stream.
-fn watch(
-    engine: &Arc<Engine>,
-    instance_id: &str,
-) -> impl Stream<Item = crate::Result<Option<Vec<InstanceWorld>>>> + Send + use<>
-{
-    let (reader, id) = (Arc::clone(engine), instance_id.to_owned());
-    engine.pool.reactive(
-        [keys::instance(instance_id), keys::worlds(instance_id)],
-        move || {
-            let (engine, id) = (Arc::clone(&reader), id.clone());
-            async move {
-                let path =
-                    instance_rows::get_instance_path_by_id(&id, &engine.pool)
-                        .await?;
-                if path.is_none() {
-                    return Ok(None);
-                }
-                let joins = engine.hooks().server_joins(&engine, &id).await?;
-                let found =
-                    worlds::get_instance_worlds(&engine, &id, &joins).await?;
-                Ok(Some(found.into_iter().map(instance_world).collect()))
-            }
-        },
-    )
-}
-
-/// A world as the contract shows it.
-pub fn instance_world(world: worlds::World) -> InstanceWorld {
-    let (key, kind) = match world.details {
-        worlds::WorldDetails::Singleplayer {
-            path,
-            game_mode,
-            hardcore,
-            locked,
-        } => (
-            format!("singleplayer:{path}"),
-            WorldKind::Singleplayer {
-                path,
-                game_mode: wire_game_mode(game_mode),
-                hardcore,
-                locked,
-            },
-        ),
-        worlds::WorldDetails::Server {
-            index,
-            server_id,
-            source,
-            address,
-            pack_status,
-            project_id,
-            content_kind,
-        } => (
-            format!("server:{index}"),
-            WorldKind::Server {
-                index: u32::try_from(index).unwrap_or(u32::MAX),
-                // A server only this instance has gets a fresh id on every read.
-                server_id: (source != server_list::ServerSource::LocalDesynced)
-                    .then_some(server_id),
-                source: match source {
-                    server_list::ServerSource::UserSynced => {
-                        ServerSource::UserSynced
-                    }
-                    server_list::ServerSource::Modpack => ServerSource::Modpack,
-                    server_list::ServerSource::LinkedServerProject => {
-                        ServerSource::LinkedServerProject
-                    }
-                    server_list::ServerSource::LocalDesynced => {
-                        ServerSource::LocalDesynced
-                    }
-                },
-                address,
-                pack_status: match pack_status {
-                    worlds::ServerPackStatus::Enabled => {
-                        ServerPackStatus::Enabled
-                    }
-                    worlds::ServerPackStatus::Disabled => {
-                        ServerPackStatus::Disabled
-                    }
-                    worlds::ServerPackStatus::Prompt => {
-                        ServerPackStatus::Prompt
-                    }
-                },
-                project_id,
-                content_kind,
-            },
-        ),
-    };
-    InstanceWorld {
-        key,
-        name: world.name,
-        last_played: world.last_played.map(Into::into),
-        icon: world.icon.map(icon),
-        display_status: display_status(world.display_status),
-        kind,
-    }
-}
-
-fn icon(icon: Either<std::path::PathBuf, url::Url>) -> String {
-    match icon {
-        Either::Left(path) => path.to_string_lossy().into_owned(),
-        Either::Right(url) => url.to_string(),
-    }
-}
-
-fn display_status(status: worlds::DisplayStatus) -> DisplayStatus {
-    match status {
-        worlds::DisplayStatus::Normal => DisplayStatus::Normal,
-        worlds::DisplayStatus::Hidden => DisplayStatus::Hidden,
-        worlds::DisplayStatus::Favorite => DisplayStatus::Favorite,
-    }
-}
-
-fn wire_game_mode(mode: worlds::SingleplayerGameMode) -> GameMode {
-    match mode {
-        worlds::SingleplayerGameMode::Survival => GameMode::Survival,
-        worlds::SingleplayerGameMode::Creative => GameMode::Creative,
-        worlds::SingleplayerGameMode::Adventure => GameMode::Adventure,
-        worlds::SingleplayerGameMode::Spectator => GameMode::Spectator,
     }
 }

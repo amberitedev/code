@@ -24,9 +24,9 @@ use super::{
 };
 use crate::Engine;
 use crate::access::BoxFuture;
+use crate::instances::worlds::{ServerJoins, ServerLists};
 use crate::server_list::{DesyncServerMode as Mode, ServerListProblem};
-use crate::state::tests::{add_instance, config};
-use crate::state::{InstanceHooks, tests::engine};
+use crate::state::tests::{add_instance, config, engine};
 
 rsfx::import!({
     DesyncServerMode, DisplayStatus, ServerPackStatus, WorldType
@@ -344,13 +344,12 @@ async fn a_server_list_fails_as_the_calls_declare() {
     );
 }
 
-/// What the App's hooks answer when syncing refuses a desync.
+/// What the App's server lists answer when syncing refuses a desync.
 struct Refusing;
 
-impl InstanceHooks for Refusing {
+impl ServerLists for Refusing {
     fn desync_server<'a>(
         &'a self,
-        _: &'a Engine,
         _: &'a str,
         server_id: &'a str,
         _: Mode,
@@ -366,10 +365,10 @@ impl InstanceHooks for Refusing {
 }
 
 #[tokio::test]
-async fn a_desync_the_hooks_refuse_names_why() {
+async fn a_desync_the_host_refuses_names_why() {
     let dir = tempfile::tempdir().unwrap();
     let mut config = config(dir.path().to_path_buf()).await;
-    config.hooks = Some(Arc::new(Refusing));
+    config.server_lists = Some(Arc::new(Refusing));
     let engine = Engine::new(config).await.unwrap();
     add_instance(&engine, "mine", "mine").await;
     let client: RpcClient<EngineRpcs> = serve(engine, Arc::new(Host));
@@ -412,20 +411,18 @@ async fn an_address_is_parsed_and_pinged() {
 
 /// Join times kept in memory, as the App keeps them in its own database.
 #[derive(Default)]
-struct Joins(std::sync::Mutex<crate::worlds::ServerJoins>);
+struct Joins(std::sync::Mutex<ServerJoins>);
 
-impl InstanceHooks for Joins {
+impl ServerLists for Joins {
     fn server_joins<'a>(
         &'a self,
-        _: &'a Engine,
         _: &'a str,
-    ) -> BoxFuture<'a, crate::Result<crate::worlds::ServerJoins>> {
+    ) -> BoxFuture<'a, crate::Result<ServerJoins>> {
         Box::pin(async { Ok(self.0.lock().unwrap().clone()) })
     }
 
     fn record_join<'a>(
         &'a self,
-        _: &'a Engine,
         _: &'a str,
         host: &'a str,
         port: u16,
@@ -440,7 +437,7 @@ impl InstanceHooks for Joins {
 async fn the_worlds_list_shows_a_join_and_ends_with_its_instance() {
     let dir = tempfile::tempdir().unwrap();
     let mut config = config(dir.path().to_path_buf()).await;
-    config.hooks = Some(Arc::new(Joins::default()));
+    config.server_lists = Some(Arc::new(Joins::default()));
     let engine = Engine::new(config).await.unwrap();
     add_instance(&engine, "mine", "mine").await;
     let client: RpcClient<EngineRpcs> =
@@ -463,7 +460,7 @@ async fn the_worlds_list_shows_a_join_and_ends_with_its_instance() {
         port: 25565,
         time,
     };
-    crate::state::record_join(&engine, "mine", join).await;
+    engine.worlds.record_join("mine", join).await;
     list_until(&mut worlds, |rows| rows[0].last_played == Some(time.into()))
         .await;
 

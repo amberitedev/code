@@ -404,9 +404,9 @@ pub(crate) async fn check_shared_instance_availability_before_launch(
 
     if let Some(share) = &read.share
         && let Some(server) = &share.linked_server
-        && let Err(error) =
-            crate::api::worlds::ensure_managed_server_in_instance(
-                state,
+        && let Err(error) = state
+            .worlds
+            .ensure_managed_server(
                 instance_id,
                 share.name.clone(),
                 server.domain.clone(),
@@ -587,8 +587,9 @@ pub(super) async fn handle_unavailable_shared_instance_if_current_user(
                 .await?;
             if attachment.server_manager_name.is_some() {
                 state
-                    .hooks()
-                    .remove_managed_servers(state, instance_id)
+                    .worlds
+                    .lists()
+                    .remove_managed_servers(instance_id)
                     .await?;
             }
         }

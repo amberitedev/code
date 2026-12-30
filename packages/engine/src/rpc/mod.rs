@@ -25,13 +25,13 @@ use std::sync::Arc;
 pub use self::shared::{
     loader, release_channel, to_engine_loader, to_engine_release_channel,
 };
-pub use self::worlds::instance_world;
 
 use rsfx::import;
 use rsfx::rpc::{Failure, RpcContext, RpcServerBuilder, RpcServerOptions};
 
 use self::shared::{die, fail};
 
+use crate::failure::defect;
 use crate::state::instances::adapters::sqlite::instance_rows;
 use crate::{
     Engine, EngineRpcs, ErrorKind,
@@ -420,12 +420,6 @@ fn input_reason(error: &crate::Error) -> Option<String> {
                 .map(|first| first.to_uppercase().chain(chars).collect())
                 .unwrap_or(reason)
         })
-}
-
-/// A failure no caller can act on, which the call does not declare.
-fn defect<E>(error: crate::Error) -> Failure<E> {
-    tracing::warn!("{error:?}");
-    Failure::die(format!("{error:#}"))
 }
 
 /// A caller's path stays inside the instance's folder. A leading `/` is the folder itself, as the

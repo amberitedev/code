@@ -133,15 +133,16 @@ pub(crate) async fn finalize_shared_instance_attachment(
             icon_path.as_deref().map(std::path::Path::new),
         )
         .await?;
-        crate::api::worlds::ensure_managed_server_in_instance(
-            state,
-            instance_id,
-            data.server_manager_name
-                .clone()
-                .unwrap_or_else(|| data.name.clone()),
-            server.domain.clone(),
-        )
-        .await?;
+        state
+            .worlds
+            .ensure_managed_server(
+                instance_id,
+                data.server_manager_name
+                    .clone()
+                    .unwrap_or_else(|| data.name.clone()),
+                server.domain.clone(),
+            )
+            .await?;
     }
     crate::state::attach_shared_instance(
         instance_id,
@@ -297,8 +298,9 @@ async fn apply_shared_instance_update_inner(
 
     if !plan.configuration_changed && data.linked_server.is_some() {
         state
-            .hooks()
-            .discard_modpack_servers(state, instance_id)
+            .worlds
+            .lists()
+            .discard_modpack_servers(instance_id)
             .await?;
     }
 
@@ -964,8 +966,9 @@ async fn install_shared_instance_base(
         .await?;
         if data.linked_server.is_some() {
             state
-                .hooks()
-                .discard_modpack_servers(state, instance_id)
+                .worlds
+                .lists()
+                .discard_modpack_servers(instance_id)
                 .await?;
         }
     }

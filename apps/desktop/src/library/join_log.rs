@@ -1,10 +1,10 @@
-//! When each instance last joined each server, recorded through the engine's `record_join` hook,
+//! When each instance last joined each server, recorded through the engine's `ServerLists`,
 //! for the worlds lists.
 
 use std::collections::HashMap;
 
 use chrono::{DateTime, TimeZone, Utc};
-use engine::worlds::ServerJoins;
+use engine::instances::worlds::ServerJoins;
 use sqlx::SqlitePool;
 
 pub async fn record(

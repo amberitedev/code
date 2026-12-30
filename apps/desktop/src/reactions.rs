@@ -434,8 +434,9 @@ mod tests {
         assert!(synced().await);
         let joined = chrono::Utc::now();
         engine
-            .hooks()
-            .record_join(&engine, &id, "play.example", 25565, joined)
+            .worlds
+            .lists()
+            .record_join(&id, "play.example", 25565, joined)
             .await;
         let joins = async || {
             crate::library::join_log::joins(engine.db(), &id)

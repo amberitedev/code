@@ -21,3 +21,9 @@ pub(crate) fn die<E>(error: impl Display) -> Failure<E> {
     tracing::warn!("{message}");
     Failure::die(message)
 }
+
+/// A failure no caller can act on, which the call does not declare.
+pub(crate) fn defect<E>(error: crate::Error) -> Failure<E> {
+    tracing::warn!("{error:?}");
+    Failure::die(format!("{error:#}"))
+}
