@@ -131,8 +131,8 @@ pub(crate) async fn prepare_instance_update_backup(
                 != crate::state::content_store::InstanceFileStatus::Healthy
                 || state
                     .content_store
-                    .lookup_checked(&binding.blob_sha512)
-                    .await?
+                    .lookup_replaceable(&binding.blob_sha512)
+                    .await
                     .is_none()
             {
                 let path = state
