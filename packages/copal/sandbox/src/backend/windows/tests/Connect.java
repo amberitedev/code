@@ -1,5 +1,6 @@
-import java.io.DataInputStream;
+import java.io.BufferedInputStream;
 import java.io.IOException;
+import java.io.InputStream;
 import java.net.Socket;
 
 /**
@@ -29,7 +30,7 @@ public class Connect {
             socket.getOutputStream().write("hello".getBytes());
             socket.shutdownOutput();
             StringBuilder answer = new StringBuilder();
-            DataInputStream in = new DataInputStream(socket.getInputStream());
+            InputStream in = new BufferedInputStream(socket.getInputStream());
             for (int next = in.read(); next != -1; next = in.read()) {
                 answer.append((char) next);
             }

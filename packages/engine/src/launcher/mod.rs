@@ -1239,7 +1239,7 @@ pub async fn launch_minecraft(
             credentials.uuid,
             credentials.access_token.clone(),
             sandboxed,
-        );
+        )?;
 
         let game_args = args::get_minecraft_arguments(
             args.get(&d::minecraft::ArgumentType::Game)

@@ -7,7 +7,7 @@ use std::{
     str::FromStr,
     sync::{
         Arc,
-        atomic::{AtomicBool, AtomicU32, Ordering},
+        atomic::{AtomicBool, Ordering},
     },
     time::Duration,
 };
@@ -18,7 +18,7 @@ use reqwest::header::{HeaderMap, HeaderName, HeaderValue};
 use serde::{Deserialize, Serialize};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
-    net::TcpStream,
+    net::{TcpListener, TcpStream},
     sync::Semaphore,
     time::Instant,
 };
@@ -74,7 +74,6 @@ struct SandboxApiChildInner {
     secret: Arc<str>,
     port: u16,
     notify: Arc<tokio::sync::Notify>,
-    child_count: Arc<AtomicU32>,
     inner: Arc<Mutex<SandboxApiServiceInner>>,
 }
 
@@ -157,16 +156,13 @@ impl Drop for SandboxApiChildInner {
             inner.dummy_access_tokens.remove(&self.dummy_access_token);
         }
 
-        self.child_count.fetch_sub(1, Ordering::SeqCst);
         self.notify.notify_one();
     }
 }
 
 #[derive(Clone)]
 pub struct SandboxApiService {
-    port: u16,
     notify: Arc<tokio::sync::Notify>,
-    child_count: Arc<AtomicU32>,
     http_client: reqwest::Client,
     launcher_api: Arc<dyn SandboxApiLauncher>,
     inner: Arc<Mutex<SandboxApiServiceInner>>,
@@ -185,28 +181,26 @@ struct SandboxApiServiceInner {
     discovered_endpoints: DiscoveredEndpoints,
     children_by_secret: HashMap<Arc<str>, ServiceChildState>,
     dummy_access_tokens: HashMap<Arc<str>, Uuid>,
-    running_server: bool,
+    /// Set for as long as the server runs.
+    port: Option<u16>,
 }
 
 impl SandboxApiService {
-    pub fn new(port: u16, launcher_api: Arc<dyn SandboxApiLauncher>) -> Self {
+    pub fn new(launcher_api: Arc<dyn SandboxApiLauncher>) -> Self {
         let http_client = reqwest::Client::builder()
             .connect_timeout(UPSTREAM_CONNECT_TIMEOUT)
             .read_timeout(UPSTREAM_READ_TIMEOUT)
             .build()
             .expect("client configuration should be valid");
-        Self::new_with_client(port, launcher_api, http_client)
+        Self::new_with_client(launcher_api, http_client)
     }
 
     pub fn new_with_client(
-        port: u16,
         launcher_api: Arc<dyn SandboxApiLauncher>,
         http_client: reqwest::Client,
     ) -> Self {
         Self {
-            port,
             notify: Arc::default(),
-            child_count: Arc::default(),
             http_client,
             launcher_api,
             inner: Arc::default(),
@@ -214,7 +208,9 @@ impl SandboxApiService {
         }
     }
 
-    pub fn start(self, account_uuid: Uuid) -> SandboxApiChild {
+    /// Fails when there is no port to listen on. The game must not start then, because it would tell
+    /// its secrets to whoever has the address.
+    pub fn start(self, account_uuid: Uuid) -> std::io::Result<SandboxApiChild> {
         // Create dummy access token
         let mut dummy_access_token = String::from("SandboxAccessToken_");
         for c in rand::rng()
@@ -234,54 +230,43 @@ impl SandboxApiService {
             .collect::<String>();
         let secret: Arc<str> = secret.into();
 
-        // Run localhost server if it isn't already running
-        self.child_count.fetch_add(1, Ordering::SeqCst);
-        tokio::task::spawn(self.clone().run_localhost_server());
-
-        {
+        let port = {
             let mut inner = self.inner.lock();
+            let port = match inner.port {
+                Some(port) => port,
+                None => {
+                    let listener =
+                        std::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
+                    listener.set_nonblocking(true)?;
+                    let listener = TcpListener::from_std(listener)?;
+                    let address = listener.local_addr()?;
+                    info!("starting sandboxapi service on {address}");
+                    tokio::task::spawn(
+                        self.clone().run_localhost_server(listener),
+                    );
+                    *inner.port.insert(address.port())
+                }
+            };
+            // The server looks at these under the same lock before it stops
             inner
                 .children_by_secret
                 .insert(secret.clone(), ServiceChildState::default());
             inner
                 .dummy_access_tokens
                 .insert(dummy_access_token.clone(), account_uuid);
-        }
+            port
+        };
 
-        SandboxApiChild(Arc::new(SandboxApiChildInner {
+        Ok(SandboxApiChild(Arc::new(SandboxApiChildInner {
             dummy_access_token,
             secret,
-            port: self.port,
+            port,
             notify: self.notify.clone(),
-            child_count: self.child_count.clone(),
             inner: self.inner,
-        }))
+        })))
     }
 
-    async fn run_localhost_server(self) {
-        let inner = self.inner.clone();
-        {
-            let mut inner = inner.lock();
-            if inner.running_server {
-                return;
-            }
-            inner.running_server = true;
-        }
-
-        if let Err(err) = self.run_localhost_server_inner().await {
-            error!("error running sandboxapi service: {err}");
-
-            let mut inner = inner.lock();
-            inner.running_server = false;
-        }
-    }
-
-    async fn run_localhost_server_inner(self) -> std::io::Result<()> {
-        let socket_addr =
-            SocketAddr::new(IpAddr::V4(Ipv4Addr::new(127, 0, 0, 1)), self.port);
-        info!("starting sandboxapi service on {}", socket_addr);
-        let listener = tokio::net::TcpListener::bind(socket_addr).await?;
-
+    async fn run_localhost_server(self, listener: TcpListener) {
         loop {
             let notify = self.notify.clone().notified_owned();
             let accept = async {
@@ -316,12 +301,9 @@ impl SandboxApiService {
 
             if notified {
                 let mut inner = self.inner.lock();
-                if self.child_count.load(Ordering::SeqCst) == 0 {
-                    // Close the listener before clearing the flag so a server started
-                    // after this point doesn't fail to bind because the port is still in use
-                    drop(listener);
-                    inner.running_server = false;
-                    return Ok(());
+                if inner.children_by_secret.is_empty() {
+                    inner.port = None;
+                    return;
                 }
             }
         }

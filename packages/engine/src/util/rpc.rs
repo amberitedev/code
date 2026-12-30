@@ -1,6 +1,7 @@
 use crate::Result;
 use crate::prelude::tcp_listen_any_loopback;
 use anyhow::{Context, anyhow, bail};
+use futures::stream::FuturesUnordered;
 use futures::{SinkExt, StreamExt};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -24,6 +25,7 @@ type WaitingResponsesMap =
     Arc<Mutex<HashMap<Uuid, oneshot::Sender<Result<Value>>>>>;
 
 const TOKEN_TIMEOUT: Duration = Duration::from_secs(5);
+const MAX_STRANGERS: usize = 16;
 
 pub struct RpcServerBuilder {
     handlers: HandlerMap,
@@ -176,22 +178,44 @@ struct RunningRpcServer {
 
 impl RunningRpcServer {
     async fn run(&mut self, listener: TcpListener, token: Uuid) -> Result<()> {
-        // Any program on this computer can connect, and so can another game's sandbox.
+        // Any program on this computer can connect, and so can another game's sandbox. They are heard
+        // beside each other, so that a silent one does not keep the game waiting.
         let expected = format!("{token}\n").into_bytes();
+        let mut strangers = FuturesUnordered::new();
         let socket = loop {
-            let (mut socket, peer_address) = listener.accept().await?;
-            let mut said = vec![0; expected.len()];
-            let read = tokio::time::timeout(
-                TOKEN_TIMEOUT,
-                socket.read_exact(&mut said),
-            )
-            .await;
-            if matches!(read, Ok(Ok(_))) && said == expected {
-                tracing::info!(%peer_address, "Minecraft launcher RPC client connected");
-                break socket;
+            tokio::select! {
+                accepted = listener.accept(), if strangers.len() < MAX_STRANGERS => {
+                    let (mut socket, peer_address) = match accepted {
+                        Ok(accepted) => accepted,
+                        Err(error) => {
+                            // Usually temporary, such as one that left again.
+                            tracing::warn!("Could not accept a connection: {error}");
+                            tokio::time::sleep(Duration::from_millis(50)).await;
+                            continue;
+                        }
+                    };
+                    let expected = &expected;
+                    strangers.push(async move {
+                        let mut said = vec![0; expected.len()];
+                        let read = tokio::time::timeout(
+                            TOKEN_TIMEOUT,
+                            socket.read_exact(&mut said),
+                        )
+                        .await;
+                        let knows = matches!(read, Ok(Ok(_))) && said == *expected;
+                        (knows.then_some(socket), peer_address)
+                    });
+                }
+                Some((socket, peer_address)) = strangers.next() => {
+                    if let Some(socket) = socket {
+                        tracing::info!(%peer_address, "Minecraft launcher RPC client connected");
+                        break socket;
+                    }
+                    tracing::warn!(%peer_address, "Turned away a program that is not the game");
+                }
             }
-            tracing::warn!(%peer_address, "Turned away a program that is not the game");
         };
+        drop(strangers);
         drop(listener);
 
         let mut socket = LinesCodec::new().framed(socket);
@@ -298,6 +322,7 @@ mod tests {
         let mut stranger = TcpStream::connect(server.address()).await.unwrap();
         let guess = format!("{}\n", Uuid::new_v4());
         stranger.write_all(guess.as_bytes()).await.unwrap();
+        let _silent = TcpStream::connect(server.address()).await.unwrap();
 
         let mut game = TcpStream::connect(server.address()).await.unwrap();
         let token = format!("{}\n", server.token());
@@ -316,8 +341,11 @@ mod tests {
                 .unwrap();
             game
         };
-        let (launched, _game) =
-            tokio::join!(server.call_method::<()>("launch"), answer);
+        let launch =
+            async { tokio::join!(server.call_method::<()>("launch"), answer) };
+        let (launched, _game) = tokio::time::timeout(TOKEN_TIMEOUT / 2, launch)
+            .await
+            .expect("a silent program does not keep the game waiting");
         launched.unwrap();
 
         let mut heard = String::new();

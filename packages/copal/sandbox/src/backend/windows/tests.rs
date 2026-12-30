@@ -466,6 +466,9 @@ async fn java_finds_its_files_below_a_folder_of_an_administrator() {
     sandbox.finish().await;
 }
 
+/// Makes an answer several times longer than what a pipe holds.
+const LONG: usize = 20_000;
+
 /// A program on this computer that answers with its name and what it was told until the end.
 async fn local_program(name: &'static str) -> SocketAddr {
     let listener = tokio::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
@@ -478,7 +481,7 @@ async fn local_program(name: &'static str) -> SocketAddr {
                 stream.write_all(name.as_bytes()).await.unwrap();
                 let mut heard = String::new();
                 stream.read_to_string(&mut heard).await.unwrap();
-                let answer = format!(" heard {heard}");
+                let answer = format!(" heard {heard}").repeat(LONG);
                 stream.write_all(answer.as_bytes()).await.unwrap();
             });
         }
@@ -528,7 +531,8 @@ async fn java_reaches_only_the_local_programs_it_is_given() {
     let input = sandbox.stdin.as_mut().unwrap();
     input.write_all(b"\n").unwrap();
     for name in ["first", "second", "first"] {
-        assert_eq!(sandbox.next(), format!("{name} heard hello"));
+        let answer = format!("{name}{}", " heard hello".repeat(LONG));
+        assert!(sandbox.next() == answer, "all of what {name} says");
     }
     assert_eq!(sandbox.next(), "ConnectException", "another local program");
     sandbox.finish().await;

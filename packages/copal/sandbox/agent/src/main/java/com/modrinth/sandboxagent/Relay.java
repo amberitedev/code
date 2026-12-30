@@ -13,6 +13,7 @@ import java.net.ServerSocket;
 import java.net.Socket;
 import java.nio.charset.StandardCharsets;
 import java.security.GeneralSecurityException;
+import java.util.concurrent.Semaphore;
 
 /**
  * Windows lets nothing in a sandbox connect to a program outside of it on the same computer. So this
@@ -28,6 +29,8 @@ final class Relay {
     private static final int ATTEMPTS = 100;
     private static final int RETRY_MILLIS = 200;
 
+    /** As many as the launcher takes. Another sandbox can connect too, and make a thread for each. */
+    private final Semaphore connections = new Semaphore(16);
     private final byte[] token;
     private String name;
 
@@ -45,18 +48,21 @@ final class Relay {
                 ServerSocket listener = new ServerSocket(Integer.parseInt(parts[1]), 0, InetAddress.getByName(parts[0]));
                 thread(() -> relay.listen(listener));
             } catch (BindException e) {
-                // A game that starts itself again passes these options on. Then the first one still listens
-                System.err.println("Another Java in this sandbox passes on connections to " + address);
+                // A game that starts itself again passes these options on. Then the first one still listens.
+                // Another program of this user can't be in the way while the one we pass on to listens
+                System.err.println("Something listens at " + address + " already, probably the first Java of this game");
             }
         }
     }
 
     private void listen(ServerSocket listener) {
         while (true) {
+            connections.acquireUninterruptibly();
             try {
                 Socket socket = listener.accept();
                 thread(() -> connect(socket));
             } catch (IOException e) {
+                connections.release();
                 e.printStackTrace();
                 try {
                     // Such errors are usually temporary
@@ -83,6 +89,8 @@ final class Relay {
             copy(pipe.in, program.getOutputStream());
         } catch (IOException | GeneralSecurityException e) {
             System.err.println("The sandbox could not pass on a connection: " + e);
+        } finally {
+            connections.release();
         }
     }
 

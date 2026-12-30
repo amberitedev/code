@@ -23,15 +23,13 @@ use uuid::Uuid;
 
 const THESEUS_MINECRAFT_LAUNCHER_MAIN_CLASS: &str =
     "com.modrinth.theseus.MinecraftLaunch";
-const SANDBOX_API_PORT: u16 = 28881;
 /// The one Windows identity of every sandbox. Changing it asks each person for an administrator again.
 const SANDBOX_NAME: &str = "AmberiteMinecraftSandbox";
 
 static LOGIN_HANDLER: LazyLock<Arc<SimpleLoginHandler>> =
     LazyLock::new(Default::default);
-static SERVICE: LazyLock<SandboxApiService> = LazyLock::new(|| {
-    SandboxApiService::new(SANDBOX_API_PORT, LOGIN_HANDLER.clone())
-});
+static SERVICE: LazyLock<SandboxApiService> =
+    LazyLock::new(|| SandboxApiService::new(LOGIN_HANDLER.clone()));
 
 #[derive(Default)]
 struct SimpleLoginHandler {
@@ -55,24 +53,24 @@ pub(super) fn prepare_session(
     uuid: Uuid,
     access_token: String,
     sandboxed: bool,
-) -> Session {
+) -> crate::Result<Session> {
     if !sandboxed {
-        return Session {
+        return Ok(Session {
             access_token,
             child: None,
-        };
+        });
     }
 
     LOGIN_HANDLER
         .sessions
         .lock()
         .insert(uuid, access_token.into());
-    let child = SERVICE.clone().start(uuid);
+    let child = SERVICE.clone().start(uuid)?;
 
-    Session {
+    Ok(Session {
         access_token: child.get_dummy_access_token().to_string(),
         child: Some(child),
-    }
+    })
 }
 
 /// Whether a launch should run in the sandbox under `settings`.
