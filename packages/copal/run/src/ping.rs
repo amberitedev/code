@@ -424,7 +424,7 @@ mod tests {
         asked.extend([0, 25, 78]);
         put_utf16(&mut asked, "play.test").unwrap();
         asked.extend(25565_u32.to_be_bytes());
-        let answer = before_1_7("§1\078\01.6.4\0Hi \"you\"\03\020");
+        let answer = before_1_7("§1\x0078\x001.6.4\x00Hi \"you\"\x003\x0020");
         let (ping, serves) = fake(asked.len(), answer).await;
         let ping = ping.called("play.test", 25565).protocol_before_1_7(78);
         let (status, (heard, _stream)) = tokio::join!(ping.send(), serves);
