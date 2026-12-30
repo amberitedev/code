@@ -9,6 +9,9 @@ import java.util.Properties;
 final class Remote {
     private final long idleMillis;
     private final long forceMillis;
+    /** Minecraft took the stop command, so it ends by itself. */
+    private static volatile boolean stops;
+
     private int connected;
     private long lastConnected = System.nanoTime();
 
@@ -62,16 +65,18 @@ final class Remote {
             }
             if (Minecraft.ready()) {
                 Minecraft.run("stop");
+                stops = true;
                 return;
             }
         } catch (Throwable error) {
-            // Asked twice. Exiting now would get in the way of the last save.
-            if (Minecraft.stopping()) {
-                return;
+            if (!stops && !Minecraft.stopping()) {
+                System.err.println("[copal-run] The stop command failed, exiting instead: " + error);
             }
-            System.err.println("[copal-run] The stop command failed, exiting instead: " + error);
         }
-        System.exit(0);
+        // Asked twice, or it stops by itself. Exiting would get in the way of the last save.
+        if (!stops && !Minecraft.stopping()) {
+            System.exit(0);
+        }
     }
 
     synchronized void count(int change) {

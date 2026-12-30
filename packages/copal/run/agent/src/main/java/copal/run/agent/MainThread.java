@@ -62,14 +62,6 @@ final class MainThread {
         }
     }
 
-    /** From the moment it stops, Minecraft runs a task right away on the thread that asks. */
-    boolean stopping() {
-        Thread asking = Thread.currentThread();
-        boolean[] here = {false};
-        tasks.execute(() -> here[0] = Thread.currentThread() == asking);
-        return here[0];
-    }
-
     long frozenNanos() {
         // It may have answered and be asked again in the middle of this.
         return waiting ? Math.max(0, System.nanoTime() - asked) : 0;
