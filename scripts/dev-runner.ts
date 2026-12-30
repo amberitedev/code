@@ -341,6 +341,8 @@ async function dev(paths: WorktreePaths, input: RunnerInput): Promise<void> {
 			`Already running as PID ${pid}. Apply a fixture to it with vp run fixture <name>, or stop it with vp run down.`,
 		)
 	}
+	// Installed now if it is missing: that holds up this process, which later has to answer commands.
+	prewarm(paths)
 	logToFile(paths)
 	const { offset: startOffset, source } = resolveStartOffset({
 		devInstance: process.env.DEV_INSTANCE,
@@ -462,8 +464,10 @@ function launcherLayer(setup: {
 			const builds = new Set<NodeChildProcess.ChildProcess>()
 			const children = new Set<NodeChildProcess.ChildProcess>()
 			let stopping = false
-			// Programs that start together share one build, so one that fails is not repeated for each.
-			let building: Promise<string | undefined> | undefined
+			const built = sharedBuilds(
+				(label: string) => askInStack(paths, ['key'], label, builds),
+				(label) => askInStack(paths, ['build'], label, builds),
+			)
 			yield* Effect.addFinalizer(() =>
 				Effect.sync(() => {
 					stopping = true
@@ -477,17 +481,7 @@ function launcherLayer(setup: {
 			const alongside = (args: ReadonlyArray<string>) => void runSelf(paths, args, children)
 			return Launcher.of({
 				build: (label) =>
-					Effect.promise(
-						() =>
-							(building ??= builtPrograms(paths, label, builds)
-								.catch((error: unknown) => {
-									runnerLog('error', error instanceof Error ? error.message : String(error))
-									return undefined
-								})
-								.finally(() => {
-									building = undefined
-								})),
-					).pipe(
+					Effect.promise(() => built(label)).pipe(
 						Effect.map((folder) => (stopping ? Option.none() : Option.fromUndefinedOr(folder))),
 					),
 				spawn: (spec, program) =>
@@ -912,14 +906,35 @@ async function buildPrograms(paths: WorktreePaths, args: ReadonlyArray<string>):
 	process.exitCode = runPrewarm(paths, ['build'])
 }
 
-/** The folder with the App and Core for this checkout's current Rust. `undefined` when they did not build. */
-async function builtPrograms(
+/**
+ * Builds once for all that ask while it runs, so a build that fails is not repeated for each program
+ * that starts. One that asks after an edit has another key, and gets a build of its own.
+ */
+export function sharedBuilds<Label>(
+	key: (label: Label) => Promise<string | undefined>,
+	build: (label: Label) => Promise<string | undefined>,
+): (label: Label) => Promise<string | undefined> {
+	const running = new Map<string, Promise<string | undefined>>()
+	return async (label) => {
+		const asked = await key(label)
+		if (asked === undefined) return undefined
+		const joined = running.get(asked)
+		if (joined) return joined
+		const built = build(label).finally(() => running.delete(asked))
+		running.set(asked, built)
+		return built
+	}
+}
+
+/** What a prewarm command answers, without holding up the runner. `undefined` when it failed. */
+async function askInStack(
 	paths: WorktreePaths,
+	args: ReadonlyArray<string>,
 	label: string,
 	builds: Set<NodeChildProcess.ChildProcess>,
 ): Promise<string | undefined> {
 	// With this shell's environment, as every other build here: the stack's settings are for running.
-	const build = NodeChildProcess.spawn(prewarm(paths), ['build'], {
+	const build = NodeChildProcess.spawn(prewarm(paths), args, {
 		cwd: paths.worktree,
 		detached: process.platform !== 'win32',
 		stdio: ['ignore', 'pipe', 'pipe'],
@@ -927,14 +942,14 @@ async function builtPrograms(
 	})
 	builds.add(build)
 	pipeOutput(build.stderr, label, process.stderr)
-	let folder = ''
-	build.stdout.setEncoding('utf8').on('data', (text: string) => (folder += text))
+	let answer = ''
+	build.stdout.setEncoding('utf8').on('data', (text: string) => (answer += text))
 	const code = await new Promise<number>((resolve) => {
 		build.once('error', () => resolve(1))
 		build.once('close', (code) => resolve(code ?? 1))
 	})
 	builds.delete(build)
-	return code === 0 ? folder.trim() : undefined
+	return code === 0 ? answer.trim() : undefined
 }
 
 /** The programs every stack runs beside its Cores and Apps. */

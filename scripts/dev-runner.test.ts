@@ -14,6 +14,7 @@ import {
 	portsForOffset,
 	readStackShape,
 	resolveStartOffset,
+	sharedBuilds,
 } from './dev-runner.ts'
 
 describe('dev runner ports', () => {
@@ -231,6 +232,27 @@ describe('dev runner stack', () => {
 			ports: portsForOffset(0),
 		})
 		expect(specs.map((spec) => spec.label)).toEqual(['backend', 'app-frontend'])
+	})
+})
+
+describe('dev runner builds', () => {
+	it('shares a build, unless the source changed since it started', async () => {
+		let source = 'broken'
+		const broken = Promise.withResolvers<string | undefined>()
+		const fixed = Promise.withResolvers<string | undefined>()
+		const runs = [broken, fixed]
+		const build = sharedBuilds(
+			async () => source,
+			async () => runs.shift()?.promise,
+		)
+		const together = [build('core:1'), build('app:1')]
+		source = 'fixed'
+		const restarted = build('core:1')
+		fixed.resolve('folder')
+		expect(await restarted).toBe('folder')
+		broken.resolve(undefined)
+		expect(await Promise.all(together)).toEqual([undefined, undefined])
+		expect(runs).toEqual([])
 	})
 })
 

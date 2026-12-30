@@ -32,7 +32,8 @@ again. `.data/setup.json` records
 whether it is `running` (with its `pid`), `done`, or `failed` (with an `error`). Any exit,
 including Ctrl+C, writes the final state; a hard kill cannot, so a `running` file whose `pid` is
 gone means setup died. Once it is `done`, the same process downloads the App and Core CI built for
-this Rust, which the first `dev` then finds or waits for. Setup never compiles Rust.
+this Rust, which the first `dev` then finds or waits for. Setup compiles
+no Rust but prewarm itself, once per version of it for all checkouts.
 
 An agent often checks out a branch while setup is still installing for the commit the worktree was
 made from. So setup installs again when `HEAD` names another lockfile or rsfx commit than the one it
