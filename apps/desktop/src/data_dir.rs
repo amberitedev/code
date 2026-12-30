@@ -55,6 +55,7 @@ pub async fn open(
     )
     .await?;
     let state = Arc::new(DesktopState::new(db));
+    let hooks = Arc::new(crate::hooks::DesktopHooks::new(Arc::clone(&state)));
     let config = EngineConfig {
         db: sql,
         instances_dir: data_dir.join(engine::INSTANCES_FOLDER_NAME),
@@ -66,9 +67,8 @@ pub async fn open(
         max_concurrent_writes: settings.max_concurrent_writes as usize,
         feeds,
         accounts,
-        hooks: Some(Arc::new(crate::hooks::DesktopHooks::new(Arc::clone(
-            &state,
-        )))),
+        hooks: Some(hooks.clone()),
+        server_lists: Some(hooks),
         user_agent: crate::user_agent(),
         persistence,
         modrinth_api: None,

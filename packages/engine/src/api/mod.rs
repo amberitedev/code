@@ -10,7 +10,6 @@ pub mod process;
 pub mod server_address;
 pub mod server_list;
 pub mod settings;
-pub mod worlds;
 
 pub mod data {
     pub use crate::state::{

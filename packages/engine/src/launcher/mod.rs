@@ -1131,16 +1131,17 @@ pub async fn launch_minecraft(
             } => Some((original_host.clone(), *original_port)),
         };
         if let Some((host, port)) = original {
-            crate::state::record_join(
-                state,
-                &instance.id,
-                crate::state::ServerJoin {
-                    host,
-                    port,
-                    time: Utc::now(),
-                },
-            )
-            .await;
+            state
+                .worlds
+                .record_join(
+                    &instance.id,
+                    crate::state::ServerJoin {
+                        host,
+                        port,
+                        time: Utc::now(),
+                    },
+                )
+                .await;
         }
 
         address.resolve().await?;

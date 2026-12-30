@@ -186,19 +186,6 @@ fn join_in(message: &str, time: DateTime<Utc>) -> Option<ServerJoin> {
     })
 }
 
-/// Has the host record `join`, then reports it.
-pub(crate) async fn record_join(
-    state: &Engine,
-    instance_id: &str,
-    join: ServerJoin,
-) {
-    state
-        .hooks()
-        .record_join(state, instance_id, &join.host, join.port, join.time)
-        .await;
-    changes::worlds(state, instance_id);
-}
-
 async fn clear_persisted_process(
     pool: &SqliteClient,
     process: Option<(i64, i64)>,
@@ -1013,12 +1000,13 @@ impl Process {
                                             .trim();
                                         match server_join(&timestamp, message) {
                                             Ok(Some(join)) => {
-                                                record_join(
-                                                    state,
-                                                    instance_id,
-                                                    join,
-                                                )
-                                                .await
+                                                state
+                                                    .worlds
+                                                    .record_join(
+                                                        instance_id,
+                                                        join,
+                                                    )
+                                                    .await
                                             }
                                             Ok(None) => {}
                                             Err(e) => tracing::error!(
@@ -1098,7 +1086,7 @@ impl Process {
                     .await;
                     match old_server_join(line.trim_ascii_end()) {
                         Ok(Some(join)) => {
-                            record_join(state, instance_id, join).await;
+                            state.worlds.record_join(instance_id, join).await;
                         }
                         Ok(None) => {}
                         Err(e) => tracing::error!(

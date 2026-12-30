@@ -1,14 +1,15 @@
 //! The App's side of the engine's instance changes. Synced options, packs and servers keep up
 //! through modpack updates, removals, content changes and server-list edits.
 
+use std::path::Path;
 use std::sync::{Arc, OnceLock, Weak};
 
 use engine::{
     Engine, InstanceHooks, PackOverrides, PackServers, SavedSecrets,
     access::BoxFuture,
     data::InstanceMetadata,
+    instances::worlds::{ServerJoins, ServerLists},
     server_list::{DesyncServerMode, ServerRecord},
-    worlds::ServerJoins,
 };
 use quartz_nbt::NbtCompound;
 use sync::SyncedOptions;
@@ -163,10 +164,11 @@ impl InstanceHooks for DesktopHooks {
             }
         })
     }
+}
 
+impl ServerLists for DesktopHooks {
     fn server_joins<'a>(
         &'a self,
-        _: &'a Engine,
         instance_id: &'a str,
     ) -> BoxFuture<'a, engine::Result<ServerJoins>> {
         Box::pin(crate::library::join_log::joins(&self.state.db, instance_id))
@@ -174,7 +176,6 @@ impl InstanceHooks for DesktopHooks {
 
     fn record_join<'a>(
         &'a self,
-        _: &'a Engine,
         instance_id: &'a str,
         host: &'a str,
         port: u16,
@@ -198,8 +199,8 @@ impl InstanceHooks for DesktopHooks {
 
     fn list_servers<'a>(
         &'a self,
-        _: &'a Engine,
         metadata: &'a InstanceMetadata,
+        _: &'a Path,
     ) -> BoxFuture<'a, engine::Result<Vec<ServerRecord>>> {
         Box::pin(async move {
             let synced = self.synced();
@@ -214,8 +215,8 @@ impl InstanceHooks for DesktopHooks {
 
     fn add_server<'a>(
         &'a self,
-        _: &'a Engine,
         metadata: &'a InstanceMetadata,
+        _: &'a Path,
         data: NbtCompound,
     ) -> BoxFuture<'a, engine::Result<String>> {
         Box::pin(async move {
@@ -231,8 +232,8 @@ impl InstanceHooks for DesktopHooks {
 
     fn ensure_managed_server<'a>(
         &'a self,
-        _: &'a Engine,
         metadata: &'a InstanceMetadata,
+        _: &'a Path,
         data: NbtCompound,
     ) -> BoxFuture<'a, engine::Result<()>> {
         Box::pin(async move {
@@ -248,8 +249,8 @@ impl InstanceHooks for DesktopHooks {
 
     fn update_server<'a>(
         &'a self,
-        _: &'a Engine,
         metadata: &'a InstanceMetadata,
+        _: &'a Path,
         index: usize,
         name: String,
         address: String,
@@ -276,8 +277,8 @@ impl InstanceHooks for DesktopHooks {
 
     fn remove_server<'a>(
         &'a self,
-        _: &'a Engine,
         metadata: &'a InstanceMetadata,
+        _: &'a Path,
         index: usize,
     ) -> BoxFuture<'a, engine::Result<()>> {
         Box::pin(async move {
@@ -293,7 +294,6 @@ impl InstanceHooks for DesktopHooks {
 
     fn remove_managed_servers<'a>(
         &'a self,
-        _: &'a Engine,
         instance_id: &'a str,
     ) -> BoxFuture<'a, engine::Result<()>> {
         Box::pin(async move {
@@ -306,7 +306,6 @@ impl InstanceHooks for DesktopHooks {
 
     fn discard_modpack_servers<'a>(
         &'a self,
-        _: &'a Engine,
         instance_id: &'a str,
     ) -> BoxFuture<'a, engine::Result<()>> {
         Box::pin(async move {
@@ -319,7 +318,6 @@ impl InstanceHooks for DesktopHooks {
 
     fn desync_server<'a>(
         &'a self,
-        _: &'a Engine,
         instance_id: &'a str,
         server_id: &'a str,
         mode: DesyncServerMode,
@@ -345,7 +343,6 @@ pub(crate) mod tests {
         ModLoader, ServerConfig,
     };
     use engine::instance;
-    use std::path::Path;
 
     /// The App's engine, with the synced options that need Mojang's version manifest turned off
     /// so nothing reaches the network.
@@ -402,11 +399,9 @@ pub(crate) mod tests {
         let time = chrono::DateTime::parse_from_rfc3339("2026-01-02T03:04:05Z")
             .unwrap()
             .to_utc();
-        let hooks = engine.hooks();
-        hooks
-            .record_join(&engine, &id, "play.example", 25565, time)
-            .await;
-        let joins = hooks.server_joins(&engine, &id).await.unwrap();
+        let lists = engine.worlds.lists();
+        lists.record_join(&id, "play.example", 25565, time).await;
+        let joins = lists.server_joins(&id).await.unwrap();
         assert_eq!(joins[&("play.example".to_owned(), 25565)], time);
     }
 
@@ -422,17 +417,13 @@ pub(crate) mod tests {
             error.downcast_ref::<ServerListProblem>().copied()
         };
 
-        let none = engine
-            .hooks()
-            .remove_server(&engine, &metadata, 0)
-            .await
-            .unwrap_err();
+        let none = engine.worlds.remove_server(&id, 0).await.unwrap_err();
         assert_eq!(problem(none), Some(ServerListProblem::NoServerThere));
         // Syncing is off for this instance.
         let unsynced = engine
-            .hooks()
+            .worlds
+            .lists()
             .desync_server(
-                &engine,
                 &id,
                 "server",
                 DesyncServerMode::KeepInOtherInstances,
@@ -469,29 +460,30 @@ pub(crate) mod tests {
         );
 
         let hooks = engine.hooks();
-        let entry = || {
-            engine::server_list::server_data(
-                "Play".into(),
-                "play.example".into(),
-                None,
-            )
+        let ensure_server = async |id: &str| {
+            engine
+                .worlds
+                .ensure_managed_server(id, "Play".into(), "play.example".into())
+                .await
+                .unwrap();
         };
         let folder = async |id: &str| {
             instance::get_full_path(&engine, id).await.unwrap()
         };
         // What the same calls do to a player's instance.
-        hooks
-            .ensure_managed_server(&engine, &player, entry())
-            .await
-            .unwrap();
+        ensure_server(&player.instance.id).await;
         let played = folder(&player.instance.id).await;
         assert!(played.join("servers.dat").exists());
 
-        hooks
-            .ensure_managed_server(&engine, &server, entry())
-            .await
-            .unwrap();
-        assert!(hooks.add_server(&engine, &server, entry()).await.is_err());
+        ensure_server(id).await;
+        let lists = engine.worlds.lists();
+        let entry = engine::server_list::server_data(
+            "Play".into(),
+            "play.example".into(),
+            None,
+        );
+        let file = folder(id).await.join("servers.dat");
+        assert!(lists.add_server(&server, &file, entry).await.is_err());
         // An update of the server's pack, as the engine runs it around the pack's files.
         hooks.before_pack_update(&engine, id).await.unwrap();
         let overrides = PackOverrides {
@@ -502,8 +494,8 @@ pub(crate) mod tests {
             .after_pack_update(&engine, id, overrides)
             .await
             .unwrap();
-        hooks.discard_modpack_servers(&engine, id).await.unwrap();
-        hooks.remove_managed_servers(&engine, id).await.unwrap();
+        lists.discard_modpack_servers(id).await.unwrap();
+        lists.remove_managed_servers(id).await.unwrap();
         sync::reconcile_instance_synced_options(engine.synced_options(), id)
             .await
             .unwrap();

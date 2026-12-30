@@ -334,6 +334,7 @@ pub async fn start_engine(
         feeds: engine::Feeds::new(),
         accounts,
         hooks: None,
+        server_lists: None,
         user_agent: USER_AGENT.to_owned(),
         persistence: rsfx::persistence::BackingPersistence::memory(),
         modrinth_api: None,

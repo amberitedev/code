@@ -3,3 +3,4 @@
 pub mod content_groups;
 pub mod files;
 pub mod links;
+pub mod worlds;

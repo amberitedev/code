@@ -74,8 +74,8 @@ pub fn content_groups(pool: &SqliteClient, instance_id: &str) {
 }
 
 /// An instance's worlds or servers changed, or a game in it joined a server.
-pub fn worlds(engine: &Engine, instance_id: &str) {
-    engine.pool.reactivity().invalidate([
+pub fn worlds(pool: &SqliteClient, instance_id: &str) {
+    pool.reactivity().invalidate([
         keys::worlds(instance_id),
         keys::RECENT_WORLDS.to_owned(),
     ]);

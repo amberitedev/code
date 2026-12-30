@@ -283,8 +283,7 @@ mod modern {
 }
 
 mod legacy {
-    use super::ServerStatus;
-    use crate::worlds::{ServerPlayers, ServerVersion};
+    use super::{ServerPlayers, ServerStatus, ServerVersion};
     use anyhow::{Context, bail};
     use serde_json::value::to_raw_value;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};

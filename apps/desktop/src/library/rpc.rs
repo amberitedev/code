@@ -422,18 +422,11 @@ async fn recent_worlds(
     desktop: &Desktop,
     limit: usize,
 ) -> engine::Result<Vec<RecentWorld>> {
-    use engine::worlds::DisplayStatus;
     let joins = crate::library::join_log::all_joins(desktop.db()).await?;
-    let shown = DisplayStatus::Normal | DisplayStatus::Favorite;
-    let worlds =
-        engine::worlds::get_recent_worlds(desktop, limit, shown, &joins)
-            .await?;
+    let worlds = desktop.worlds.recent(limit, &joins).await?;
     Ok(worlds
         .into_iter()
-        .map(|recent| RecentWorld {
-            instance_id: recent.instance_id,
-            world: engine::rpc::instance_world(recent.world),
-        })
+        .map(|(instance_id, world)| RecentWorld { instance_id, world })
         .collect())
 }
 
