@@ -321,7 +321,7 @@ async fn takes_commands_and_stops(name: &'static str) {
         let times = count(&printed, &format!("שלום é {number}."));
         assert_eq!(times, 1, "{name} printed {number}");
     }
-    assert!(test.run_folder().join("output.earlier.log").exists());
+    assert!(test.run_folder().join("java/output.earlier.log").exists());
 
     // As another program would find it.
     let found = Server::find(&test.run_folder())
@@ -682,7 +682,7 @@ async fn never_runs_beside_another(name: &'static str) {
         Err(_) => true,
     })
     .await;
-    let printed = fs::read_to_string(test.run_folder().join("output.log"));
+    let printed = fs::read_to_string(Output::file(&test.run_folder()));
     // Nobody can find it any more, so it goes before anything can fail.
     let answer = first.run("list").await;
     // As a backup does.

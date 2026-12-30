@@ -14,10 +14,8 @@ use crate::{
 /// Where Java describes a crash of its own.
 pub const JAVA_CRASH: &str = "java-crash.log";
 
-/// Everything one run may leave behind. The process goes first: without it, nobody takes the rest
-/// for a server that ended.
-pub const LEFTOVERS: [&str; 5] =
-    ["process", LOADED, "end", JAVA_CRASH, EARLIER];
+/// Everything one run may leave behind where Java writes, besides the output.
+pub const LEFTOVERS: [&str; 4] = [LOADED, "end", JAVA_CRASH, EARLIER];
 
 /// Made by the agent just before Minecraft loads. From then on the server connects to who asks.
 pub const LOADED: &str = "loaded";
@@ -50,19 +48,19 @@ pub enum End {
 }
 
 impl End {
-    pub fn read(run_folder: &Path) -> io::Result<Self> {
-        let Some(end) = Self::from_note(run_folder)? else {
+    pub fn read(java_folder: &Path) -> io::Result<Self> {
+        let Some(end) = Self::from_note(java_folder)? else {
             return Ok(Self::Stopped);
         };
         if end != Self::Stopped {
-            let out_of_memory = ran_out_of_memory(run_folder)?;
+            let out_of_memory = ran_out_of_memory(java_folder)?;
             return Ok(if out_of_memory {
                 Self::OutOfMemory
             } else {
                 end
             });
         }
-        for output in [OUTPUT, EARLIER].map(|name| run_folder.join(name)) {
+        for output in [OUTPUT, EARLIER].map(|name| java_folder.join(name)) {
             if stopped_by_watchdog(&output)? {
                 return Ok(Self::Crashed { report: output });
             }
@@ -71,15 +69,15 @@ impl End {
     }
 
     /// `None` when we were asked to stop it, and nothing else matters.
-    fn from_note(run_folder: &Path) -> io::Result<Option<Self>> {
-        let java_crash = run_folder.join(JAVA_CRASH);
+    fn from_note(java_folder: &Path) -> io::Result<Option<Self>> {
+        let java_crash = java_folder.join(JAVA_CRASH);
         if java_crash.exists() {
             return Ok(Some(Self::Crashed { report: java_crash }));
         }
-        let note = found(read_plain(&run_folder.join("end")))?;
+        let note = found(read_plain(&java_folder.join("end")))?;
         let Some(note) = note else {
             // Without it, Java never got as far as Minecraft.
-            let loaded = run_folder.join(LOADED).exists();
+            let loaded = java_folder.join(LOADED).exists();
             return Ok(Some(if loaded {
                 Self::Killed
             } else {
@@ -121,10 +119,10 @@ fn stopped_by_watchdog(output: &Path) -> io::Result<bool> {
 /// Java prints this when it runs out, and Minecraft may log it as an error. What a player says is
 /// logged as `INFO`, but so is what Java prints itself, after `[STDERR]`. Only the last part counts,
 /// as a server can also recover.
-fn ran_out_of_memory(run_folder: &Path) -> io::Result<bool> {
+fn ran_out_of_memory(java_folder: &Path) -> io::Result<bool> {
     let mut last = LAST_BYTES;
     for name in [OUTPUT, EARLIER] {
-        let Some((mut output, length)) = end_of(&run_folder.join(name), last)?
+        let Some((mut output, length)) = end_of(&java_folder.join(name), last)?
         else {
             continue;
         };

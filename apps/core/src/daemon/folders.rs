@@ -136,7 +136,7 @@ pub fn open_to_servers(path: &std::path::Path) -> std::io::Result<()> {
 
 /// Windows only, as `servers::java` uses them.
 #[cfg(windows)]
-pub use platform::{open_output, open_run_folder};
+pub use platform::{open_java_folder, open_output, show_run_folder};
 
 #[cfg(unix)]
 mod platform {
@@ -358,9 +358,20 @@ mod platform {
         })
     }
 
-    /// Let `amberite-servers` add files to `path`, a run folder. It may change its own files there
-    /// and only read those of `amberite-core`.
-    pub fn open_run_folder(path: &Path) -> io::Result<()> {
+    /// Let `amberite-servers` read what is in `path`, a run folder.
+    pub fn show_run_folder(path: &Path) -> io::Result<()> {
+        let accounts = accounts()?;
+        let sddl = format!(
+            "{}(A;OICI;{READ};;;{})",
+            base(&accounts),
+            accounts.servers.sid
+        );
+        win::set_path_permissions(path, &sddl)
+    }
+
+    /// Let `amberite-servers` add files to `path`, the folder in a run folder where Java writes. It may
+    /// change its own files there and only read those of `amberite-core`.
+    pub fn open_java_folder(path: &Path) -> io::Result<()> {
         let accounts = accounts()?;
         let sid = &accounts.servers.sid;
         // `CO` stands for whoever creates a file.

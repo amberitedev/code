@@ -110,7 +110,7 @@ mod platform {
         process::{Command, Stdio},
     };
 
-    use copal_run::{Launch, Server, Start, StartError};
+    use copal_run::{Launch, Output, Server, Start, StartError};
 
     use super::RunAs;
     use crate::daemon::{accounts::SERVERS, install::HELPER};
@@ -164,8 +164,7 @@ mod platform {
         run_as_servers(command, "end Java")
     }
 
-    /// `amberite-servers` may add files to its own run folder. Sticky, so it cannot replace those of
-    /// Core, which Core trusts.
+    /// `amberite-servers` may read what is in its own run folder.
     pub fn create_run_folder(path: &Path, run_as: &RunAs) -> io::Result<()> {
         fs::create_dir_all(path)?;
         match run_as {
@@ -178,7 +177,7 @@ mod platform {
                         Permissions::from_mode(0o2750),
                     )?;
                 }
-                fs::set_permissions(path, Permissions::from_mode(0o3770))
+                fs::set_permissions(path, Permissions::from_mode(0o2750))
             }
         }
     }
@@ -195,16 +194,15 @@ mod platform {
     }
 
     fn spawn(launch: Launch) -> io::Result<u32> {
-        for (file, mode) in [
-            ("copal-run-agent.jar", 0o640),
-            ("agent.properties", 0o640),
+        for (path, mode) in [
+            (launch.run_folder.join("copal-run-agent.jar"), 0o640),
+            (launch.settings, 0o640),
+            // Sticky, so Java can add files but not replace the output.
+            (launch.java_folder, 0o3770),
             // It starts over when it gets too big.
-            ("output.log", 0o660),
+            (Output::file(&launch.run_folder), 0o660),
         ] {
-            fs::set_permissions(
-                launch.run_folder.join(file),
-                Permissions::from_mode(mode),
-            )?;
+            fs::set_permissions(path, Permissions::from_mode(mode))?;
         }
         let mut child = as_servers()
             .arg(&launch.java)
@@ -274,7 +272,7 @@ mod platform {
         ptr,
     };
 
-    use copal_run::{Launch, Server, Start, StartError};
+    use copal_run::{Launch, Output, Server, Start, StartError};
     use windows_sys::Win32::{
         Foundation::{
             ERROR_ACCESS_DENIED, HANDLE, HANDLE_FLAG_INHERIT,
@@ -317,13 +315,12 @@ mod platform {
         Ok(())
     }
 
-    /// `amberite-servers` may add files to its own run folder, and only read those of Core, which
-    /// Core trusts.
+    /// `amberite-servers` may read what is in its own run folder.
     pub fn create_run_folder(path: &Path, run_as: &RunAs) -> io::Result<()> {
         std::fs::create_dir_all(path)?;
         match run_as {
             RunAs::Core => Ok(()),
-            RunAs::Servers { .. } => folders::open_run_folder(path),
+            RunAs::Servers { .. } => folders::show_run_folder(path),
         }
     }
 
@@ -420,7 +417,8 @@ mod platform {
                 }
             }
             RunAs::Servers { password } => {
-                folders::open_output(&launch.run_folder.join("output.log"))?;
+                folders::open_java_folder(&launch.java_folder)?;
+                folders::open_output(&Output::file(&launch.run_folder))?;
                 let token = logon(SERVERS, password)?;
                 enable_privileges(&[
                     "SeAssignPrimaryTokenPrivilege",

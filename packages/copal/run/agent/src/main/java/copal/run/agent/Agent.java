@@ -6,7 +6,7 @@ import java.lang.instrument.Instrumentation;
 import java.nio.file.Files;
 import java.util.Properties;
 
-/** Loaded by Java before Minecraft. Told which start this is, and the run folder. */
+/** Loaded by Java before Minecraft. Told which start this is, and the run folder, which it only reads. */
 public final class Agent {
     private static final String RECORDED = "recorded-";
     private static final long RECORDED_WITHIN_NANOS = 30_000_000_000L;
@@ -17,6 +17,7 @@ public final class Agent {
         int comma = told.indexOf(',');
         String start = told.substring(0, comma);
         File folder = new File(told.substring(comma + 1));
+        File writes = new File(folder, "java");
         File recorded = new File(folder, RECORDED + start);
         if (!isRecorded(recorded)) {
             System.err.println("[copal-run] Nobody wrote down that this Java runs, so it ends");
@@ -37,7 +38,7 @@ public final class Agent {
                 System.err.println("[copal-run] Another server runs in this folder already, so this one ends");
                 Runtime.getRuntime().halt(1);
             }
-            End.watch(folder, recorded);
+            End.watch(writes, recorded);
             if (game) {
                 Minecraft.isGame();
             } else {
@@ -49,8 +50,8 @@ public final class Agent {
                 instrumentation.addTransformer(new SafeWriteTransformer());
                 Remote.thread("copal-run restart script", Minecraft::forgetRestartScript);
             }
-            Output.keepSmall(folder, Long.parseLong(settings.getProperty("output-limit")));
-            Remote.start(folder, settings);
+            Output.keepSmall(writes, Long.parseLong(settings.getProperty("output-limit")));
+            Remote.start(folder, writes, settings);
         } catch (Throwable error) {
             System.err.println("[copal-run] Not connected to this server: " + error);
         }
