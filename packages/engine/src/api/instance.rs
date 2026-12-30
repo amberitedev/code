@@ -36,6 +36,7 @@ pub use self::get::{get, get_many, list};
 pub(crate) use self::icon::resolve_icon_path;
 pub use self::icon::{edit_icon, edit_icon_image, read_icon, remove_icon};
 pub use self::install::{get_optimal_jre_key, get_recommended_java_version};
+pub(crate) use self::lifecycle::create_in_stage;
 pub use self::lifecycle::{create, remove};
 pub use self::paths::{get_full_path, get_mod_full_path};
 pub(crate) use self::projects::ensure_installation_content_unlocked;

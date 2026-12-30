@@ -59,8 +59,9 @@ impl NewInstance {
         state: &Engine,
         id: Option<String>,
         folder: Option<String>,
+        stage: InstanceInstallStage,
     ) -> crate::Result<crate::state::InstanceMetadata> {
-        crate::api::instance::create(
+        Box::pin(crate::api::instance::create_in_stage(
             state,
             InstanceKind::Client(ClientConfig {}),
             self.name,
@@ -72,7 +73,8 @@ impl NewInstance {
             self.link,
             id,
             folder,
-        )
+            stage,
+        ))
         .await
     }
 }

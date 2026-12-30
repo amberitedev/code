@@ -16,6 +16,7 @@ use crate::install::new_worlds::NewWorlds;
 use crate::install::runner::{
     NewInstance, install_pack, modpack_details, modpack_instance,
 };
+use crate::state::InstanceInstallStage;
 use crate::util::fetch::DownloadReason;
 
 rsfx::import!({
@@ -84,6 +85,7 @@ impl Kind for CreateModpackInstance {
             &steps,
             &self.instance_id,
             instance,
+            InstanceInstallStage::NotInstalled,
         )
         .await?;
 

@@ -12,6 +12,7 @@ use crate::install::{
     InstallProgressReporter,
 };
 use crate::rpc::shared::to_engine_loader;
+use crate::state::InstanceInstallStage;
 use crate::{Engine, ErrorKind};
 
 rsfx::import!({
@@ -65,6 +66,7 @@ impl Kind for CreateInstance {
             &steps,
             &self.instance_id,
             instance,
+            InstanceInstallStage::NotInstalled,
         )
         .await?;
 

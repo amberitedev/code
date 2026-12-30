@@ -8,19 +8,22 @@ use rsfx::workflow::WorkflowInstance;
 use super::{Kind, Steps};
 use crate::Engine;
 use crate::install::runner::NewInstance;
+use crate::state::InstanceInstallStage;
 use crate::state::instances::adapters::sqlite::instance_rows;
 use crate::util::io;
 
 rsfx::import!({ InstallFailed } from "@amberite/contracts/engine");
 
 /// Picks a free folder for `instance`, registers the cleanup that deletes it, then creates it in
-/// that folder.
+/// that folder. `stage` is `PackInstalling` when the run puts files in it next: synced options
+/// leave it alone until they are in.
 pub(super) async fn make<K: Kind>(
     engine: &Arc<Engine>,
     workflow: &WorkflowInstance<K>,
     steps: &Steps,
     instance_id: &str,
     instance: NewInstance,
+    stage: InstanceInstallStage,
 ) -> Result<(), InstallFailed> {
     let folder = workflow
         .activity("folder", steps.step(free_folder(engine, &instance.name)))
@@ -36,7 +39,7 @@ pub(super) async fn make<K: Kind>(
     workflow
         .activity(
             "create",
-            steps.step(create(engine, instance_id, &folder, instance)),
+            steps.step(create(engine, instance_id, &folder, instance, stage)),
         )
         .await
 }
@@ -51,6 +54,7 @@ async fn create(
     id: &str,
     folder: &str,
     instance: NewInstance,
+    stage: InstanceInstallStage,
 ) -> crate::Result<()> {
     if instance_rows::get_instance_by_id(id, &engine.pool)
         .await?
@@ -71,7 +75,7 @@ async fn create(
         name: instance.name.trim().to_owned(),
         ..instance
     }
-    .create(engine, Some(id.to_owned()), Some(folder.to_owned()))
+    .create(engine, Some(id.to_owned()), Some(folder.to_owned()), stage)
     .await
     .map(drop)
 }

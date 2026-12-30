@@ -12,6 +12,7 @@ use crate::install::{
     InstallPhaseDetails as Details, InstallPhaseId as Phase,
     InstallProgressReporter,
 };
+use crate::state::InstanceInstallStage;
 use crate::{Engine, ErrorKind};
 
 rsfx::import!({
@@ -60,6 +61,7 @@ impl Kind for CopyInstance {
             &steps,
             &self.instance_id,
             instance,
+            InstanceInstallStage::PackInstalling,
         )
         .await?;
         let copy = copy(&engine, &self, steps.progress());
