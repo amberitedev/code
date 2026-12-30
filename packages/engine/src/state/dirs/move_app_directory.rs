@@ -3,8 +3,10 @@
 //! 2. The old directory is walked. Folders and links are created at the
 //!    destination, and every file is added to a list. Rebuildable caches are
 //!    left out; `caches/icons` and `caches/game-locales` are kept because
-//!    instances and saved settings point at them. Files already at the
-//!    destination on the first attempt are recorded as protected.
+//!    instances and saved settings point at them. Links in `instance-data`
+//!    are left out too: a game may have made them, to anywhere. Files
+//!    already at the destination on the first attempt are recorded as
+//!    protected.
 //! 3. Files are copied in parallel, without syncing each one to disk. A copy
 //!    keeps its source's modification time, so an unprotected file already at
 //!    the destination with the same time is skipped. A protected file is only
@@ -33,6 +35,7 @@ mod managed_content;
 use crate::state::content_store::{
     FileHashes, hash_file, normalize, relative_link, remove_instance_file,
 };
+use crate::state::dirs::INSTANCE_DATA_FOLDER_NAME;
 use crate::state::instances::adapters::sqlite::instance_rows;
 use crate::state::{Instance, JavaVersion};
 use crate::util::content_hash::{copy_and_hash, hash_file_with_progress};
@@ -78,13 +81,14 @@ const PROTECTED_TARGETS_KEY: &str = "store_directory_move_protected";
 const PRESERVED_CACHE_ENTRIES: [&str; 2] = ["icons", "game-locales"];
 const COPY_PROGRESS_LIMIT: f64 = 0.99;
 
-const MOVED_APP_DIRECTORIES: [&str; 6] = [
+const MOVED_APP_DIRECTORIES: [&str; 7] = [
     "store",
     "profiles",
     "meta",
     "caches",
     "icons",
     "synced-options",
+    INSTANCE_DATA_FOLDER_NAME,
 ];
 async fn plan_tree(
     from: &Path,
@@ -100,6 +104,9 @@ async fn plan_tree(
         }
         let metadata = fs::symlink_metadata(&source).await?;
         if metadata.file_type().is_symlink() {
+            if from.ends_with(INSTANCE_DATA_FOLDER_NAME) {
+                continue;
+            }
             let link = fs::read_link(&source).await?;
             let resolved = normalize(
                 &source
@@ -815,28 +822,36 @@ pub(crate) async fn remove_migrated_tree(root: &Path) -> crate::Result<()> {
                 .to_string(),
         ));
     }
-    #[cfg(windows)]
-    {
-        let mut pending = vec![root.to_path_buf()];
-        while let Some(path) = pending.pop() {
-            let metadata = fs::symlink_metadata(&path).await?;
-            if metadata.file_type().is_symlink() {
-                continue;
-            }
-            if metadata.is_dir() {
-                let mut entries = fs::read_dir(&path).await?;
-                while let Some(entry) = entries.next_entry().await? {
-                    pending.push(entry.path());
-                }
-            } else if metadata.is_file() && metadata.permissions().readonly() {
+    let mut pending = vec![root.to_path_buf()];
+    while let Some(path) = pending.pop() {
+        let metadata = fs::symlink_metadata(&path).await?;
+        if metadata.file_type().is_symlink() {
+            continue;
+        }
+        if metadata.is_dir() {
+            // A game can take the write permission off its own folders.
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
                 let mut permissions = metadata.permissions();
-                #[allow(
-                    clippy::permissions_set_readonly_false,
-                    reason = "Windows only: clears the read-only attribute"
-                )]
-                permissions.set_readonly(false);
-                fs::set_permissions(path, permissions).await?;
+                permissions.set_mode(permissions.mode() | 0o700);
+                fs::set_permissions(&path, permissions).await?;
             }
+            let mut entries = fs::read_dir(&path).await?;
+            while let Some(entry) = entries.next_entry().await? {
+                pending.push(entry.path());
+            }
+            continue;
+        }
+        #[cfg(windows)]
+        if metadata.is_file() && metadata.permissions().readonly() {
+            let mut permissions = metadata.permissions();
+            #[allow(
+                clippy::permissions_set_readonly_false,
+                reason = "Windows only: clears the read-only attribute"
+            )]
+            permissions.set_readonly(false);
+            fs::set_permissions(path, permissions).await?;
         }
     }
     fs::remove_dir_all(root).await?;

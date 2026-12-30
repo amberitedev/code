@@ -70,6 +70,7 @@ pub async fn cancel_directory_change(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::state::tests::link_dir;
 
     #[tokio::test(flavor = "multi_thread")]
     async fn preparing_finishes_a_pending_directory_move() {
@@ -79,6 +80,23 @@ mod tests {
         let options = std::path::Path::new("profiles/Survival/options.txt");
         std::fs::create_dir_all(old.join(options).parent().unwrap()).unwrap();
         std::fs::write(old.join(options), "fov:90").unwrap();
+        // A game made this link itself, so its target is not the App's to move or delete.
+        let home = std::path::Path::new("instance-data").join("a").join("home");
+        let outside = tmp.path().join("outside");
+        std::fs::create_dir_all(old.join(&home)).unwrap();
+        std::fs::create_dir_all(&outside).unwrap();
+        std::fs::write(old.join(&home).join("saved.txt"), "saved").unwrap();
+        std::fs::write(outside.join("file.txt"), "private").unwrap();
+        link_dir(&outside, &old.join(&home).join("link"));
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(
+                old.join(&home),
+                std::fs::Permissions::from_mode(0o555),
+            )
+            .unwrap();
+        }
         let sql = crate::state::db::open_in(&settings_dir).await;
 
         let mut committed = None;
@@ -103,5 +121,17 @@ mod tests {
             "fov:90"
         );
         assert!(!old.join("profiles").exists());
+        assert_eq!(
+            std::fs::read_to_string(new.join(&home).join("saved.txt")).unwrap(),
+            "saved"
+        );
+        assert!(
+            std::fs::symlink_metadata(new.join(&home).join("link")).is_err()
+        );
+        assert_eq!(
+            std::fs::read_to_string(outside.join("file.txt")).unwrap(),
+            "private"
+        );
+        assert!(!old.join("instance-data").exists());
     }
 }
