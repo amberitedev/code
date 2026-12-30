@@ -27,6 +27,10 @@ final class Output {
 
     private Output() {}
 
+    static File file(File folder) {
+        return new File(folder, "output.log");
+    }
+
     /** Listens for the first line that this fits whole. Only the last listener still hears anything. */
     static Listener listen(Pattern line) {
         synchronized (PRINTING) {
@@ -68,7 +72,7 @@ final class Output {
     static void keepSmall(File folder, long limit) throws IOException {
         System.setOut(new PrintStream(new Waiting(System.out), true, "UTF-8"));
         System.setErr(new PrintStream(new Waiting(System.err), true, "UTF-8"));
-        File current = new File(folder, "output.log");
+        File current = file(folder);
         File earlier = new File(folder, "output.earlier.log");
         Remote.thread("copal-run output", () -> {
             boolean failed = false;
@@ -150,7 +154,6 @@ final class Output {
                 to.flush();
                 tellListener(new byte[] {(byte) piece}, 0, 1);
             }
-            Events.printed();
         }
 
         @Override
@@ -160,7 +163,6 @@ final class Output {
                 to.flush();
                 tellListener(bytes, start, length);
             }
-            Events.printed();
         }
     }
 }
