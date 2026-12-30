@@ -5,7 +5,7 @@ use crate::instances::files::FilesError;
 use crate::instances::worlds::WorldsError;
 use crate::instances::{IconError, InstanceError};
 use crate::server_list::ServerListError;
-use crate::state::content_store::PathError;
+use crate::state::content_store::{PathError, StoreError};
 use crate::state::instances::RecordError;
 use crate::util;
 use crate::util::io::IOError;
@@ -281,9 +281,6 @@ pub enum ErrorKind {
     NotEnoughSpace { required: u64 },
 
     #[error("{0}")]
-    ContentStoreError(String),
-
-    #[error("{0}")]
     InvalidPack(InvalidPack),
 }
 
@@ -409,12 +406,14 @@ pub fn error_kinds(error: &Error) -> impl Iterator<Item = &ErrorKind> {
 fn host_error(error: &Error) -> &Error {
     match (
         server_list_error(error),
+        error.chain().find_map(store_error),
         error.downcast_ref(),
         error.downcast_ref(),
     ) {
-        (Some(ServerListError::Host(inner)), _, _)
-        | (_, Some(InstanceError::Host(inner)), _)
-        | (_, _, Some(ContentError::Host(inner))) => host_error(inner),
+        (Some(ServerListError::Host(inner)), ..)
+        | (_, Some(StoreError::Host(inner)), ..)
+        | (_, _, Some(InstanceError::Host(inner)), _)
+        | (.., Some(ContentError::Host(inner))) => host_error(inner),
         _ => error,
     }
 }
@@ -422,6 +421,16 @@ fn host_error(error: &Error) -> &Error {
 fn server_list_error(error: &Error) -> Option<&ServerListError> {
     match error.downcast_ref() {
         Some(WorldsError::Servers(error)) => Some(error),
+        _ => error.downcast_ref(),
+    }
+}
+
+fn store_error<'a>(
+    error: &'a (dyn std::error::Error + 'static),
+) -> Option<&'a StoreError> {
+    match (error.downcast_ref(), error.downcast_ref()) {
+        (Some(InstanceError::Store(error)), _)
+        | (_, Some(ContentError::Store(error))) => Some(error),
         _ => error.downcast_ref(),
     }
 }
@@ -497,6 +506,10 @@ pub fn error_code(error: &Error) -> &'static str {
         record_error_code(error)
     } else if let Some(ContentError::Records(error)) = error.downcast_ref() {
         record_error_code(error)
+    } else if let Some(StoreError::Records(error)) =
+        error.chain().find_map(store_error)
+    {
+        record_error_code(error)
     } else if error.chain().any(|cause| file_error(cause).is_some())
         || matches!(error.downcast_ref(), Some(IconError::Files(_)))
     {
@@ -536,7 +549,10 @@ pub fn error_code(error: &Error) -> &'static str {
 fn file_error<'a>(
     error: &'a (dyn std::error::Error + 'static),
 ) -> Option<&'a std::io::Error> {
-    if let Some(FilesError::Io(io)) = error.downcast_ref() {
+    let store = store_error(error);
+    if let (Some(FilesError::Io(io)), _) | (_, Some(StoreError::Io(io))) =
+        (error.downcast_ref(), store)
+    {
         return Some(io);
     }
     if let Some(ProjectTypeError::Io(io)) = error.downcast_ref() {
@@ -544,12 +560,14 @@ fn file_error<'a>(
     }
     let path = match (
         error.downcast_ref(),
+        store,
         error.downcast_ref(),
         error.downcast_ref(),
     ) {
-        (Some(FilesError::Path(path)), _, _)
-        | (_, Some(InstanceError::Path(path)), _)
-        | (_, _, Some(ContentError::Path(path))) => Some(path),
+        (Some(FilesError::Path(path)), ..)
+        | (_, Some(StoreError::Path(path)), ..)
+        | (_, _, Some(InstanceError::Path(path)), _)
+        | (.., Some(ContentError::Path(path))) => Some(path),
         _ => error.downcast_ref(),
     };
     if let Some(PathError::Io(io)) = path {
@@ -684,6 +702,9 @@ mod tests {
         for error in [
             Error::new(ContentError::Host(offline())),
             Error::new(ContentError::Host(offline())).context("adding a mod"),
+            Error::new(StoreError::Host(offline())),
+            Error::new(ContentError::Store(StoreError::Host(offline())))
+                .context("adding a mod"),
             Error::new(InstanceError::Host(
                 ContentError::Host(offline()).into(),
             )),

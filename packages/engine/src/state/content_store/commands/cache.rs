@@ -1,8 +1,8 @@
+use crate::Engine;
 use crate::state::content_store::adapters::sqlite as catalog;
-use crate::state::content_store::{ContentStore, StoreUsage};
+use crate::state::content_store::{ContentStore, StoreError, StoreUsage};
+use crate::state::instances::RecordError;
 use crate::state::runtime_cache::RuntimeStorage;
-use crate::{Engine, ErrorKind};
-use anyhow::{Context, bail};
 use copal_library::Sha512;
 use std::collections::HashSet;
 
@@ -15,14 +15,14 @@ impl ContentStore {
         kind: &str,
         owner: &str,
         stored_files: &[String],
-    ) -> crate::Result<()> {
+    ) -> Result<(), StoreError> {
         let _lease = self.lease().await;
         self.pool
             .with_transaction(async |tx| {
                 for stored_file in stored_files {
                     catalog::retain(&mut *tx, kind, owner, stored_file).await?;
                 }
-                Ok::<_, crate::Error>(())
+                Ok::<_, StoreError>(())
             })
             .await?;
         Ok(())
@@ -33,7 +33,7 @@ impl ContentStore {
         kind: &str,
         owner: &str,
         stored_files: &[String],
-    ) -> crate::Result<()> {
+    ) -> Result<(), StoreError> {
         let _lease = self.lease().await;
         self.pool
             .with_transaction(async |tx| {
@@ -41,22 +41,29 @@ impl ContentStore {
                 for stored_file in stored_files {
                     catalog::retain(&mut *tx, kind, owner, stored_file).await?;
                 }
-                Ok::<_, crate::Error>(())
+                Ok::<_, StoreError>(())
             })
             .await?;
         Ok(())
     }
 
-    pub async fn release(&self, kind: &str, owner: &str) -> crate::Result<()> {
+    pub async fn release(
+        &self,
+        kind: &str,
+        owner: &str,
+    ) -> Result<(), StoreError> {
         self.pool
             .with_transaction(async |tx| {
                 catalog::release(&mut *tx, kind, owner).await?;
-                Ok::<_, crate::Error>(())
+                Ok::<_, StoreError>(())
             })
             .await?;
         Ok(())
     }
-    pub async fn usage(&self, state: &Engine) -> crate::Result<StoreUsage> {
+    pub async fn usage(
+        &self,
+        state: &Engine,
+    ) -> Result<StoreUsage, StoreError> {
         self.settle().await?;
         let unused = self.library.unused().await?;
         let downloadable =
@@ -80,7 +87,7 @@ impl ContentStore {
     }
 
     /// Tells the library which files are used. What is recorded after that, only a lease protects.
-    async fn settle(&self) -> crate::Result<()> {
+    async fn settle(&self) -> Result<(), StoreError> {
         let _settling = self.settling.lock().await;
         let used = catalog::referenced_files(&self.pool)
             .await?
@@ -91,27 +98,25 @@ impl ContentStore {
         Ok(())
     }
 
-    async fn cache_limit(&self) -> crate::Result<u64> {
+    async fn cache_limit(&self) -> Result<u64, StoreError> {
         match catalog::setting(&self.pool, "store_cache_limit_bytes").await? {
-            Some(value) => value.parse().context(ErrorKind::ContentStoreError(
-                "the shared content cache limit is invalid".into(),
-            )),
+            Some(value) => value.parse().map_err(|_| {
+                RecordError::Stored(format!("the cache limit {value:?}")).into()
+            }),
             None => Ok(5_368_709_120),
         }
     }
 
-    pub async fn set_cache_limit(&self, bytes: u64) -> crate::Result<()> {
+    pub async fn set_cache_limit(&self, bytes: u64) -> Result<(), StoreError> {
         if bytes > i64::MAX as u64 {
-            bail!(ErrorKind::ContentStoreError(
-                "the shared content cache limit is too large".into(),
-            ));
+            return Err(StoreError::LimitTooLarge);
         }
-        catalog::set_setting(
+        Ok(catalog::set_setting(
             &self.pool,
             "store_cache_limit_bytes",
             &bytes.to_string(),
         )
-        .await
+        .await?)
     }
 
     /// Deletes files that nothing uses until the rest is within the limit, or all of them with
@@ -121,7 +126,7 @@ impl ContentStore {
         &self,
         state: &Engine,
         purge_unused: bool,
-    ) -> crate::Result<u64> {
+    ) -> Result<u64, StoreError> {
         let _cleaning = self.cleaning.lock().await;
         let limit = if purge_unused {
             0
@@ -144,7 +149,7 @@ impl ContentStore {
                     // Again, as a file may have found a use while Modrinth was asked.
                     self.settle().await
                 } else {
-                    Err(ErrorKind::ContentStoreError("the shared store is busy; try cleanup again after content operations finish".into()).into())
+                    Err(StoreError::Busy)
                 };
                 if ready.is_err() {
                     return HashSet::new();

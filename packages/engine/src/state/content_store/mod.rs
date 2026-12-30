@@ -1,6 +1,7 @@
 mod adapters;
 mod commands;
 mod domain;
+mod error;
 mod model;
 mod store;
 
@@ -23,6 +24,7 @@ pub(crate) use domain::{
     is_content_path, is_managed_content_path, normalize, relative_link,
     validate_digest,
 };
+pub use error::StoreError;
 pub use model::StoreUsage;
 pub(crate) use model::{FileChangeRequest, InstanceFileStatus};
 pub use model::{FileStorageKind, InstanceFileStorage};

@@ -7,7 +7,7 @@ pub(in crate::state::content_store) async fn retain(
     kind: &str,
     owner: &str,
     sha512: &str,
-) -> crate::Result<()> {
+) -> sqlx::Result<()> {
     sqlx::query!("INSERT OR IGNORE INTO store_retained_refs (owner_kind, owner_id, blob_sha512) VALUES (?, ?, ?)", kind, owner, sha512).execute(&mut *tx).await?;
     Ok(())
 }
@@ -16,7 +16,7 @@ pub(in crate::state::content_store) async fn release(
     tx: &mut Transaction<Sqlite>,
     kind: &str,
     owner: &str,
-) -> crate::Result<()> {
+) -> sqlx::Result<()> {
     sqlx::query!(
         "DELETE FROM store_retained_refs WHERE owner_kind = ? AND owner_id = ?",
         kind,
@@ -29,13 +29,13 @@ pub(in crate::state::content_store) async fn release(
 
 pub(in crate::state::content_store) async fn referenced_files(
     pool: &SqliteClient,
-) -> crate::Result<Vec<String>> {
-    Ok(sqlx::query_scalar!("SELECT blob_sha512 FROM store_instance_files UNION SELECT blob_sha512 FROM store_retained_refs").fetch_all(pool).await?)
+) -> sqlx::Result<Vec<String>> {
+    sqlx::query_scalar!("SELECT blob_sha512 FROM store_instance_files UNION SELECT blob_sha512 FROM store_retained_refs").fetch_all(pool).await
 }
 
 pub async fn retained_owners(
     pool: &SqliteClient,
     kind: &str,
-) -> crate::Result<Vec<String>> {
-    Ok(sqlx::query_scalar!("SELECT DISTINCT owner_id FROM store_retained_refs WHERE owner_kind = ?", kind).fetch_all(pool).await?)
+) -> sqlx::Result<Vec<String>> {
+    sqlx::query_scalar!("SELECT DISTINCT owner_id FROM store_retained_refs WHERE owner_kind = ?", kind).fetch_all(pool).await
 }

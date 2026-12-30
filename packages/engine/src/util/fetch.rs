@@ -436,7 +436,7 @@ impl DownloadedFile {
         match &self.path {
             DownloadedFilePath::Stored(stored_file) => Ok(stored_file.clone()),
             DownloadedFilePath::Temporary(_) => {
-                content_store.store_file(self.path()).await
+                Ok(content_store.store_file(self.path()).await?)
             }
         }
     }

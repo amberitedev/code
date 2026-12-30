@@ -28,10 +28,7 @@ impl Instances {
                     {
                         return Err(InstanceError::Running);
                     }
-                    self.store
-                        .recover(Some(instance_id))
-                        .await
-                        .map_err(InstanceError::Host)?;
+                    self.store.recover(Some(instance_id)).await?;
 
                     let row = instance_rows::delete_instance_by_id(
                         &instance.id,

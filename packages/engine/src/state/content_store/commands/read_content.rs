@@ -1,13 +1,11 @@
-use crate::ErrorKind;
 use crate::state::InstanceFile;
 use crate::state::content_store::adapters::filesystem::validate_parent_directories;
 use crate::state::content_store::adapters::sqlite as catalog;
 use crate::state::content_store::{
     ContentStore, FileContent, InstanceFileStorage, ReadableContent,
-    StoredFileHandle, content_file_path, validate_digest,
+    StoreError, StoredFileHandle, content_file_path, validate_digest,
     validate_instance_path, validate_relative,
 };
-use anyhow::bail;
 use copal_library::Stored;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -27,7 +25,7 @@ impl ContentStore {
     pub async fn lookup(
         &self,
         sha512: &str,
-    ) -> crate::Result<Option<StoredFileHandle>> {
+    ) -> Result<Option<StoredFileHandle>, StoreError> {
         let sha512 = sha512.parse()?;
         let guard = self.lease().await;
         let stored = self.library.get(sha512).await?;
@@ -39,7 +37,7 @@ impl ContentStore {
     pub(crate) async fn lookup_checked(
         &self,
         sha512: &str,
-    ) -> crate::Result<Option<StoredFileHandle>> {
+    ) -> Result<Option<StoredFileHandle>, StoreError> {
         let sha512 = sha512.parse()?;
         let guard = self.lease().await;
         let stored = self.library.get_checked(sha512).await?;
@@ -62,7 +60,7 @@ impl ContentStore {
     pub(crate) async fn find_file_by_path(
         &self,
         path: &Path,
-    ) -> crate::Result<Option<StoredFileHandle>> {
+    ) -> Result<Option<StoredFileHandle>, StoreError> {
         let Some(sha512) = path
             .file_name()
             .and_then(|name| name.to_str())
@@ -80,7 +78,7 @@ impl ContentStore {
     pub async fn file_content(
         &self,
         file: &InstanceFile,
-    ) -> crate::Result<FileContent> {
+    ) -> Result<FileContent, StoreError> {
         let Some(binding) = catalog::file_storage(&self.pool, &file.id).await?
         else {
             return Ok(FileContent::Unmanaged);
@@ -91,7 +89,7 @@ impl ContentStore {
     pub(crate) async fn file_content_with_binding(
         &self,
         binding: InstanceFileStorage,
-    ) -> crate::Result<FileContent> {
+    ) -> Result<FileContent, StoreError> {
         let stored_file = self.lookup(&binding.blob_sha512).await?;
         Ok(match stored_file {
             Some(stored_file) => FileContent::Stored {
@@ -106,16 +104,13 @@ impl ContentStore {
         &self,
         file: &InstanceFile,
         instance_path: &str,
-    ) -> crate::Result<ReadableContent> {
+    ) -> Result<ReadableContent, StoreError> {
         match self.file_content(file).await? {
             FileContent::Stored { stored_file, .. } => {
                 return Ok(ReadableContent::Stored(stored_file));
             }
             FileContent::Damaged(_) => {
-                bail!(ErrorKind::ContentStoreError(format!(
-                    "{} needs repair or re-import",
-                    file.relative_path
-                )));
+                return Err(StoreError::Damaged(file.relative_path.clone()));
             }
             FileContent::Unmanaged => {}
         }
@@ -124,8 +119,8 @@ impl ContentStore {
         validate_relative(&relative_path)?;
         let path = self.instance_path(instance_path, &relative_path).await?;
         if !tokio::fs::symlink_metadata(&path).await?.is_file() {
-            bail!(ErrorKind::ContentStoreError(
-                "only regular content files can be read".into()
+            return Err(StoreError::NotAFile(
+                "only regular content files can be read",
             ));
         }
         Ok(ReadableContent::Local(path))
@@ -135,7 +130,7 @@ impl ContentStore {
         &self,
         instance_path: &str,
         relative_path: &str,
-    ) -> crate::Result<PathBuf> {
+    ) -> Result<PathBuf, StoreError> {
         validate_instance_path(instance_path)?;
         if !relative_path.is_empty() {
             validate_relative(relative_path)?;

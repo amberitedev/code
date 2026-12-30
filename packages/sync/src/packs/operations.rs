@@ -9,6 +9,7 @@ use crate::state::SyncedInstance;
 use crate::state::SyncedOptions;
 use anyhow::{Context, bail};
 use bytes::Bytes;
+use engine::state::content_store::{PathError, StoreError};
 use engine::state::{
     ContentItem, ContentSourceKind, InstanceMetadata, ProjectType, SyncedOption,
 };
@@ -185,6 +186,17 @@ fn existing_pack<'a>(
     })
 }
 
+/// Whether the pack itself is why it was not read. A failed write to the store is not.
+fn is_unreadable(error: &engine::Error) -> bool {
+    matches!(error.downcast_ref(), Some(ErrorKind::InvalidPack(_)))
+        || matches!(
+            error.downcast_ref(),
+            Some(StoreError::Io(_) | StoreError::Path(PathError::Io(_)))
+        )
+        || error.is::<serde_json::Error>()
+        || error.is::<std::io::Error>()
+}
+
 pub(crate) async fn seed_from_instance(
     metadata: &InstanceMetadata,
     option: SyncedOption,
@@ -206,13 +218,7 @@ pub(crate) async fn seed_from_instance(
             .await
         {
             Ok(candidate) => candidate,
-            Err(error)
-                if matches!(
-                    error.downcast_ref(),
-                    Some(ErrorKind::InvalidPack(_))
-                ) || error.is::<serde_json::Error>()
-                    || error.is::<std::io::Error>() =>
-            {
+            Err(error) if is_unreadable(&error) => {
                 tracing::warn!(
                     "Skipping pack {} from instance {instance_id} while initializing pack sync: {error}",
                     item.file_path
@@ -422,4 +428,23 @@ async fn sync_pack_once(
     apply_all(&mut library, state).await?;
     engine::changes::content(state.pool(), instance_id);
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_pack_that_is_gone_is_skipped_and_a_failing_store_is_not() {
+        let gone = || std::io::Error::from(std::io::ErrorKind::NotFound);
+        let skipped: [engine::Error; 3] = [
+            gone().into(),
+            StoreError::Io(gone()).into(),
+            StoreError::Path(PathError::Io(gone())).into(),
+        ];
+        for error in skipped {
+            assert!(is_unreadable(&error), "{error:?}");
+        }
+        assert!(!is_unreadable(&StoreError::Busy.into()));
+    }
 }

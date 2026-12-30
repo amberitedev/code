@@ -57,17 +57,19 @@ impl HistoryStore for AppHistory<'_> {
     }
 
     async fn retain(&self, owner: &str, blobs: &[String]) -> crate::Result<()> {
-        self.0
+        Ok(self
+            .0
             .content_store
             .retain(history::OWNER_KIND, owner, blobs)
-            .await
+            .await?)
     }
 
     async fn release(&self, owner: &str) -> crate::Result<()> {
-        self.0
+        Ok(self
+            .0
             .content_store
             .release(history::OWNER_KIND, owner)
-            .await
+            .await?)
     }
 }
 

@@ -1,5 +1,5 @@
 use crate::state::ContentProblem;
-use crate::state::content_store::PathError;
+use crate::state::content_store::{PathError, StoreError};
 use crate::state::instances::RecordError;
 use crate::util::io::IOError;
 use rsfx::persistence::PersistenceError;
@@ -37,7 +37,9 @@ pub enum ContentError {
     /// What was found out about the files before was not read or saved.
     #[error(transparent)]
     Saved(#[from] PersistenceError),
-    /// The content store or the list of running games failed.
+    #[error(transparent)]
+    Store(#[from] StoreError),
+    /// The list of running games failed.
     #[error(transparent)]
     Host(#[from] anyhow::Error),
 }
