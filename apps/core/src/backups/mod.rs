@@ -32,6 +32,7 @@ use std::{
     collections::HashMap,
     io::{self, Read, Write},
     path::{Path, PathBuf},
+    pin::Pin,
     sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
@@ -176,55 +177,78 @@ impl Backups {
             .join(format!("restore-{}", Uuid::new_v4().simple()))
     }
 
-    /// Undo every restore a stopped Core left midway, holding its server meanwhile. A server
-    /// whose restore cannot be undone stays held.
-    async fn recover_restores(&self) {
+    /// Undo every restore a stopped Core left midway.
+    async fn recover_restores(self: &Arc<Self>) {
         let Ok(servers) = std::fs::read_dir(self.paths.backups()) else {
             return;
         };
         for server in servers.filter_map(Result::ok) {
-            let Ok(server_id) = server.file_name().into_string() else {
+            if let Ok(server_id) = server.file_name().into_string() {
+                self.recover_restores_of(&server_id).await;
+            }
+        }
+    }
+
+    /// Undo the server's restores a stopped Core left midway, holding it meanwhile. A server
+    /// whose restore cannot be undone stays held.
+    async fn recover_restores_of(self: &Arc<Self>, server_id: &str) {
+        let Ok(entries) =
+            std::fs::read_dir(self.paths.backups().join(server_id))
+        else {
+            return;
+        };
+        for entry in entries.filter_map(Result::ok) {
+            let stage = entry.path();
+            let is_restore = entry
+                .file_name()
+                .to_str()
+                .is_some_and(|name| name.starts_with("restore-"));
+            if !is_restore || !stage.is_dir() {
                 continue;
-            };
-            let Ok(entries) = std::fs::read_dir(server.path()) else {
-                continue;
-            };
-            for entry in entries.filter_map(Result::ok) {
-                let stage = entry.path();
-                let is_restore = entry
-                    .file_name()
-                    .to_str()
-                    .is_some_and(|name| name.starts_with("restore-"));
-                if !is_restore || !stage.is_dir() {
-                    continue;
+            }
+            let hold = match self.servers.hold(server_id) {
+                Ok(hold) => hold,
+                Err(error) => {
+                    warn!(server = %server_id, %error, "could not hold a server to undo its restore; it is undone once the server is off");
+                    self.recover_once_stopped(server_id.to_owned());
+                    return;
                 }
-                let hold = match self.servers.hold(&server_id) {
-                    Ok(hold) => hold,
-                    Err(error) => {
-                        warn!(server = %server_id, %error, "could not hold a server to undo its restore");
-                        continue;
-                    }
-                };
-                let root = self.paths.server(&server_id);
-                let undone = tokio::task::spawn_blocking(move || {
-                    let folder = Folder::open(&root)?;
-                    undo(&folder, &stage)
-                })
-                .await
-                .map_err(io::Error::other)
-                .map_err(Error::from)
-                .and_then(|result| result);
-                match undone {
-                    Ok(()) => {
-                        info!(server = %server_id, "undid a restore Core stopped during")
-                    }
-                    Err(error) => {
-                        warn!(server = %server_id, %error, "could not undo a restore; the server stays stopped and its old files are in backups");
-                        self.stuck.lock().expect("not poisoned").push(hold);
-                    }
+            };
+            let root = self.paths.server(server_id);
+            let undone = tokio::task::spawn_blocking(move || {
+                let folder = Folder::open(&root)?;
+                undo(&folder, &stage)
+            })
+            .await
+            .map_err(io::Error::other)
+            .map_err(Error::from)
+            .and_then(|result| result);
+            match undone {
+                Ok(()) => {
+                    info!(server = %server_id, "undid a restore Core stopped during")
+                }
+                Err(error) => {
+                    warn!(server = %server_id, %error, "could not undo a restore; the server stays stopped and its old files are in backups");
+                    self.stuck.lock().expect("not poisoned").push(hold);
+                    return;
                 }
             }
         }
+    }
+
+    /// Core may not have been able to tell yet whether the server runs.
+    fn recover_once_stopped(self: &Arc<Self>, server_id: String) {
+        let backups = Arc::clone(self);
+        // Boxed, as this and `recover_restores_of` call each other.
+        let recovered: Pin<Box<dyn Future<Output = ()> + Send>> =
+            Box::pin(async move {
+                backups
+                    .servers
+                    .until(|servers| servers.phase(&server_id).is_none())
+                    .await;
+                backups.recover_restores_of(&server_id).await;
+            });
+        tokio::spawn(recovered);
     }
 
     /// Half-written zips and world downloads a stopped Core left behind.

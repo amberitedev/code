@@ -452,6 +452,10 @@ impl Servers {
             // An earlier Core may have stopped in the middle of a backup.
             let resumes = java.resume_saving();
             let _ = tokio::time::timeout(RESUMES_WITHIN, resumes).await;
+            // Or have asked it to stop.
+            if matches!(java.state().await, Ok(State::Stopping)) {
+                self.set_phase(&id, Phase::Stopping);
+            }
         }
         // Whoever is online on a server that ran before this Core has joined already.
         let mut known = !earlier;
@@ -785,6 +789,26 @@ mod tests {
                 .execute(&servers.db)
                 .await
                 .unwrap();
+        }
+    }
+
+    #[tokio::test]
+    async fn a_stop_during_a_restart_leaves_the_server_off() {
+        let (_dir, servers) = servers().await;
+        let server = servers.create("A").await.unwrap().id;
+        for stopped in [false, true] {
+            servers.pretend_running(&server);
+            servers.set_phase(&server, Phase::Stopping);
+            servers.restarting().insert(server.clone());
+            if stopped {
+                // There is no Java to ask.
+                assert!(servers.stop(&server).await.is_err());
+            }
+            servers.pretend_ended(&server);
+            let started = servers.start_once_stopped(&server).await;
+            // The EULA stops a start, so that one tried.
+            let tried = matches!(started, Err(ServerError::Eula));
+            assert_eq!(tried, !stopped);
         }
     }
 

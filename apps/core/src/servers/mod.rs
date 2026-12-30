@@ -156,8 +156,10 @@ pub struct Servers {
     live: Mutex<HashMap<String, Phase>>,
     /// Servers held for deletion, which never start again. Only taken while `live` is held.
     deleted: Mutex<HashSet<String>>,
-    /// Servers killed since they started. A restart that waits for one to stop leaves it off.
+    /// Servers killed since they started.
     killed: Mutex<HashSet<String>>,
+    /// Servers to start again once they stopped. A stop or a kill takes one out.
+    restarting: Mutex<HashSet<String>>,
     /// Servers a backup copies without holding them stopped (see [`Servers::copying`]).
     copying: Mutex<HashSet<String>>,
     /// Itself, for the tasks a run starts.
@@ -240,6 +242,7 @@ impl Servers {
             live: Mutex::new(HashMap::new()),
             deleted: Mutex::default(),
             killed: Mutex::default(),
+            restarting: Mutex::default(),
             copying: Mutex::default(),
             me: me.clone(),
             events: broadcast::channel(64).0,
@@ -724,26 +727,50 @@ impl Servers {
     }
 
     /// Ask the server to stop. It stops when Java exits, however long that takes. A server
-    /// waiting to start again after a crash stays stopped. Refused while a backup copies it.
+    /// waiting to start again after a crash or for a restart stays stopped. Refused while a backup
+    /// copies it.
     pub async fn stop(&self, id: &str) -> Result<(), ServerError> {
+        self.restarting().remove(id);
+        self.stop_inner(id).await
+    }
+
+    async fn stop_inner(&self, id: &str) -> Result<(), ServerError> {
         let cancelled = self.owner_acted(id);
         if !cancelled && self.is_copying(id) {
             return Err(ServerError::BackingUp);
         }
+        // Before asking, which can take a while: one that crashes meanwhile was to stop.
+        let claimed = match self.live().get_mut(id) {
+            Some(phase) if *phase == Phase::Running => {
+                *phase = Phase::Stopping;
+                true
+            }
+            _ => false,
+        };
         match self.ask_to_stop(id).await {
             Err(ServerError::NotRunning | ServerError::Installing)
                 if cancelled =>
             {
-                return Ok(());
+                Ok(())
             }
-            sent => sent?,
+            Err(error) => {
+                if claimed {
+                    self.set_phase(id, Phase::Running);
+                }
+                Err(error)
+            }
+            Ok(()) => Ok(()),
         }
-        self.set_phase(id, Phase::Stopping);
-        Ok(())
     }
 
-    /// Kill the server's Java now. A server waiting to start again after a crash stays stopped.
+    fn restarting(&self) -> MutexGuard<'_, HashSet<String>> {
+        self.restarting.lock().expect("not poisoned")
+    }
+
+    /// Kill the server's Java now. A server waiting to start again after a crash or for a restart
+    /// stays stopped.
     pub async fn kill(&self, id: &str) -> Result<(), ServerError> {
+        self.restarting().remove(id);
         let cancelled = self.owner_acted(id);
         // Recorded first: the end of the run is recorded by it the moment Java is gone.
         self.killed.lock().expect("not poisoned").insert(id.into());
@@ -817,10 +844,13 @@ impl Servers {
     }
 
     /// Stop the server, wait until it has, and start it again.
-    /// A kill while it waits cancels the start.
+    /// A stop or a kill while it waits cancels the start.
     pub async fn restart(&self, id: &str) -> Result<(), ServerError> {
-        self.killed.lock().expect("not poisoned").remove(id);
-        self.stop(id).await?;
+        self.restarting().insert(id.into());
+        if let Err(error) = self.stop_inner(id).await {
+            self.restarting().remove(id);
+            return Err(error);
+        }
         self.start_once_stopped(id).await
     }
 
@@ -847,18 +877,19 @@ impl Servers {
             }
             *phase = Phase::Stopping;
         }
-        self.killed.lock().expect("not poisoned").remove(id);
+        self.restarting().insert(id.into());
         if let Err(error) = self.ask_to_stop(id).await {
+            self.restarting().remove(id);
             self.set_phase(id, Phase::Running);
             return Err(error);
         }
         self.start_once_stopped(id).await
     }
 
-    /// Wait until a stopping server has stopped, then start it, unless it was killed.
+    /// Wait until a stopping server has stopped, then start it, unless a stop or a kill came.
     async fn start_once_stopped(&self, id: &str) -> Result<(), ServerError> {
         self.until(|servers| servers.phase(id).is_none()).await;
-        if self.killed.lock().expect("not poisoned").remove(id) {
+        if !self.restarting().remove(id) {
             return Ok(());
         }
         self.start(id).await
