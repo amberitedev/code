@@ -89,15 +89,27 @@ impl CacheValueType {
     }
 }
 
-/// Cached modpack file hashes for filtering content
+/// What a modpack version holds, recorded so it is still known once Modrinth drops the version.
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct CachedModpackFiles {
     pub version_id: String,
     pub file_hashes: Vec<String>,
     #[serde(default)]
     pub project_ids: Vec<String>,
+    /// What the pack writes into a client. A server can follow the same version.
     #[serde(default)]
-    pub paths: Vec<String>,
+    pub client_paths: Vec<String>,
+    #[serde(default)]
+    pub server_paths: Vec<String>,
+}
+
+impl CachedModpackFiles {
+    pub fn paths_on(self, side: shared::Side) -> Vec<String> {
+        match side {
+            shared::Side::Client => self.client_paths,
+            shared::Side::Server => self.server_paths,
+        }
+    }
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -1070,34 +1082,22 @@ impl CachedEntry {
         Ok(result.rows_affected())
     }
 
-    /// Store modpack file hashes in cache
     pub async fn cache_modpack_files(
-        version_id: &str,
-        file_hashes: Vec<String>,
-        project_ids: Vec<String>,
-        paths: Vec<String>,
+        files: CachedModpackFiles,
         pool: &SqliteClient,
     ) -> crate::Result<()> {
-        let data = CachedModpackFiles {
-            version_id: version_id.to_string(),
-            file_hashes,
-            project_ids,
-            paths,
-        };
-
         let entry = CachedEntry {
-            id: version_id.to_string(),
+            id: files.version_id.clone(),
             alias: None,
             expires: Utc::now().timestamp()
                 + CacheValueType::ModpackFiles.expiry(),
             type_: CacheValueType::ModpackFiles,
-            data: Some(CacheValue::ModpackFiles(data)),
+            data: Some(CacheValue::ModpackFiles(files)),
         };
 
         Self::upsert_many(&[entry], pool).await
     }
 
-    /// Get modpack file hashes from cache
     pub async fn get_modpack_files(
         version_id: &str,
         pool: &SqliteClient,
