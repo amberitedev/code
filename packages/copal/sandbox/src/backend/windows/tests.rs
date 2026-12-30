@@ -405,6 +405,8 @@ async fn java_finds_its_files_below_a_folder_of_an_administrator() {
     let fixture = Fixture::new();
     let closed = fixture.folder(r"Own\Closed");
     let user = std::env::var("USERNAME").unwrap();
+    // On GitHub it has permissions of its own, which would stay
+    run("icacls", &[closed.as_os_str(), "/reset".as_ref()]);
     // As in a folder that an administrator made, the user can do all but change its permissions
     run(
         "icacls",
