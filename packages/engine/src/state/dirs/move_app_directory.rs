@@ -37,7 +37,7 @@ use crate::state::content_store::{
 };
 use crate::state::dirs::INSTANCE_DATA_FOLDER_NAME;
 use crate::state::instances::adapters::sqlite::instance_rows;
-use crate::state::{Instance, JavaVersion};
+use crate::state::{Instance, InstanceKind, JavaVersion};
 use crate::util::content_hash::{copy_and_hash, hash_file_with_progress};
 use anyhow::bail;
 use futures::stream::{self, StreamExt, TryStreamExt};
@@ -530,6 +530,10 @@ async fn rewrite_database_paths(
             let overrides =
                 overrides_by_instance.remove(&instance.id).flatten();
             instance_rows::update_instance(&updated, &mut *tx).await?;
+            if let InstanceKind::Server(server) = &updated.kind {
+                instance_rows::update_server(&updated.id, server, &mut *tx)
+                    .await?;
+            }
             if let Some(overrides) = overrides {
                 let mut value = serde_json::to_value(&overrides)?;
                 rewrite_value(&mut value, mappings);
@@ -865,7 +869,9 @@ pub(crate) async fn remove_migrated_tree(root: &Path) -> crate::Result<()> {
 // dont usually need tests but cant fk this one up
 #[cfg(test)]
 mod tests {
-    use super::{MovePlan, copy_planned, plan_tree};
+    use super::{MovePlan, copy_planned, plan_tree, rewrite_database_paths};
+    use crate::state::tests::{add_server, engine};
+    use crate::state::{EditInstance, InstanceKind, ServerConfigPatch};
     use std::collections::HashSet;
     use std::fs;
     use std::path::Path;
@@ -1069,5 +1075,37 @@ mod tests {
             fs::canonicalize(to.join("link")).unwrap(),
             fs::canonicalize(to.join("store/blob")).unwrap()
         );
+    }
+
+    #[tokio::test]
+    async fn a_servers_java_follows_the_moved_directory() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = engine(dir.path().join("app")).await;
+        add_server(&state, "server", "server", 25565).await;
+        let (from, to) = (dir.path().join("old"), dir.path().join("new"));
+        let java = |root: &Path| root.join("java").to_str().unwrap().to_owned();
+        let server = ServerConfigPatch {
+            java_path: Some(Some(java(&from))),
+            ..Default::default()
+        };
+        let change = EditInstance {
+            server: Some(server),
+            ..Default::default()
+        };
+        state.instances.edit("server", change).await.unwrap();
+
+        let moved = [(from, to.clone())];
+        rewrite_database_paths(&state.pool, &moved, "checkpoint")
+            .await
+            .unwrap();
+
+        let server = crate::state::get_instance("server", &state.pool)
+            .await
+            .unwrap()
+            .unwrap();
+        let InstanceKind::Server(config) = server.instance.kind else {
+            panic!("a server stays a server");
+        };
+        assert_eq!(config.java_path, Some(java(&to)));
     }
 }
