@@ -30,7 +30,7 @@ impl ContentStore {
         })?;
         let expected: Sha512 = sha512.parse()?;
         let _acquisition = self.download_lock(sha512).lock().await;
-        if let Some(stored_file) = self.lookup_checked(sha512).await? {
+        if let Some(stored_file) = self.lookup_replaceable(sha512).await {
             return Ok(GetFileResult {
                 stored_file,
                 reused: true,
@@ -79,7 +79,8 @@ impl ContentStore {
             return Ok(stored_file);
         }
         let hashes = hash_file(source).await?;
-        if let Some(stored_file) = self.lookup_checked(&hashes.sha512).await? {
+        if let Some(stored_file) = self.lookup_replaceable(&hashes.sha512).await
+        {
             return Ok(stored_file);
         }
         self.add_file(source, &hashes).await

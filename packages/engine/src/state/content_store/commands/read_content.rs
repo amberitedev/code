@@ -46,6 +46,18 @@ impl ContentStore {
         Ok(stored.map(|stored| Self::handle(stored, guard)))
     }
 
+    /// Like [`lookup_checked`](Self::lookup_checked), for whoever has the content or can get it:
+    /// one that cannot be read counts as not there, and storing the content again replaces it.
+    pub(crate) async fn lookup_replaceable(
+        &self,
+        sha512: &str,
+    ) -> Option<StoredFileHandle> {
+        self.lookup_checked(sha512).await.unwrap_or_else(|error| {
+            tracing::warn!(%sha512, "A stored file could not be looked up: {error}");
+            None
+        })
+    }
+
     /// The stored file that `path` is itself.
     pub(crate) async fn find_file_by_path(
         &self,

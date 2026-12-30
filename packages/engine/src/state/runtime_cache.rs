@@ -101,6 +101,7 @@ impl RuntimeStorage {
             dirs.natives_dir(),
             dirs.log_configs_dir(),
             dirs.legacy_assets_dir(),
+            dirs.game_folders().paper_jars(),
         ];
         let java_versions = dirs.java_versions_dir();
         while let Some(path) = pending.pop() {
@@ -252,20 +253,27 @@ impl References {
         let owner = &context.instance.id;
         let content = &context.applied_content_set;
         let side = context.instance.kind.side();
-        // Paper has no version info of its own.
-        let has_loader =
-            !matches!(content.loader, ModLoader::Vanilla | ModLoader::Paper);
-        let version_id = if !has_loader {
-            content.game_version.clone()
-        } else {
-            let loader = content
-                .loader_version
-                .as_deref()
-                .filter(|version| !matches!(*version, "latest" | "stable"))
-                .ok_or(ErrorKind::InputError(
-                    "the installed loader version is unresolved".to_string(),
-                ))?;
-            format!("{}-{loader}", content.game_version)
+        let loader_version = content
+            .loader_version
+            .as_deref()
+            .filter(|version| !matches!(*version, "latest" | "stable"))
+            .ok_or(ErrorKind::InputError(
+                "the installed loader version is unresolved".to_string(),
+            ));
+        let (has_loader, version_id) = match content.loader {
+            ModLoader::Vanilla => (false, content.game_version.clone()),
+            // It has no version info of its own.
+            ModLoader::Paper => {
+                let jar = dirs
+                    .game_folders()
+                    .paper_jar(&content.game_version, loader_version?);
+                self.file(jar, owner);
+                (false, content.game_version.clone())
+            }
+            _ => (
+                true,
+                format!("{}-{}", content.game_version, loader_version?),
+            ),
         };
         let version_dir = dirs.version_dir(&version_id);
         let version: VersionInfo =
@@ -478,10 +486,11 @@ mod tests {
         };
         let plain = "versions/1.21.1/1.21.1.json";
         let fabric = "versions/1.21.1-0.16.9/1.21.1-0.16.9-server.json";
+        let paper = "paper/paper-1.21.1-130.jar";
         for (loader, version, unused) in [
-            ("vanilla", None, vec![fabric]),
+            ("vanilla", None, vec![fabric, paper]),
             ("paper", Some("130"), vec![fabric]),
-            ("fabric", Some("0.16.9"), vec![]),
+            ("fabric", Some("0.16.9"), vec![paper]),
         ] {
             let folder = tempfile::tempdir().unwrap();
             let engine =
@@ -499,6 +508,8 @@ mod tests {
             for (path, content) in [
                 (plain, info("1.21.1")),
                 (fabric, info("1.21.1-0.16.9")),
+                (paper, String::new()),
+                ("paper/paper-1.21.1-129.jar", String::new()),
                 ("versions/1.21.1/server.jar", String::new()),
                 ("versions/1.20.1/server.jar", String::new()),
                 ("libraries/org/ow2/asm/asm/9.5/asm-9.5.jar", String::new()),
@@ -524,6 +535,7 @@ mod tests {
                 .into_iter()
                 .chain([
                     "versions/1.20.1/server.jar",
+                    "paper/paper-1.21.1-129.jar",
                     "libraries/org/ow2/asm/asm/9.4/asm-9.4.jar",
                 ])
                 .map(str::to_owned)
