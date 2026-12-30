@@ -167,7 +167,7 @@ where
     }
 
     /// Saves `answer` as if it was just given.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "testing"))]
     pub async fn save(&self, key: K, answer: T) {
         let answer = Exit::succeed(Dated::now(answer));
         self.store.set_many(&[(key, answer)]).await.unwrap();

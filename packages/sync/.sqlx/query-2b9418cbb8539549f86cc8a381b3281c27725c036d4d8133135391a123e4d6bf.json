@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "\n\t\tINSERT INTO instance_sync_preferences\n\t\t\t(instance_id, feature, enabled)\n\t\tSELECT ?, feature, enabled\n\t\tFROM instance_sync_preferences\n\t\tWHERE instance_id = ?\n\t\t",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "2b9418cbb8539549f86cc8a381b3281c27725c036d4d8133135391a123e4d6bf"
+}

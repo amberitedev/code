@@ -116,6 +116,16 @@ impl InstanceHooks for DesktopHooks {
         })
     }
 
+    fn copied<'a>(
+        &'a self,
+        source: &'a str,
+        copy: &'a str,
+    ) -> BoxFuture<'a, engine::Result<()>> {
+        Box::pin(async move {
+            sync::state::copy_instance_rows(&self.synced(), source, copy).await
+        })
+    }
+
     fn removing<'a>(&'a self) -> BoxFuture<'a, Box<dyn Send + 'a>> {
         Box::pin(async {
             Box::new(self.state.synced_options.lock().await) as Box<dyn Send>
@@ -549,6 +559,103 @@ pub(crate) mod tests {
             .unwrap();
 
         assert_eq!(std::fs::read_to_string(&options).unwrap(), "fov:0.75\n");
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_copied_server_list_adds_nothing_to_everyones() {
+        let dir = tempfile::tempdir().unwrap();
+        let engine = offline_engine(dir.path()).await;
+        let synced = engine.synced_options();
+        let version = |id: &str, kind: &str, released: &str| {
+            serde_json::json!({
+                "id": id, "type": kind, "url": "http://127.0.0.1:1/",
+                "time": released, "releaseTime": released,
+                "sha1": "0".repeat(40), "complianceLevel": 1,
+            })
+        };
+        let versions = serde_json::from_value(serde_json::json!({
+            "latest": { "release": "1.21.1", "snapshot": "1.21.1" },
+            "versions": [
+                version("1.21.1", "release", "2024-08-08T00:00:00Z"),
+                version("b1.8", "old_beta", "2011-09-14T00:00:00Z"),
+            ],
+        }))
+        .unwrap();
+        engine::install::stub::minecraft_versions(&engine, versions).await;
+        sync::set_global_synced_option(
+            synced,
+            InstanceSyncedOption::MultiplayerServers,
+            true,
+            None,
+        )
+        .await
+        .unwrap();
+        let add = async || {
+            let id = create(&engine).await.instance.id;
+            crate::db::reconcile_instances(&engine).await.unwrap();
+            id
+        };
+        let servers = async |id: &str| {
+            let instance = sync::state::get_instance(synced, id).await;
+            let instance = instance.unwrap().unwrap();
+            sync::list_server_records(&instance, synced).await.unwrap()
+        };
+        let names = async |id: &str| -> Vec<String> {
+            servers(id).await.iter().map(ServerRecord::name).collect()
+        };
+
+        let (source, other) = (add().await, add().await);
+        let file = async |id: &str| {
+            let folder = instance::get_full_path(&engine, id).await.unwrap();
+            folder.join("servers.dat")
+        };
+        let mut files = Vec::new();
+        for name in ["Own", "Everyones"] {
+            let instance = sync::state::get_instance(synced, &source).await;
+            let data = engine::server_list::server_data(
+                name.into(),
+                format!("{name}.example"),
+                None,
+            );
+            sync::add_user_server(&instance.unwrap().unwrap(), data, synced)
+                .await
+                .unwrap();
+            files.push(std::fs::read(file(&source).await).unwrap());
+        }
+        let own = servers(&source).await.swap_remove(0);
+        sync::desync_server(
+            synced,
+            &source,
+            &own.id,
+            DesyncServerMode::RemoveFromOtherInstances,
+        )
+        .await
+        .unwrap();
+        assert_eq!(names(&other).await, ["Everyones"]);
+
+        let copy = async |contents: Vec<u8>| {
+            let copy = add().await;
+            // A copy that failed runs the hook again.
+            for _ in 0..2 {
+                engine.hooks().copied(&source, &copy).await.unwrap();
+            }
+            std::fs::write(file(&copy).await, contents).unwrap();
+            sync::reconcile_instance_synced_options(synced, &copy)
+                .await
+                .unwrap();
+            assert_eq!(names(&copy).await, ["Own", "Everyones"]);
+            assert_eq!(names(&source).await, ["Own", "Everyones"]);
+            assert_eq!(names(&other).await, ["Everyones"]);
+        };
+        copy(std::fs::read(file(&source).await).unwrap()).await;
+
+        // The source's file misses a server when the App ended before it wrote that one.
+        sqlx::query("UPDATE instance_sync_checkpoints SET status = 'pending' WHERE instance_id = ?")
+            .bind(&source)
+            .execute(engine.db())
+            .await
+            .unwrap();
+        copy(files.swap_remove(0)).await;
     }
 
     #[tokio::test]

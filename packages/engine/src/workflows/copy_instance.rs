@@ -111,6 +111,10 @@ async fn copy(
         .installs
         .run(async {
             let id = &payload.instance_id;
+            engine
+                .hooks()
+                .copied(&payload.source_instance_id, id)
+                .await?;
             #[cfg(any(test, feature = "testing"))]
             if let Some(step) = super::stub::next(id) {
                 return step.run().await;

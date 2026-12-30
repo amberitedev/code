@@ -3,7 +3,8 @@
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::Mutex;
 
-use crate::ErrorKind;
+use crate::api::metadata::VersionManifest;
+use crate::{Engine, ErrorKind};
 
 pub enum Install {
     Hang,
@@ -16,6 +17,11 @@ static INSTALLS: Mutex<BTreeMap<String, VecDeque<Install>>> =
 
 static FAILED_REMOVALS: Mutex<BTreeMap<String, usize>> =
     Mutex::new(BTreeMap::new());
+
+/// Makes `versions` the Minecraft versions `engine` knows, so it downloads no list.
+pub async fn minecraft_versions(engine: &Engine, versions: VersionManifest) {
+    engine.games.versions.save_minecraft(versions).await;
+}
 
 /// Fails the next `times` deletions of `instance_id` by its cleanup.
 pub fn fail_removals(instance_id: &str, times: usize) {

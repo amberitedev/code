@@ -57,13 +57,7 @@ impl EngineRpc {
                     .ready()
                     .await
                     .map_err(|error| error.description)?;
-                engine::rpc::handlers(
-                    RpcServer::builder::<EngineRpcs>(),
-                    Arc::clone(desktop.engine()),
-                    Arc::new(AppAccess),
-                )
-                .build()
-                .map_err(|missing| missing.to_string())
+                serve(&desktop)
             })
             .await
             .cloned()
@@ -235,6 +229,16 @@ fn die(error: engine::Error) -> Failure<Never> {
     Failure::die(format!("{error:#}"))
 }
 
+fn serve(desktop: &Desktop) -> Result<RpcServer, String> {
+    engine::rpc::handlers(
+        RpcServer::builder::<EngineRpcs>(),
+        Arc::clone(desktop.engine()),
+        Arc::new(AppAccess),
+    )
+    .build()
+    .map_err(|missing| missing.to_string())
+}
+
 /// The App's one local user may do everything.
 struct AppAccess;
 
@@ -252,5 +256,59 @@ impl Access for AppAccess {
         _: Option<&'a str>,
     ) -> BoxFuture<'a, Result<(), EngineError>> {
         Box::pin(async { Ok(()) })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use engine::data::InstanceSyncedOption;
+    use engine::install::stub::{self, Install};
+    use rsfx::rpc::RpcClient;
+
+    rsfx::import!({ CopyInstance } from "@amberite/contracts/engine");
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_duplicate_keeps_its_sources_sync_choices() {
+        let dir = tempfile::tempdir().unwrap();
+        let engine = crate::hooks::tests::offline_engine(dir.path()).await;
+        let source = crate::hooks::tests::create(&engine).await.instance.id;
+        crate::db::reconcile_instances(&engine).await.unwrap();
+        let screenshots = InstanceSyncedOption::Screenshots;
+        sync::stop_instance_option(
+            engine.synced_options(),
+            &source,
+            screenshots,
+        )
+        .await
+        .unwrap();
+
+        let (ours, theirs) = tokio::io::duplex(SOCKET_BUFFER);
+        tokio::spawn(serve_socket(
+            serve(&engine).unwrap(),
+            Socket::from_stream(theirs),
+            RpcSerialization::Ndjson,
+        ));
+        let client: RpcClient<EngineRpcs> = RpcClient::socket(
+            Socket::from_stream(ours),
+            RpcSerialization::Ndjson,
+        );
+        stub::installs("local:duplicate", [Install::Succeed]);
+        client
+            .call(engine_rpcs::CopyInstance(CopyInstance {
+                instance_id: "local:duplicate".into(),
+                source_instance_id: source.clone(),
+                name: "Duplicate".into(),
+            }))
+            .await
+            .unwrap();
+        crate::db::reconcile_instances(&engine).await.unwrap();
+
+        let chosen = sync::state::all_instance_synced_options(engine.db())
+            .await
+            .unwrap();
+        assert!(!chosen[&source].screenshots);
+        assert!(chosen[&source].resource_packs);
+        assert_eq!(chosen["local:duplicate"], chosen[&source]);
     }
 }

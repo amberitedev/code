@@ -40,7 +40,7 @@ impl GameVersions {
         }
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "testing"))]
     pub async fn save_minecraft(&self, versions: VersionManifest) {
         self.minecraft.save(MinecraftVersions, versions).await;
     }
