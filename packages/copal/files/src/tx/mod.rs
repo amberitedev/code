@@ -9,13 +9,14 @@ mod tests;
 
 use std::{fmt, future::Future, io::Read, pin::Pin, str::FromStr, sync::Arc};
 
+use rsfx::{PlatformError, SystemErrorTag, platform_error::Cause};
 use tokio::sync::{Mutex, OwnedMutexGuard};
 
 use self::{
     disk::{Disk, Lock},
     open::{Open, Phase, bad_argument},
 };
-use crate::{Cause, Folder, PlatformError, SystemErrorTag};
+use crate::Folder;
 
 /// Where the transactions of a folder keep their files. Gone while none runs.
 const HOME: &str = ".copal-tx";

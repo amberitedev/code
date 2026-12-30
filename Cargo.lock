@@ -1588,6 +1588,7 @@ dependencies = [
  "hex",
  "nix 0.30.1",
  "proptest",
+ "rsfx-core",
  "rustix",
  "serde",
  "serde_json",

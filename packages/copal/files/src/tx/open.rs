@@ -20,12 +20,14 @@ use std::{
     sync::Arc,
 };
 
+use rsfx::{PlatformError, SystemErrorTag};
+
 use super::{
     HOME, TxError, TxId,
     disk::{Contents, Disk, Lock, There, Touched, patient},
     plan::{Item, Origin, Plan, Spot, depth},
 };
-use crate::{PlatformError, SystemErrorTag, clean};
+use crate::clean;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Phase {

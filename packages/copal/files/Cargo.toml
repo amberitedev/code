@@ -10,6 +10,8 @@ description = "Change a folder safely: no links followed, all of a change or non
 cap-fs-ext = "3.4"
 cap-std = "3.4"
 hex = { workspace = true }
+# Only rsfx's core: `rsfx` itself holds the Rust of every contract Amberite imports.
+rsfx = { package = "rsfx-core", path = "../../effect-rs/packages/effect/core", version = "0.1.0", default-features = false }
 serde = { workspace = true }
 serde_json = { workspace = true }
 sha1 = { workspace = true }
