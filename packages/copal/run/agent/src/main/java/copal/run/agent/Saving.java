@@ -56,8 +56,8 @@ final class Saving {
                 saveAll("save-all");
                 ChunkWriter.finish(WRITES_MILLIS);
             }
-            saveAll("save-all flush");
-            // Spigot before 1.12 has its own `save-all`, which knows no `flush`.
+            saveAll(ChunkWriter.flushHangs() ? "save-all" : "save-all flush");
+            // Not every `flush` waits: Spigot 1.7 has its own `save-all`, which knows none.
             if (ChunkWriter.exists()) {
                 ChunkWriter.finish(WRITES_MILLIS);
             }

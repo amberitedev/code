@@ -13,15 +13,24 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import org.objectweb.asm.ClassReader;
+import org.objectweb.asm.Opcodes;
+import org.objectweb.asm.tree.AbstractInsnNode;
+import org.objectweb.asm.tree.ClassNode;
+import org.objectweb.asm.tree.MethodNode;
 
 /**
  * The thread that writes chunks before 1.14, some time after they were saved. It can tell when it has
- * written them all. Changes nothing, only sees which class it is.
+ * written them all. Changes nothing, only sees which class it is and what {@code flush} does.
  */
 final class ChunkWriter implements ClassFileTransformer {
     /** The whole constant, with its kind and length: Paper 1.14 has a "Paper RegionFile IO Thread". */
     private static final byte[] THREAD = "\u0001\u0000\u000eFile IO Thread".getBytes(StandardCharsets.UTF_8);
 
+    private static final byte[] KEEPS_CHUNKS =
+            "ThreadedAnvilChunkStorage ({}): All chunks are saved".getBytes(StandardCharsets.UTF_8);
+
+    private static volatile boolean flushHangs;
     private static volatile ClassLoader loader;
     private static volatile String name;
 
@@ -32,7 +41,33 @@ final class ChunkWriter implements ClassFileTransformer {
             loader = definedBy;
             name = type.replace('/', '.');
         }
+        if (definedBy != null && ServerTransformer.contains(bytes, KEEPS_CHUNKS) && canNeverReturn(bytes)) {
+            flushHangs = true;
+        }
         return null;
+    }
+
+    private static boolean canNeverReturn(byte[] bytes) {
+        ClassNode node = new ClassNode();
+        new ClassReader(bytes).accept(node, ClassReader.SKIP_DEBUG);
+        for (MethodNode method : node.methods) {
+            boolean returns = method.instructions.size() == 0;
+            for (AbstractInsnNode instruction : method.instructions.toArray()) {
+                returns |= instruction.getOpcode() == Opcodes.RETURN;
+            }
+            if (method.desc.equals("()V") && !returns) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Whether {@code save-all flush} freezes the server for good. In Paper 1.8.8 and 1.9.4 it goes on
+     * after the last chunk, and Paper ends the server after a minute.
+     */
+    static boolean flushHangs() {
+        return flushHangs;
     }
 
     static boolean exists() {

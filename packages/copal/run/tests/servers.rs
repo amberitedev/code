@@ -102,6 +102,8 @@ old_servers! {
     paper_1_7_10 "paper-1.7.10": writes_everything_before_a_pause stops_while_starting;
     forge_1_7_10 "forge-1.7.10": writes_everything_before_a_pause stops_while_starting;
     paper_1_8_8 "paper-1.8.8": writes_everything_before_a_pause stops_while_starting;
+    paper_1_9_4 "paper-1.9.4": writes_everything_before_a_pause stops_while_starting;
+    paper_1_11_2 "paper-1.11.2": writes_everything_before_a_pause stops_while_starting;
 }
 
 /// Runs `test`, and leaves no server behind when it fails.
