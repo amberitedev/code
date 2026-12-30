@@ -17,7 +17,7 @@ use tokio::time::MissedTickBehavior;
 use tracing::{info, warn};
 
 use super::{
-    Lifecycle, Phase, ServerError, Servers, java, player_files::Entry,
+    Again, Lifecycle, Phase, ServerError, Servers, java, player_files::Entry,
     players::Account, restarts,
 };
 use crate::{
@@ -442,7 +442,7 @@ impl Servers {
         info!(server = %id, "starting again after a crash");
         // `start` takes the retry under the lock it starts with, so a stop that came first
         // wins.
-        Some(self.start_inner(id, Some(run)).await)
+        Some(self.start_inner(id, Some(Again::Crashed(run))).await)
     }
 
     async fn crash_restart_on(&self, id: &str) -> bool {
@@ -822,6 +822,39 @@ mod tests {
             // The EULA stops a start, so that one tried.
             let tried = matches!(started, Err(ServerError::Eula));
             assert_eq!(tried, !stopped);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_stop_or_a_kill_during_an_update_leaves_the_server_off() {
+        let (_dir, servers) = servers().await;
+        let server = servers.create("A").await.unwrap().id;
+        sqlx::query(
+            "INSERT INTO follows (server_id, instance_id, instance_name, shared_instance_id) \
+             VALUES (?, 'instance', 'Pack', 'share')",
+        )
+        .bind(&server)
+        .execute(&servers.db)
+        .await
+        .unwrap();
+        for action in ["none", "stop", "kill"] {
+            sqlx::query("UPDATE follows SET start_after = 1")
+                .execute(&servers.db)
+                .await
+                .unwrap();
+            // Core's own stop, which finds no Java.
+            servers.stop_for_update(&server).await.unwrap_err();
+            let update = servers.hold_for_core(&server).unwrap();
+            match action {
+                "stop" => servers.stop(&server).await.unwrap(),
+                "kill" => servers.kill(&server).await.unwrap(),
+                _ => {}
+            }
+            drop(update);
+            let started = servers.start_after_update(&server).await;
+            // The EULA stops a start, so that one tried.
+            let tried = matches!(started, Err(ServerError::Eula));
+            assert_eq!(tried, action == "none", "{action}");
         }
     }
 

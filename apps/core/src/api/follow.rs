@@ -85,7 +85,7 @@ impl Core {
         match hold {
             Some(hold) => {
                 if let Err(error) =
-                    apply(&self.0, hold, shared_instance_id, false).await
+                    apply(&self.0, hold, shared_instance_id).await
                 {
                     failed(self, &id, &error.description).await;
                     return Err(died(error));
@@ -95,7 +95,7 @@ impl Core {
                 if restart {
                     let (state, id) = (Arc::clone(&self.0), id.clone());
                     tokio::spawn(async move {
-                        match state.servers.stop(&id).await {
+                        match state.servers.stop_for_update(&id).await {
                             Ok(()) | Err(ServerError::NotRunning) => {}
                             Err(error) => {
                                 tracing::warn!(server = %id, %error, "could not stop the server for its update");
@@ -142,17 +142,17 @@ pub async fn apply_on_stop(state: Arc<CoreState>) {
 /// itself, so each only needs following to its end. A version whose install never started, or
 /// ended just as the Core stopped, applies again.
 async fn take_up(state: &Arc<CoreState>) {
-    let left: Vec<(String, String, bool)> = sqlx::query_as(
-        "SELECT server_id, state, start_after FROM follows \
+    let left: Vec<(String, String)> = sqlx::query_as(
+        "SELECT server_id, state FROM follows \
          WHERE state IN ('applying', 'failed') AND NOT pending",
     )
     .fetch_all(&state.db)
     .await
     .unwrap_or_default();
-    for (id, update, start_after) in left {
+    for (id, update) in left {
         if let Some(run) = engine::install::applying_share(&state.engine, &id) {
             applying(state, &id).await;
-            tokio::spawn(finish(Arc::clone(state), id, None, run, start_after));
+            tokio::spawn(finish(Arc::clone(state), id, None, run));
         } else if update == "applying" {
             let _ = sqlx::query(
                 "UPDATE follows SET state = 'pending', pending = 1 WHERE server_id = ?",
@@ -191,9 +191,9 @@ pub(super) async fn apply_pending(state: Arc<CoreState>, id: String) {
             Err(_) => return,
         }
     };
-    let taken: Option<(String, bool)> = match sqlx::query_as(
+    let taken: Option<String> = match sqlx::query_scalar(
         "UPDATE follows SET state = 'applying', pending = 0 \
-         WHERE server_id = ? AND pending RETURNING shared_instance_id, start_after",
+         WHERE server_id = ? AND pending RETURNING shared_instance_id",
     )
     .bind(&id)
     .fetch_optional(&state.db)
@@ -205,23 +205,21 @@ pub(super) async fn apply_pending(state: Arc<CoreState>, id: String) {
             return;
         }
     };
-    let Some((share_id, start_after)) = taken else {
+    let Some(share_id) = taken else {
         return;
     };
     state.servers.list_changed();
-    if let Err(error) = apply(&state, hold, share_id, start_after).await {
+    if let Err(error) = apply(&state, hold, share_id).await {
         failed(&state, &id, &error.description).await;
     }
 }
 
 /// Apply the latest version of `share_id` to the held server in the background, after letting go
-/// of the share it had: its own, or the one it followed before. Starts the server again after
-/// when `start_after`.
+/// of the share it had: its own, or the one it followed before.
 async fn apply(
     state: &Arc<CoreState>,
     hold: Hold,
     share_id: String,
-    start_after: bool,
 ) -> Result<(), ApiError> {
     let id = hold.id().to_owned();
     let had = engine::instance::get(&state.engine, &id)
@@ -247,25 +245,18 @@ async fn apply(
         engine::install::apply_followed_share(&state.engine, &id, &share_id)
             .await
             .map_err(api_error)?;
-    tokio::spawn(finish(
-        Arc::clone(state),
-        id,
-        Some(hold),
-        execution_id,
-        start_after,
-    ));
+    tokio::spawn(finish(Arc::clone(state), id, Some(hold), execution_id));
     Ok(())
 }
 
 /// Follows an update's install to its end and shows how it went. One that failed lets go of the
-/// server and is followed again once it is retried or cancelled. Starts the server again after
-/// when `start_after`.
+/// server and is followed again once it is retried or cancelled. Starts the server again after if
+/// it was stopped for this.
 async fn finish(
     state: Arc<CoreState>,
     id: String,
     mut hold: Option<Hold>,
     execution_id: String,
-    start_after: bool,
 ) {
     loop {
         let settled =
@@ -291,7 +282,7 @@ async fn finish(
         engine::install::resumed(&state.engine, &execution_id).await;
         applying(&state, &id).await;
     }
-    if start_after && let Err(error) = state.servers.start(&id).await {
+    if let Err(error) = state.servers.start_after_update(&id).await {
         tracing::warn!(server = %id, %error, "could not start the server after its update");
     }
 }

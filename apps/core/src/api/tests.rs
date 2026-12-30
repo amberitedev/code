@@ -1360,6 +1360,36 @@ async fn a_version_that_failed_is_refused_a_second_and_applies_on_a_retry() {
     assert_eq!(stub::left(&core.server), 0);
 }
 
+#[tokio::test]
+async fn a_server_can_be_told_to_stay_off_after_its_update() {
+    let version = Arc::new(std::sync::atomic::AtomicI32::new(2));
+    let core = core_with_backend(Some(&share_versions(version).await)).await;
+    let owner = core.client(&core.sign_in("owner").await).await;
+    let starts = || core.count("SELECT start_after FROM follows");
+    stub::installs(&core.server, [Install::Fail]);
+    tokio::spawn(super::follow::apply_on_stop(Arc::clone(&core.state)));
+    core.state.servers.pretend_running(&core.server);
+    owner
+        .call(FollowInstance {
+            restart: true,
+            ..follow_instance(&core, "share")
+        })
+        .await
+        .unwrap();
+    core.state.servers.pretend_ended(&core.server);
+    linked_until(&owner, Some(LinkedPackState::Failed)).await;
+    assert_eq!(starts().await, 1, "Core's own stop is not the owner's");
+
+    owner
+        .call(SetPower {
+            server_id: core.server.clone(),
+            action: PowerAction::Stop,
+        })
+        .await
+        .unwrap();
+    assert_eq!(starts().await, 0);
+}
+
 rsfx::import!({ EngineRpcs } from "@amberite/contracts/engine");
 use engine_rpcs::{ApplyShareResume, WatchInstances, WatchWorkflows};
 
