@@ -778,8 +778,11 @@ impl Content {
                     return Ok(());
                 }
 
-                io::copy(&old_txt_path, &new_txt_path).await?;
-                io::remove_file(&old_txt_path).await?;
+                // On this task: another thread would still move it after a cancel, while the undo
+                // puts it back.
+                std::fs::rename(&old_txt_path, &new_txt_path).map_err(
+                    |error| io::IOError::with_path(error, &old_txt_path),
+                )?;
             }
         }
 

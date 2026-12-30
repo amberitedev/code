@@ -13,6 +13,7 @@ use crate::api::instance::{
     shared_modpack_files,
 };
 use crate::api::pack::install_from::CreatePackLocation;
+use crate::api::pack::install_mrpack::remove_file;
 use crate::instances::files::InstanceFileWriter;
 use crate::state::instances::adapters::sqlite::content_rows;
 use crate::state::{
@@ -466,12 +467,7 @@ async fn remove_left_configs(
         .unwrap_or(false);
         if unedited {
             let path = writer.destination(&file.file_name).await?;
-            match tokio::fs::remove_file(&path).await {
-                Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
-                    return Err(error.into());
-                }
-                _ => {}
-            }
+            remove_file(&path)?;
         }
     }
     Ok(())

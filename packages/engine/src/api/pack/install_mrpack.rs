@@ -1408,7 +1408,7 @@ pub async fn remove_all_related_files(
 }
 
 /// On this task: another thread would still delete it after a cancel, while the undo puts it back.
-fn remove_file(path: &Path) -> crate::Result<()> {
+pub(crate) fn remove_file(path: &Path) -> crate::Result<()> {
     match std::fs::remove_file(path) {
         Err(error) if error.kind() != ErrorKind::NotFound => {
             Err(io::IOError::with_path(error, path).into())
