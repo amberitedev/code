@@ -199,6 +199,7 @@ async fn a_game_gets_each_missing_file_once() {
         ]
     );
     let seen = seen.into_inner().unwrap();
+    assert!(seen.is_sorted());
     let total = 6 + 5 + 7 + natives().len() as u64;
     assert_eq!(seen.first(), Some(&(0, total)));
     assert_eq!(seen.iter().max(), Some(&(total, total)));
@@ -275,6 +276,41 @@ async fn a_failed_download_leaves_nothing_behind() {
             .iter()
             .any(|file| file.contains(".tmp"))
     );
+}
+
+/// Has no room left for the library whose address is a guess.
+struct FullDisk(Files);
+
+impl Downloads for FullDisk {
+    async fn fetch(
+        &self,
+        source: &Source,
+        folder: &Path,
+        progress: &(dyn Fn(u64) + Send + Sync),
+    ) -> Result<TempPath, DownloadError> {
+        if source.url == GUESS {
+            let full = std::io::ErrorKind::StorageFull.into();
+            return Err(DownloadError::disk(folder, full));
+        }
+        self.0.fetch(source, folder, progress).await
+    }
+}
+
+#[tokio::test]
+async fn a_guessed_library_may_be_missing_but_not_for_a_full_disk() {
+    let folder = tempfile::tempdir().unwrap();
+    let folders = Folders::new(folder.path());
+    let version = version("1");
+
+    let error = install(&folders, &version, Existing::Keep)
+        .game(&FullDisk(files()), &|_, _| ())
+        .await
+        .unwrap_err();
+
+    assert!(matches!(
+        error,
+        InstallError::Download(DownloadError::DiskFull(_))
+    ));
 }
 
 #[tokio::test]

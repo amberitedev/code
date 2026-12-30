@@ -472,6 +472,9 @@ fn install_error_code(error: &InstallError) -> &'static str {
         InstallError::Download(
             DownloadError::DiskFull(_) | DownloadError::Disk { .. },
         ) => "filesystem_error",
+        InstallError::Json { .. } | InstallError::Answer { .. } => {
+            "parse_error"
+        }
         _ => "launcher_error",
     }
 }

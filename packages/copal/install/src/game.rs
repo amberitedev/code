@@ -6,6 +6,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use futures::{StreamExt, future, stream};
 use url::Url;
+use zip::result::ZipError;
 
 use crate::InstallError;
 use crate::download::{
@@ -389,7 +390,7 @@ async fn finish(
 }
 
 /// Unpacks native code. A jar that cannot be unpacked is only logged: some versions list natives
-/// they start without.
+/// they start without. A full disk is an error.
 async fn unpack(
     jar: tempfile::TempPath,
     folder: PathBuf,
@@ -399,13 +400,24 @@ async fn unpack(
         let unpacked = std::fs::File::open(&jar)
             .map_err(Into::into)
             .and_then(zip::ZipArchive::new)
-            .and_then(|mut archive| archive.extract(folder));
-        if let Err(error) = unpacked {
-            tracing::error!("Could not unpack the natives in {url}: {error}");
+            .and_then(|mut archive| archive.extract(&folder));
+        let error = match unpacked {
+            Ok(()) => return Ok(()),
+            Err(ZipError::Io(error)) => DownloadError::disk(&folder, error),
+            Err(error) => {
+                tracing::error!(
+                    "Could not unpack the natives in {url}: {error}"
+                );
+                return Ok(());
+            }
+        };
+        if matches!(error, DownloadError::DiskFull(_)) {
+            return Err(error.into());
         }
+        tracing::error!("Could not unpack the natives in {url}: {error:?}");
+        Ok(())
     })
-    .await?;
-    Ok(())
+    .await?
 }
 
 fn exists(path: &Path) -> Result<bool, DownloadError> {

@@ -138,11 +138,15 @@ async fn place(
     let to = path.to_owned();
     blocking(path, move || match existing {
         Existing::Replace => file.persist(to).map_err(|error| error.error),
-        Existing::Keep => match file.persist_noclobber(to) {
+        Existing::Keep => match file.persist_noclobber(&to) {
             Err(error)
                 if error.error.kind() == io::ErrorKind::AlreadyExists =>
             {
                 Ok(())
+            }
+            // Some drives have no rename that keeps a file.
+            Err(error) if !to.try_exists()? => {
+                error.path.persist(to).map_err(|error| error.error)
             }
             placed => placed.map_err(|error| error.error),
         },
