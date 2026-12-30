@@ -1,5 +1,6 @@
 //! Downloading what a version of Minecraft starts from.
 
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
@@ -45,8 +46,8 @@ enum Target {
     Guess(PathBuf),
     Asset {
         path: PathBuf,
-        /// The second place versions before 1.7 want it at.
-        legacy: Option<PathBuf>,
+        /// The places versions before 1.7 want it at too, one for each of its names.
+        legacy: Vec<PathBuf>,
     },
     /// A jar of native code to unpack in this folder.
     Natives(PathBuf),
@@ -85,6 +86,16 @@ impl Install<'_> {
         let server = self.file(DownloadType::Server)?;
         self.add(&mut jobs, server, self.folders.server_jar(game_version));
         run(downloads, jobs, self.existing, progress).await
+    }
+
+    /// Downloads how the game writes its log, when that is missing.
+    pub async fn log_config(
+        &self,
+        downloads: &impl Downloads,
+    ) -> Result<(), InstallError> {
+        let mut jobs = Vec::new();
+        self.add_log_config(&mut jobs);
+        run(downloads, jobs, self.existing, &|_, _| ()).await
     }
 
     /// A file the game cannot start without that is gone. What a loader's install steps made counts
@@ -167,12 +178,18 @@ impl Install<'_> {
 
     fn add_assets(&self, jobs: &mut Vec<Job>, index: &AssetsIndex) {
         let with_legacy = self.version.assets == "legacy";
+        let mut assets = HashMap::new();
         for (name, asset) in &index.objects {
-            let path = self.folders.asset(asset.hash);
-            let legacy = with_legacy
-                .then(|| self.folders.legacy_asset(name))
-                .filter(|path| self.wants(path));
-            if legacy.is_none() && !self.wants(&path) {
+            let (_, legacy) = assets
+                .entry(self.folders.asset(asset.hash))
+                .or_insert_with(|| (asset, Vec::new()));
+            let path = self.folders.legacy_asset(name);
+            if with_legacy && self.wants(&path) {
+                legacy.push(path);
+            }
+        }
+        for (path, (asset, legacy)) in assets {
+            if legacy.is_empty() && !self.wants(&path) {
                 continue;
             }
             let hash = asset.hash.to_string();
@@ -284,10 +301,18 @@ impl Install<'_> {
 /// Runs every job. When one fails no more start, and those that started finish first.
 async fn run(
     downloads: &impl Downloads,
-    jobs: Vec<Job>,
+    mut jobs: Vec<Job>,
     existing: Existing,
     progress: &(dyn Fn(u64, u64) + Send + Sync),
 ) -> Result<(), InstallError> {
+    // Some versions list a library twice.
+    let mut files = HashSet::new();
+    jobs.retain(|job| match &job.to {
+        Target::File(path)
+        | Target::Guess(path)
+        | Target::Asset { path, .. } => files.insert(path.clone()),
+        Target::Natives(_) => true,
+    });
     let total = jobs.iter().map(|job| job.bytes).sum();
     let done = AtomicU64::new(0);
     let failed = AtomicBool::new(false);
@@ -348,7 +373,7 @@ async fn finish(
             if existing == Existing::Replace || !path.exists() {
                 download(downloads, source, path, existing, progress).await?;
             }
-            if let Some(legacy) = legacy {
+            for legacy in legacy {
                 copy(path, legacy, existing).await?;
             }
         }

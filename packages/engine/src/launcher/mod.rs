@@ -7,7 +7,6 @@ use crate::install::{
     InstallProgressReporter,
 };
 use crate::instance::{LaunchCredentials, QuickPlayType};
-use crate::launcher::download::download_log_config;
 use crate::launcher::io::IOError;
 use crate::launcher::quick_play_version::{
     QuickPlayServerVersion, QuickPlayVersion,
@@ -23,6 +22,7 @@ use crate::{Engine, ErrorKind};
 use anyhow::{Context, bail};
 use chrono::Utc;
 use copal_install::download::Existing;
+use copal_install::game::Install;
 use copal_install::meta::fabriclike::{LoaderVersion, Manifest};
 use copal_install::version::ResolvedVersion as VersionInfo;
 use copal_install::{library, meta as d, processor};
@@ -530,45 +530,37 @@ async fn install_minecraft_inner(
             )
             .await?;
     }
-	match instance.kind.side() {
-		Side::Client => download::download_minecraft(
-			state,
-			&version_info,
-			loading_bar.as_ref(),
-			&java_version.architecture,
-			repairing,
-			minecraft_updated,
-			reporter.clone(),
-			phase_details.clone(),
-		)
-		.await?,
-		Side::Server => download::download_server(
-			state,
-			&version_info,
-			&version.id,
-			loading_bar.as_ref(),
-			&java_version.architecture,
-			repairing,
-			minecraft_updated,
-			reporter.clone(),
-			phase_details.clone(),
-		)
-		.await?,
-	}
+    let folders = state.directories.game_folders();
+    let existing = if repairing {
+        Existing::Replace
+    } else {
+        Existing::Keep
+    };
+    Box::pin(download::download_minecraft(
+        state,
+        instance.kind.side(),
+        Install {
+            folders: &folders,
+            version: &version_info,
+            java_arch: &java_version.architecture,
+            minecraft_updated,
+            existing,
+        },
+        &version.id,
+        reporter.as_ref(),
+        &phase_details,
+    ))
+    .await?;
     if instance.kind.is_server() && content_set.loader == ModLoader::Paper {
         let build = copal_install::paper::install(
             state,
-            &state.directories.game_folders(),
+            &folders,
             &version.id,
             content_set
                 .loader_version
                 .as_deref()
                 .filter(|build| !matches!(*build, "latest" | "stable")),
-            if repairing {
-                Existing::Replace
-            } else {
-                Existing::Keep
-            },
+            existing,
         )
         .await?;
         crate::state::instances::commands::set_applied_content_set_loader_version(
@@ -583,7 +575,7 @@ async fn install_minecraft_inner(
         .directories
         .version_dir(&version_jar)
         .join(format!("{version_jar}.jar"));
-    let server_jar = state.directories.game_folders().server_jar(&version.id);
+    let server_jar = folders.server_jar(&version.id);
     if let Some(processors) = &version_info.processors {
         let libraries_dir = state.directories.libraries_dir();
 
@@ -1033,10 +1025,6 @@ pub async fn launch_minecraft(
         }
     }
 
-    let _ = download_log_config(state, &version_info, None, false, None)
-        .await
-        .context("downloading log config")?;
-
     let java_version = get_java_version_from_launch_context(
         context,
         &version_info,
@@ -1081,12 +1069,19 @@ pub async fn launch_minecraft(
         )));
     }
 
-    if let Some(path) = download::missing_runtime_file(
-        state,
-        &version_info,
-        &java_version.architecture,
+    let folders = state.directories.game_folders();
+    let installed = Install {
+        folders: &folders,
+        version: &version_info,
+        java_arch: &java_version.architecture,
         minecraft_updated,
-    )? {
+        existing: Existing::Keep,
+    };
+    installed
+        .log_config(state.as_ref())
+        .await
+        .context("downloading log config")?;
+    if let Some(path) = installed.missing_file()? {
         tracing::info!(instance_id = %instance.id, path = %path.display(), "Restoring missing Minecraft runtime files before launch");
         drop(runtime_lease);
         let execution_id = crate::install::install_existing_instance(

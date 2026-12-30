@@ -89,6 +89,7 @@ fn natives() -> Vec<u8> {
 fn files() -> Files {
     let index = json!({"objects": {
         "sounds/a.ogg": {"hash": "a".repeat(40), "size": 5},
+        "sounds/same.ogg": {"hash": "a".repeat(40), "size": 5},
     }});
     Files {
         files: HashMap::from([
@@ -115,6 +116,7 @@ fn version(assets: &str) -> ResolvedVersion {
         "downloads": {"client": file(CLIENT, 6), "server": file(SERVER, 6)},
         "id": "1.0",
         "libraries": [
+            {"name": "org:library:1", "downloads": {"artifact": file(LIBRARY, 7)}},
             {"name": "org:library:1", "downloads": {"artifact": file(LIBRARY, 7)}},
             {"name": "org:guess:1", "url": "https://maven.test/"},
             {
@@ -192,6 +194,7 @@ async fn a_game_gets_each_missing_file_once() {
             "libraries/org/library/1/library-1.jar".to_owned(),
             "natives/1.0/native.txt".to_owned(),
             "resources/sounds/a.ogg".to_owned(),
+            "resources/sounds/same.ogg".to_owned(),
             "versions/1.0/1.0.jar".to_owned(),
         ]
     );
@@ -203,7 +206,8 @@ async fn a_game_gets_each_missing_file_once() {
         (*hash == Hash::NotPublished) == (url == GUESS)
     }));
 
-    files.asked();
+    let asked = files.asked();
+    assert_eq!(asked.iter().filter(|url| *url == ASSET).count(), 1);
     game.game(&files, &|_, _| ()).await.unwrap();
     // Natives are unpacked again every time, and a guess that found nothing is made again.
     assert_eq!(files.asked(), [GUESS, NATIVES]);

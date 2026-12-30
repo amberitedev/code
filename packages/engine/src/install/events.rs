@@ -16,7 +16,16 @@ impl InstallProgressReporter {
         progress: Option<InstallProgress>,
         details: InstallPhaseDetails,
     ) -> crate::Result<()> {
-        self.0.update(phase, progress, details);
+        self.show(phase, progress, details);
         Ok(())
+    }
+
+    pub(crate) fn show(
+        &self,
+        phase: InstallPhaseId,
+        progress: Option<InstallProgress>,
+        details: InstallPhaseDetails,
+    ) {
+        self.0.update(phase, progress, details);
     }
 }
