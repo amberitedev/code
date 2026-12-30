@@ -304,9 +304,14 @@ pub async fn setup_minecraft_command(
             .into(),
         );
 
+        let requests = &minecraft.rules.requests;
+        child.set_requests(requests.clone());
         let address = local_programs.allow(child.get_address());
         args.extend(
-            child.get_jvm_arguments(address).into_iter().map(Into::into),
+            child
+                .get_jvm_arguments(address, requests)
+                .into_iter()
+                .map(Into::into),
         );
     }
 
@@ -376,7 +381,6 @@ pub async fn setup_minecraft_command(
             Err(err) => tracing::warn!("ignoring read-write path: {err:#}"),
         }
     }
-    read_write_paths.extend(signalrgb_effects_dir());
 
     let mut on_start: Vec<Box<dyn FnOnce(&mut SandboxChild) + Send + Sync>> =
         Vec::new();
@@ -560,19 +564,4 @@ fn replace_path_placeholder(argument: &str, path: &Path) -> OsString {
     result.push(path);
     result.push(suffix);
     result
-}
-
-/// Used by the illuminate mod (https://github.com/creeperkatze/mc-mods/blob/main/illuminate/)
-fn signalrgb_effects_dir() -> Option<PathBuf> {
-    if !cfg!(windows) {
-        return None;
-    }
-    let home = std::env::home_dir()?;
-    [
-        home.join("Documents"),
-        home.join("OneDrive").join("Documents"),
-    ]
-    .into_iter()
-    .map(|documents| documents.join("WhirlwindFX").join("Effects"))
-    .find(|effects| effects.is_dir())
 }

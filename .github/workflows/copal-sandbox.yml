@@ -1,7 +1,8 @@
 name: copal-sandbox
 
-# packages/copal/sandbox on the systems CI's Rust job does not build it for. Windows' tests start
-# real sandboxes. Runs only when the sandbox changes, and on manual runs.
+# The tests of packages/copal/sandbox, which start real sandboxes, on each system. CI's Rust job runs
+# them on Linux too, without the ones that need Bubblewrap. Runs only when the sandbox changes, and on
+# manual runs.
 
 on:
   push:
@@ -34,7 +35,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, macos-latest]
+        os: [windows-latest, macos-latest, ubuntu-latest]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     steps:
@@ -42,7 +43,15 @@ jobs:
         with:
           submodules: true
           persist-credentials: false
-      - run: cargo test -p copal-sandbox --all-features --locked --no-fail-fast
+      # Ubuntu keeps programs without a profile from making the namespaces that Bubblewrap needs.
+      - if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y bubblewrap xdg-dbus-proxy libseccomp-dev
+          sudo sysctl kernel.apparmor_restrict_unprivileged_userns=0
+          mkdir -m 700 "$RUNNER_TEMP/runtime"
+          echo "XDG_RUNTIME_DIR=$RUNNER_TEMP/runtime" >> "$GITHUB_ENV"
+      - run: cargo test -p copal-sandbox --all-features --locked --no-fail-fast -- --include-ignored
       # After the tests, so that a lint never hides their result.
       - if: ${{ !cancelled() }}
         run: cargo clippy -p copal-sandbox --all-features --all-targets --locked -- -D warnings

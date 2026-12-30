@@ -1,0 +1,372 @@
+//! Real sandboxes, started from this test program, that say what the system let them do.
+
+use std::{
+    io::{BufRead, BufReader, PipeReader, PipeWriter, Read},
+    net::{Ipv4Addr, TcpListener, TcpStream},
+    path::{Path, PathBuf},
+    sync::{Mutex, MutexGuard, PoisonError},
+};
+
+use crate::{
+    PathRule, SandboxChild, SandboxCommand, SandboxEnv, SandboxRules,
+    SandboxStdio,
+};
+
+/// The test that a sandbox runs. Outside of one it does nothing.
+pub(super) const INSIDE: &str = "backend::tests::inside";
+pub(super) const ACTIONS: &str = "COPAL_SANDBOX_TEST_ACTIONS";
+pub(super) const OK: &str = "ok";
+pub(super) const DENIED: &str = "permission denied";
+
+/// Tests change the permissions of the same folders above theirs, so they take turns.
+static TURN: Mutex<()> = Mutex::new(());
+
+/// One identity with its folders, taken back when dropped.
+pub(super) struct Fixture {
+    pub identity: String,
+    pub dir: tempfile::TempDir,
+    _turn: MutexGuard<'static, ()>,
+}
+
+impl Fixture {
+    pub fn new() -> Self {
+        let turn = TURN.lock().unwrap_or_else(PoisonError::into_inner);
+        let program = std::env::current_exe().unwrap();
+        Self {
+            identity: format!("CopalSandboxTest.{}", uuid::Uuid::now_v7()),
+            // Linux can't give a sandbox something in `/tmp`.
+            dir: if cfg!(target_os = "linux") {
+                tempfile::tempdir_in(program.parent().unwrap()).unwrap()
+            } else {
+                tempfile::tempdir().unwrap()
+            },
+            _turn: turn,
+        }
+    }
+
+    /// A folder with a file in it.
+    pub fn folder(&self, name: &str) -> PathBuf {
+        let folder = self.dir.path().join(name);
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("file.txt"), name).unwrap();
+        folder
+    }
+
+    pub fn command(
+        &self,
+        label: &'static str,
+        actions: &[String],
+    ) -> SandboxCommand {
+        SandboxCommand {
+            executable: std::env::current_exe().unwrap(),
+            args: ["--exact", INSIDE, "--nocapture", "--test-threads=1"]
+                .map(Into::into)
+                .into(),
+            extra_environment: [(ACTIONS.into(), actions.join("\n").into())]
+                .into(),
+            rules: SandboxRules {
+                environment: ["SystemRoot".into()].into(),
+                ..Default::default()
+            },
+            private_dir: self.dir.path().join("private").join(label),
+            label: label.into(),
+            // Never show an administrator prompt from a test.
+            may_elevate: false,
+            app_container_name: self.identity.clone().into(),
+            app_container_description: "copal-sandbox test".into(),
+            die_with_parent: true,
+            stdin: SandboxStdio::Pipe,
+            stdout: SandboxStdio::Pipe,
+            stderr: SandboxStdio::Inherit,
+            ..Default::default()
+        }
+    }
+
+    pub async fn start(&self, command: SandboxCommand) -> Running {
+        let mut child = SandboxEnv::new()
+            .await
+            .unwrap()
+            .spawn(command)
+            .await
+            .unwrap();
+        Running {
+            results: BufReader::new(child.stdout.take().unwrap()),
+            stdin: child.stdin.take(),
+            child,
+        }
+    }
+
+    /// What each action does in one sandbox with these rules.
+    async fn results(
+        &self,
+        rules: SandboxRules,
+        actions: &[String],
+    ) -> Vec<String> {
+        let mut command = self.command("a", actions);
+        command.rules = rules;
+        command.rules.environment.insert("SystemRoot".into());
+        let mut sandbox = self.start(command).await;
+        let results = actions.iter().map(|_| sandbox.next()).collect();
+        sandbox.finish().await;
+        results
+    }
+}
+
+#[cfg(windows)]
+impl Drop for Fixture {
+    fn drop(&mut self) {
+        self.take_back();
+    }
+}
+
+pub(super) struct Running {
+    pub child: SandboxChild,
+    pub stdin: Option<PipeWriter>,
+    results: BufReader<PipeReader>,
+}
+
+impl Running {
+    /// What the next action did.
+    pub fn next(&mut self) -> String {
+        next_result(&mut self.results)
+    }
+
+    /// Ends one that holds, by closing its input.
+    pub async fn finish(mut self) {
+        drop(self.stdin.take());
+        self.child.wait().await.unwrap();
+    }
+}
+
+/// The test harness prints lines of its own around ours.
+pub(super) fn next_result(output: &mut impl BufRead) -> String {
+    let mut seen = String::new();
+    loop {
+        let mut line = String::new();
+        let length = output.read_line(&mut line).unwrap();
+        assert_ne!(length, 0, "the sandbox ended without a result: {seen}");
+        if let Some((_, result)) = line.split_once("result:") {
+            return result.trim_end().to_owned();
+        }
+        seen.push_str(&line);
+    }
+}
+
+pub(super) fn action(name: &str, argument: impl std::fmt::Display) -> String {
+    format!("{name} {argument}")
+}
+
+pub(super) fn read(path: &Path) -> String {
+    action("read", path.join("file.txt").display())
+}
+
+pub(super) fn write(path: &Path) -> String {
+    action("write", path.join("file.txt").display())
+}
+
+#[test]
+fn inside() {
+    let Ok(actions) = std::env::var(ACTIONS) else {
+        return;
+    };
+    // Dropped at the end, so what an action made is there for as long as this runs.
+    let mut kept = Vec::<Box<dyn std::any::Any>>::new();
+    for action in actions.lines() {
+        let result = match act(action, &mut kept) {
+            Ok(result) => result,
+            Err(err) if err.kind() == std::io::ErrorKind::PermissionDenied => {
+                DENIED.to_owned()
+            }
+            Err(err) => format!("error: {err}"),
+        };
+        println!("\nresult:{result}");
+        if action == "hold" {
+            _ = std::io::stdin().read(&mut [0]);
+        }
+        if action == "park" {
+            loop {
+                std::thread::park();
+            }
+        }
+    }
+}
+
+fn act(
+    action: &str,
+    #[cfg_attr(
+        not(windows),
+        expect(
+            unused_variables,
+            reason = "only actions of Windows keep something"
+        )
+    )]
+    kept: &mut Vec<Box<dyn std::any::Any>>,
+) -> std::io::Result<String> {
+    let (name, argument) = action.split_once(' ').unwrap_or((action, ""));
+    match name {
+        "read" => _ = std::fs::read(argument)?,
+        "write" => std::fs::write(argument, "written")?,
+        "hold" | "park" => return Ok("holding".into()),
+        "connect" => {
+            _ = TcpStream::connect((
+                Ipv4Addr::LOCALHOST,
+                argument.parse().unwrap(),
+            ))?;
+        }
+        "variable" => {
+            if std::env::var_os(argument).is_none() {
+                return Ok("not set".into());
+            }
+        }
+        #[cfg(windows)]
+        _ => return super::windows::tests::act(action, kept),
+        #[cfg(not(windows))]
+        _ => panic!("unknown action {action}"),
+    }
+    Ok(OK.into())
+}
+
+/// A rule, what a sandbox does with it, and whether that works with the rule alone.
+struct Row {
+    rules: SandboxRules,
+    action: String,
+    works: bool,
+}
+
+/// A row for each rule that a program can notice on this system. None of it works without a rule.
+fn rows(fixture: &Fixture, port: u16) -> Vec<Row> {
+    let folder = fixture.folder("folder");
+    // A new rule stops this from compiling, so that it gets a row here, or a reason for none.
+    let SandboxRules {
+        // `blocks_beat_what_the_command_gives`
+        paths: _,
+        never: _,
+        folders: _,
+        registry_keys: _,
+        environment: _,
+        // Alone it only opens other computers, and a test needs none of those.
+        internet: _,
+        this_computer: _,
+        desktop: _,
+        // Need a desktop that is running.
+        portals: _,
+        // `api::service::tests`
+        requests: _,
+    } = SandboxRules::default();
+    vec![
+        Row {
+            rules: SandboxRules {
+                folders: vec![folder.clone()],
+                ..Default::default()
+            },
+            action: write(&folder),
+            works: true,
+        },
+        Row {
+            rules: SandboxRules {
+                environment: ["PATH".into()].into(),
+                ..Default::default()
+            },
+            action: action("variable", "PATH"),
+            works: true,
+        },
+        Row {
+            rules: SandboxRules {
+                this_computer: true,
+                // Linux can't tell them apart.
+                internet: cfg!(target_os = "linux"),
+                ..Default::default()
+            },
+            action: action("connect", port),
+            // Nobody gave the permission that Windows needs for it.
+            works: !cfg!(windows),
+        },
+        #[cfg(windows)]
+        Row {
+            rules: SandboxRules {
+                registry_keys: vec![registry_key(fixture)],
+                ..Default::default()
+            },
+            action: action("read-registry", registry_key(fixture)),
+            works: true,
+        },
+        #[cfg(target_os = "linux")]
+        Row {
+            rules: SandboxRules {
+                desktop: true,
+                ..Default::default()
+            },
+            // Where the sound server is.
+            action: action("variable", "PULSE_SERVER"),
+            works: true,
+        },
+    ]
+}
+
+#[cfg(windows)]
+fn registry_key(fixture: &Fixture) -> String {
+    format!(r"Software\{}", fixture.identity)
+}
+
+#[cfg_attr(target_os = "linux", ignore = "needs `bwrap` and `xdg-dbus-proxy`")]
+#[tokio::test]
+async fn each_rule_allows_one_thing_and_nothing_works_without_one() {
+    let fixture = Fixture::new();
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    let port = listener.local_addr().unwrap().port();
+    #[cfg(windows)]
+    let registry = winreg::RegKey::predef(winreg::enums::HKEY_CURRENT_USER);
+    #[cfg(windows)]
+    registry
+        .create_subkey(registry_key(&fixture))
+        .unwrap()
+        .0
+        .set_value("value", &"value")
+        .unwrap();
+
+    let rows = rows(&fixture, port);
+    let actions = rows
+        .iter()
+        .map(|row| row.action.clone())
+        .collect::<Vec<_>>();
+    let closed = fixture.results(SandboxRules::default(), &actions).await;
+    for (action, result) in actions.iter().zip(&closed) {
+        assert_ne!(result, OK, "{action} without a rule");
+    }
+    for (index, row) in rows.into_iter().enumerate() {
+        let results = fixture.results(row.rules, &actions).await;
+        for (other, action) in actions.iter().enumerate() {
+            let works = other == index && row.works;
+            assert_eq!(
+                results[other] == OK,
+                works,
+                "{action} with the rule for {}: {}",
+                row.action,
+                results[other]
+            );
+        }
+    }
+    #[cfg(windows)]
+    registry.delete_subkey(registry_key(&fixture)).unwrap();
+}
+
+#[cfg_attr(target_os = "linux", ignore = "needs `bwrap` and `xdg-dbus-proxy`")]
+#[tokio::test]
+async fn blocks_beat_what_the_command_gives() {
+    let fixture = Fixture::new();
+    let folder = fixture.folder("folder");
+    let mut command = fixture.command("a", &[read(&folder), write(&folder)]);
+    command.read_write_paths.push(folder.clone());
+    command.rules.paths = vec![PathRule::Unblock(folder.clone())];
+    command.rules.never = vec![PathRule::HardBlockWrite(folder.clone())];
+    let mut sandbox = fixture.start(command).await;
+    assert_eq!(sandbox.next(), OK);
+    assert_ne!(sandbox.next(), OK);
+    sandbox.finish().await;
+
+    let mut command = fixture.command("a", &[]);
+    command.read_only_paths.push(folder.clone());
+    command.rules.never = vec![PathRule::HardBlock(folder)];
+    let env = SandboxEnv::new().await.unwrap();
+    env.spawn(command).await.unwrap_err();
+}

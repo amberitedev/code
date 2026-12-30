@@ -1,7 +1,10 @@
-use std::path::{Path, PathBuf};
+use std::{
+    collections::BTreeSet,
+    path::{Path, PathBuf},
+};
 
 use crate::{
-    PathRule, SandboxRules,
+    PathRule, Requests, SandboxArg, SandboxRules,
     path_access::{normalize_path, resolve_existing},
 };
 
@@ -9,26 +12,102 @@ impl SandboxRules {
     /// What Minecraft and its mods need.
     pub fn game() -> Self {
         Self {
+            folders: signalrgb_effects_dir().into_iter().collect(),
+            registry_keys: vec![SIGNALRGB_REGISTRY_KEY.to_owned()],
+            environment: names(&[SYSTEM_ENVIRONMENT, DESKTOP_ENVIRONMENT]),
+            desktop: true,
+            portals: GAME_PORTALS.iter().copied().map(Into::into).collect(),
+            requests: Requests {
+                links: GAME_LINKS.iter().copied().map(Into::into).collect(),
+                choose_files: true,
+                dropped_files: true,
+            },
+            ..Self::server()
+        }
+    }
+
+    /// What a Minecraft server and its plugins need.
+    pub fn server() -> Self {
+        Self {
             paths: soft_path_rules(),
             never: hard_path_rules(),
-            registry_keys: vec![SIGNALRGB_REGISTRY_KEY.to_owned()],
-            environment: GAME_ENVIRONMENT
-                .iter()
-                .map(|name| (*name).into())
-                .collect(),
+            folders: Vec::new(),
+            registry_keys: Vec::new(),
+            environment: names(&[SYSTEM_ENVIRONMENT]),
             internet: true,
-            // Servers for testing, a database, and programs that show what a game does
+            // A server for testing, a database, and programs that show what a game does
             this_computer: true,
+            desktop: false,
+            portals: Vec::new(),
+            requests: Requests::default(),
         }
     }
 }
+
+fn names(lists: &[&[&'static str]]) -> BTreeSet<SandboxArg> {
+    lists.concat().into_iter().map(Into::into).collect()
+}
+
+/// What the links that a game may open start with.
+const GAME_LINKS: &[&str] = &[
+    "http://",
+    "https://",
+    // The folders of the game, such as the one with its resource packs
+    "file:///",
+    // Mods for controllers show Steam's keyboard and choose its button layout
+    "steam://close/keyboard",
+    "steam://forceinputappid/",
+    "steam://open/keyboard",
+    // Used by the illuminate mod
+    "signalrgb://effect/apply/",
+];
+
+/// The rest could be used to escape the sandbox or bypass its rules:
+///
+/// - Open files or run programs outside of the sandbox: Background, DynamicLauncher,
+///   Email, OpenURI, Print, Wallpaper
+/// - Access files without being checked by the path rules: FileChooser, Trash
+/// - Control or record the desktop: Clipboard, InputCapture, RemoteDesktop, ScreenCast,
+///   Screenshot
+/// - Access devices or credentials: Usb, experimental.Credential
+const GAME_PORTALS: &[&str] = &[
+    "Account",
+    "Camera",
+    "GameMode",
+    "GlobalShortcuts",
+    "Inhibit",
+    "Location",
+    "MemoryMonitor",
+    "NetworkMonitor",
+    "Notification",
+    "PowerProfileMonitor",
+    "ProxyResolver",
+    "Realtime",
+    "Secret",
+    "Settings",
+];
 
 /// Used by the illuminate mod (https://github.com/creeperkatze/mc-mods/blob/main/illuminate/)
 const SIGNALRGB_REGISTRY_KEY: &str =
     r"Software\WhirlwindFX\SignalRgb\effects\selected";
 
+/// The illuminate mod writes its effects here.
+fn signalrgb_effects_dir() -> Option<PathBuf> {
+    if !cfg!(windows) {
+        return None;
+    }
+    let home = std::env::home_dir()?;
+    [
+        home.join("Documents"),
+        home.join("OneDrive").join("Documents"),
+    ]
+    .into_iter()
+    .map(|documents| documents.join("WhirlwindFX").join("Effects"))
+    .find(|effects| effects.is_dir())
+}
+
 #[cfg(windows)]
-const GAME_ENVIRONMENT: &[&str] = &[
+const SYSTEM_ENVIRONMENT: &[&str] = &[
     "COMPUTERNAME",
     "HOME",
     "HOMEDRIVE",
@@ -67,7 +146,7 @@ const GAME_ENVIRONMENT: &[&str] = &[
 ];
 
 #[cfg(target_os = "macos")]
-const GAME_ENVIRONMENT: &[&str] = &[
+const SYSTEM_ENVIRONMENT: &[&str] = &[
     "PATH",
     "LANG",
     "LANGUAGE",
@@ -87,7 +166,7 @@ const GAME_ENVIRONMENT: &[&str] = &[
 ];
 
 #[cfg(target_os = "linux")]
-const GAME_ENVIRONMENT: &[&str] = &[
+const SYSTEM_ENVIRONMENT: &[&str] = &[
     "PATH",
     "LANG",
     "LANGUAGE",
@@ -104,6 +183,14 @@ const GAME_ENVIRONMENT: &[&str] = &[
     "LC_PAPER",
     "LC_TELEPHONE",
     "LC_TIME",
+    "TZ",
+];
+
+#[cfg(not(target_os = "linux"))]
+const DESKTOP_ENVIRONMENT: &[&str] = &[];
+
+#[cfg(target_os = "linux")]
+const DESKTOP_ENVIRONMENT: &[&str] = &[
     "GDMSESSION",
     "DESKTOP_SESSION",
     "DISPLAY",
@@ -113,7 +200,6 @@ const GAME_ENVIRONMENT: &[&str] = &[
     "XDG_SESSION_TYPE",
     "PIPEWIRE_REMOTE",
     "PULSE_SERVER",
-    "TZ",
     "DRI_PRIME",
     "MESA_LOADER_DRIVER_OVERRIDE",
     "MESA_VK_DEVICE_SELECT",

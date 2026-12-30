@@ -37,7 +37,7 @@ pub use backend::SandboxExitStatus;
 pub use error::SandboxError;
 pub use local_programs::LocalPrograms;
 pub use path_access::{PathPermission, PathRule};
-pub use rules::SandboxRules;
+pub use rules::{Requests, SandboxRules};
 pub use util::SandboxArg;
 
 use crate::{

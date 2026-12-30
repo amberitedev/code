@@ -79,7 +79,7 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::{
-    SandboxCommand, SandboxError, SandboxExitStatus,
+    SandboxCommand, SandboxError, SandboxExitStatus, SandboxRules,
     backend::{
         Backend, ExposedPath, SandboxChild, SandboxChildOp, SandboxEnv,
         SandboxHandle, SandboxHandleOp,
@@ -166,6 +166,19 @@ fn spawn(
     env: &AppContainerEnv,
     mut command: SandboxCommand,
 ) -> Result<crate::SandboxChild> {
+    let SandboxRules {
+        paths: _,
+        never: _,
+        folders: _,
+        registry_keys,
+        environment: _,
+        internet,
+        this_computer,
+        // Every AppContainer has these
+        desktop: _,
+        portals: _,
+        requests: _,
+    } = command.rules.clone();
     ensure!(
         !command.app_container_name.as_os_str().is_empty(),
         "a sandbox needs the name of its launcher"
@@ -240,7 +253,7 @@ fn spawn(
 
     let mut owned_capabilities: Vec<OwnedCapability> = Vec::new();
 
-    if command.rules.internet {
+    if internet {
         owned_capabilities
             .push(OwnedCapability::new(WinCapabilityInternetClientSid)?);
         owned_capabilities
@@ -379,9 +392,7 @@ fn spawn(
     }
 
     instance_grants.extend(
-        command
-            .rules
-            .registry_keys
+        registry_keys
             .iter()
             .filter_map(|key| Grant::from_registry_key(&identity_text, key)),
     );
@@ -535,7 +546,7 @@ fn spawn(
         );
     }
 
-    if command.rules.this_computer
+    if this_computer
         && !reaches_this_computer(&identity.as_psid(), false)
             .context("reading AppContainer network isolation")?
     {

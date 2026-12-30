@@ -26,6 +26,8 @@ mod linux;
 mod macos;
 pub mod noop;
 pub(super) mod pathset;
+#[cfg(all(test, feature = "os-sandbox"))]
+mod tests;
 #[cfg(unix)]
 mod unix;
 #[cfg(windows)]
@@ -109,6 +111,7 @@ impl SandboxCommand {
         read_only_paths.append(&mut self.shared_read_only_paths);
         let mut requested_write_paths =
             std::mem::take(&mut self.read_write_paths);
+        requested_write_paths.append(&mut self.rules.folders);
 
         read_only_paths.push(resolve_path(&self.executable)?);
         if let Some(working) = self.working_directory.clone() {

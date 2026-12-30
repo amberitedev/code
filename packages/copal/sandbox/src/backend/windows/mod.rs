@@ -62,7 +62,7 @@ mod relay;
 pub(crate) mod runas;
 mod sid;
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;
 
 pub(crate) use appcontainer::AppContainerChild;
 pub use appcontainer::WindowsSandboxHandle;

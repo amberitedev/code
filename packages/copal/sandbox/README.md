@@ -80,6 +80,15 @@ The general flow of spawning a sandboxed process is:
 
   This starts the sandboxed process, and gives us back a `SandboxChild`, which we can use to wait for process termination, or kill the process, or anything else we need to do.
 
+# What a sandbox may do
+
+`SandboxRules` is the whole answer, and a rule that isn't set allows nothing. What games and servers get by default is in one file, [`default_rules.rs`](src/default_rules.rs), with a reason next to what isn't obvious. When a mod turns out to need something, that is the place to add it.
+
+The backends only translate the rules. Each one names every rule, so a new one doesn't compile until all of them say what it means there, and `backend/tests.rs` until it has a test. What a system can't do:
+
+- Windows can't keep a sandbox from the `desktop`, and `this_computer` needs a permission. See below.
+- Linux can't tell `internet` from `this_computer`, so a start with only one of them fails.
+
 # One sandbox cannot reach another
 
 On Linux and macOS each process gets its own rules. On Windows every sandbox has the same AppContainer identity, because two identities can't connect to each other and a game could then not join a server on the same computer. What keeps them apart is a label per game or server:

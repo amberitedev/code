@@ -8,11 +8,6 @@ pub async fn open_url(
         SandboxHandle,
     >,
 ) {
-    assert!(matches!(
-        url.scheme(),
-        "http" | "https" | "steam" | "signalrgb"
-    ));
-
     #[cfg(target_os = "linux")]
     {
         let result = ashpd::desktop::open_uri::OpenFileRequest::default()
