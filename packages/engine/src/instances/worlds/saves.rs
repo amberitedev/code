@@ -142,7 +142,7 @@ impl SavedWorld {
         // on Windows, the write would fail as an I/O error, not as a lock held.
         async {
             lock.write_all("☃".as_bytes()).await?;
-            lock.sync_all().await
+            crate::util::io::finish(&mut lock).await
         }
         .await
         .map_err(|error| defect(error.into()))?;
