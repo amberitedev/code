@@ -120,7 +120,9 @@ impl Handlers {
         self.on_instance(&call, &id).await?;
         let patch = to_engine_edit(update)
             .map_err(|error| Failure::Fail(error.into()))?;
-        instance::edit(&self.engine, &id, patch)
+        self.engine
+            .instances
+            .edit(&id, patch)
             .await
             .map(drop)
             .map_err(defect)

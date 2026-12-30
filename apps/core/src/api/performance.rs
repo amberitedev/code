@@ -156,15 +156,17 @@ pub(super) async fn edit_launch(
     id: &str,
     launch: InstanceLaunchOverridesPatch,
 ) -> Result<(), ApiError> {
-    engine::instance::edit(
-        &state.engine,
-        id,
-        EditInstance {
-            launch_overrides: Some(launch),
-            ..Default::default()
-        },
-    )
-    .await
-    .map(drop)
-    .map_err(api_error)
+    state
+        .engine
+        .instances
+        .edit(
+            id,
+            EditInstance {
+                launch_overrides: Some(launch),
+                ..Default::default()
+            },
+        )
+        .await
+        .map(drop)
+        .map_err(api_error)
 }

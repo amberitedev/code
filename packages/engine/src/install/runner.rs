@@ -12,6 +12,7 @@ use super::shared_instance::{
     shared_instance_update_requires_full_apply,
 };
 use crate::ErrorKind;
+use crate::api::instance::resolve_icon_path;
 use crate::api::pack::install_from::{
     CreatePack, CreatePackLocation, generate_pack_from_file,
     generate_pack_from_version_id_with_reporter, get_instance_from_pack,
@@ -23,7 +24,6 @@ use crate::api::pack::install_mrpack::{
 use crate::api::pack::sandboxed_install::{instance_dir, open_folder};
 use crate::state::content_store::validate_relative;
 use crate::state::instances::adapters::sqlite::{content_rows, instance_rows};
-use crate::state::instances::commands::resolve_icon_path;
 use crate::state::{
     CachedEntry, ClientConfig, ContentSourceKind, Engine, InstanceInstallStage,
     InstanceKind, InstanceLink, ModLoader, ProjectType,
@@ -197,17 +197,18 @@ pub(crate) async fn apply_post_install_edit(
         edit.icon_path = Some(icon_path);
     }
 
-    crate::api::instance::edit(
-        state,
-        instance_id,
-        crate::state::instances::commands::EditInstance {
-            name: edit.name,
-            icon_path: edit.icon_path,
-            link: edit.link,
-            ..Default::default()
-        },
-    )
-    .await?;
+    state
+        .instances
+        .edit(
+            instance_id,
+            crate::state::EditInstance {
+                name: edit.name,
+                icon_path: edit.icon_path,
+                link: edit.link,
+                ..Default::default()
+            },
+        )
+        .await?;
     crate::changes::instance(&state.pool, instance_id);
 
     Ok(())
@@ -381,9 +382,7 @@ pub(crate) async fn instance_icon_is_replaceable(
             .flatten()
             .and_then(|project| project.icon_url.flatten())
     {
-        pack_icons.push(
-            crate::api::instance::cache_remote_icon(state, &icon_url).await,
-        );
+        pack_icons.push(state.icons.cache_remote(&icon_url).await);
     }
     let override_icon = state
         .directories
@@ -391,10 +390,7 @@ pub(crate) async fn instance_icon_is_replaceable(
         .join(&metadata.instance.path)
         .join("icon.png");
     if tokio::fs::try_exists(&override_icon).await.unwrap_or(false) {
-        pack_icons.push(
-            crate::api::instance::cache_icon_from_path(&override_icon, state)
-                .await,
-        );
+        pack_icons.push(state.icons.cache_file(&override_icon).await);
     }
 
     Ok(pack_icons
@@ -737,7 +733,9 @@ pub(crate) async fn lock_instance(
     state
         .instance_locks
         .content(instance_id, async {
-            if crate::state::instance_has_running_process(instance_id, state)
+            if state
+                .process_manager
+                .is_running(instance_id, state.pool())
                 .await?
             {
                 bail!(ErrorKind::InputError(
@@ -856,13 +854,7 @@ mod tests {
                 }),
                 ..Default::default()
             };
-            crate::state::edit_instance(id, link, &engine)
-                .await
-                .unwrap();
-            let metadata = crate::state::get_instance(id, &engine.pool)
-                .await
-                .unwrap()
-                .unwrap();
+            let metadata = engine.instances.edit(id, link).await.unwrap();
             assert_eq!(
                 recorded_pack_paths(&metadata, &engine).await.unwrap(),
                 ["icon.png", "both.txt", own]

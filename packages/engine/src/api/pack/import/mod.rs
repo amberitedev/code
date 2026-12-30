@@ -384,10 +384,7 @@ pub async fn recache_icon(
     icon_path: PathBuf,
 ) -> crate::Result<Option<PathBuf>> {
     if tokio::fs::try_exists(&icon_path).await.unwrap_or(false) {
-        Ok(Some(
-            crate::api::instance::cache_icon_from_path(&icon_path, state)
-                .await?,
-        ))
+        Ok(Some(state.icons.cache_file(&icon_path).await?))
     } else {
         // could not find icon (for instance, prism default icon, etc)
         Ok(None)
@@ -449,7 +446,10 @@ async fn copy_dotminecraft_with_reporter_inner(
     };
     let mut managed_paths = std::collections::HashSet::new();
     if let Some(source) = &source_instance {
-        if crate::state::instance_has_running_process(&source.id, state).await?
+        if state
+            .process_manager
+            .is_running(&source.id, state.pool())
+            .await?
         {
             bail!(ErrorKind::InputError(
                 "stop the source instance before duplicating it".to_string(),

@@ -164,9 +164,7 @@ impl Core {
                 .map(engine::rpc::to_engine_release_channel),
             ..Default::default()
         };
-        engine::instance::edit(&self.engine, &id, edit)
-            .await
-            .map_err(die)?;
+        self.engine.instances.edit(&id, edit).await.map_err(die)?;
         activity::log(&self.db, &caller, Some(&id), Action::SettingsChanged {})
             .await;
         Ok(())

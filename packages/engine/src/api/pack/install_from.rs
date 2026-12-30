@@ -335,21 +335,22 @@ pub(crate) async fn generate_pack_from_version_id_with_reporter(
         version.game_versions.first().filter(|_| installs)
     {
         let game_version = game_version.clone();
-        crate::api::instance::edit(
-            state,
-            &instance_id,
-            EditInstance {
-                content_set_patch: Some(AppliedContentSetPatch {
-                    source_kind: None,
-                    game_version: Some(game_version),
-                    protocol_version: Some(None),
-                    loader: Some(loader),
-                    loader_version: None,
-                }),
-                ..EditInstance::default()
-            },
-        )
-        .await?;
+        state
+            .instances
+            .edit(
+                &instance_id,
+                EditInstance {
+                    content_set_patch: Some(AppliedContentSetPatch {
+                        source_kind: None,
+                        game_version: Some(game_version),
+                        protocol_version: Some(None),
+                        loader: Some(loader),
+                        loader_version: None,
+                    }),
+                    ..EditInstance::default()
+                },
+            )
+            .await?;
     }
 
     let url = version
@@ -445,7 +446,7 @@ pub(crate) async fn generate_pack_from_version_id_with_reporter(
         )
         .await?;
 
-        Some(crate::api::instance::cache_icon(icon_bytes, state).await?)
+        Some(state.icons.cache(icon_bytes).await?)
     } else {
         None
     };
@@ -607,37 +608,40 @@ pub async fn set_instance_information(
         }
         _ => None,
     };
-    crate::api::instance::edit(
-        state,
-        &instance_id,
-        EditInstance {
-            install_stage: Some(InstanceInstallStage::PackInstalling),
-            name: if matches!(&link, Some(InstanceLink::SharedInstance { .. }))
-            {
-                None
-            } else {
-                Some(
-                    description
-                        .override_title
-                        .clone()
-                        .unwrap_or_else(|| backup_name.to_string()),
-                )
+    state
+        .instances
+        .edit(
+            &instance_id,
+            EditInstance {
+                install_stage: Some(InstanceInstallStage::PackInstalling),
+                name: if matches!(
+                    &link,
+                    Some(InstanceLink::SharedInstance { .. })
+                ) {
+                    None
+                } else {
+                    Some(
+                        description
+                            .override_title
+                            .clone()
+                            .unwrap_or_else(|| backup_name.to_string()),
+                    )
+                },
+                icon_path: description
+                    .icon
+                    .as_ref()
+                    .map(|icon| Some(icon.to_string_lossy().to_string())),
+                link,
+                content_set_patch: Some(AppliedContentSetPatch {
+                    source_kind,
+                    game_version: Some(game_version.clone()),
+                    protocol_version: Some(None),
+                    loader: Some(mod_loader),
+                    loader_version: Some(loader_version.clone().map(|x| x.id)),
+                }),
+                ..EditInstance::default()
             },
-            icon_path: description
-                .icon
-                .as_ref()
-                .map(|icon| Some(icon.to_string_lossy().to_string())),
-            link,
-            content_set_patch: Some(AppliedContentSetPatch {
-                source_kind,
-                game_version: Some(game_version.clone()),
-                protocol_version: Some(None),
-                loader: Some(mod_loader),
-                loader_version: Some(loader_version.clone().map(|x| x.id)),
-            }),
-            ..EditInstance::default()
-        },
-    )
-    .await?;
+        )
+        .await?;
     Ok(())
 }

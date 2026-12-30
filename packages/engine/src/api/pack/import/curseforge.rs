@@ -118,7 +118,7 @@ pub async fn import_curseforge(
             &state.sessions,
         )
         .await?;
-        icon = Some(crate::api::instance::cache_icon(icon_bytes, state).await?);
+        icon = Some(state.icons.cache(icon_bytes).await?);
     }
 
     // base mod loader is always None for vanilla
@@ -137,54 +137,60 @@ pub async fn import_curseforge(
         )
         .await?;
 
-        crate::api::instance::edit(
-            state,
-            instance_id,
-            EditInstance {
-                install_stage: Some(InstanceInstallStage::PackInstalling),
-                name: Some(
-                    override_title
-                        .clone()
-                        .unwrap_or_else(|| backup_name.to_string()),
-                ),
-                icon_path: Some(
-                    icon.clone().map(|x| x.to_string_lossy().to_string()),
-                ),
-                content_set_patch: Some(AppliedContentSetPatch {
-                    source_kind: None,
-                    game_version: Some(game_version.clone()),
-                    protocol_version: Some(None),
-                    loader: Some(mod_loader),
-                    loader_version: Some(loader_version.clone().map(|x| x.id)),
-                }),
-                ..EditInstance::default()
-            },
-        )
-        .await?;
+        state
+            .instances
+            .edit(
+                instance_id,
+                EditInstance {
+                    install_stage: Some(InstanceInstallStage::PackInstalling),
+                    name: Some(
+                        override_title
+                            .clone()
+                            .unwrap_or_else(|| backup_name.to_string()),
+                    ),
+                    icon_path: Some(
+                        icon.clone().map(|x| x.to_string_lossy().to_string()),
+                    ),
+                    content_set_patch: Some(AppliedContentSetPatch {
+                        source_kind: None,
+                        game_version: Some(game_version.clone()),
+                        protocol_version: Some(None),
+                        loader: Some(mod_loader),
+                        loader_version: Some(
+                            loader_version.clone().map(|x| x.id),
+                        ),
+                    }),
+                    ..EditInstance::default()
+                },
+            )
+            .await?;
     } else {
-        crate::api::instance::edit(
-            state,
-            instance_id,
-            EditInstance {
-                name: Some(
-                    override_title
-                        .clone()
-                        .unwrap_or_else(|| backup_name.to_string()),
-                ),
-                icon_path: Some(
-                    icon.clone().map(|x| x.to_string_lossy().to_string()),
-                ),
-                content_set_patch: Some(AppliedContentSetPatch {
-                    source_kind: None,
-                    game_version: Some(minecraft_instance.game_version.clone()),
-                    protocol_version: Some(None),
-                    loader: Some(ModLoader::Vanilla),
-                    loader_version: Some(None),
-                }),
-                ..EditInstance::default()
-            },
-        )
-        .await?;
+        state
+            .instances
+            .edit(
+                instance_id,
+                EditInstance {
+                    name: Some(
+                        override_title
+                            .clone()
+                            .unwrap_or_else(|| backup_name.to_string()),
+                    ),
+                    icon_path: Some(
+                        icon.clone().map(|x| x.to_string_lossy().to_string()),
+                    ),
+                    content_set_patch: Some(AppliedContentSetPatch {
+                        source_kind: None,
+                        game_version: Some(
+                            minecraft_instance.game_version.clone(),
+                        ),
+                        protocol_version: Some(None),
+                        loader: Some(ModLoader::Vanilla),
+                        loader_version: Some(None),
+                    }),
+                    ..EditInstance::default()
+                },
+            )
+            .await?;
     }
 
     // Copy in contained folders as overrides

@@ -1,7 +1,7 @@
 use crate::Engine;
 use crate::state::LauncherFeatureVersion;
 
-use super::edit_instance::EditInstance;
+use crate::instances::EditInstance;
 
 pub(crate) async fn refresh_all_instances(state: &Engine) -> crate::Result<()> {
     let instances = crate::state::instances::adapters::sqlite::instance_rows::list_instances(
@@ -18,16 +18,17 @@ pub(crate) async fn refresh_all_instances(state: &Engine) -> crate::Result<()> {
             continue;
         }
 
-        super::edit_instance::edit_instance(
-            &instance.id,
-            EditInstance {
-                install_stage: None,
-                launcher_feature_version,
-                ..EditInstance::default()
-            },
-            state,
-        )
-        .await?;
+        state
+            .instances
+            .apply_edit(
+                &instance.id,
+                EditInstance {
+                    install_stage: None,
+                    launcher_feature_version,
+                    ..EditInstance::default()
+                },
+            )
+            .await?;
     }
 
     Ok(())

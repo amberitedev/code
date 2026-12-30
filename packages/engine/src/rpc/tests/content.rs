@@ -334,7 +334,7 @@ async fn a_linked_modpack_modrinth_no_longer_has_is_not_found() {
         }),
         ..Default::default()
     };
-    crate::instance::edit(&engine, "mine", link).await.unwrap();
+    engine.instances.edit("mine", link).await.unwrap();
     not_found(&page, "GetProject:p", "ProjectNotFound").await;
     not_found(&page, "GetVersion:v", "VersionNotFound").await;
 
@@ -392,7 +392,9 @@ async fn an_addon_of_a_server_is_named_as_it_is() {
         }),
         ..Default::default()
     };
-    crate::state::edit_instance("mine", share_without_pack, &engine)
+    engine
+        .instances
+        .apply_edit("mine", share_without_pack)
         .await
         .unwrap();
     assert_eq!(failed(client.call(repair()).await), "FollowsNoPack");

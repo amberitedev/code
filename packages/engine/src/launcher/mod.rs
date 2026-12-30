@@ -1062,7 +1062,11 @@ pub async fn launch_minecraft(
     let env_args = Vec::from(env_args);
 
     // Check if instance has a running process, and reject running the command if it does
-    if crate::state::instance_has_running_process(&instance.id, state).await? {
+    if state
+        .process_manager
+        .is_running(&instance.id, state.pool())
+        .await?
+    {
         bail!(ErrorKind::LauncherError(format!(
             "instance {} is already running",
             instance.id
@@ -1210,7 +1214,7 @@ pub async fn launch_minecraft(
             .recover(Some(&instance.id))
             .await
             .context("recovering interrupted content changes")?;
-        if crate::state::instance_has_running_process(&instance.id, state).await? {
+        if state.process_manager.is_running(&instance.id, state.pool()).await? {
             bail!(ErrorKind::LauncherError(format!(
                 "instance {} is already running",
                 instance.id

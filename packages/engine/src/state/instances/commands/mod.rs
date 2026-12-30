@@ -1,15 +1,3 @@
-mod create_instance;
-pub use self::create_instance::CreateInstance;
-pub(crate) use self::create_instance::{
-    create_instance, free_instance_folder, resolve_icon_path,
-};
-
-mod edit_instance;
-pub(crate) use self::edit_instance::edit_instance;
-pub use self::edit_instance::{
-    AppliedContentSetPatch, EditInstance, InstanceLaunchOverridesPatch,
-};
-
 mod get_instance;
 pub use self::get_instance::InstanceMetadata;
 pub use self::get_instance::{get_instance, list_instances};
@@ -34,9 +22,6 @@ mod embedded_content_metadata;
 pub(crate) use self::embedded_content_metadata::{
     infer_project_type_path, names_client_only,
 };
-
-mod remove_instance;
-pub(crate) use self::remove_instance::*;
 
 mod refresh_instances;
 pub(crate) use self::refresh_instances::*;

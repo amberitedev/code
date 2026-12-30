@@ -1,8 +1,9 @@
-use crate::ErrorKind;
+use crate::instances::Lookups;
+use crate::launcher::get_loader_version_from_profile;
 use crate::state::instances::adapters::sqlite::instance_rows;
 use crate::state::{
-    CreateInstance, EditInstance, Engine, InstanceKind, InstanceLink,
-    InstanceMetadata, ModLoader,
+    CreateInstance, Engine, InstanceKind, InstanceLink, InstanceMetadata,
+    ModLoader,
 };
 
 use std::future::Future;
@@ -53,71 +54,39 @@ async fn create_inner(
     id: Option<String>,
     folder: Option<String>,
 ) -> crate::Result<InstanceMetadata> {
-    let instance = crate::state::create_instance(
-        CreateInstance {
-            kind,
-            id,
-            name,
-            path: folder,
-            game_version,
-            loader: modloader,
+    let (side, version) = (kind.side(), game_version.clone());
+    let lookups = async move {
+        let loader_version = if modloader == ModLoader::Vanilla {
+            None
+        } else {
+            get_loader_version_from_profile(
+                state,
+                &version,
+                modloader,
+                loader_version.as_deref(),
+                side,
+            )
+            .await?
+            .map(|version| version.id)
+        };
+        let icon_path =
+            super::resolve_icon_path(icon_path.as_deref(), true, state).await?;
+        Ok(Lookups {
             loader_version,
             icon_path,
-            icon_config,
-            link,
-        },
-        state,
-    )
-    .await?;
-
-    let result = async {
-        crate::changes::instance(&state.pool, &instance.id);
-
-        crate::state::get_instance(&instance.id, &state.pool)
-            .await?
-            .ok_or(
-                ErrorKind::InputError(
-                    "created instance could not be loaded".to_string(),
-                )
-                .into(),
-            )
-    }
-    .await;
-
-    if result.is_err() {
-        let _ = crate::state::remove_instance(&instance.id, state).await;
-    }
-
-    result
-}
-
-pub async fn edit(
-    state: &Engine,
-    instance_id: &str,
-    patch: EditInstance,
-) -> crate::Result<InstanceMetadata> {
-    if patch.content_set_patch.is_some()
-        || patch.link.is_some()
-        || patch.update_channel.is_some()
-        || patch.install_stage.is_some()
-    {
-        let instance =
-            instance_rows::get_instance_by_id(instance_id, &state.pool)
-                .await?
-                .ok_or(ErrorKind::InputError("unknown instance".to_string()))?;
-        super::projects::ensure_installation_content_unlocked(
-            instance.install_stage,
-        )?;
-    }
-    crate::state::edit_instance(instance_id, patch, state).await?;
-
-    let instance = crate::state::get_instance(instance_id, &state.pool)
-        .await?
-        .ok_or(ErrorKind::InputError("unknown instance".to_string()))?;
-
-    crate::changes::instance(&state.pool, &instance.instance.id);
-
-    Ok(instance)
+        })
+    };
+    let input = CreateInstance {
+        kind,
+        id,
+        name,
+        path: folder,
+        game_version,
+        loader: modloader,
+        icon_config,
+        link,
+    };
+    state.instances.create(input, lookups).await
 }
 
 /// Fails with [`LinkError::HasServers`](crate::instances::links::LinkError) while servers are linked to the instance.
@@ -132,7 +101,7 @@ pub async fn remove(state: &Engine, instance_id: &str) -> crate::Result<()> {
         .await?
         .is_some()
     {
-        crate::state::remove_instance(instance_id, state).await?;
+        state.instances.remove(instance_id).await?;
     }
     crate::api::pack::sandboxed_install::forget_server_pack(state, instance_id)
         .await?;
@@ -153,7 +122,7 @@ mod tests {
     use crate::state::tests::{add_instance, add_server, engine, write};
     use crate::state::{
         AccessState, AppliedContentSetPatch, AutoStart, ClientConfig,
-        ServerConfig,
+        EditInstance, ServerConfig,
     };
 
     #[tokio::test]
@@ -202,11 +171,7 @@ mod tests {
             assert!(linked.is_err(), "{child} was linked to {parent}");
         }
         // A removal that skips the check is stopped by the database, before any file goes.
-        assert!(
-            crate::state::remove_instance("player", &engine)
-                .await
-                .is_err()
-        );
+        assert!(engine.instances.remove("player").await.is_err());
         assert!(world.exists());
 
         engine.links.unlink("server").await.unwrap();
@@ -241,7 +206,7 @@ mod tests {
                 }),
                 ..Default::default()
             };
-            let server = edit(&engine, "server", change).await.unwrap();
+            let server = engine.instances.edit("server", change).await.unwrap();
             assert_eq!(server.applied_content_set.game_version, version);
             assert_eq!(server.parent_id.as_deref(), Some("player"));
         }

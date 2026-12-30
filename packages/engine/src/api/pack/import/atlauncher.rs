@@ -236,35 +236,36 @@ async fn import_atlauncher_unmanaged(
         }
         _ => None,
     };
-    crate::api::instance::edit(
-        state,
-        instance_id,
-        EditInstance {
-            install_stage: Some(InstanceInstallStage::PackInstalling),
-            name: Some(
-                description
-                    .override_title
-                    .clone()
-                    .unwrap_or_else(|| backup_name.to_string()),
-            ),
-            icon_path: Some(
-                description
-                    .icon
-                    .clone()
-                    .map(|x| x.to_string_lossy().to_string()),
-            ),
-            link,
-            content_set_patch: Some(AppliedContentSetPatch {
-                source_kind: None,
-                game_version: Some(game_version.clone()),
-                protocol_version: Some(None),
-                loader: Some(mod_loader),
-                loader_version: Some(loader_version.clone().map(|x| x.id)),
-            }),
-            ..EditInstance::default()
-        },
-    )
-    .await?;
+    state
+        .instances
+        .edit(
+            instance_id,
+            EditInstance {
+                install_stage: Some(InstanceInstallStage::PackInstalling),
+                name: Some(
+                    description
+                        .override_title
+                        .clone()
+                        .unwrap_or_else(|| backup_name.to_string()),
+                ),
+                icon_path: Some(
+                    description
+                        .icon
+                        .clone()
+                        .map(|x| x.to_string_lossy().to_string()),
+                ),
+                link,
+                content_set_patch: Some(AppliedContentSetPatch {
+                    source_kind: None,
+                    game_version: Some(game_version.clone()),
+                    protocol_version: Some(None),
+                    loader: Some(mod_loader),
+                    loader_version: Some(loader_version.clone().map(|x| x.id)),
+                }),
+                ..EditInstance::default()
+            },
+        )
+        .await?;
 
     // Moves .minecraft folder over (ie: overrides such as resourcepacks, mods, etc)
     finish_import(instance_id, minecraft_folder, state, reporter, details)

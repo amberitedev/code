@@ -235,55 +235,6 @@ pub(crate) async fn running_process_start_times(
     .await?)
 }
 
-pub async fn instance_has_running_process(
-    instance_id: &str,
-    state: &crate::Engine,
-) -> crate::Result<bool> {
-    if state
-        .process_manager
-        .get_all()
-        .iter()
-        .any(|process| process.instance_id == instance_id)
-    {
-        return Ok(true);
-    }
-
-    let processes = sqlx::query!(
-        "
-		SELECT pid, start_time
-		FROM processes
-		WHERE instance_id = ?
-		",
-        instance_id,
-    )
-    .fetch_all(&state.pool)
-    .await?;
-    if processes.is_empty() {
-        return Ok(false);
-    }
-    let start_times = running_process_start_times(
-        processes.iter().map(|process| process.pid).collect(),
-    )
-    .await?;
-    let mut running = false;
-    for process in processes {
-        let process_is_running =
-            start_times.get(&process.pid).is_some_and(|started_at| {
-                started_at.abs_diff(process.start_time) <= 2
-            });
-        if process_is_running {
-            running = true;
-        } else {
-            clear_persisted_process(
-                &state.pool,
-                Some((process.pid, process.start_time)),
-            )
-            .await;
-        }
-    }
-    Ok(running)
-}
-
 pub struct ProcessManager {
     processes: DashMap<Uuid, Process>,
     running: SubscriptionRef<Vec<ProcessMetadata>>,
@@ -339,6 +290,56 @@ impl ProcessManager {
             state,
         )
         .await;
+    }
+
+    /// Whether the instance runs here, or was left running by an earlier start of this program.
+    pub async fn is_running(
+        &self,
+        instance_id: &str,
+        pool: &SqliteClient,
+    ) -> crate::Result<bool> {
+        if self
+            .get_all()
+            .iter()
+            .any(|process| process.instance_id == instance_id)
+        {
+            return Ok(true);
+        }
+
+        let processes = sqlx::query!(
+            "
+		SELECT pid, start_time
+		FROM processes
+		WHERE instance_id = ?
+		",
+            instance_id,
+        )
+        .fetch_all(pool)
+        .await?;
+        if processes.is_empty() {
+            return Ok(false);
+        }
+        let start_times = running_process_start_times(
+            processes.iter().map(|process| process.pid).collect(),
+        )
+        .await?;
+        let mut running = false;
+        for process in processes {
+            let process_is_running =
+                start_times.get(&process.pid).is_some_and(|started_at| {
+                    started_at.abs_diff(process.start_time) <= 2
+                });
+            if process_is_running {
+                running = true;
+            } else {
+                clear_persisted_process(
+                    pool,
+                    Some((process.pid, process.start_time)),
+                )
+                .await;
+            }
+        }
+        Ok(running)
     }
 
     /// A game's buffered lines, and the sequence number of the last message they hold.

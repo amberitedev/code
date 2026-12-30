@@ -6,12 +6,9 @@ pub use self::model::*;
 
 pub mod adapters;
 pub mod commands;
-pub use self::commands::{
-    AppliedContentSetPatch, CreateInstance, EditInstance,
-    InstanceLaunchOverridesPatch, InstanceMetadata,
-};
+pub use self::commands::InstanceMetadata;
 pub(crate) use self::commands::{
-    attach_shared_instance, clear_shared_instance,
+    attach_shared_instance, clear_shared_instance, mark_shared_instance_stale,
     set_shared_instance_pushed_version, set_shared_instance_quarantined,
     set_shared_instance_restored_from_remote, set_shared_instance_sync_status,
     shared_instance_pushed_version,
@@ -23,11 +20,10 @@ pub(crate) use self::commands::{
     list_content_rows, list_content_sets, list_linked_modpack_content,
     read_linked_modpack, refresh_content_updates, sync_content_files,
 };
-pub(crate) use self::commands::{
-    create_instance, edit_instance, get_instances_metadata,
-    refresh_all_instances, remove_instance,
-};
 pub use self::commands::{get_instance, list_instances};
+pub(crate) use self::commands::{
+    get_instances_metadata, refresh_all_instances,
+};
 pub(crate) mod watcher;
 
 pub(crate) use adapters::sqlite::content_rows::{

@@ -1,53 +1,53 @@
-use crate::ErrorKind;
-use crate::state::Engine;
-use crate::state::instances::adapters::sqlite::instance_rows;
-use crate::util::io;
 use anyhow::bail;
 
-pub(crate) async fn remove_instance(
-    instance_id: &str,
-    state: &Engine,
-) -> crate::Result<()> {
-    let instance = instance_rows::get_instance_by_id(instance_id, &state.pool)
-        .await?
-        .ok_or(crate::ErrorKind::InputError("unknown instance".to_string()))?;
-    // A host pass in flight, such as the App's synced options, writes into the folder this deletes.
-    let _host_guard = state.hooks().removing(state).await;
-    state
-        .instance_locks
+use super::Instances;
+use crate::ErrorKind;
+use crate::state::instances::adapters::sqlite::instance_rows;
+use crate::util::io;
+
+impl Instances {
+    /// Deletes the instance with its files. [`crate::instance::remove`] first ends what works on it.
+    pub(crate) async fn remove(&self, instance_id: &str) -> crate::Result<()> {
+        let instance =
+            instance_rows::get_instance_by_id(instance_id, &self.pool)
+                .await?
+                .ok_or(crate::ErrorKind::InputError(
+                    "unknown instance".to_string(),
+                ))?;
+        // A host pass in flight, such as the App's synced options, writes into the folder this deletes.
+        let _host_guard = self.hooks.removing().await;
+        self
+        .locks
         .content(instance_id, async {
-            state
-                .content_store
+            self
+                .store
                 .with_files(async {
-                    let _store_lease = state.content_store.lease().await;
-                    if crate::state::instance_has_running_process(
-                        instance_id,
-                        state,
-                    )
+                    let _store_lease = self.store.lease().await;
+                    if self.processes.is_running(instance_id, &self.pool)
                     .await?
                     {
                         bail!(ErrorKind::InputError(
                             "stop this instance before removing it".to_string(),
                         ));
                     }
-                    state.content_store.recover(Some(instance_id)).await?;
+                    self.store.recover(Some(instance_id)).await?;
 
                     let row = instance_rows::delete_instance_by_id(
                         &instance.id,
-                        &state.pool,
+                        &self.pool,
                     );
                     let files = async {
-                        super::super::watcher::unwatch_instance_folder(
+                        crate::state::instances::watcher::unwatch_instance_folder(
                             &instance,
-                            &state.file_watcher,
-                            &state.directories,
+                            &self.watcher,
+                            &self.directories,
                         )
                         .await;
-                        let path = state
+                        let path = self
                             .directories
                             .instances_dir()
                             .join(&instance.path);
-                        let private = state
+                        let private = self
                             .directories
                             .instance_private_dir(&instance.id);
                         let mut removed = Ok(());
@@ -74,12 +74,14 @@ pub(crate) async fn remove_instance(
                 .await
         })
         .await
+    }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use crate::Engine;
     use crate::access::BoxFuture;
+    use crate::state::instances::adapters::sqlite::instance_rows;
     use crate::state::tests::{
         add_instance, add_server, config, engine, link_dir,
     };
@@ -95,10 +97,7 @@ mod tests {
     }
 
     impl InstanceHooks for Gate {
-        fn removing<'a>(
-            &'a self,
-            _engine: &'a Engine,
-        ) -> BoxFuture<'a, Box<dyn Send + 'a>> {
+        fn removing<'a>(&'a self) -> BoxFuture<'a, Box<dyn Send + 'a>> {
             Box::pin(async {
                 self.entered.notify_one();
                 self.released.notified().await;
@@ -130,7 +129,7 @@ mod tests {
 
         let removal = tokio::spawn({
             let engine = Arc::clone(&engine);
-            async move { remove_instance("local:a", &engine).await }
+            async move { engine.instances.remove("local:a").await }
         });
         gate.entered.notified().await;
         assert!(folder.exists());
@@ -156,11 +155,11 @@ mod tests {
                 .is_some()
         };
 
-        remove_instance("a", &engine).await.unwrap_err();
+        engine.instances.remove("a").await.unwrap_err();
         assert!(listed().await);
 
         std::fs::remove_file(&folder).unwrap();
-        remove_instance("a", &engine).await.unwrap();
+        engine.instances.remove("a").await.unwrap();
         assert!(!listed().await);
     }
 }

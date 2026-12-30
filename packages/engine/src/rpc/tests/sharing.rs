@@ -379,9 +379,7 @@ async fn an_imported_modpack_cannot_be_shared() {
         }),
         ..Default::default()
     };
-    crate::api::instance::edit(&engine, "mine", link)
-        .await
-        .unwrap();
+    engine.instances.edit("mine", link).await.unwrap();
 
     let ensure = EnsureSharedInstance {
         instance_id: "mine".into(),
@@ -784,9 +782,7 @@ async fn a_version_confirmed_after_its_push_failed_is_the_owners() {
         }),
         ..Default::default()
     };
-    crate::api::instance::edit(&engine, "mine", changed)
-        .await
-        .unwrap();
+    engine.instances.edit("mine", changed).await.unwrap();
     let behind = publish().await;
     assert!(behind.contains("a newer version"), "{behind}");
 }

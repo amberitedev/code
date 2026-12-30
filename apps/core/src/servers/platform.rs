@@ -216,23 +216,24 @@ async fn point_at(
     link: InstanceLink,
     install_stage: InstanceInstallStage,
 ) -> engine::Result<()> {
-    engine::instance::edit(
-        engine,
-        id,
-        EditInstance {
-            install_stage: Some(install_stage),
-            link: Some(link),
-            content_set_patch: Some(AppliedContentSetPatch {
-                game_version: Some(platform.game_version.clone()),
-                loader: Some(platform.loader),
-                loader_version: Some(platform.loader_version.clone()),
+    engine
+        .instances
+        .edit(
+            id,
+            EditInstance {
+                install_stage: Some(install_stage),
+                link: Some(link),
+                content_set_patch: Some(AppliedContentSetPatch {
+                    game_version: Some(platform.game_version.clone()),
+                    loader: Some(platform.loader),
+                    loader_version: Some(platform.loader_version.clone()),
+                    ..Default::default()
+                }),
                 ..Default::default()
-            }),
-            ..Default::default()
-        },
-    )
-    .await
-    .map(drop)
+            },
+        )
+        .await
+        .map(drop)
 }
 
 /// Record `platform` as installed without installing it.
