@@ -11,7 +11,7 @@ use engine::{
     Engine,
     state::{InstanceKind, InstanceMetadata},
 };
-use sqlx::SqlitePool;
+use sqlx::{SqliteConnection, SqlitePool};
 
 use crate::network::firewall::SERVER_PORTS;
 use crate::servers::shim::{EndedBy, ExitStatus};
@@ -213,9 +213,61 @@ fn lowest_port(used: &HashSet<u16>, free: impl Fn(u16) -> bool) -> Option<u16> {
         .find(|port| !used.contains(port) && free(*port))
 }
 
+/// Start making the server `id`. Until [`create`] gives it a row, Core removes it at start, so
+/// nothing that is someone's only copy, such as an imported world, may be moved into it before.
+pub async fn begin_create(db: &SqlitePool, id: &str) -> sqlx::Result<()> {
+    sqlx::query("INSERT INTO servers_to_remove (server_id) VALUES (?)")
+        .bind(id)
+        .execute(db)
+        .await?;
+    Ok(())
+}
+
 /// Give the server `id`, whose engine instance exists, a row.
 pub async fn create(db: &SqlitePool, id: &str) -> sqlx::Result<()> {
+    let mut tx = crate::db::write(db).await?;
     sqlx::query("INSERT INTO servers (id) VALUES (?)")
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query("DELETE FROM servers_to_remove WHERE server_id = ?")
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await
+}
+
+/// Delete the server's row, and write down that its files must go.
+pub async fn delete(
+    connection: &mut SqliteConnection,
+    id: &str,
+) -> sqlx::Result<()> {
+    sqlx::query(
+        "INSERT OR IGNORE INTO servers_to_remove (server_id) VALUES (?)",
+    )
+    .bind(id)
+    .execute(&mut *connection)
+    .await?;
+    sqlx::query("DELETE FROM servers WHERE id = ?")
+        .bind(id)
+        .execute(connection)
+        .await?;
+    Ok(())
+}
+
+/// The servers whose files must go.
+pub async fn to_remove(db: &SqlitePool) -> sqlx::Result<Vec<String>> {
+    sqlx::query_scalar(
+        "SELECT server_id FROM servers_to_remove \
+         WHERE server_id NOT IN (SELECT id FROM servers)",
+    )
+    .fetch_all(db)
+    .await
+}
+
+/// The server's files are gone.
+pub async fn removed(db: &SqlitePool, id: &str) -> sqlx::Result<()> {
+    sqlx::query("DELETE FROM servers_to_remove WHERE server_id = ?")
         .bind(id)
         .execute(db)
         .await?;

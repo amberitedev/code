@@ -264,7 +264,7 @@ impl Servers {
             lists: tokio::sync::Mutex::default(),
             creating: tokio::sync::Mutex::default(),
         });
-        servers.remove_orphans().await?;
+        servers.finish_removals().await?;
         servers.scan().await?;
         tokio::spawn(Arc::clone(&servers).watch());
         tokio::spawn(Self::sample_usage(Arc::downgrade(&servers)));
@@ -275,30 +275,33 @@ impl Servers {
         Ok(servers)
     }
 
-    /// Remove the server instances that have no server row, with their files: what a deletion left
-    /// when a file could not go, or when Core stopped midway. A new server's instance is made
-    /// before its row, so a create cut short leaves the same. Only the engine's list says what a
-    /// server is: a folder it does not know may be someone's world, and stays.
-    async fn remove_orphans(&self) -> Result<()> {
-        let rows: HashSet<String> =
-            server_rows::ids(&self.db).await?.into_iter().collect();
-        let servers = engine::instance::list(&self.engine)
-            .await
-            .map_err(|error| color_eyre::eyre::eyre!("{error:#}"))?
-            .into_iter()
-            .map(|instance| instance.instance)
-            .filter(|instance| instance.kind.is_server());
-        for id in servers.map(|server| server.id) {
-            if rows.contains(&id) || shim::is_running(&self.paths, &id) {
+    /// Finish the deletions and undo the creates that Core stopped in the middle of. Any other
+    /// server without a row stays with its world and backups: only the user deletes those.
+    async fn finish_removals(&self) -> Result<()> {
+        let removing = server_rows::to_remove(&self.db).await?;
+        for id in &removing {
+            if shim::is_running(&self.paths, id) {
+                warn!(server = %id, "a deleted server still runs: its files go at a later start");
                 continue;
             }
-            match self.delete_folders(&id).await {
+            match self.delete_folders(id).await {
                 Ok(()) => {
                     info!(server = %id, "removed a deleted server's files")
                 }
                 Err(error) => {
                     warn!(server = %id, %error, "could not remove a deleted server's files");
                 }
+            }
+        }
+        let mut known: HashSet<String> =
+            server_rows::ids(&self.db).await?.into_iter().collect();
+        known.extend(removing);
+        let instances = engine::instance::list(&self.engine)
+            .await
+            .map_err(|error| color_eyre::eyre::eyre!("{error:#}"))?;
+        for instance in instances.into_iter().map(|it| it.instance) {
+            if instance.kind.is_server() && !known.contains(&instance.id) {
+                warn!(server = %instance.id, "a server has no row, and nobody deleted it: its files stay");
             }
         }
         Ok(())
@@ -1056,6 +1059,29 @@ impl Servers {
         name: &str,
     ) -> Result<server_rows::ServerRow, ServerError> {
         let id = crate::util::new_id();
+        // A create that fails removes the files of this id, so there must be none yet.
+        for folder in [self.paths.server(&id), self.paths.backups().join(&id)] {
+            if folder.try_exists()? {
+                return Err(ServerError::Other(color_eyre::eyre::eyre!(
+                    "{} is there already, so no new server can use it. Try again",
+                    folder.display()
+                )));
+            }
+        }
+        server_rows::begin_create(&self.db, &id).await?;
+        if let Err(error) = self.create_as(&id, name).await {
+            if let Err(error) = self.undo_create(&id).await {
+                warn!(server = %id, %error, "could not remove a server that was not created");
+            }
+            return Err(error);
+        }
+        // The server is there for everyone now, so failing to read it does not undo it.
+        server_rows::get(&self.db, &self.engine, &id)
+            .await?
+            .ok_or(ServerError::NotFound(id))
+    }
+
+    async fn create_as(&self, id: &str, name: &str) -> Result<(), ServerError> {
         // The engine makes the folder; Core then gives it the server account's rights.
         {
             let _creating = self.creating.lock().await;
@@ -1064,30 +1090,24 @@ impl Servers {
             })
             .await?
             .ok_or(ServerError::NoPorts)?;
-            platform::create(&self.engine, &id, name, port)
+            platform::create(&self.engine, id, name, port)
                 .await
                 .map_err(|error| {
                     ServerError::Other(color_eyre::eyre::eyre!("{error:#}"))
                 })?;
         }
-        let created = async {
-            crate::daemon::folders::create_server_folder(
-                &self.paths.server(&id),
-            )?;
-            // Bots find an open server within hours, so only the invited get in by default.
-            players::invite_only(&self.paths.server(&id))?;
-            server_rows::create(&self.db, &id).await?;
-            server_rows::get(&self.db, &self.engine, &id)
-                .await?
-                .ok_or_else(|| ServerError::NotFound(id.clone()))
-        }
-        .await;
-        if created.is_err()
-            && let Err(error) = self.delete_folders(&id).await
-        {
-            warn!(server = %id, %error, "could not remove a server that was not created");
-        }
-        created
+        crate::daemon::folders::create_server_folder(&self.paths.server(id))?;
+        // Bots find an open server within hours, so only the invited get in by default.
+        players::invite_only(&self.paths.server(id))?;
+        server_rows::create(&self.db, id).await?;
+        Ok(())
+    }
+
+    async fn undo_create(&self, id: &str) -> Result<(), ServerError> {
+        let mut tx = crate::db::write(&self.db).await?;
+        server_rows::delete(&mut tx, id).await?;
+        tx.commit().await?;
+        self.delete_folders(id).await
     }
 
     /// Hold a stopped server for deletion, so it cannot start while its row and files go. Fails
@@ -1108,7 +1128,7 @@ impl Servers {
     }
 
     /// Remove a held server's run files, backups, world and engine instance, once its row is gone.
-    /// The instance goes last: while it is there, `remove_orphans` finds what could not go.
+    /// What cannot go now goes at the next start.
     pub async fn delete_folders(&self, id: &str) -> Result<(), ServerError> {
         for folder in [self.paths.run(id), self.paths.backups().join(id)] {
             // Backups can be gigabytes; tokio removes them on a blocking thread.
@@ -1121,6 +1141,7 @@ impl Servers {
             })?;
         // A content change that waited for the removal makes the folder again.
         if_present(tokio::fs::remove_dir_all(self.paths.server(id)).await)?;
+        server_rows::removed(&self.db, id).await?;
         Ok(())
     }
 
@@ -1337,15 +1358,31 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn what_a_server_left_without_its_row_goes_at_start() {
+    async fn only_what_the_user_deleted_or_never_got_goes_at_start() {
         let (_dir, servers) = servers().await;
         let kept = servers.create("Kept").await.unwrap();
-        let gone = servers.create("Gone").await.unwrap();
+        let deleted = servers.create("Deleted").await.unwrap();
+        let mut connection = servers.db.acquire().await.unwrap();
+        server_rows::delete(&mut connection, &deleted.id)
+            .await
+            .unwrap();
+        drop(connection);
+        let unfinished = crate::util::new_id();
+        server_rows::begin_create(&servers.db, &unfinished)
+            .await
+            .unwrap();
+        platform::create(&servers.engine, &unfinished, "Unfinished", 25599)
+            .await
+            .unwrap();
+        // A bug lost this one's row.
+        let lost = servers.create("Lost").await.unwrap();
         sqlx::query("DELETE FROM servers WHERE id = ?")
-            .bind(&gone.id)
+            .bind(&lost.id)
             .execute(&servers.db)
             .await
             .unwrap();
+        let backups = servers.paths.backups().join(&lost.id);
+        std::fs::create_dir_all(&backups).unwrap();
         // A player's instance, in a folder named as a server's would be.
         engine::instance::create(
             &servers.engine,
@@ -1362,8 +1399,8 @@ mod tests {
         )
         .await
         .unwrap();
-        // The other is a folder no instance has, such as a world whose rows were rolled back.
-        let worlds = ["a1b2c3d4", "z9y8x7w6"]
+        // The last is a folder no instance has, such as a world whose rows were rolled back.
+        let worlds = [lost.id.as_str(), "a1b2c3d4", "z9y8x7w6"]
             .map(|folder| servers.paths.server(folder).join("world"));
         for world in &worlds {
             std::fs::create_dir_all(world).unwrap();
@@ -1381,8 +1418,18 @@ mod tests {
             let engine = Arc::clone(&servers.engine);
             async move { engine::instance::get(&engine, &id).await.unwrap() }
         };
-        assert!(instance(gone.id.clone()).await.is_none());
-        assert!(!servers.paths.server(&gone.id).exists());
+        for id in [deleted.id, unfinished] {
+            assert!(instance(id.clone()).await.is_none());
+            assert!(!servers.paths.server(&id).exists());
+        }
+        assert!(
+            server_rows::to_remove(&servers.db)
+                .await
+                .unwrap()
+                .is_empty()
+        );
+        assert!(instance(lost.id.clone()).await.is_some());
+        assert!(backups.exists());
         assert!(instance("local:survival".to_owned()).await.is_some());
         for world in &worlds {
             assert!(world.exists(), "{} is gone", world.display());
