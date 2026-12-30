@@ -1616,16 +1616,25 @@ async fn install_shared_instance_file(
     if let Some(path) = &file.local {
         let reader = tokio::fs::File::open(path).await?;
         downloaded.add(file.file_size);
-        return writer
+        writer
             .write_from_reader(&target, reader, file.file_size)
-            .await;
+            .await?;
+        return Ok(());
     }
     if let Some(pool) = &file.pool {
         return crate::self_hosted::pool::fetch_file(
             &state.sessions,
             pool,
             &|bytes| downloaded.add(bytes),
-            |reader| writer.write_from_reader(&target, reader, file.file_size),
+            |reader| {
+                let target = &target;
+                async move {
+                    writer
+                        .write_from_reader(target, reader, file.file_size)
+                        .await?;
+                    Ok(())
+                }
+            },
         )
         .await;
     }
@@ -1657,7 +1666,8 @@ async fn install_shared_instance_file(
     );
     writer
         .write_from_reader(&target, reader, file.file_size)
-        .await
+        .await?;
+    Ok(())
 }
 
 /// Whether the instance already has this exact shared file, so the download

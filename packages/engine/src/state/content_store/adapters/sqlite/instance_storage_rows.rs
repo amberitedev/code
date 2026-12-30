@@ -6,12 +6,12 @@ use sqlx::Sqlite;
 pub(crate) async fn instance_storage(
     pool: &SqliteClient,
     instance_id: &str,
-) -> crate::Result<Vec<InstanceFileStorage>> {
-    Ok(sqlx::query_as!(
+) -> sqlx::Result<Vec<InstanceFileStorage>> {
+    sqlx::query_as!(
 		InstanceFileStorage,
 		r#"SELECT binding.file_id, binding.blob_sha512, binding.materialization_kind AS "storage_kind: _" FROM store_instance_files binding INNER JOIN instance_files file ON file.id = binding.file_id WHERE file.instance_id = ?"#,
 		instance_id
-	).fetch_all(pool).await?)
+	).fetch_all(pool).await
 }
 
 pub(crate) async fn file_storage(
