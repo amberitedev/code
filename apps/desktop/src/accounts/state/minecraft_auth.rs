@@ -1966,11 +1966,7 @@ mod persistence_tests {
         use crate::accounts::state::ModrinthCredentials;
 
         let [here, elsewhere] = [(); 2].map(|()| tempfile::tempdir().unwrap());
-        let api = "https://accounts.example/";
-        let open = |dir| {
-            let accounts = engine::AccountEndpoints::new(api).unwrap();
-            crate::data_dir::tests::open(dir, Some(accounts))
-        };
+        let api = engine::AccountEndpoints::new("https://accounts.example/");
         let steve = credentials(Uuid::new_v4(), "Steve", true).await;
         let amberite = ModrinthCredentials {
             session: "amberite-session".into(),
@@ -1979,7 +1975,10 @@ mod persistence_tests {
             active: true,
         };
 
-        let desktop = open(here.path()).await.unwrap();
+        let desktop =
+            crate::data_dir::tests::open(here.path(), Some(api.unwrap()))
+                .await
+                .unwrap();
         let db = desktop.accounts();
         crate::accounts::self_hosted::bind_origin(db, &desktop.sessions)
             .await
@@ -1989,8 +1988,11 @@ mod persistence_tests {
         device_token_pair().upsert(db).await.unwrap();
         let read = ModrinthCredentials::get_active(db).await.unwrap();
         assert_eq!(read.unwrap().session, "amberite-session");
-        desktop.db().close().await;
 
+        sqlx::query("PRAGMA wal_checkpoint(TRUNCATE)")
+            .execute(desktop.db())
+            .await
+            .unwrap();
         let file = std::fs::read(here.path().join("app.db")).unwrap();
         let holds = |text: &str| {
             file.windows(text.len()).any(|part| part == text.as_bytes())
@@ -2006,10 +2008,10 @@ mod persistence_tests {
             assert!(!holds(secret), "{secret} is readable");
         }
 
-        // A copy of the database alone, as on another computer.
-        std::fs::write(elsewhere.path().join("app.db"), file).unwrap();
-        let desktop = open(elsewhere.path()).await.unwrap();
-        let db = desktop.accounts();
+        // As on another computer, which has a key of its own.
+        let db = &AccountDb::open(desktop.pool().clone(), elsewhere.path())
+            .await
+            .unwrap();
         crate::accounts::self_hosted::bind_origin(db, &desktop.sessions)
             .await
             .unwrap();
