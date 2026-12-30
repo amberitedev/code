@@ -47,6 +47,8 @@ const STANDARD_ZIP_FILE_SIZE_ERROR: &str = "your modpack cannot be exported as i
 
 const NEVER_EXPORTABLE_PATH_PREFIXES: &[&str] = &[
     "profile.json",
+    // A server on copal-run keeps it locked while it runs.
+    "copal-run.lock",
     "modrinth_logs",
     "mods/.connector",
     ".sable/natives",
