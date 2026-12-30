@@ -27,7 +27,7 @@ final class ChunkWriterTransformer implements ClassFileTransformer {
             + " Set.remove Set.remove";
     /** Keeps a chunk for later, unless that same chunk is being written: then it forgets it. */
     private static final String KEEPS_ONE = "Set.contains Map.put ?()? ?(?)V";
-    /** Looks once and not twice, so nobody can take the chunk in between. */
+    /** From then on Minecraft itself lets only one thread at a time do this. */
     private static final String SINCE_1_13 = "Map.entrySet Set.iterator Iterator.hasNext ";
 
     @Override
