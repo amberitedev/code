@@ -20,6 +20,7 @@ final class Minecraft {
     private static Stats stats;
     private static String noStats;
     private static volatile String misfit;
+    private static volatile boolean stops;
 
     private static final Object RUNNING = new Object();
 
@@ -44,8 +45,14 @@ final class Minecraft {
         System.err.println("[copal-run] This Minecraft version does not fit: " + reason);
     }
 
-    /** {@code starting}, {@code ready}, or {@code misfit: <why>} when commands will never work. */
+    /**
+     * {@code starting}, {@code ready}, {@code stopping}, or {@code misfit: <why>} when commands will
+     * never work.
+     */
     static String state() {
+        if (End.asked || stops) {
+            return "stopping";
+        }
         boolean ready = ready();
         String reason = misfit;
         return reason != null ? "misfit: " + reason : ready ? "ready" : "starting";
@@ -110,12 +117,32 @@ final class Minecraft {
         }
     }
 
+    static boolean hasStats() {
+        return command != null && stats != null;
+    }
+
     /** Only once {@link #ready}. */
     static String stats() throws ReflectiveOperationException {
         if (stats == null) {
             throw new NoSuchFieldException(noStats);
         }
         return stats.read();
+    }
+
+    /** A name a line. Only when it {@link #hasStats}. */
+    static String players() throws ReflectiveOperationException {
+        return stats.players();
+    }
+
+    /** For {@link #state}, as somebody may stop it from inside the game. */
+    static void seeWhetherItStops() {
+        if (!stops && hasStats() && stopping()) {
+            stops = true;
+        }
+    }
+
+    static void stops() {
+        stops = true;
     }
 
     /** Whether it is saving its world for the last time. Only once {@link #ready}. */

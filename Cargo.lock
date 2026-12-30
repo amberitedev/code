@@ -1565,6 +1565,7 @@ dependencies = [
  "flate2",
  "futures",
  "getrandom 0.4.3",
+ "hmac",
  "libc",
  "reqwest 0.13.5",
  "rsfx-core",

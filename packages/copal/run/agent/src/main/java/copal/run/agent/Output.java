@@ -81,6 +81,7 @@ final class Output {
                 to.write(piece);
                 to.flush();
             }
+            Events.printed();
         }
 
         @Override
@@ -89,6 +90,7 @@ final class Output {
                 to.write(bytes, start, length);
                 to.flush();
             }
+            Events.printed();
         }
     }
 }

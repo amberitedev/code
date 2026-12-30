@@ -17,7 +17,10 @@ pub const JAVA_CRASH: &str = "java-crash.log";
 /// Everything one run may leave behind. The process goes first: without it, nobody takes the rest
 /// for a server that ended.
 pub const LEFTOVERS: [&str; 5] =
-    ["process", "port", "end", JAVA_CRASH, EARLIER];
+    ["process", LOADED, "end", JAVA_CRASH, EARLIER];
+
+/// Made by the agent just before Minecraft loads. From then on the server connects to who asks.
+pub const LOADED: &str = "loaded";
 
 /// How much of the output counts as its end.
 const LAST_BYTES: u64 = 1024 * 1024;
@@ -75,8 +78,8 @@ impl End {
         }
         let note = found(read_plain(&run_folder.join("end")))?;
         let Some(note) = note else {
-            // The port is written before Minecraft loads. Without it, Java never got that far.
-            let loaded = run_folder.join("port").exists();
+            // Without it, Java never got as far as Minecraft.
+            let loaded = run_folder.join(LOADED).exists();
             return Ok(Some(if loaded {
                 Self::Killed
             } else {
