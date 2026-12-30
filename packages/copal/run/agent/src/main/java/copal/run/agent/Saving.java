@@ -6,6 +6,7 @@ final class Saving {
     private static final long WRITES_MILLIS = 100_000;
     /** A server that runs answers in its next tick. */
     private static final long ANSWERS_MILLIS = 5_000;
+    private static final String ALREADY_ON = "Saving is already turned on.";
 
     /** Only before 1.8. */
     private static OldConsole console;
@@ -22,10 +23,6 @@ final class Saving {
     }
 
     static synchronized void useConsole(Object server) {
-        if (!SavingTransformer.lastSaveWorks) {
-            misfit("stopping would save nothing during a pause");
-            return;
-        }
         try {
             console = new OldConsole(server);
         } catch (NoSuchMethodException error) {
@@ -43,23 +40,30 @@ final class Saving {
         if (misfit != null) {
             throw new IllegalStateException("Saving cannot be paused in this Minecraft version: " + misfit);
         }
+        if (console != null) {
+            console.failIfBehind();
+        }
         System.setProperty(SavingTransformer.PAUSED, "true");
         try {
-            if (console != null) {
-                console.type("save-off");
-            } else {
-                Minecraft.run("save-off");
-            }
-            if (ChunkWriter.exists()) {
+            saveOff();
+            if (SavingTransformer.lastSaveWorks) {
+                // Minecraft forgets a change to a chunk that is being written right now.
+                ChunkWriter.finish(WRITES_MILLIS);
                 // `flush` writes beside the chunk writer, so an older chunk could come last. Nothing
                 // older waits after this.
                 saveAll("save-all");
                 ChunkWriter.finish(WRITES_MILLIS);
             }
             saveAll(ChunkWriter.flushHangs() ? "save-all" : "save-all flush");
+            System.setProperty(SavingTransformer.WRITTEN, "true");
+            if (SavingTransformer.isBukkit) {
+                // Its answer comes after a save that Bukkit was in the middle of.
+                saveOff();
+            }
             // Not every `flush` waits: Spigot 1.7 has its own `save-all`, which knows none.
-            if (ChunkWriter.exists()) {
-                ChunkWriter.finish(WRITES_MILLIS);
+            ChunkWriter.finish(WRITES_MILLIS);
+            if ((console != null || ChunkWriter.exists()) && !SavingTransformer.lastSaveWorks) {
+                throw new IllegalStateException("A server that stops during a pause would save nothing");
             }
             // Points of interest have a writer of their own, which that does not wait for.
             Thread.sleep(1000);
@@ -85,6 +89,19 @@ final class Saving {
         owner = name;
         Events.savingIs(true);
         return "";
+    }
+
+    private static void saveOff() throws Throwable {
+        if (console != null) {
+            console.type(
+                    "save-off",
+                    WRITES_MILLIS,
+                    "Turned off world auto-saving",
+                    "Saving is already turned off.",
+                    "Disabled level saving..");
+        } else {
+            Minecraft.run("save-off");
+        }
     }
 
     private static void saveAll(String line) throws Throwable {
@@ -115,13 +132,22 @@ final class Saving {
     }
 
     private static String turnOn() throws Throwable {
+        System.clearProperty(SavingTransformer.WRITTEN);
         System.clearProperty(SavingTransformer.PAUSED);
         try {
             if (console == null) {
                 return Minecraft.run("save-on");
             }
             // Without this answer it may be stopping, and have saved in the middle of the copy.
-            console.type("save-on", ANSWERS_MILLIS, "Turned on world auto-saving", "Enabled level saving..");
+            String answer = console.type(
+                    "save-on",
+                    ANSWERS_MILLIS,
+                    "Turned on world auto-saving",
+                    ALREADY_ON,
+                    "Enabled level saving..");
+            if (answer.endsWith(ALREADY_ON)) {
+                throw new IllegalStateException("Somebody else turned saving on during the pause");
+            }
             return "";
         } finally {
             Events.savingIs(false);

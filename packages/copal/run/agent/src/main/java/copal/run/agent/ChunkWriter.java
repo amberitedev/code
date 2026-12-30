@@ -17,6 +17,7 @@ import org.objectweb.asm.ClassReader;
 import org.objectweb.asm.Opcodes;
 import org.objectweb.asm.tree.AbstractInsnNode;
 import org.objectweb.asm.tree.ClassNode;
+import org.objectweb.asm.tree.MethodInsnNode;
 import org.objectweb.asm.tree.MethodNode;
 
 /**
@@ -41,21 +42,28 @@ final class ChunkWriter implements ClassFileTransformer {
             loader = definedBy;
             name = type.replace('/', '.');
         }
-        if (definedBy != null && ServerTransformer.contains(bytes, KEEPS_CHUNKS) && canNeverReturn(bytes)) {
+        if (definedBy != null && ServerTransformer.contains(bytes, KEEPS_CHUNKS) && writesForever(bytes)) {
             flushHangs = true;
         }
         return null;
     }
 
-    private static boolean canNeverReturn(byte[] bytes) {
+    /** Whether a method calls {@code writeOne()} in a loop, and has no way to return. */
+    private static boolean writesForever(byte[] bytes) {
         ClassNode node = new ClassNode();
         new ClassReader(bytes).accept(node, ClassReader.SKIP_DEBUG);
         for (MethodNode method : node.methods) {
-            boolean returns = method.instructions.size() == 0;
+            boolean writes = false;
+            boolean loops = false;
+            boolean returns = false;
             for (AbstractInsnNode instruction : method.instructions.toArray()) {
+                writes |= instruction instanceof MethodInsnNode
+                        && ((MethodInsnNode) instruction).owner.equals(node.name)
+                        && ((MethodInsnNode) instruction).desc.equals("()Z");
+                loops |= instruction.getOpcode() == Opcodes.GOTO;
                 returns |= instruction.getOpcode() == Opcodes.RETURN;
             }
-            if (method.desc.equals("()V") && !returns) {
+            if (method.desc.equals("()V") && writes && loops && !returns) {
                 return true;
             }
         }
@@ -70,12 +78,16 @@ final class ChunkWriter implements ClassFileTransformer {
         return flushHangs;
     }
 
+    /** False until the first chunk is saved, also where there will be one. */
     static boolean exists() {
         return name != null;
     }
 
-    /** Waits until everything that was saved is in its file. Only before 1.14. */
+    /** Waits until everything that was saved is in its file. */
     static void finish(long millis) throws Throwable {
+        if (!exists()) {
+            return;
+        }
         Class<?> type = Class.forName(name, true, loader);
         Object writer = only(type);
         Method finish = finishMethod(type);

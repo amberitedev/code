@@ -25,7 +25,7 @@ use waiting::until;
 const LIMIT: Duration = Duration::from_mins(4);
 
 macro_rules! servers {
-    ($($module:ident $folder:literal)*) => {$(
+    ($($module:ident $folder:literal $(+ $more:ident)*)*) => {$(
         mod $module {
             // The tests of one server share its folder.
             static ONE_AT_A_TIME: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
@@ -49,19 +49,24 @@ macro_rules! servers {
             async fn tells_how_it_ended() {
                 super::run($folder, &ONE_AT_A_TIME, super::tells_how_it_ended).await;
             }
+
+            $(#[tokio::test]
+            async fn $more() {
+                super::run($folder, &ONE_AT_A_TIME, super::$more).await;
+            })*
         }
     )*};
 }
 
 servers! {
-    vanilla_1_8_9 "vanilla-1.8.9"
-    vanilla_1_12_2 "vanilla-1.12.2"
+    vanilla_1_8_9 "vanilla-1.8.9" + writes_everything_before_a_pause
+    vanilla_1_12_2 "vanilla-1.12.2" + writes_everything_before_a_pause
     vanilla_1_16_5 "vanilla-1.16.5"
     vanilla_1_20_1 "vanilla-1.20.1"
     vanilla_1_21_1 "vanilla-1.21.1"
     vanilla_1_21_11 "vanilla-1.21.11"
     vanilla_26_4_1 "vanilla-26.4.1"
-    paper_1_12_2 "paper-1.12.2"
+    paper_1_12_2 "paper-1.12.2" + writes_everything_before_a_pause
     paper_1_16_5 "paper-1.16.5"
     paper_1_20_1 "paper-1.20.1"
     paper_1_21_1 "paper-1.21.1"
@@ -70,7 +75,7 @@ servers! {
     fabric_1_16_5 "fabric-1.16.5"
     fabric_1_21_1 "fabric-1.21.1"
     fabric_26_4_1 "fabric-26.4.1"
-    forge_1_12_2 "forge-1.12.2"
+    forge_1_12_2 "forge-1.12.2" + writes_everything_before_a_pause
     forge_1_20_1 "forge-1.20.1"
     forge_1_21_1 "forge-1.21.1"
     neoforge_21_1 "neoforge-21.1"
@@ -334,6 +339,13 @@ async fn writes_everything_before_a_pause(name: &'static str) {
     if world.exists() {
         fs::remove_dir_all(&world).unwrap();
     }
+    // Bukkit's own saves, once a second.
+    fs::write(
+        test.folder.join("bukkit.yml"),
+        "ticks-per:\n  autosave: 20\n",
+    )
+    .unwrap();
+    let written = || world.join("level.dat").metadata().unwrap().modified();
     let server = test.start(Duration::ZERO).await;
     test.wait(&server, "take a connection", async |server| {
         server.state().await.is_ok()
@@ -346,10 +358,11 @@ async fn writes_everything_before_a_pause(name: &'static str) {
     // seconds, and a copy made before it is done misses some.
     server.pause_saving(Duration::from_mins(1)).await.unwrap();
     test.hear(&mut events, Event::SavingPaused).await;
-    let paused = test.regions();
+    let paused = (test.regions(), written().unwrap());
     assert!(chunks(&world) >= 600, "{name}: {} chunks", chunks(&world));
     let_run(Duration::from_secs(5)).await;
-    assert_eq!(test.regions(), paused, "{name} saved during the pause");
+    let now = (test.regions(), written().unwrap());
+    assert!(now == paused, "{name} saved during the pause");
     server.resume_saving().await.unwrap();
     test.hear(&mut events, Event::SavingResumed).await;
 
@@ -363,7 +376,6 @@ async fn writes_everything_before_a_pause(name: &'static str) {
 
     // What was built since the pause has to survive the stop.
     server.pause_saving(LIMIT * 2).await.unwrap();
-    let written = || world.join("level.dat").metadata().unwrap().modified();
     let paused = written().unwrap();
     let_run(Duration::from_secs(2)).await;
     server.stop().await.unwrap();

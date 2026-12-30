@@ -14,6 +14,7 @@ import java.util.regex.Pattern;
 final class OldConsole {
     private final Object server;
     private final Method type;
+    private Output.Listener last;
 
     OldConsole(Object server) throws NoSuchMethodException {
         this.server = server;
@@ -43,7 +44,7 @@ final class OldConsole {
         return found.values().iterator().next();
     }
 
-    void type(String line) throws Throwable {
+    private void type(String line) throws Throwable {
         if (Minecraft.stopping()) {
             throw new IllegalStateException("The server is stopping");
         }
@@ -54,19 +55,32 @@ final class OldConsole {
         }
     }
 
-    /** Types the line, and waits at most this long until one of these answers is printed. */
-    void type(String line, long millis, String... answers) throws Throwable {
-        try (Output.Listener listener = Output.listen(answer(answers))) {
-            type(line);
-            long started = System.nanoTime();
-            while (!listener.hears(100)) {
-                if (Minecraft.stopping()) {
-                    throw new IllegalStateException("The server is stopping");
-                }
-                if (System.nanoTime() - started > millis * 1_000_000) {
-                    throw new IllegalStateException("The server did not answer " + line + " in " + millis / 1000 + " s");
-                }
+    /**
+     * Types the line, and waits at most this long until one of these answers is printed. Returns that
+     * whole line.
+     */
+    String type(String line, long millis, String... answers) throws Throwable {
+        last = Output.listen(answer(answers));
+        type(line);
+        long started = System.nanoTime();
+        while (!last.hears(100)) {
+            if (Minecraft.stopping()) {
+                throw new IllegalStateException("The server is stopping");
             }
+            if (System.nanoTime() - started > millis * 1_000_000) {
+                throw new IllegalStateException("The server did not answer " + line + " in " + millis / 1000 + " s");
+            }
+        }
+        return last.heard();
+    }
+
+    /**
+     * A server that froze still runs what was typed before, in order. Until it has answered the last of
+     * that, an earlier answer could pass for a new one.
+     */
+    void failIfBehind() {
+        if (last != null && last.heard() == null) {
+            throw new IllegalStateException("The server has not answered the last command yet");
         }
     }
 

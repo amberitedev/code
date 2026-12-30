@@ -27,21 +27,22 @@ final class Output {
 
     private Output() {}
 
-    /** Listens for a line that this fits whole, from now until it is closed. One at a time. */
+    /** Listens for the first line that this fits whole. Only the last listener still hears anything. */
     static Listener listen(Pattern line) {
-        Listener listens = new Listener(line);
-        listener = listens;
-        return listens;
+        synchronized (PRINTING) {
+            return listener = new Listener(line);
+        }
     }
 
-    static final class Listener implements AutoCloseable {
+    static final class Listener {
         /** Longer lines are not listened to. */
         private static final int LONGEST = 1000;
         private static final Pattern COLOR = Pattern.compile("\u001b\\[[0-9;]*m");
 
         private final Pattern wanted;
         private final ByteArrayOutputStream line = new ByteArrayOutputStream();
-        private final CountDownLatch heard = new CountDownLatch(1);
+        private final CountDownLatch done = new CountDownLatch(1);
+        private volatile String heard;
 
         private Listener(Pattern wanted) {
             this.wanted = wanted;
@@ -49,7 +50,7 @@ final class Output {
 
         /** Whether the line is printed within this time. */
         boolean hears(long millis) throws InterruptedException {
-            return heard.await(millis, TimeUnit.MILLISECONDS);
+            return done.await(millis, TimeUnit.MILLISECONDS);
         }
 
         private void print(byte[] bytes, int start, int length) {
@@ -63,14 +64,17 @@ final class Output {
                 String text = COLOR.matcher(new String(line.toByteArray(), StandardCharsets.UTF_8)).replaceAll("");
                 line.reset();
                 if (wanted.matcher(text.trim()).matches()) {
-                    heard.countDown();
+                    heard = text.trim();
+                    listener = null;
+                    done.countDown();
+                    return;
                 }
             }
         }
 
-        @Override
-        public void close() {
-            listener = null;
+        /** Null until then. */
+        String heard() {
+            return heard;
         }
     }
 

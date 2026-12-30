@@ -26,11 +26,15 @@ import org.objectweb.asm.tree.VarInsnNode;
  * of chunks nobody is near (1.17+) and changed points of interest, such as beds (1.14+). Makes both
  * wait while {@link #PAUSED} is set. They stay in memory and are written on a later tick.
  *
- * <p>Before 1.9 {@code save-off} also keeps a server that stops from saving. Has it save anyway.
+ * <p>Before 1.9 {@code save-off} also keeps a server that stops from saving. Has it save anyway. And
+ * Bukkit saves worlds even then: up to 1.13 every few minutes, and when a plugin asks for it. Keeps it
+ * from that while {@link #WRITTEN} is set.
  */
 final class SavingTransformer implements ClassFileTransformer {
     /** A system property, because some mod loaders let Minecraft see none of our classes. */
     static final String PAUSED = "copal.run.savingPaused";
+    /** Like {@link #PAUSED}, from when the world is written: Bukkit's own {@code save-all} is one too. */
+    static final String WRITTEN = "copal.run.worldWritten";
 
     private static final byte[] KEEPS_ENTITIES = "UUID of added entity already exists".getBytes(StandardCharsets.UTF_8);
     private static final String UNLOADS_CHUNKS = "chunk_unload";
@@ -38,8 +42,12 @@ final class SavingTransformer implements ClassFileTransformer {
 
     private static final byte[] ASKS_WHETHER_TO_SAVE = "ServerChunkCache: ".getBytes(StandardCharsets.UTF_8);
 
-    /** Whether a server that stops while {@code save-off} is on saves. Newer ones do by themselves. */
+    /**
+     * Whether this is a version up to 1.13, and saves when it stops while {@code save-off} is on. Newer
+     * ones do by themselves.
+     */
     static volatile boolean lastSaveWorks;
+    static volatile boolean isBukkit;
 
     @Override
     public byte[] transform(
@@ -49,13 +57,20 @@ final class SavingTransformer implements ClassFileTransformer {
         }
         boolean entities = ServerTransformer.contains(bytes, KEEPS_ENTITIES);
         boolean asks = ServerTransformer.contains(bytes, ASKS_WHETHER_TO_SAVE);
-        if (!entities && !asks && !ServerTransformer.contains(bytes, UNLOADS_CHUNKS_BYTES)) {
+        boolean bukkit = name != null && name.startsWith("org/bukkit/craftbukkit/") && name.endsWith("/CraftWorld");
+        if (!entities && !asks && !bukkit && !ServerTransformer.contains(bytes, UNLOADS_CHUNKS_BYTES)) {
             return null;
         }
         try {
-            byte[] hooked = hook(bytes, asks);
+            byte[] hooked = hook(bytes, asks, bukkit);
             if (hooked == null && entities) {
                 Saving.misfit("nothing in " + name + " writes entities");
+            }
+            if (bukkit) {
+                isBukkit = true;
+                if (hooked == null) {
+                    Saving.misfit("nothing in " + name + " saves the world");
+                }
             }
             return hooked;
         } catch (Throwable error) {
@@ -64,17 +79,20 @@ final class SavingTransformer implements ClassFileTransformer {
         }
     }
 
-    private static byte[] hook(byte[] bytes, boolean asks) {
+    private static byte[] hook(byte[] bytes, boolean asks, boolean bukkit) {
         ClassReader reader = new ClassReader(bytes);
         ClassNode node = new ClassNode();
         reader.accept(node, 0);
         boolean changed = false;
         for (MethodNode method : node.methods) {
-            if (unloadsEntities(method)) {
-                method.instructions.insert(returnWhilePaused(new InsnList()));
+            if (bukkit && method.name.equals("save") && method.desc.endsWith(")V")) {
+                method.instructions.insert(returnWhile(WRITTEN, new InsnList()));
+                changed = true;
+            } else if (unloadsEntities(method)) {
+                method.instructions.insert(returnWhile(PAUSED, new InsnList()));
                 changed = true;
             } else if (ticksChunks(method)) {
-                method.instructions.insert(returnWhilePaused(savingIsOff(node, method)));
+                method.instructions.insert(returnWhile(PAUSED, savingIsOff(node, method)));
                 changed = true;
             } else if (asks && saysWhetherToSave(node, method)) {
                 alsoWhenItStops(method);
@@ -194,9 +212,9 @@ final class SavingTransformer implements ClassFileTransformer {
     }
 
     /** {@code onlyIf} leaves true or false on the stack, or is empty. */
-    private static InsnList returnWhilePaused(InsnList onlyIf) {
+    private static InsnList returnWhile(String property, InsnList onlyIf) {
         LabelNode goOn = new LabelNode();
-        InsnList list = isSet(PAUSED);
+        InsnList list = isSet(property);
         list.add(new JumpInsnNode(Opcodes.IFEQ, goOn));
         if (onlyIf.size() > 0) {
             list.add(onlyIf);
