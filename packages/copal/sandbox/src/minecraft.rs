@@ -307,10 +307,7 @@ pub async fn setup_minecraft_command(
         child.set_requests(minecraft.rules.requests.clone());
         let address = local_programs.allow(child.get_address());
         args.extend(
-            child
-                .get_jvm_arguments(address)
-                .into_iter()
-                .map(Into::into),
+            child.get_jvm_arguments(address).into_iter().map(Into::into),
         );
     }
 

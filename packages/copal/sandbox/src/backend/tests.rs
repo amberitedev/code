@@ -379,8 +379,8 @@ async fn blocks_beat_what_the_command_gives() {
 #[tokio::test]
 async fn a_local_program_can_be_reached_without_the_rest_of_this_computer() {
     let fixture = Fixture::new();
-    let [given, other] = [(); 2]
-        .map(|()| TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap());
+    let [given, other] =
+        [(); 2].map(|()| TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap());
     let [given, other] = [&given, &other].map(|it| it.local_addr().unwrap());
     let actions = [given, other].map(|it| action("connect", it.port()));
     let mut command = fixture.command("a", &actions);
