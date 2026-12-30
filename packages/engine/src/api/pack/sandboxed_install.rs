@@ -1,10 +1,8 @@
 //! A server installs a pack its own way. It takes only the files that run on a server
-//! (`server_split`) and places them through the folder sandbox, after staging every download
-//! through its pack client, so a download that fails leaves the server as it was. The pack is kept,
-//! so repair and a client-only file turned on can read it again. An update overwrites the files the
-//! pack placed, edited or not, and never a file the server owns (`server_files::is_server_owned`) or
-//! one in a world it has (`NewWorlds`). It only adds to `server.properties` what the server has not
-//! set.
+//! (`server_split`), plans what that changes (`install::plan`), and places them through the folder
+//! sandbox, after staging every download through its pack client, so a download that fails leaves
+//! the server as it was. The pack is kept, so repair and a client-only file turned on can read it
+//! again. It only adds to `server.properties` what the server has not set.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::{Cursor, ErrorKind, Read, Seek};
@@ -12,10 +10,15 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use futures::{StreamExt, TryStreamExt};
+use rsfx::sql_sqlite::SqliteClient;
 
 use super::install_from::{CreatePackFile, PackFormat};
 use crate::Engine;
-use crate::install::new_worlds::{Goes, NewWorlds};
+use crate::install::new_worlds::NewWorlds;
+use crate::install::plan::{
+    self, Current, FileChange, Plan, Source, Wanted, WantedFile, fold,
+    turned_off,
+};
 use crate::install::{
     InstallPhaseDetails, InstallPhaseId, InstallProgressReporter,
 };
@@ -32,7 +35,7 @@ use crate::util::disk_room::{self, LIMITS, NoRoom};
 use crate::util::fetch::{PackHash, fetch_pack_file};
 use crate::util::io;
 use crate::util::pack_hosts;
-use crate::util::server_files;
+use crate::util::server_files::{self, PROPERTIES};
 use copal_files::{
     Folder, PathError,
     archive::{self, ArchiveError},
@@ -46,7 +49,6 @@ const SERVER_DOWNLOAD_CONCURRENCY: usize = 6;
 /// The index is small; a pack claiming a larger one is refused.
 const MAX_INDEX: u64 = 32 * 1024 * 1024;
 
-const PROPERTIES: &str = "server.properties";
 /// The most of a pack's `server.properties` that is read.
 const MAX_PROPERTIES: u64 = 1024 * 1024;
 /// The settings a pack may add to `server.properties`: those of the game and its world. The others
@@ -194,50 +196,22 @@ struct KnownFile {
 /// What Modrinth knows about the files that ask, by SHA-1.
 type Known = HashMap<String, KnownFile>;
 
-/// Where the pack gets a file from.
-#[derive(Debug, Clone, PartialEq, Eq)]
-enum Source {
-    /// `files[n]` of the index.
-    Download(usize),
-    /// Entry `n` of the pack archive.
-    Override(usize),
-}
-
-/// A file the pack wants at a path.
-#[derive(Debug, Clone, PartialEq, Eq)]
-struct Wanted {
-    sha1: String,
-    source: Source,
-    /// Its size in bytes, as the index lists it or the archive holds it.
-    size: u64,
-}
-
 /// What [`server_split`] makes of a pack's files.
 #[derive(Debug, Default)]
 struct Split {
     /// The files a server takes, by path.
-    wanted: BTreeMap<String, Wanted>,
+    wanted: BTreeMap<String, WantedFile>,
     /// The client-only files it leaves out.
     skipped: Vec<SkippedFile>,
     /// The paths of `wanted` taken only because someone turned them on ([`ServerOn`]).
     turned_on: HashSet<String>,
 }
 
-/// A path as the file system compares it: folded when it treats `Config/a.toml` and
-/// `config/a.toml` as one file (see `Folder::case_insensitive`), exact otherwise.
-fn fold(path: &str, case_insensitive: bool) -> String {
-    if case_insensitive {
-        copal_files::fold_case(path)
-    } else {
-        path.to_owned()
-    }
-}
-
 /// A file of a pack, before it is known whether the server takes it.
 #[derive(Debug, Clone)]
 struct Candidate {
     path: String,
-    wanted: Wanted,
+    wanted: WantedFile,
     /// The server side of the index's `env`; `server-overrides/` are the server's.
     env: Option<SideSupport>,
     /// For a jar of `overrides/`: its own metadata says it is client only.
@@ -273,10 +247,14 @@ fn server_candidates<R: Read + Seek>(
         })?;
         candidates.push(Candidate {
             path: copal_files::clean(file.path.as_str())?,
-            wanted: Wanted {
+            wanted: WantedFile {
                 sha1: sha1.to_ascii_lowercase(),
                 source: Source::Download(n),
                 size: u64::from(file.file_size),
+                project: file
+                    .downloads
+                    .iter()
+                    .find_map(|url| ids_from_cdn(url)),
             },
             env: file.env.as_ref().map(|env| {
                 env.get(&EnvType::Server)
@@ -309,10 +287,11 @@ fn server_candidates<R: Read + Seek>(
                 && jar_names_client_only(archive, n, size, loader);
             candidates.push(Candidate {
                 path: path.to_owned(),
-                wanted: Wanted {
+                wanted: WantedFile {
                     sha1,
                     source: Source::Override(n),
                     size,
+                    project: None,
                 },
                 env: env.clone(),
                 jar_client_only,
@@ -364,9 +343,7 @@ fn server_split(
             .flatten();
         let (project_id, version_id) = modrinth
             .map(|file| (file.project_id.clone(), file.version_id.clone()))
-            .or_else(|| {
-                candidate.downloads.iter().find_map(|url| ids_from_cdn(url))
-            })
+            .or_else(|| candidate.wanted.project.clone())
             .unzip();
         let client_only = !server_takes(
             candidate.env.clone(),
@@ -426,165 +403,22 @@ fn server_split(
     })
 }
 
-/// One thing a server's pack install does to a path.
-#[derive(Debug, Clone, PartialEq, Eq)]
-enum Step {
-    /// Write the pack's file, then record `row`. `row` is `None` for a server-owned file or one in
-    /// a world, which is placed only where none exists and then belongs to the server. `disabled`:
-    /// the owner turned the file off, so the pack's version replaces it at `<path>.disabled`.
-    Place {
-        path: String,
-        wanted: Wanted,
-        row: Option<TrackedFile>,
-        disabled: bool,
-    },
-    /// Add to the server's `server.properties` what only the one at `entry` of the pack sets.
-    FillProperties { entry: usize },
-    /// The file is right as it is; record `row`.
-    Record(TrackedFile),
-    /// The pack dropped a file it placed: delete it, unless the owner edited it, which makes it
-    /// theirs.
-    Drop(TrackedFile),
-    /// Forget the row: it names a file another row now names with the pack's new spelling, or a
-    /// server-owned file the pack wants.
-    Forget(String),
-}
-
-/// The most a set of steps writes, refused before anything is written unless it fits in `room`
-/// (see `disk_room::room`): one check for the whole install. A download is written twice, staged
-/// and then placed, so it counts twice. Download sizes are the index's word, so for them this is
-/// an estimate; each download is cut off once it no longer fits.
-fn check_room(steps: &[Step], room: u64) -> Result<u64, PackError> {
-    let total = steps
+/// The most `plan` writes, refused before anything is written unless it fits in `room` (see
+/// `disk_room::room`): one check for the whole install. A download is written twice, staged and then
+/// placed, so it counts twice. Download sizes are the index's word, so for them this is an estimate;
+/// each download is cut off once it no longer fits.
+fn check_room(plan: &Plan, room: u64) -> Result<u64, PackError> {
+    let total = plan
+        .files
         .iter()
-        .map(|step| match step {
-            Step::Place {
-                wanted:
-                    Wanted {
-                        source: Source::Download(_),
-                        size,
-                        ..
-                    },
-                ..
-            } => size.saturating_mul(2),
-            Step::Place { wanted, .. } => wanted.size,
-            _ => 0,
+        .filter_map(FileChange::writes)
+        .map(|file| match file.source {
+            Source::Download(_) => file.size.saturating_mul(2),
+            Source::Override(_) => file.size,
         })
         .fold(0u64, u64::saturating_add);
     NoRoom::check("the pack", total, room)?;
     Ok(total)
-}
-
-/// What installing `wanted` over a server's files does, given the rows recorded for them and
-/// `sha1`, the hash of the file at a path on disk. `kind` is the source kind of the pack being
-/// installed, which every file it places or keeps takes. `goes` says which files are in a world.
-/// Rows and wanted paths are matched the way the file system compares paths.
-fn plan(
-    rows: &[TrackedFile],
-    wanted: &BTreeMap<String, Wanted>,
-    sha1: &dyn Fn(&str) -> Option<String>,
-    goes: &dyn for<'a> Fn(&'a str) -> Goes<'a>,
-    level_name: &str,
-    case_insensitive: bool,
-    kind: ContentSourceKind,
-) -> Vec<Step> {
-    let key = |path: &str| fold(path, case_insensitive);
-    let rows: HashMap<String, &TrackedFile> = rows
-        .iter()
-        .map(|row| (key(&row.relative_path), row))
-        .collect();
-    let wanted_keys: HashSet<String> =
-        wanted.keys().map(|path| key(path)).collect();
-    let is_kept_out = |path: &str| match kind {
-        ContentSourceKind::SharedInstance => {
-            server_files::is_never_shared(path)
-        }
-        _ => server_files::is_player_list(path),
-    };
-    let mut steps = Vec::new();
-    for (path, want) in wanted {
-        let row = rows.get(&key(path)).copied();
-        // The pack spells a file it already placed another way: the row follows the new
-        // spelling, and the old one is only forgotten, never deleted, since it is this file.
-        if let Some(row) = row.filter(|row| row.relative_path != *path) {
-            steps.push(Step::Forget(row.relative_path.clone()));
-        }
-        let goes = goes(path);
-        if goes != Goes::ToItsPath
-            || server_files::is_never_shared(path)
-            || server_files::is_server_owned(path, level_name)
-        {
-            if copal_files::fold_case(path)
-                == copal_files::fold_case(PROPERTIES)
-            {
-                // One it would download is left out: none of its settings were looked at.
-                if let Source::Override(entry) = want.source {
-                    steps.push(Step::FillProperties { entry });
-                }
-            } else if goes != Goes::Nowhere
-                && !is_kept_out(path)
-                && sha1(path).is_none()
-            {
-                steps.push(Step::Place {
-                    path: path.clone(),
-                    wanted: want.clone(),
-                    row: None,
-                    disabled: false,
-                });
-            }
-            if row.is_some() {
-                steps.push(Step::Forget(path.clone()));
-            }
-            continue;
-        }
-        let enabled = sha1(path);
-        let off = enabled
-            .is_none()
-            .then(|| sha1(&format!("{path}.disabled")))
-            .flatten();
-        let disabled = off.is_some();
-        let on_disk = enabled.or(off);
-        // The project a row names stays with the file it was recorded for.
-        let same = row.filter(|row| row.sha1 == want.sha1);
-        let recorded = TrackedFile {
-            relative_path: path.clone(),
-            source_kind: kind,
-            sha1: want.sha1.clone(),
-            size: want.size,
-            project_id: same.and_then(|row| row.project_id.clone()),
-            version_id: same.and_then(|row| row.version_id.clone()),
-        };
-        steps.push(if on_disk.as_ref() == Some(&want.sha1) {
-            Step::Record(recorded)
-        } else {
-            Step::Place {
-                path: path.clone(),
-                wanted: want.clone(),
-                row: Some(recorded),
-                disabled,
-            }
-        });
-    }
-    for row in rows.values() {
-        if row.by_pack() && !wanted_keys.contains(&key(&row.relative_path)) {
-            steps.push(Step::Drop((*row).clone()));
-        }
-    }
-    // Forgetting an old spelling comes before recording the new one.
-    steps.sort_by(|a, b| {
-        step_path(a).cmp(step_path(b)).then_with(|| {
-            matches!(b, Step::Forget(_)).cmp(&matches!(a, Step::Forget(_)))
-        })
-    });
-    steps
-}
-
-fn step_path(step: &Step) -> &str {
-    match step {
-        Step::Place { path, .. } | Step::Forget(path) => path,
-        Step::FillProperties { .. } => PROPERTIES,
-        Step::Drop(row) | Step::Record(row) => &row.relative_path,
-    }
 }
 
 /// The `.mrpack` a server instance follows.
@@ -752,7 +586,7 @@ async fn install_kept_pack(
     let (
         index,
         Split {
-            wanted,
+            wanted: files,
             skipped,
             turned_on,
         },
@@ -762,31 +596,25 @@ async fn install_kept_pack(
         .into_iter()
         .map(|(row, _)| row)
         .collect();
-    let kind = pack_kind(&metadata.link);
-    let case_insensitive = folder.case_insensitive()?;
-    let steps = {
+    let wanted = Wanted {
+        files,
+        by: pack_kind(&metadata.link),
+    };
+    let plan = {
         let (folder, worlds) = (Arc::clone(&folder), worlds.clone());
         tokio::task::spawn_blocking(move || {
-            worlds.brings(wanted.keys().map(String::as_str));
-            plan(
-                &rows,
-                &wanted,
-                &|path| folder.sha1(path).ok().flatten(),
-                &|path| worlds.goes(path),
-                &server_files::level_name(&folder),
-                case_insensitive,
-                kind,
-            )
+            worlds.brings(wanted.files.keys().map(String::as_str));
+            let current = Current::read(&folder, rows, &wanted)?;
+            std::io::Result::Ok(plan::plan(&current, &wanted))
         })
-        .await?
+        .await??
     };
     // What is replaced is still counted, so an update asks for a little more than it needs.
-    check_room(&steps, disk_room::room(&instance_dir(state, metadata))?)?;
+    check_room(&plan, disk_room::room(&instance_dir(state, metadata))?)?;
     let staging = pack_staging(state, id);
     let result = async {
-        let staged = stage_downloads(state, &staging, &index, &steps).await?;
-        apply_steps(state, metadata, &folder, worlds, &index, steps, &staged)
-            .await?;
+        let staged = stage_downloads(state, &staging, &index, &plan).await?;
+        apply(state, metadata, &folder, worlds, plan, &staged).await?;
         content_rows::set_server_overrides(&state.pool, id, &turned_on).await?;
         content_rows::set_skipped_files(&state.pool, id, set_id, &skipped)
             .await?;
@@ -874,22 +702,17 @@ async fn stage_downloads(
     state: &Engine,
     staging: &Path,
     index: &PackFormat,
-    steps: &[Step],
+    plan: &Plan,
 ) -> crate::Result<HashMap<usize, PathBuf>> {
     let _ = tokio::fs::remove_dir_all(staging).await;
     tokio::fs::create_dir_all(staging).await?;
-    let needed: Vec<usize> = steps
+    let needed: Vec<usize> = plan
+        .files
         .iter()
-        .filter_map(|step| match step {
-            Step::Place {
-                wanted:
-                    Wanted {
-                        source: Source::Download(n),
-                        ..
-                    },
-                ..
-            } => Some(*n),
-            _ => None,
+        .filter_map(FileChange::writes)
+        .filter_map(|file| match file.source {
+            Source::Download(n) => Some(n),
+            Source::Override(_) => None,
         })
         .collect();
     futures::stream::iter(needed)
@@ -943,122 +766,81 @@ async fn fetch_index_file(
     }))
 }
 
-/// Carry out a plan, recording every file as it is placed. A file the plan drops is hashed again
-/// right before it is deleted, so one edited meanwhile is kept as the owner's.
-async fn apply_steps(
+/// Carry out a plan, recording every file as it is placed. A file the plan removes is hashed again
+/// right before that, so one edited meanwhile is kept as the owner's.
+async fn apply(
     state: &Engine,
     metadata: &InstanceMetadata,
     folder: &Arc<Folder>,
     worlds: &NewWorlds,
-    index: &PackFormat,
-    steps: Vec<Step>,
+    plan: Plan,
     staged: &HashMap<usize, PathBuf>,
 ) -> crate::Result<()> {
     let (pool, id) = (&state.pool, metadata.instance.id.as_str());
     let set_id = metadata.applied_content_set.id.as_str();
     let archive_path = kept_pack(state, id);
-    for step in steps {
-        match step {
-            Step::Place {
-                path,
-                wanted,
-                row,
-                disabled,
-            } => {
-                let target = if disabled {
-                    format!("{path}.disabled")
-                } else if row.is_none() {
-                    // One someone made since the plan is theirs.
-                    match worlds.target(&path)? {
-                        Some(target) if !folder.exists(&target) => target,
-                        _ => continue,
+    let Plan { files, mut rows } = plan;
+    for change in files {
+        let recorded = match change {
+            FileChange::Add { path, file } => {
+                match worlds.target(&path)? {
+                    Some(target) if !folder.exists(&target) => {
+                        place(folder, &archive_path, &target, &file, staged)
+                            .await?;
                     }
-                } else {
-                    path
-                };
-                place(folder, &archive_path, &target, &wanted, staged).await?;
-                if let Some(mut row) = row {
-                    if let Source::Download(n) = wanted.source
-                        && let Some((project, version)) = index.files[n]
-                            .downloads
-                            .iter()
-                            .find_map(|url| ids_from_cdn(url))
-                    {
-                        row.project_id = Some(project);
-                        row.version_id = Some(version);
-                    }
-                    content_rows::upsert_tracked_file(pool, id, set_id, &row)
-                        .await?;
+                    _ => {}
                 }
+                path
             }
-            Step::FillProperties { entry } => {
-                fill_properties(folder, &archive_path, entry).await?
+            FileChange::Write { path, file, off } => {
+                let target = if off { turned_off(&path) } else { path.clone() };
+                place(folder, &archive_path, &target, &file, staged).await?;
+                path
             }
-            Step::Record(row) => {
-                content_rows::upsert_tracked_file(pool, id, set_id, &row)
-                    .await?
+            FileChange::FillProperties { entry } => {
+                fill_properties(folder, &archive_path, entry).await?;
+                PROPERTIES.to_owned()
             }
-            Step::Drop(row) => {
-                let server_owned =
-                    server_files::is_server_owned(
-                        &row.relative_path,
-                        &server_files::level_name(folder),
-                    ) || worlds.world_of(&row.relative_path).is_some();
-                // The owner may have turned the file off, as `plan` reads it too.
-                let mut on_disk = None;
-                for path in [
-                    row.relative_path.clone(),
-                    format!("{}.disabled", row.relative_path),
-                ] {
-                    if let Some((sha1, size)) =
-                        on_disk_now(folder, &path).await?
-                    {
-                        on_disk = Some((path, sha1, size));
-                        break;
-                    }
-                }
-                match on_disk {
-                    Some((target, sha1, _))
-                        if !server_owned && sha1 == row.sha1 =>
-                    {
+            FileChange::Remove { path, row } => {
+                match on_disk_now(folder, &path).await? {
+                    Some((sha1, _)) if sha1 == row.sha1 => {
                         let folder = Arc::clone(folder);
                         tokio::task::spawn_blocking(move || {
-                            folder.remove(&target)
+                            folder.remove(&path)
                         })
                         .await??;
-                        content_rows::remove_tracked_file(
-                            pool,
-                            id,
-                            &row.relative_path,
-                        )
-                        .await?;
                     }
-                    Some((_, sha1, size)) if !server_owned => {
-                        let theirs = TrackedFile {
-                            source_kind: ContentSourceKind::Local,
-                            sha1,
-                            size,
-                            ..row
-                        };
-                        content_rows::upsert_tracked_file(
-                            pool, id, set_id, &theirs,
-                        )
-                        .await?;
+                    Some((sha1, size)) => {
+                        let theirs = plan::theirs(&row, sha1, size);
+                        rows.insert(row.relative_path.clone(), Some(theirs));
                     }
-                    _ => {
-                        content_rows::remove_tracked_file(
-                            pool,
-                            id,
-                            &row.relative_path,
-                        )
-                        .await?
-                    }
+                    None => {}
                 }
+                row.relative_path
             }
-            Step::Forget(path) => {
-                content_rows::remove_tracked_file(pool, id, &path).await?
-            }
+        };
+        if let Some(row) = rows.remove(&recorded) {
+            record(pool, id, set_id, &recorded, row).await?;
         }
+    }
+    for (path, row) in rows {
+        record(pool, id, set_id, &path, row).await?;
+    }
+    Ok(())
+}
+
+async fn record(
+    pool: &SqliteClient,
+    id: &str,
+    set_id: &str,
+    path: &str,
+    row: Option<TrackedFile>,
+) -> crate::Result<()> {
+    match row {
+        Some(row) => {
+            content_rows::upsert_tracked_file(pool, id, set_id, &row).await?;
+        }
+        None => content_rows::remove_tracked_file(pool, id, path).await?,
     }
     Ok(())
 }
@@ -1168,7 +950,7 @@ async fn place(
     folder: &Arc<Folder>,
     archive_path: &Path,
     path: &str,
-    wanted: &Wanted,
+    wanted: &WantedFile,
     staged: &HashMap<usize, PathBuf>,
 ) -> crate::Result<()> {
     let folder = Arc::clone(folder);
@@ -1962,9 +1744,6 @@ mod server_plan_tests {
 
     use super::*;
 
-    /// The source kind of the pack the tests install.
-    const KIND: ContentSourceKind = ContentSourceKind::ImportedModpack;
-
     #[test]
     fn a_server_takes_a_file_unless_the_first_that_knows_rules_it_out() {
         use SideSupport::{Optional, Unsupported};
@@ -1985,230 +1764,6 @@ mod server_plan_tests {
         assert!(!server_takes(None, None, true));
         // A Forge jar names no sides, and nothing else knows: taken.
         assert!(server_takes(None, None, false));
-    }
-
-    fn row(
-        path: &str,
-        source_kind: ContentSourceKind,
-        sha1: &str,
-    ) -> TrackedFile {
-        TrackedFile {
-            relative_path: path.into(),
-            source_kind,
-            sha1: sha1.into(),
-            size: 1,
-            project_id: None,
-            version_id: None,
-        }
-    }
-
-    fn want(sha1: &str) -> Wanted {
-        Wanted {
-            sha1: sha1.into(),
-            source: Source::Download(0),
-            size: 1,
-        }
-    }
-
-    fn run(
-        rows: &[TrackedFile],
-        wanted: &[(&str, &str)],
-        on_disk: &[(&str, &str)],
-    ) -> Vec<Step> {
-        run_on(rows, wanted, on_disk, false)
-    }
-
-    /// As [`run`], on a file system that compares paths without case when `case_insensitive`.
-    fn run_on(
-        rows: &[TrackedFile],
-        wanted: &[(&str, &str)],
-        on_disk: &[(&str, &str)],
-        case_insensitive: bool,
-    ) -> Vec<Step> {
-        let wanted = wanted
-            .iter()
-            .map(|(path, sha1)| ((*path).to_owned(), want(sha1)))
-            .collect();
-        let on_disk: HashMap<String, String> = on_disk
-            .iter()
-            .map(|(path, sha1)| {
-                (fold(path, case_insensitive), (*sha1).to_owned())
-            })
-            .collect();
-        plan(
-            rows,
-            &wanted,
-            &|path| on_disk.get(&fold(path, case_insensitive)).cloned(),
-            &|path| {
-                if server_files::is_in_level(path, "world") {
-                    Goes::Nowhere
-                } else {
-                    Goes::ToItsPath
-                }
-            },
-            "world",
-            case_insensitive,
-            KIND,
-        )
-    }
-
-    /// The pack's file placed at `path`.
-    fn placed(path: &str, sha1: &str) -> Step {
-        Step::Place {
-            path: path.into(),
-            wanted: want(sha1),
-            row: Some(row(path, KIND, sha1)),
-            disabled: false,
-        }
-    }
-
-    #[test]
-    fn a_first_install_places_everything_and_records_it_as_the_packs() {
-        let steps =
-            run(&[], &[("config/a.toml", "a1"), ("mods/m.jar", "m1")], &[]);
-        assert_eq!(
-            steps,
-            [placed("config/a.toml", "a1"), placed("mods/m.jar", "m1")]
-        );
-    }
-
-    #[test]
-    fn an_update_overwrites_the_packs_files_edited_or_not() {
-        let rows = [
-            row("config/edited.toml", KIND, "e1"),
-            row("config/same.toml", KIND, "s1"),
-            row("mods/deleted.jar", KIND, "d1"),
-            row("mods/kept.jar", KIND, "k1"),
-            row("mods/mine.jar", ContentSourceKind::Local, "x1"),
-        ];
-        let steps = run(
-            &rows,
-            &[
-                ("config/edited.toml", "e2"),
-                ("config/same.toml", "s2"),
-                ("mods/deleted.jar", "d1"),
-                ("mods/kept.jar", "k1"),
-                ("mods/new.jar", "n1"),
-            ],
-            &[
-                ("config/edited.toml", "owner"),
-                ("config/same.toml", "s1"),
-                ("mods/kept.jar", "k1"),
-                ("mods/mine.jar", "x1"),
-            ],
-        );
-        assert_eq!(
-            steps,
-            [
-                placed("config/edited.toml", "e2"),
-                placed("config/same.toml", "s2"),
-                placed("mods/deleted.jar", "d1"),
-                Step::Record(rows[3].clone()),
-                placed("mods/new.jar", "n1"),
-            ]
-        );
-    }
-
-    #[test]
-    fn a_file_nobody_recorded_in_the_packs_way_is_replaced() {
-        assert_eq!(
-            run(
-                &[],
-                &[("config/a.toml", "a1")],
-                &[("config/a.toml", "owner")]
-            ),
-            [placed("config/a.toml", "a1")]
-        );
-        assert_eq!(
-            run(&[], &[("config/a.toml", "a1")], &[("config/a.toml", "a1")]),
-            [Step::Record(row("config/a.toml", KIND, "a1"))]
-        );
-    }
-
-    #[test]
-    fn the_pack_drops_only_its_own_files() {
-        let rows = [
-            row("config/gone.toml", KIND, "g1"),
-            row("mods/mine.jar", ContentSourceKind::Local, "x1"),
-        ];
-        assert_eq!(
-            run(
-                &rows,
-                &[],
-                &[("config/gone.toml", "g1"), ("mods/mine.jar", "x1")]
-            ),
-            [Step::Drop(rows[0].clone())]
-        );
-    }
-
-    #[test]
-    fn server_owned_files_are_placed_only_where_none_exists() {
-        let steps = run(
-            &[],
-            &[
-                ("server.properties", "p1"),
-                ("eula.txt", "b1"),
-                ("ops.json", "o1"),
-                ("world/level.dat", "w1"),
-            ],
-            &[("server.properties", "mine"), ("world/level.dat", "mine")],
-        );
-        assert_eq!(
-            steps,
-            [Step::Place {
-                path: "eula.txt".into(),
-                wanted: want("b1"),
-                row: None,
-                disabled: false,
-            }]
-        );
-    }
-
-    #[test]
-    fn a_pack_file_the_owner_disabled_is_updated_and_stays_disabled() {
-        let rows = [row("mods/m.jar", KIND, "m1")];
-        let disabled = [("mods/m.jar.disabled", "m1")];
-        assert_eq!(
-            run(&rows, &[("mods/m.jar", "m1")], &disabled),
-            [Step::Record(rows[0].clone())]
-        );
-        assert_eq!(
-            run(&rows, &[("mods/m.jar", "m2")], &disabled),
-            [Step::Place {
-                path: "mods/m.jar".into(),
-                wanted: want("m2"),
-                row: Some(row("mods/m.jar", KIND, "m2")),
-                disabled: true,
-            }]
-        );
-    }
-
-    #[test]
-    fn a_pack_that_respells_a_file_moves_its_row_without_deleting_it() {
-        let rows = [row("Config/A.toml", KIND, "a1")];
-        // One file on Windows and macOS: the row follows the new spelling.
-        assert_eq!(
-            run_on(
-                &rows,
-                &[("config/a.toml", "a1")],
-                &[("Config/A.toml", "a1")],
-                true
-            ),
-            [
-                Step::Forget("Config/A.toml".into()),
-                Step::Record(row("config/a.toml", KIND, "a1")),
-            ]
-        );
-        // Two files on Linux: the old one goes, the new one is placed.
-        assert_eq!(
-            run_on(
-                &rows,
-                &[("config/a.toml", "a1")],
-                &[("Config/A.toml", "a1")],
-                false
-            ),
-            [Step::Drop(rows[0].clone()), placed("config/a.toml", "a1")]
-        );
     }
 
     fn archive(
@@ -2389,24 +1944,26 @@ mod server_plan_tests {
 
     #[test]
     fn the_whole_install_must_fit_on_the_disk() {
-        let place = |size, source| Step::Place {
+        let add = |size, source| FileChange::Add {
             path: "mods/m.jar".into(),
-            wanted: Wanted {
-                size,
+            file: WantedFile {
+                sha1: "m1".into(),
                 source,
-                ..want("m1")
+                size,
+                project: None,
             },
-            row: None,
-            disabled: false,
         };
-        let steps = [
-            place(10, Source::Override(0)),
-            place(10, Source::Download(0)),
-        ];
+        let plan = Plan {
+            files: vec![
+                add(10, Source::Override(0)),
+                add(10, Source::Download(0)),
+            ],
+            ..Plan::default()
+        };
         // The download is staged before it is placed.
-        assert_eq!(check_room(&steps, 30).unwrap(), 30);
+        assert_eq!(check_room(&plan, 30).unwrap(), 30);
         // Each file fits on its own; together they do not.
-        assert!(matches!(check_room(&steps, 29), Err(PackError::NoRoom(_))));
+        assert!(matches!(check_room(&plan, 29), Err(PackError::NoRoom(_))));
     }
 
     #[test]

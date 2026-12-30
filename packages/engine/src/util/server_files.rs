@@ -4,6 +4,8 @@ use std::io::Read;
 
 use copal_files::{Folder, clean, fold_case};
 
+pub const PROPERTIES: &str = "server.properties";
+
 /// Whether the file at `path` names who may join a server or run it, or says whose account a name
 /// is. Minecraft takes the text ones in at its next start, whatever version it is.
 pub fn is_player_list(path: &str) -> bool {
@@ -32,7 +34,7 @@ pub fn is_never_shared(path: &str) -> bool {
 }
 
 fn is_settings(path: &str) -> bool {
-    ["server.properties", "eula.txt"]
+    [PROPERTIES, "eula.txt"]
         .iter()
         .any(|file| is_named(path, file))
 }
@@ -101,7 +103,7 @@ pub fn property_key(line: &str) -> Option<&str> {
 /// The world folder `server.properties` names, `world` by default. At most 1 MB of it is read.
 pub fn level_name(folder: &Folder) -> String {
     folder
-        .open_file("server.properties")
+        .open_file(PROPERTIES)
         .ok()
         .flatten()
         .and_then(|file| {
