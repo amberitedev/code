@@ -52,6 +52,8 @@ final class SafeWriteTransformer implements ClassFileTransformer {
     private static final List<String> SAVES_NUMBERS = Arrays.asList(
             "FileOutputStream.<init> DataOutputStream.<init> ?(?,DataOutput)V "
                     + "Exception.printStackTrace Short.shortValue",
+            "FileOutputStream.<init> DataOutputStream.<init> ?(?,DataOutput)V "
+                    + "Exception.printStackTrace ?(Throwable)V Short.shortValue",
             "FileOutputStream.<init> DataOutputStream.<init> ?(?,DataOutput)V Logger.error");
 
     @Override
