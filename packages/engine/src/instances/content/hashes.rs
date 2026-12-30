@@ -6,7 +6,8 @@ use std::time::Duration;
 
 use futures::StreamExt;
 use rsfx::persistence::{
-    Persistable, PersistableExit, Persistence, PersistenceStore, PrimaryKey,
+    Persistable, PersistableExit, Persistence, PersistenceError,
+    PersistenceStore, PrimaryKey,
 };
 use rsfx::{Exit, Never};
 
@@ -92,7 +93,7 @@ impl FileHashes {
     pub async fn get(
         &self,
         files: Vec<FileStamp>,
-    ) -> crate::Result<HashMap<FileStamp, String>> {
+    ) -> Result<HashMap<FileStamp, String>, PersistenceError> {
         let saved = self.store.get_many(&files).await?;
         let mut hashes = HashMap::new();
         let mut unknown = Vec::new();
@@ -137,13 +138,13 @@ impl FileHashes {
         &self,
         file: &FileStamp,
         sha1: String,
-    ) -> crate::Result<()> {
-        Ok(self.store.set(file, &Exit::succeed(sha1)).await?)
+    ) -> Result<(), PersistenceError> {
+        self.store.set(file, &Exit::succeed(sha1)).await
     }
 
     /// Forgets every hash.
-    pub(crate) async fn clear(&self) -> crate::Result<()> {
-        Ok(self.store.clear().await?)
+    pub(crate) async fn clear(&self) -> Result<(), PersistenceError> {
+        self.store.clear().await
     }
 }
 

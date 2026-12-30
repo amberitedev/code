@@ -178,14 +178,14 @@ async fn toggle_pack(
     enabled: bool,
     state: &SyncedOptions,
 ) -> engine::Result<String> {
-    state
+    Ok(state
         .content
         .toggle_disable_project(
             &metadata.instance.id,
             &item.file_path,
             Some(enabled),
         )
-        .await
+        .await?)
 }
 
 #[derive(Default)]

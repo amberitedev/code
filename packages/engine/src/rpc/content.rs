@@ -29,15 +29,14 @@ use super::engine_rpcs::{
     WatchContentGroups, WatchContentGroupsError,
 };
 use super::shared::{
-    cause, die, fail, from_wire, problem, to_engine_project_type, to_wire,
+    cause, die, fail, from_wire, to_engine_project_type, to_wire,
 };
 use super::{EngineRpcs, Handlers, inside_instance, streams, unary};
 use crate::instances::content::no_preferences;
 use crate::instances::content_groups::ContentGroupError;
 use crate::saved::Freshness;
-use crate::util::io::IOError;
 use crate::{
-    Engine, ErrorKind, error_kinds, instance,
+    Engine, ErrorKind, disk_errors, error_kinds, instance,
     state::{self, ContentItem, ContentProblem, InstanceLink},
 };
 
@@ -133,20 +132,12 @@ fn busy<E: From<FileBusy>>(
     error: &crate::Error,
     path: &str,
 ) -> Option<Failure<E>> {
-    let held = error.chain().find_map(|source| {
-        source.downcast_ref::<std::io::Error>().or_else(|| {
-            match source.downcast_ref::<IOError>()? {
-                IOError::IOPathError { source, .. }
-                | IOError::IOError(source) => Some(source),
-            }
-        })
-    })?;
-    copal_files::is_held_elsewhere(held).then(|| {
-        fail(FileBusy {
-            path: path.to_owned(),
-            cause: cause(held),
-        })
-    })
+    let held = disk_errors(error)
+        .find(|error| copal_files::is_held_elsewhere(error))?;
+    Some(fail(FileBusy {
+        path: path.to_owned(),
+        cause: cause(held),
+    }))
 }
 
 fn group_failure<E: From<ContentGroupRefused>>(
@@ -333,7 +324,7 @@ impl Handlers {
             Freshness::Any,
         )
         .await
-        .map_err(|error| match problem::<ContentProblem>(&error) {
+        .map_err(|error| match ContentProblem::of(&error) {
             Some(ContentProblem::ProjectMissing) => fail(ProjectNotFound {}),
             _ => offline(&error).unwrap_or_else(|| other(&error)),
         })?;
@@ -413,7 +404,7 @@ impl Handlers {
         )
         .await
         .map_err(|error| {
-            let known = problem::<ContentProblem>(&error);
+            let known = ContentProblem::of(&error);
             locked(known)
                 .or_else(|| match known {
                     Some(ContentProblem::VersionMissing) => {
@@ -452,7 +443,7 @@ impl Handlers {
         )
         .await
         .map_err(|error| {
-            locked(problem::<ContentProblem>(&error))
+            locked(ContentProblem::of(&error))
                 .or_else(|| resolve_failure(&error))
                 .or_else(|| offline(&error))
                 .unwrap_or_else(|| other(&error))
@@ -657,7 +648,7 @@ impl Handlers {
                 {
                     return fail(EarlierInstallFailed { instance_id });
                 }
-                match problem::<ContentProblem>(&error) {
+                match ContentProblem::of(&error) {
                     Some(ContentProblem::NoPack) => {
                         fail(FollowsNoPack { instance_id })
                     }
@@ -796,7 +787,7 @@ fn update_failure(
     error: &crate::Error,
     path: &str,
 ) -> Failure<UpdateProjectError> {
-    let known = problem::<ContentProblem>(error);
+    let known = ContentProblem::of(error);
     let path = path.to_owned();
     busy(error, &path)
         .or_else(|| locked(known))
@@ -817,7 +808,7 @@ fn switch_failure(
     error: &crate::Error,
     path: &str,
 ) -> Failure<SwitchProjectVersionError> {
-    let known = problem::<ContentProblem>(error);
+    let known = ContentProblem::of(error);
     let path = path.to_owned();
     busy(error, &path)
         .or_else(|| locked(known))
@@ -837,7 +828,7 @@ fn toggle_failure(
     error: &crate::Error,
     path: &str,
 ) -> Failure<ToggleProjectError> {
-    let known = problem::<ContentProblem>(error);
+    let known = ContentProblem::of(error);
     let path = path.to_owned();
     busy(error, &path)
         .or_else(|| locked(known))
@@ -856,7 +847,7 @@ fn set_locked_failure(
     error: &crate::Error,
     path: &str,
 ) -> Failure<SetProjectLockedError> {
-    let known = problem::<ContentProblem>(error);
+    let known = ContentProblem::of(error);
     let path = path.to_owned();
     locked(known)
         .or_else(|| match known? {
@@ -873,7 +864,7 @@ fn remove_failure(
     error: &crate::Error,
     path: &str,
 ) -> Failure<RemoveProjectError> {
-    let known = problem::<ContentProblem>(error);
+    let known = ContentProblem::of(error);
     let path = path.to_owned();
     busy(error, &path)
         .or_else(|| locked(known))
@@ -899,7 +890,7 @@ fn addon_failure<
     instance_id: &str,
     path: String,
 ) -> Failure<E> {
-    match problem::<ContentProblem>(error) {
+    match ContentProblem::of(error) {
         Some(ContentProblem::BadPath) => fail(InvalidPath { path }),
         Some(ContentProblem::NotAnAddon) => fail(NotAnAddon { path }),
         Some(ContentProblem::NotFound) => fail(ContentNotFound { path }),
@@ -946,7 +937,9 @@ fn without_host_paths(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::instances::content::ContentError;
     use crate::state::ContentProblem as P;
+    use crate::util::io::IOError;
 
     /// The tag of the typed error a call failed with; none for a defect.
     fn tagged<E: serde::Serialize>(failure: Failure<E>) -> Option<String> {
@@ -1043,18 +1036,19 @@ mod tests {
                 "ContentLocked",
             ),
         ] {
-            let error = problem(known);
-            let answers = [
-                (update, tagged(update_failure(&error, path))),
-                (switch, tagged(switch_failure(&error, path))),
-                (toggle, tagged(toggle_failure(&error, path))),
-                (set_locked, tagged(set_locked_failure(&error, path))),
-                (remove, tagged(remove_failure(&error, path))),
-            ];
-            for (expected, answer) in answers {
-                let expected =
-                    (!expected.is_empty()).then(|| expected.to_owned());
-                assert_eq!(expected, answer, "{known:?}");
+            for error in [problem(known), ContentError::from(known).into()] {
+                let answers = [
+                    (update, tagged(update_failure(&error, path))),
+                    (switch, tagged(switch_failure(&error, path))),
+                    (toggle, tagged(toggle_failure(&error, path))),
+                    (set_locked, tagged(set_locked_failure(&error, path))),
+                    (remove, tagged(remove_failure(&error, path))),
+                ];
+                for (expected, answer) in answers {
+                    let expected =
+                        (!expected.is_empty()).then(|| expected.to_owned());
+                    assert_eq!(expected, answer, "{known:?}");
+                }
             }
         }
     }
@@ -1062,22 +1056,28 @@ mod tests {
     /// A running server's or game's jar, which Windows will not let anyone move.
     #[test]
     fn a_held_file_is_file_busy() {
-        let held = || {
-            let error = std::io::Error::from(std::io::ErrorKind::ResourceBusy);
-            crate::Error::from(crate::ErrorKind::from(IOError::with_path(
-                error,
-                "mods/a.jar",
-            )))
-            .context("toggling mods/a.jar")
-        };
         let path = "mods/a.jar";
-        for answer in [
-            tagged(update_failure(&held(), path)),
-            tagged(switch_failure(&held(), path)),
-            tagged(toggle_failure(&held(), path)),
-            tagged(remove_failure(&held(), path)),
+        let held = || std::io::Error::from(std::io::ErrorKind::ResourceBusy);
+        let from_store =
+            || crate::Error::from(IOError::with_path(held(), path));
+        for error in [
+            crate::Error::from(crate::ErrorKind::from(IOError::with_path(
+                held(),
+                path,
+            ))),
+            ContentError::from(held()).into(),
+            ContentError::from(from_store()).into(),
+            ContentError::from(from_store().context("moving")).into(),
         ] {
-            assert_eq!(answer.as_deref(), Some("FileBusy"));
+            let error = error.context("toggling mods/a.jar");
+            for answer in [
+                tagged(update_failure(&error, path)),
+                tagged(switch_failure(&error, path)),
+                tagged(toggle_failure(&error, path)),
+                tagged(remove_failure(&error, path)),
+            ] {
+                assert_eq!(answer.as_deref(), Some("FileBusy"), "{error:?}");
+            }
         }
         let missing = crate::Error::from(std::io::Error::from(
             std::io::ErrorKind::NotFound,

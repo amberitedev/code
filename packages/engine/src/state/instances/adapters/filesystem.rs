@@ -1,4 +1,4 @@
-use crate::instances::content::FileStamp;
+use crate::instances::content::{ContentError, FileStamp};
 use crate::state::ProjectType;
 use crate::util::io::{self, IOError};
 use std::path::{Path, PathBuf};
@@ -17,7 +17,7 @@ pub struct ScannedContentFile {
 pub fn scan_content_files(
     instances_dir: &Path,
     instance_path: &str,
-) -> crate::Result<Vec<ScannedContentFile>> {
+) -> Result<Vec<ScannedContentFile>, ContentError> {
     crate::state::content_store::validate_instance_path(instance_path)?;
     let instance_full_path = instances_dir.join(instance_path);
     let instance_dir = io::canonicalize(instance_full_path)?;

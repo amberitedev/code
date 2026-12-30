@@ -3,6 +3,7 @@
 mod apply_updates;
 mod change;
 mod embedded;
+mod error;
 mod hashes;
 mod install;
 mod list;
@@ -20,6 +21,8 @@ pub use self::change::{ContentOrigin, InstallContent};
 pub(crate) use self::embedded::{
     Embedded, infer_project_type_path, names_client_only,
 };
+pub use self::error::ContentError;
+pub(crate) use self::error::ProjectTypeError;
 pub use self::hashes::{FileHashes, FileStamp};
 pub use self::install::{
     DownloadedProjectVersion, InstanceInstallProjectRequest, no_preferences,
