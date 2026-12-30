@@ -618,6 +618,7 @@ pub(crate) mod tests {
 
     /// An App engine keeping everything in `dir`.
     pub(crate) async fn config(dir: PathBuf) -> EngineConfig {
+        crate::install_crypto_provider();
         EngineConfig {
             db: db::open_in(&dir).await,
             instances_dir: dir.join(INSTANCES_FOLDER_NAME),
