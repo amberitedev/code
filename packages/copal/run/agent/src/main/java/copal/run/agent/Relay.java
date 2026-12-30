@@ -17,7 +17,7 @@ import java.nio.charset.StandardCharsets;
 import java.security.GeneralSecurityException;
 
 /**
- * Brings one player from the program to Minecraft, in a Windows sandbox where nobody can connect to.
+ * Brings one player from the program to Minecraft, in a Windows sandbox where only another sandbox can connect to.
  * Minecraft sees an address that the program made up. {@code src/relay.rs} is the other end.
  */
 final class Relay {

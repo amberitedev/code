@@ -2,7 +2,7 @@
 //! folder, and the server connects to it. `Dialer.java` is the other end. A server in a Windows
 //! sandbox does that over a [`Pipe`].
 //!
-//! It is this way around because nobody can connect to a program in a Windows sandbox. A note is for
+//! It is this way around because our program cannot connect to one in a Windows sandbox. A note is for
 //! one connection, so there is no address that has to be kept: whoever finds the server again leaves
 //! a new note, and one that a crashed program left leads nowhere.
 

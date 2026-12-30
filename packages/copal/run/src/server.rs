@@ -563,9 +563,10 @@ impl Server {
     }
 
     /// Brings a player who connected to your program to `port` of a server in a
-    /// [`sandbox`](Start::sandbox), where nobody can connect to. Have Minecraft listen on 127.0.0.1
-    /// there, and turn off the delay of a TCP connection first. It goes on until one of them ends it,
-    /// or until you drop this. It fails when there are too many already, in all or from one address.
+    /// [`sandbox`](Start::sandbox), where only another sandbox can connect to. Have Minecraft listen on
+    /// 127.0.0.1 there, and turn off the delay of a TCP connection first. It goes on until one of them
+    /// ends it, or until you drop this. [`RemoteError::Full`] when there are too many already, in all or
+    /// from one address.
     ///
     /// The server sees a made-up 127.x.y.z for each `real` address, and never that one itself.
     /// `/ban-ip` works with it, also after a restart, for as long as `key` is the same. Keep it with

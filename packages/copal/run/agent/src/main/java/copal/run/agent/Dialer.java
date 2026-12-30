@@ -18,7 +18,7 @@ import java.util.Set;
 /**
  * Connects to every program that asks for it with a note in the run folder: an empty file named
  * {@code dial-<port>-<random>}, or {@code dial-pipe-<random>} for a {@link Pipe}. We connect to them
- * because nobody can connect to a program in a Windows sandbox. {@code src/dial.rs} is the other end.
+ * because our program cannot connect to one in a Windows sandbox. {@code src/dial.rs} is the other end.
  */
 final class Dialer {
     private static final String NOTE = "dial-";
