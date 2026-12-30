@@ -562,7 +562,7 @@ impl Handlers {
             .edit(&instance_id, edit)
             .await
             .map(drop)
-            .map_err(|error| other(&error))
+            .map_err(|error| other(&error.into()))
     }
 
     async fn list_pack_export_candidates(

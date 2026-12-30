@@ -168,5 +168,5 @@ pub(super) async fn edit_launch(
         )
         .await
         .map(drop)
-        .map_err(api_error)
+        .map_err(|error| api_error(error.into()))
 }

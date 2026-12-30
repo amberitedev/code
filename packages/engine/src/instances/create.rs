@@ -1,9 +1,8 @@
-use super::Instances;
-use crate::ErrorKind;
+use super::{InstanceError, Instances};
 use crate::changes;
 use crate::state::instances::{
     ContentSet, ContentSetStatus, ContentSourceKind, Instance, InstanceKind,
-    InstanceLaunchOverrides, InstanceLink,
+    InstanceLaunchOverrides, InstanceLink, RecordError,
     adapters::sqlite::{content_rows, instance_rows},
 };
 use crate::state::{
@@ -11,7 +10,6 @@ use crate::state::{
     ReleaseChannel,
 };
 use crate::util::io;
-use anyhow::bail;
 use chrono::Utc;
 use rsfx::sql_sqlite::SqliteClient;
 use serde::{Deserialize, Serialize};
@@ -43,46 +41,36 @@ pub(crate) struct Lookups {
 
 impl Instances {
     /// Runs `lookups` once the folder exists, which keeps its name from other new instances meanwhile.
-    pub(crate) async fn create(
+    pub(crate) async fn create<E: From<InstanceError>>(
         &self,
         input: CreateInstance,
-        lookups: impl Future<Output = crate::Result<Lookups>> + Send,
-    ) -> crate::Result<InstanceMetadata> {
+        lookups: impl Future<Output = Result<Lookups, E>> + Send,
+    ) -> Result<InstanceMetadata, E> {
         let instance = self.insert(input, lookups).await?;
         changes::instance(&self.pool, &instance.id);
-        let created = async {
-            crate::state::get_instance(&instance.id, &self.pool)
-                .await?
-                .ok_or_else(|| {
-                    ErrorKind::InputError(
-                        "created instance could not be loaded".to_string(),
-                    )
-                    .into()
-                })
-        }
-        .await;
+        let created = crate::state::get_instance(&instance.id, &self.pool)
+            .await
+            .and_then(|created| created.ok_or(RecordError::NoInstance));
         if created.is_err() {
             let _ = self.remove(&instance.id).await;
         }
-        created
+        created.map_err(|error| InstanceError::from(error).into())
     }
 
-    async fn insert(
+    async fn insert<E: From<InstanceError>>(
         &self,
         input: CreateInstance,
-        lookups: impl Future<Output = crate::Result<Lookups>> + Send,
-    ) -> crate::Result<Instance> {
+        lookups: impl Future<Output = Result<Lookups, E>> + Send,
+    ) -> Result<Instance, E> {
         trace!("Creating new instance. {}", input.name);
 
         let instance_id = match input.id {
             Some(id) => {
-                if instance_rows::get_instance_by_id(&id, &self.pool)
-                    .await?
-                    .is_some()
-                {
-                    bail!(ErrorKind::InputError(format!(
-                        "instance id {id} is already in use"
-                    )));
+                let taken = instance_rows::get_instance_by_id(&id, &self.pool)
+                    .await
+                    .map_err(InstanceError::from)?;
+                if taken.is_some() {
+                    return Err(InstanceError::IdInUse(id).into());
                 }
                 id
             }
@@ -90,12 +78,16 @@ impl Instances {
         };
         let (path, full_path) =
             self.new_folder(&input.name, input.path.as_deref()).await?;
-        io::create_dir_all(&full_path).await?;
+        io::create_dir_all(&full_path)
+            .await
+            .map_err(InstanceError::from)?;
 
         let result = async {
             info!(
                 "Creating instance at path {}",
-                &io::canonicalize(&full_path)?.display()
+                io::canonicalize(&full_path)
+                    .map_err(InstanceError::from)?
+                    .display()
             );
 
             let Lookups {
@@ -160,9 +152,10 @@ impl Instances {
                         &mut *tx,
                     )
                     .await?;
-                    Ok::<_, crate::Error>(())
+                    Ok::<_, RecordError>(())
                 })
-                .await?;
+                .await
+                .map_err(InstanceError::from)?;
 
             crate::state::instances::watcher::watch_instance_folder(
                 &instance,
@@ -186,7 +179,7 @@ impl Instances {
     pub(crate) async fn free_folder(
         &self,
         name: &str,
-    ) -> crate::Result<String> {
+    ) -> Result<String, InstanceError> {
         self.new_folder(name, None).await.map(|(path, _)| path)
     }
 
@@ -194,14 +187,12 @@ impl Instances {
         &self,
         name: &str,
         path: Option<&str>,
-    ) -> crate::Result<(String, std::path::PathBuf)> {
+    ) -> Result<(String, std::path::PathBuf), InstanceError> {
         if let Some(path) = path {
             crate::state::content_store::validate_relative(path)?;
             let full_path = self.directories.instances_dir().join(path);
             if !path_available(path, &full_path, &self.pool).await? {
-                bail!(ErrorKind::InputError(format!(
-                    "instance folder {path} is already in use"
-                )));
+                return Err(InstanceError::FolderInUse(path.to_owned()));
             }
             return Ok((path.to_owned(), full_path));
         }
@@ -233,7 +224,7 @@ async fn path_available(
     path: &str,
     full_path: &std::path::Path,
     pool: &SqliteClient,
-) -> crate::Result<bool> {
+) -> Result<bool, RecordError> {
     if full_path.exists() {
         return Ok(false);
     }

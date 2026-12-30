@@ -24,8 +24,11 @@ use super::engine_rpcs::{
     ZipInstanceFilesError,
 };
 use super::shared::{die, fail};
-use super::{EngineRpcs, Handlers, defect, input_reason, streams, unary};
+use super::{
+    EngineRpcs, Handlers, defect, input_reason, reason, streams, unary,
+};
 use crate::instance;
+use crate::instances::IconError;
 use crate::instances::content::infer_project_type_path;
 
 import!({
@@ -378,9 +381,11 @@ impl Handlers {
 
 /// An image the engine refused is the caller's; any other failure is a defect.
 fn invalid_icon<E: From<InvalidIcon>>(error: crate::Error) -> Failure<E> {
-    match input_reason(&error) {
-        Some(reason) => fail(InvalidIcon { reason }),
-        None => defect(error),
+    match error.downcast_ref::<IconError>() {
+        Some(icon) if icon.is_refusal() => fail(InvalidIcon {
+            reason: reason(&error),
+        }),
+        _ => defect(error),
     }
 }
 

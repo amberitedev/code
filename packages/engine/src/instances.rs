@@ -5,6 +5,7 @@ pub mod content_groups;
 mod create;
 pub mod diagnostics;
 mod edit;
+mod error;
 pub mod files;
 mod icons;
 pub mod links;
@@ -20,7 +21,8 @@ pub(crate) use self::create::Lookups;
 pub use self::edit::{
     AppliedContentSetPatch, EditInstance, InstanceLaunchOverridesPatch,
 };
-pub(crate) use self::icons::Icons;
+pub use self::error::InstanceError;
+pub(crate) use self::icons::{IconError, Icons};
 use crate::state::content_store::ContentStore;
 use crate::state::instances::watcher::FileWatcher;
 use crate::state::{

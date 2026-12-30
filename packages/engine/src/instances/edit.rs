@@ -1,17 +1,16 @@
-use super::Instances;
-use crate::ErrorKind;
+use super::{InstanceError, Instances};
 use crate::api::instance::ensure_installation_content_unlocked;
 use crate::changes;
 use crate::state::instances::{
     ContentSourceKind, Instance, InstanceLaunchOverrides, InstanceLink,
-    InstanceTabVisibility,
+    InstanceTabVisibility, RecordError,
     adapters::sqlite::{content_rows, instance_rows},
 };
 use crate::state::{
-    Hooks, InstanceInstallStage, InstanceMetadata, LauncherFeatureVersion,
-    MemorySettings, ModLoader, ReleaseChannel, SandboxOverrides, WindowSize,
+    ContentProblem, Hooks, InstanceInstallStage, InstanceMetadata,
+    LauncherFeatureVersion, MemorySettings, ModLoader, ReleaseChannel,
+    SandboxOverrides, WindowSize,
 };
-use anyhow::bail;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
@@ -116,7 +115,7 @@ impl Instances {
         &self,
         instance_id: &str,
         patch: EditInstance,
-    ) -> crate::Result<InstanceMetadata> {
+    ) -> Result<InstanceMetadata, InstanceError> {
         if patch.content_set_patch.is_some()
             || patch.link.is_some()
             || patch.update_channel.is_some()
@@ -125,13 +124,13 @@ impl Instances {
             let instance =
                 instance_rows::get_instance_by_id(instance_id, &self.pool)
                     .await?
-                    .ok_or_else(unknown)?;
+                    .ok_or(RecordError::NoInstance)?;
             ensure_installation_content_unlocked(instance.install_stage)?;
         }
         self.apply_edit(instance_id, patch).await?;
         let instance = crate::state::get_instance(instance_id, &self.pool)
             .await?
-            .ok_or_else(unknown)?;
+            .ok_or(RecordError::NoInstance)?;
         changes::instance(&self.pool, instance_id);
         Ok(instance)
     }
@@ -141,7 +140,7 @@ impl Instances {
         &self,
         instance_id: &str,
         patch: EditInstance,
-    ) -> crate::Result<Instance> {
+    ) -> Result<Instance, InstanceError> {
         let pool = &self.pool;
         let _runtime_lease = if patch.launch_overrides.is_some()
             || patch.content_set_patch.is_some()
@@ -161,16 +160,13 @@ impl Instances {
             });
         let mut instance = instance_rows::get_instance_by_id(instance_id, pool)
             .await?
-            .ok_or_else(unknown)?;
+            .ok_or(RecordError::NoInstance)?;
         if modifies_content
             && crate::state::get_instance(instance_id, pool)
                 .await?
                 .is_some_and(|metadata| metadata.content_locked)
         {
-            bail!(ErrorKind::InputError(
-                "content in quarantined instances cannot be changed"
-                    .to_string(),
-            ));
+            return Err(ContentProblem::Quarantined.into());
         }
         let now = Utc::now();
 
@@ -181,10 +177,12 @@ impl Instances {
                 let applied_content_set =
                     content_rows::get_applied_content_set(&instance.id, pool)
                         .await?
-                        .ok_or(ErrorKind::InputError(format!(
-                            "instance {} has no applied content set",
-                            instance.id
-                        )))?;
+                        .ok_or_else(|| {
+                            RecordError::Stored(format!(
+                                "instance {} has no applied content set",
+                                instance.id
+                            ))
+                        })?;
                 Some(apply_content_set_patch(
                     applied_content_set,
                     content_set_patch,
@@ -247,7 +245,7 @@ impl Instances {
                 .await?;
             }
 
-            Ok::<_, crate::Error>(())
+            Ok::<_, RecordError>(())
         })
         .await?;
 
@@ -257,10 +255,6 @@ impl Instances {
 
         Ok(instance)
     }
-}
-
-fn unknown() -> crate::Error {
-    ErrorKind::InputError("unknown instance".to_string()).into()
 }
 
 fn apply_instance_patch(

@@ -322,12 +322,14 @@ pub fn ensure_metadata_content_unlocked(
         bail!(ContentProblem::Quarantined);
     }
 
-    ensure_installation_content_unlocked(metadata.instance.install_stage)
+    Ok(ensure_installation_content_unlocked(
+        metadata.instance.install_stage,
+    )?)
 }
 
 pub(crate) fn ensure_installation_content_unlocked(
     stage: crate::state::InstanceInstallStage,
-) -> crate::Result<()> {
+) -> Result<(), ContentProblem> {
     if matches!(
         stage,
         crate::state::InstanceInstallStage::MinecraftInstalling
@@ -336,7 +338,7 @@ pub(crate) fn ensure_installation_content_unlocked(
         .try_with(|_| ())
         .is_err()
     {
-        bail!(ContentProblem::Installing);
+        return Err(ContentProblem::Installing);
     }
     Ok(())
 }

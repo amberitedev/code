@@ -50,7 +50,7 @@ pub(super) async fn make<K: Kind>(
 }
 
 async fn free_folder(engine: &Engine, name: &str) -> crate::Result<String> {
-    engine.instances.free_folder(name.trim()).await
+    Ok(engine.instances.free_folder(name.trim()).await?)
 }
 
 /// Creates the instance in the folder this run picked, unless a run that stopped already did.
