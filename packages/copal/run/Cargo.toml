@@ -28,7 +28,8 @@ test = false
 futures = { workspace = true }
 getrandom = "0.4.3"
 reqwest = { workspace = true, features = ["rustls-no-provider"] }
-rsfx = { workspace = true }
+# Only rsfx's core: `rsfx` itself holds the Rust of every contract Amberite imports.
+rsfx = { package = "rsfx-core", path = "../../effect-rs/packages/effect/core", version = "0.1.0", default-features = false }
 rustls = { workspace = true, features = ["ring", "std", "tls12"] }
 rustls-platform-verifier = "0.7.1"
 serde = { workspace = true }
