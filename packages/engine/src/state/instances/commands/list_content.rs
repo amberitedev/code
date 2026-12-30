@@ -879,7 +879,7 @@ async fn content_projects_for_scope_inner(
                 .await,
         )
     } else {
-        state.modrinth.stored_updates(&update_files)
+        state.modrinth.stored_updates(&update_files).await?
     };
     let output = DashMap::new();
 
@@ -1443,7 +1443,7 @@ async fn linked_modpack_update(
             .updates(&files)
             .await?
     } else {
-        state.modrinth.stored_updates(&files)
+        state.modrinth.stored_updates(&files).await?
     };
     Ok(updates
         .remove(hash)

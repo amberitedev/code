@@ -224,6 +224,9 @@ pub enum ErrorKind {
     #[error("error interacting with database: {0}")]
     Sqlx(#[from] sqlx::Error),
 
+    #[error("error with saved answers: {0}")]
+    Persistence(#[from] rsfx::persistence::PersistenceError),
+
     #[error("error while applying migrations: {0}")]
     SqlxMigrate(#[from] sqlx::migrate::MigrateError),
 
