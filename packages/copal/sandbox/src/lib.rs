@@ -297,7 +297,8 @@ pub enum SandboxStdio {
     Null,
     Inherit,
     Pipe,
-    /// The sandbox uses it as it was opened, whether or not its rules give it that file.
+    /// The sandbox can use it without a rule for it. On Linux it can also read and change all of it,
+    /// however it was opened.
     File(std::fs::File),
 }
 
@@ -330,7 +331,8 @@ impl SandboxChild {
     /// The process id, until it has ended. In Bubblewrap it is that of the first process inside, whose
     /// end is the end of the whole sandbox. In a Flatpak only the portal that started it knows it.
     ///
-    /// On Unix, except in a Flatpak, it leads a process group.
+    /// On Unix, except in a Flatpak, it leads a process group, in Bubblewrap from a few milliseconds
+    /// after the start.
     pub fn id(&self) -> Option<u32> {
         SandboxChildOp::id(&self.imp)
     }

@@ -189,6 +189,12 @@ pub fn spawn(
         unsafe { libc::_exit(1) }
     }
 
+    // The child does so too. Whoever is first, it has one when this returns.
+    #[cfg(target_os = "macos")]
+    unsafe {
+        libc::setpgid(child_pid, child_pid)
+    };
+
     if double_fork {
         let mut status = 0 as libc::c_int;
         cvt_r(|| unsafe { libc::waitpid(child_pid, &raw mut status, 0) })?;

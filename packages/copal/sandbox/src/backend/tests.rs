@@ -379,7 +379,7 @@ async fn blocks_beat_what_the_command_gives() {
 
 #[cfg_attr(target_os = "linux", ignore = "needs `bwrap` and `xdg-dbus-proxy`")]
 #[tokio::test]
-async fn output_goes_straight_to_a_file_that_the_sandbox_cannot_open() {
+async fn output_goes_to_a_file_that_no_rule_gives() {
     let fixture = Fixture::new();
     let path = fixture.dir.path().join("output.log");
     let output = std::fs::File::options()
