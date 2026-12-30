@@ -585,7 +585,7 @@ async fn read_file_response(
             progress(size, total).await?;
         }
     }
-    file.sync_all().await?;
+    io::finish(&mut file).await?;
     drop(file);
     let hashes = hasher.finish(size);
     Ok(DownloadedFile {
@@ -1202,6 +1202,9 @@ pub async fn write(
     file.write_all(bytes)
         .await
         .map_err(|e| IOError::with_path(e, path))?;
+    file.flush()
+        .await
+        .map_err(|e| IOError::with_path(e, path))?;
     tracing::trace!("Done writing file {}", path.display());
     Ok(())
 }
@@ -1373,7 +1376,7 @@ pub(crate) async fn fetch_pack_file(
                     .await
                     .map_err(|e| IOError::with_path(e, &staged))?;
             }
-            file.sync_all()
+            io::finish(&mut file)
                 .await
                 .map_err(|e| IOError::with_path(e, &staged))?;
             let matches = match hash {

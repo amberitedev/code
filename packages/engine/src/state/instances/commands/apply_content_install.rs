@@ -626,7 +626,7 @@ pub(crate) async fn add_project_bytes(
     }
     let (mut output, temporary) = state.content_store.temporary().await?;
     tokio::io::AsyncWriteExt::write_all(&mut output, &bytes).await?;
-    output.sync_all().await?;
+    crate::util::io::finish(&mut output).await?;
     drop(output);
     let stored_file =
         state.content_store.import_file(&temporary, state).await?;

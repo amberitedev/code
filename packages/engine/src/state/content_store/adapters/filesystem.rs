@@ -332,7 +332,7 @@ pub(in crate::state::content_store) async fn write_staged_bytes(
     bytes: &[u8],
 ) -> crate::Result<()> {
     file.write_all(bytes).await?;
-    file.sync_all().await?;
+    crate::util::io::finish(file).await?;
     Ok(())
 }
 
