@@ -152,17 +152,37 @@ impl Servers {
         run
     }
 
-    /// Run `run_id` ended and is recorded: let go of the server, tell subscribers, and start it
-    /// again after a crash.
-    pub(super) async fn ended(&self, id: &str, run_id: &str) {
-        let generation = {
-            let mut live = self.live();
-            live.remove(id);
-            self.generation(id)
-        };
+    /// Run `run_id` ended and is recorded: let go of the server and start it again after a crash,
+    /// unless it was to stop. `generation` is its owner-action count from when it still ran.
+    async fn ended(&self, id: &str, run_id: &str, generation: u64) {
+        if self.let_go(id) != Some(Phase::Stopping) {
+            self.after_crash(id, run_id, generation).await;
+        }
+    }
+
+    /// The server no longer runs. Returns where it was in its run.
+    fn let_go(&self, id: &str) -> Option<Phase> {
+        let phase = self.live().remove(id);
         self.watched().remove(id);
         let _ = self.events.send(Lifecycle::Ended(id.into()));
-        self.after_crash(id, run_id, generation).await;
+        phase
+    }
+
+    /// Core could not tell whether the server runs, and looks until it can.
+    pub(super) async fn look_again(self: Arc<Self>, id: String) {
+        let found = loop {
+            tokio::time::sleep(EVERY).await;
+            if let Ok(found) = Server::find(&self.paths.minecraft(&id)).await {
+                break found;
+            }
+        };
+        let runs = found.is_some();
+        if let Err(error) = self.found(&id, found).await {
+            warn!(server = %id, %error, "could not record whether the server runs");
+        }
+        if !runs {
+            self.let_go(&id);
+        }
     }
 
     pub(super) fn watched(&self) -> MutexGuard<'_, HashMap<String, Watched>> {
@@ -439,8 +459,10 @@ impl Servers {
         let mut players_checked: Option<Instant> = None;
         let mut answered_at: Option<Instant> = None;
         let mut tick = tokio::time::interval(EVERY);
+        let mut generation = self.generation(&id);
         let end = loop {
             tick.tick().await;
+            let actions = self.generation(&id);
             if !java::may_run(&java) {
                 match Server::ended(&self.paths.minecraft(&id)).await {
                     Ok(Some(end)) => break end,
@@ -452,6 +474,7 @@ impl Servers {
                     }
                 }
             }
+            generation = actions;
             // A version that takes no commands says so when it gets one.
             ready = ready
                 || matches!(
@@ -506,7 +529,7 @@ impl Servers {
         // Recorded before the server counts as stopped, so a restart that waits for that cannot
         // start the next run first.
         self.finish(&id, &run_id, &end, now(), None).await;
-        self.ended(&id, &run_id).await;
+        self.ended(&id, &run_id, generation).await;
     }
 }
 
@@ -734,6 +757,35 @@ mod tests {
             .or_default() += 1;
         assert!(matches!(servers.retry(&server, &run).await, Some(Ok(()))));
         assert!(servers.retries().is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_server_that_was_to_stop_does_not_start_again() {
+        let (_dir, servers) = servers().await;
+        let server = servers.create("A").await.unwrap().id;
+        for (phase, action, starts) in [
+            (Phase::Running, false, true),
+            // Its last save hung, so somebody ended Java.
+            (Phase::Stopping, false, false),
+            // It had crashed already when the owner stopped it.
+            (Phase::Running, true, false),
+        ] {
+            let run = crashed(&servers.db, &server, now()).await;
+            servers.pretend_running(&server);
+            servers.set_phase(&server, phase);
+            let generation = servers.generation(&server);
+            if action {
+                servers.owner_acted(&server);
+            }
+            servers.ended(&server, &run, generation).await;
+            let queued = servers.take_retry(&server).is_some();
+            assert_eq!(queued, starts, "{phase:?} {action}");
+            assert_eq!(servers.phase(&server), None);
+            sqlx::query("DELETE FROM runs")
+                .execute(&servers.db)
+                .await
+                .unwrap();
+        }
     }
 
     #[tokio::test]

@@ -394,8 +394,13 @@ pub async fn run_outcome(
     .flatten())
 }
 
-/// How a run counts, and why it crashed when that is known. `killed` when Core killed it.
-pub fn outcome(end: &End, killed: bool) -> (Outcome, Option<CrashCause>) {
+/// How a run counts, and why it crashed when that is known. `killed` when Core killed it, `stopping`
+/// when Core had asked it to stop.
+pub fn outcome(
+    end: &End,
+    killed: bool,
+    stopping: bool,
+) -> (Outcome, Option<CrashCause>) {
     match end {
         _ if killed => (Outcome::Killed, None),
         End::Stopped => (Outcome::Stopped, None),
@@ -404,6 +409,8 @@ pub fn outcome(end: &End, killed: bool) -> (Outcome, Option<CrashCause>) {
         }
         End::Crashed { .. } => (Outcome::Crashed, None),
         End::OutOfMemory => (Outcome::Crashed, Some(CrashCause::OutOfMemory)),
+        // Its last save hung, and somebody had enough.
+        End::Killed if stopping => (Outcome::Stopped, None),
         // By something else, such as Linux when the computer runs out of memory.
         End::Killed => (Outcome::Crashed, Some(CrashCause::Killed)),
     }

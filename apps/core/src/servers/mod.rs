@@ -365,47 +365,53 @@ impl Servers {
     /// never got to.
     async fn take_over(&self) -> Result<()> {
         for id in server_rows::ids(&self.db).await? {
-            let run_folder = self.paths.minecraft(&id);
-            let open = server_rows::open_runs(&self.db, &id).await?;
-            let found = match Server::find(&run_folder).await {
-                Ok(found) => found,
+            match Server::find(&self.paths.minecraft(&id)).await {
+                Ok(found) => self.found(&id, found).await?,
                 // One server must not keep Core from starting. It counts as running, or a restore
                 // could replace a world in use.
                 Err(error) => {
                     warn!(server = %id, %error, "could not tell whether the server runs");
                     self.live().insert(id.clone(), Phase::Running);
                     self.watch(&id, None);
-                    continue;
+                    if let Some(me) = self.me.upgrade() {
+                        tokio::spawn(me.look_again(id));
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Whether the server runs since before this Core started: take it over, or record how it ended.
+    async fn found(&self, id: &str, server: Option<Server>) -> Result<()> {
+        let open = server_rows::open_runs(&self.db, id).await?;
+        if let Some(server) = server {
+            info!(server = %id, "took over a running server");
+            let run_id = match open.into_iter().next_back() {
+                Some(run_id) => run_id,
+                // A rollback of Core put back a database from before this run.
+                None => {
+                    let run_id = uuid::Uuid::new_v4().to_string();
+                    server_rows::start_run(&self.db, id, &run_id, now())
+                        .await?;
+                    run_id
                 }
             };
-            if let Some(server) = found {
-                info!(server = %id, "took over a running server");
-                let run_id = match open.into_iter().next_back() {
-                    Some(run_id) => run_id,
-                    // A rollback of Core put back a database from before this run.
-                    None => {
-                        let run_id = uuid::Uuid::new_v4().to_string();
-                        server_rows::start_run(&self.db, &id, &run_id, now())
-                            .await?;
-                        run_id
-                    }
-                };
-                self.live().insert(id.clone(), Phase::Running);
-                self.on_running(&id, run_id, server, true);
-                continue;
-            }
-            for run_id in open {
-                // Without a run it did not get as far as starting Java.
-                let end = Server::ended(&run_folder)
-                    .await
-                    .ok()
-                    .flatten()
-                    .unwrap_or(End::NeverReady { report: None });
-                let at = last_printed(&self.paths, &id).unwrap_or_else(now);
-                self.finish(&id, &run_id, &end, at, None).await;
-            }
-            self.resume_crash_restart(&id).await;
+            self.live().insert(id.to_owned(), Phase::Running);
+            self.on_running(id, run_id, server, true);
+            return Ok(());
         }
+        for run_id in open {
+            // Without a run it did not get as far as starting Java.
+            let end = Server::ended(&self.paths.minecraft(id))
+                .await
+                .ok()
+                .flatten()
+                .unwrap_or(End::NeverReady { report: None });
+            let at = last_printed(&self.paths, id).unwrap_or_else(now);
+            self.finish(id, &run_id, &end, at, None).await;
+        }
+        self.resume_crash_restart(id).await;
         Ok(())
     }
 
@@ -420,7 +426,8 @@ impl Servers {
         error: Option<String>,
     ) {
         let killed = self.killed.lock().expect("not poisoned").contains(id);
-        let (outcome, cause) = server_rows::outcome(end, killed);
+        let stopping = self.phase(id) == Some(Phase::Stopping);
+        let (outcome, cause) = server_rows::outcome(end, killed, stopping);
         let last_lines = if outcome == Outcome::Crashed {
             let mut lines = last_lines(&self.paths, id).await;
             lines.extend(error);
@@ -677,15 +684,11 @@ impl Servers {
 
     /// Let Core read every file the server's account wrote in its folder, such as the 0600
     /// `level.dat` Minecraft writes (see `java::share_with_core`). Nothing to do in
-    /// development, where servers run as Core's own account.
-    pub async fn share_with_core(&self, id: &str) -> Result<(), ServerError> {
-        if crate::daemon::install::InstallRecord::load(&self.paths)?.is_none() {
-            return Ok(());
+    /// development, where servers run as Core's own account. Blocks.
+    pub fn share_with_core(&self, id: &str) -> Result<(), ServerError> {
+        if crate::daemon::install::InstallRecord::load(&self.paths)?.is_some() {
+            java::share_with_core(&self.paths.server(id))?;
         }
-        let dir = self.paths.server(id);
-        tokio::task::spawn_blocking(move || java::share_with_core(&dir))
-            .await
-            .map_err(std::io::Error::other)??;
         Ok(())
     }
 
@@ -1291,6 +1294,19 @@ mod tests {
             Err(ServerError::AlreadyRunning)
         ));
         assert_eq!(running(servers.paths()).await.unwrap(), ["a"]);
+    }
+
+    #[tokio::test]
+    async fn core_looks_until_it_can_tell_whether_a_server_runs() {
+        let (_dir, paths, db) = left_running().await;
+        let unreadable = paths.minecraft("a").join("process");
+        std::fs::create_dir_all(&unreadable).unwrap();
+
+        let servers = Servers::open_for_test(paths, db.clone()).await;
+        assert_eq!(servers.phase("a"), Some(Phase::Running));
+        std::fs::remove_dir(&unreadable).unwrap();
+        servers.until(|servers| servers.phase("a").is_none()).await;
+        assert!(server_rows::open_runs(&db, "a").await.unwrap().is_empty());
     }
 
     #[tokio::test]
