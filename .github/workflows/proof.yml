@@ -1,0 +1,27 @@
+name: proof
+# Throwaway: builds the agent as CI checks it, for branches that change it.
+on:
+  push:
+    branches: [proof/copal-run-jars]
+permissions:
+  contents: read
+jobs:
+  jars:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/setup-java@b843ebf9b913146b38da2eaa7aeddf76074ae1ad # v6.1.0
+        with:
+          distribution: temurin
+          java-version: 21
+      - run: |
+          mkdir jars
+          for b in feat/copal-run-pipe fix/copal-run-hears-every-line; do
+            git clone -q --depth 1 -b $b "https://github.com/$GITHUB_REPOSITORY" src
+            (cd src/packages/copal/run/agent && rm copal-run-agent.jar && sh ./gradlew --no-daemon -q shadowJar)
+            cp src/packages/copal/run/agent/copal-run-agent.jar "jars/${b##*/}.jar"; rm -rf src
+          done
+          sha256sum jars/*
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: jars
+          path: jars
