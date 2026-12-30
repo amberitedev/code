@@ -7,9 +7,7 @@ use crate::install::{
     InstallProgressReporter,
 };
 use crate::instance::{LaunchCredentials, QuickPlayType};
-use crate::launcher::download::download_log_config;
 use crate::launcher::io::IOError;
-use crate::launcher::profile::ResolvedVersion as VersionInfo;
 use crate::launcher::quick_play_version::{
     QuickPlayServerVersion, QuickPlayVersion,
 };
@@ -23,9 +21,11 @@ use crate::util::rpc::RpcServerBuilder;
 use crate::{Engine, ErrorKind};
 use anyhow::{Context, bail};
 use chrono::Utc;
-use minecraft_meta_manifest as d;
-use minecraft_meta_manifest::fabriclike::{LoaderVersion, Manifest};
-use minecraft_meta_manifest::minecraft::RuleAction;
+use copal_install::download::Existing;
+use copal_install::game::Install;
+use copal_install::meta::fabriclike::{LoaderVersion, Manifest};
+use copal_install::version::ResolvedVersion as VersionInfo;
+use copal_install::{library, meta as d, processor};
 use rsfx::sql_sqlite::SqliteClient;
 use serde::Deserialize;
 use shared::Side;
@@ -36,93 +36,18 @@ use tokio::process::Command;
 
 mod args;
 pub(crate) mod hooks;
-mod library;
 
 mod sandbox;
 
 pub mod download;
-pub(crate) mod profile;
+mod downloads;
 pub mod quick_play_version;
 pub mod server;
 
-// All nones -> disallowed
-// 1+ true -> allowed
-// 1+ false -> disallowed
-#[tracing::instrument]
-pub fn parse_rules(
-    rules: &[d::minecraft::Rule],
-    java_version: &str,
-    quick_play_type: &QuickPlayType,
-    minecraft_updated: bool,
-) -> bool {
-    let mut x = rules
-        .iter()
-        .map(|x| {
-            parse_rule(x, java_version, quick_play_type, minecraft_updated)
-        })
-        .collect::<Vec<Option<bool>>>();
-
-    if rules
-        .iter()
-        .all(|x| matches!(x.action, RuleAction::Disallow))
-    {
-        x.push(Some(true))
-    }
-
-    !(x.iter().any(|x| x == &Some(false)) || x.iter().all(|x| x.is_none()))
-}
-
-// if anything is disallowed, it should NOT be included
-// if anything is not disallowed, it shouldn't factor in final result
-// if anything is not allowed, it should NOT be included
-// if anything is allowed, it should be included
-#[tracing::instrument]
-pub fn parse_rule(
-    rule: &d::minecraft::Rule,
-    java_version: &str,
-    quick_play_type: &QuickPlayType,
-    minecraft_updated: bool,
-) -> Option<bool> {
-    use d::minecraft::{Rule, RuleAction};
-
-    let res = match rule {
-        Rule { os: Some(os), .. } => {
-            crate::util::platform::os_rule(os, java_version, minecraft_updated)
-        }
-        Rule {
-            features: Some(features),
-            ..
-        } => {
-            !features.is_demo_user.unwrap_or(true)
-                || features.has_custom_resolution.unwrap_or(false)
-                || !features.has_quick_plays_support.unwrap_or(true)
-                || (features.is_quick_play_singleplayer.unwrap_or(false)
-                    && matches!(
-                        quick_play_type,
-                        QuickPlayType::Singleplayer(_)
-                    ))
-                || (features.is_quick_play_multiplayer.unwrap_or(false)
-                    && matches!(quick_play_type, QuickPlayType::Server(..)))
-                || !features.is_quick_play_realms.unwrap_or(true)
-        }
-        _ => return Some(true),
-    };
-
-    match rule.action {
-        RuleAction::Allow => {
-            if res {
-                Some(true)
-            } else {
-                Some(false)
-            }
-        }
-        RuleAction::Disallow => {
-            if res {
-                Some(false)
-            } else {
-                None
-            }
-        }
+fn install_side(side: Side) -> copal_install::Side {
+    match side {
+        Side::Client => copal_install::Side::Client,
+        Side::Server => copal_install::Side::Server,
     }
 }
 
@@ -131,7 +56,7 @@ macro_rules! processor_rules {
         $(indexmap::IndexMap::insert(
             $dest,
             String::from($name),
-            minecraft_meta_manifest::profile::SidedDataEntry {
+            copal_install::meta::profile::SidedDataEntry {
                 client: String::from($client),
                 server: String::from($server),
             },
@@ -267,7 +192,7 @@ fn loader_versions_for_game_version<'a>(
 ) -> Option<&'a [LoaderVersion]> {
     let version = manifest.game_versions.iter().find(|x| {
         x.id.replace(
-            minecraft_meta_manifest::profile::DUMMY_REPLACE_STRING,
+            copal_install::meta::profile::DUMMY_REPLACE_STRING,
             game_version,
         ) == game_version
     })?;
@@ -605,37 +530,37 @@ async fn install_minecraft_inner(
             )
             .await?;
     }
-	match instance.kind.side() {
-		Side::Client => download::download_minecraft(
-			state,
-			&version_info,
-			loading_bar.as_ref(),
-			&java_version.architecture,
-			repairing,
-			minecraft_updated,
-			reporter.clone(),
-			phase_details.clone(),
-		)
-		.await?,
-		Side::Server => download::download_server(
-			state,
-			&version_info,
-			&version.id,
-			loading_bar.as_ref(),
-			&java_version.architecture,
-			repairing,
-			minecraft_updated,
-			reporter.clone(),
-			phase_details.clone(),
-		)
-		.await?,
-	}
+    let folders = state.directories.game_folders();
+    let existing = if repairing {
+        Existing::Replace
+    } else {
+        Existing::Keep
+    };
+    Box::pin(download::download_minecraft(
+        state,
+        instance.kind.side(),
+        Install {
+            folders: &folders,
+            version: &version_info,
+            java_arch: &java_version.architecture,
+            minecraft_updated,
+            existing,
+        },
+        &version.id,
+        reporter.as_ref(),
+        &phase_details,
+    ))
+    .await?;
     if instance.kind.is_server() && content_set.loader == ModLoader::Paper {
-        let build = server::paper::install(
+        let build = copal_install::paper::install(
             state,
+            &folders,
             &version.id,
-            content_set.loader_version.as_deref(),
-            repairing,
+            content_set
+                .loader_version
+                .as_deref()
+                .filter(|build| !matches!(*build, "latest" | "stable")),
+            existing,
         )
         .await?;
         crate::state::instances::commands::set_applied_content_set_loader_version(
@@ -650,7 +575,7 @@ async fn install_minecraft_inner(
         .directories
         .version_dir(&version_jar)
         .join(format!("{version_jar}.jar"));
-    let server_jar = server::server_jar_path(&state.directories, &version.id);
+    let server_jar = folders.server_jar(&version.id);
     if let Some(processors) = &version_info.processors {
         let libraries_dir = state.directories.libraries_dir();
 
@@ -698,7 +623,7 @@ async fn install_minecraft_inner(
 
             // Forge processors (90-100)
             for (index, processor) in processors.iter().enumerate() {
-                if !server::runs_on(processor, instance.kind.side()) {
+                if !processor::runs_on(processor, install_side(instance.kind.side())) {
                     if let Some(reporter) = &reporter {
                         reporter
                             .update(
@@ -723,28 +648,29 @@ async fn install_minecraft_inner(
 
                 let child = Command::new(&java_version.path)
                     .arg("-cp")
-                    .arg(args::get_class_paths_jar(
+                    .arg(library::class_path_of(
                         &libraries_dir,
                         &cp,
                         &java_version.architecture,
                     )?)
                     .arg(
-                        args::get_processor_main_class(args::get_lib_path(
+                        processor::main_class(library::path_of(
                             &libraries_dir,
                             &processor.jar,
                             false,
-                        )?)
+                        )?
+                        .into())
                         .await?
                         .ok_or(ErrorKind::LauncherError(format!(
                             "could not find processor main class for {}",
                             processor.jar
                         )))?,
                     )
-                    .args(args::get_processor_arguments(
+                    .args(processor::arguments(
                         &libraries_dir,
                         &processor.args,
                         data,
-                        instance.kind.side(),
+                        install_side(instance.kind.side()),
                     )?)
                     .output()
                     .await
@@ -1099,10 +1025,6 @@ pub async fn launch_minecraft(
         }
     }
 
-    let _ = download_log_config(state, &version_info, None, false, None)
-        .await
-        .context("downloading log config")?;
-
     let java_version = get_java_version_from_launch_context(
         context,
         &version_info,
@@ -1147,12 +1069,19 @@ pub async fn launch_minecraft(
         )));
     }
 
-    if let Some(path) = download::missing_runtime_file(
-        state,
-        &version_info,
-        &java_version.architecture,
+    let folders = state.directories.game_folders();
+    let installed = Install {
+        folders: &folders,
+        version: &version_info,
+        java_arch: &java_version.architecture,
         minecraft_updated,
-    )? {
+        existing: Existing::Keep,
+    };
+    installed
+        .log_config(state.as_ref())
+        .await
+        .context("downloading log config")?;
+    if let Some(path) = installed.missing_file()? {
         tracing::info!(instance_id = %instance.id, path = %path.display(), "Restoring missing Minecraft runtime files before launch");
         drop(runtime_lease);
         let execution_id = crate::install::install_existing_instance(
@@ -1236,7 +1165,7 @@ pub async fn launch_minecraft(
 
     let libraries_dir = directories.libraries_dir();
     let mut classpath = vec![client_path];
-    classpath.extend(args::get_class_paths(
+    classpath.extend(library::class_paths(
         &libraries_dir,
         version_info.libraries.as_slice(),
         &java_version.architecture,

@@ -15,6 +15,7 @@ chardetng = { workspace = true }
 chrono = { workspace = true, features = ["serde"] }
 connect = { workspace = true }
 copal-files = { workspace = true }
+copal-install = { workspace = true }
 copal-run = { workspace = true }
 copal-sandbox = { workspace = true }
 dashmap = { workspace = true, features = ["serde"] }
@@ -36,7 +37,6 @@ image = { workspace = true, features = ["gif", "jpeg", "png", "webp"] }
 indexmap = { workspace = true }
 itertools = { workspace = true }
 json5 = { workspace = true }
-minecraft-meta-manifest = { workspace = true }
 notify = { workspace = true }
 notify-debouncer-full = { workspace = true }
 parking_lot = { workspace = true }

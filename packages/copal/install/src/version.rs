@@ -1,11 +1,12 @@
-use indexmap::IndexMap;
-use minecraft_meta_manifest::minecraft::VersionManifest;
-use minecraft_meta_manifest::profile::{
-    CURRENT_FABRIC_FORMAT_VERSION, CURRENT_FORGE_FORMAT_VERSION,
-    CURRENT_NEOFORGE_FORMAT_VERSION, CURRENT_QUILT_FORMAT_VERSION,
+//! The version info a game or a server starts from: Mojang's, with its loader's on top.
+
+use crate::InstallError;
+use crate::meta::minecraft::VersionManifest;
+use crate::meta::profile::{
     DUMMY_REPLACE_STRING, Processor, ProfileMetadata, ServerProfile,
     SidedDataEntry,
 };
+use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
 
 /// Resolved launch metadata, serialized in the installed version-cache format.
@@ -43,6 +44,22 @@ impl std::ops::Deref for ResolvedVersion {
 impl std::ops::DerefMut for ResolvedVersion {
     fn deref_mut(&mut self) -> &mut Self::Target {
         &mut self.minecraft
+    }
+}
+
+/// `version`, if it is plainly one: letters, digits, dots and dashes, starting with a letter or
+/// digit, with no `..`. Versions go into links and paths.
+pub(crate) fn checked(version: &str) -> Result<&str, InstallError> {
+    let plain = version.len() <= 64
+        && version.starts_with(|c: char| c.is_ascii_alphanumeric())
+        && !version.contains("..")
+        && version
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-'));
+    if plain {
+        Ok(version)
+    } else {
+        Err(InstallError::NotAVersion(version.to_owned()))
     }
 }
 
@@ -104,72 +121,34 @@ pub fn merge_server_profile(
     resolved
 }
 
-/// Metadata for locating and caching a loader manifest.
-#[derive(Debug, Clone)]
-pub struct LoaderManifestMetadata {
-    /// The canonical loader name used in launcher-meta paths.
-    pub loader: String,
-    /// The latest manifest format version for this loader.
-    pub format_version: usize,
-    /// The cache key that includes the loader format version.
-    pub cache_key: String,
-    /// The launcher-meta path to the manifest.
-    pub path: String,
-}
-
-/// Returns metadata for the latest manifest format for the provided loader.
-pub fn loader_manifest_metadata(loader: &str) -> LoaderManifestMetadata {
-    let format_version = current_loader_manifest_format_version(loader);
-    let cache_key = format!("{loader}-v{format_version}");
-    let path = format!("{loader}/v{format_version}/manifest.json");
-
-    LoaderManifestMetadata {
-        loader: loader.to_string(),
-        format_version,
-        cache_key,
-        path,
-    }
-}
-
-/// Returns loader manifest metadata from a versioned cache key.
-pub fn loader_manifest_metadata_from_cache_key(
-    cache_key: &str,
-) -> LoaderManifestMetadata {
-    if let Some((loader, format_version)) =
-        cache_key.rsplit_once("-v").and_then(|(loader, version)| {
-            version
-                .parse::<usize>()
-                .ok()
-                .map(|version| (loader, version))
-        })
-    {
-        let cache_key = format!("{loader}-v{format_version}");
-        let path = format!("{loader}/v{format_version}/manifest.json");
-
-        LoaderManifestMetadata {
-            loader: loader.to_string(),
-            format_version,
-            cache_key,
-            path,
-        }
-    } else {
-        loader_manifest_metadata(cache_key)
-    }
-}
-
-fn current_loader_manifest_format_version(loader: &str) -> usize {
-    match loader {
-        "fabric" => CURRENT_FABRIC_FORMAT_VERSION,
-        "forge" => CURRENT_FORGE_FORMAT_VERSION,
-        "quilt" => CURRENT_QUILT_FORMAT_VERSION,
-        "neo" => CURRENT_NEOFORGE_FORMAT_VERSION,
-        _ => 0,
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_plain_version_goes_into_a_link_or_path() {
+        for good in [
+            "47.2.0",
+            "1.20.1-47.2.0",
+            "21.1.77",
+            "20.2.3-beta",
+            "24w14a",
+        ] {
+            assert!(checked(good).is_ok(), "{good}");
+        }
+        for bad in [
+            "47.2.0?x=/../../../../pwn",
+            "..",
+            "../47.2.0",
+            "47.2.0/../x",
+            r"47.2.0\x",
+            ".hidden",
+            "",
+            "47 2",
+        ] {
+            assert!(checked(bad).is_err(), "{bad}");
+        }
+    }
 
     #[test]
     fn a_server_profile_replaces_what_the_installer_did() {

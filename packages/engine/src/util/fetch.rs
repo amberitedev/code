@@ -1169,46 +1169,6 @@ pub async fn post_json(
     Ok(())
 }
 
-pub async fn read_json<T>(
-    path: &Path,
-    semaphore: &IoSemaphore,
-) -> crate::Result<T>
-where
-    T: DeserializeOwned,
-{
-    let _permit = semaphore.0.acquire().await?;
-
-    let json = io::read(path).await?;
-    let json = serde_json::from_slice::<T>(&json)?;
-
-    Ok(json)
-}
-
-#[tracing::instrument(skip(bytes, semaphore))]
-pub async fn write(
-    path: &Path,
-    bytes: &[u8],
-    semaphore: &IoSemaphore,
-) -> crate::Result<()> {
-    let _permit = semaphore.0.acquire().await?;
-
-    if let Some(parent) = path.parent() {
-        io::create_dir_all(parent).await?;
-    }
-
-    let mut file = File::create(path)
-        .await
-        .map_err(|e| IOError::with_path(e, path))?;
-    file.write_all(bytes)
-        .await
-        .map_err(|e| IOError::with_path(e, path))?;
-    file.flush()
-        .await
-        .map_err(|e| IOError::with_path(e, path))?;
-    tracing::trace!("Done writing file {}", path.display());
-    Ok(())
-}
-
 pub async fn write_atomic(
     path: &Path,
     bytes: &[u8],

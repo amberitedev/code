@@ -1,22 +1,11 @@
-//! Platform-related code
-use minecraft_meta_manifest::minecraft::{
+//! What differs between the systems Minecraft runs on.
+use crate::meta::minecraft::{
     OperatingSystem as Os, OperatingSystemRule as OsRule,
 };
 
-pub(crate) trait OperatingSystemExt {
-    /// Returns the native OS of the build.
-    fn native() -> Self;
-
-    /// Returns the native OS variant for the Java runtime architecture.
-    fn native_arch(java_arch: &str) -> Self;
-
-    /// Returns the base OS of a variant (e.g. OsxArm64 -> Osx).
-    fn get_os(&self) -> Self;
-}
-
-impl OperatingSystemExt for Os {
+impl Os {
     /// Returns the native OS of the build
-    fn native() -> Self {
+    pub fn native() -> Self {
         match std::env::consts::OS {
             "windows" => Self::Windows,
             "macos" => Self::Osx,
@@ -26,7 +15,7 @@ impl OperatingSystemExt for Os {
     }
 
     /// Returns the native OS variant of the build, taking into account the architecture of its Java runtime
-    fn native_arch(java_arch: &str) -> Self {
+    pub fn native_arch(java_arch: &str) -> Self {
         if std::env::consts::OS == "windows" {
             if java_arch == "aarch64" {
                 Os::WindowsArm64
@@ -53,7 +42,7 @@ impl OperatingSystemExt for Os {
     }
 
     /// Returns the base OS of a variant (e.g. OsxArm64 -> Osx)
-    fn get_os(&self) -> Self {
+    pub fn get_os(&self) -> Self {
         match self {
             Os::OsxArm64 => Os::Osx,
             Os::LinuxArm32 => Os::Linux,
@@ -65,7 +54,7 @@ impl OperatingSystemExt for Os {
 }
 
 // Platform rule handling
-pub fn os_rule(
+pub(crate) fn os_rule(
     rule: &OsRule,
     java_arch: &str,
     // Minecraft updated over 1.18.2 (supports MacOS Natively)

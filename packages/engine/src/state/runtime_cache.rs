@@ -1,12 +1,12 @@
 use super::content_store::normalize;
-use crate::launcher::profile::ResolvedVersion as VersionInfo;
 use crate::state::instances::adapters::sqlite::instance_rows;
 use crate::state::{
     DirectoryInfo, InstanceLaunchContext, JavaVersion, ModLoader,
 };
 use crate::{Engine, ErrorKind};
 use anyhow::bail;
-use minecraft_meta_manifest::minecraft::{AssetsIndex, LoggingConfiguration};
+use copal_install::meta::minecraft::{AssetsIndex, LoggingConfiguration};
+use copal_install::version::ResolvedVersion as VersionInfo;
 use serde::de::DeserializeOwned;
 use std::collections::{HashMap, HashSet};
 use std::fs;
@@ -131,7 +131,11 @@ impl RuntimeStorage {
                     .max()
                     .unwrap_or(i64::MAX);
                 files.push(RuntimeFile {
-                    references: references.count(&path),
+                    references: if is_unfinished(&path) {
+                        0
+                    } else {
+                        references.count(&path)
+                    },
                     path,
                     size: if metadata.is_file() {
                         metadata.len()
@@ -269,7 +273,7 @@ impl References {
         for library in &version.libraries {
             self.file(
                 dirs.libraries_dir().join(
-                    minecraft_meta_manifest::util::get_path_from_artifact(
+                    copal_install::meta::util::get_path_from_artifact(
                         &library.name,
                     )?,
                 ),
@@ -322,6 +326,13 @@ impl References {
         }
         Ok(())
     }
+}
+
+/// Whether `path` is a download that broke off. A cleanup holds the only `runtime_cache_lock`, so no
+/// install is still writing it.
+fn is_unfinished(path: &Path) -> bool {
+    path.file_name()
+        .is_some_and(|name| name.to_string_lossy().starts_with(".tmp"))
 }
 
 fn read_json<T: DeserializeOwned>(path: &Path) -> crate::Result<T> {
@@ -415,5 +426,30 @@ mod tests {
         let unused: Vec<_> =
             storage.files.iter().map(|file| &file.path).collect();
         assert_eq!(unused, [&versions.join("java-21")]);
+    }
+
+    #[tokio::test]
+    async fn a_download_that_broke_off_is_unused_even_when_all_else_is_kept() {
+        let folder = tempfile::tempdir().unwrap();
+        let config = folder.path().to_owned();
+        let dirs = DirectoryInfo::init(config.clone(), config, None, None)
+            .await
+            .unwrap();
+        let libraries = dirs.libraries_dir();
+        fs::create_dir_all(&libraries).unwrap();
+        for file in ["library.jar", ".tmpAbC123"] {
+            fs::write(libraries.join(file), "").unwrap();
+        }
+
+        let storage =
+            RuntimeStorage::scan(dirs, Vec::new(), HashMap::new(), true)
+                .unwrap();
+        let unused: Vec<_> = storage
+            .files
+            .iter()
+            .filter(|file| file.references == 0)
+            .map(|file| &file.path)
+            .collect();
+        assert_eq!(unused, [&libraries.join(".tmpAbC123")]);
     }
 }

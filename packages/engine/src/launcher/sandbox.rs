@@ -5,17 +5,17 @@ use std::{
     sync::{Arc, LazyLock},
 };
 
-use super::profile::ResolvedVersion as VersionInfo;
 use crate::state::instances::adapters::sqlite::content_rows;
 use crate::state::{
     DirectoryInfo, Engine, JavaVersion, SandboxMode, SandboxSettings,
 };
+use copal_install::meta::minecraft::{LoggingConfiguration, LoggingSide};
+use copal_install::version::ResolvedVersion as VersionInfo;
 use copal_sandbox::{
     PathRule, SandboxStdio,
     api::{SandboxApiChild, SandboxApiLauncher, SandboxApiService},
     minecraft::{MinecraftCommand, MinecraftLoggingConfig},
 };
-use minecraft_meta_manifest::minecraft::{LoggingConfiguration, LoggingSide};
 use parking_lot::Mutex;
 use rsfx::sql_sqlite::SqliteClient;
 use tokio::sync::oneshot;

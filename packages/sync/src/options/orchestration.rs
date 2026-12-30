@@ -263,7 +263,7 @@ async fn version_capability(
     );
     let is_supported_release = matches!(
         &version.ty,
-        minecraft_meta_manifest::minecraft::VersionType::Release
+        copal_install::meta::minecraft::VersionType::Release
     );
 
     if version.release_time >= cutoff.release_time

@@ -1601,6 +1601,24 @@ dependencies = [
 [[package]]
 name = "copal-install"
 version = "0.0.0"
+dependencies = [
+ "derive_more 2.1.1",
+ "dunce",
+ "futures",
+ "hex",
+ "indexmap 2.14.2",
+ "itertools 0.15.0",
+ "jiff",
+ "regex",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+ "url",
+ "zip",
+]
 
 [[package]]
 name = "copal-library"
@@ -2486,6 +2504,7 @@ dependencies = [
  "chrono",
  "connect",
  "copal-files",
+ "copal-install",
  "copal-run",
  "copal-sandbox",
  "dashmap",
@@ -2508,7 +2527,6 @@ dependencies = [
  "indexmap 2.14.2",
  "itertools 0.15.0",
  "json5",
- "minecraft-meta-manifest",
  "nix 0.30.1",
  "notify",
  "notify-debouncer-full",
@@ -3549,6 +3567,9 @@ name = "hex"
 version = "0.4.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7f24254aa9a54b5c858eaee2f5bccdb46aaf0e486a595ed5fd8f86ba55232a70"
+dependencies = [
+ "serde",
+]
 
 [[package]]
 name = "hickory-net"
@@ -4810,24 +4831,6 @@ checksum = "f7c44f8e672c00fe5308fa235f821cb4198414e1c77935c1ab6948d3fd78550e"
 dependencies = [
  "mime",
  "unicase",
-]
-
-[[package]]
-name = "minecraft-meta-manifest"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "derive_more 2.1.1",
- "hex",
- "indexmap 2.14.2",
- "jiff",
- "regex",
- "serde",
- "serde_json",
- "serde_path_to_error",
- "sha1 0.11.0",
- "sha2 0.11.1",
- "url",
 ]
 
 [[package]]
@@ -7732,7 +7735,7 @@ name = "server-meta"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "minecraft-meta-manifest",
+ "copal-install",
  "reqwest 0.13.5",
  "rustls",
  "serde",
@@ -8384,9 +8387,9 @@ dependencies = [
  "bytes",
  "chardetng",
  "chrono",
+ "copal-install",
  "encoding_rs",
  "engine",
- "minecraft-meta-manifest",
  "parking_lot",
  "phf 0.14.0",
  "quartz_nbt",

@@ -3,7 +3,7 @@ use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use url::Url;
 
-use crate::{
+use crate::meta::{
     minecraft::{
         Argument, ArgumentType, LibraryDownloads, LibraryExtract,
         OperatingSystem, Rule, VersionType,

@@ -1,3 +1,4 @@
+use copal_install::loaders::Loader;
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 
@@ -105,6 +106,18 @@ impl ModLoader {
             Self::Quilt => "Quilt",
             Self::NeoForge => "NeoForge",
             Self::Paper => "Paper",
+        }
+    }
+
+    /// The loader as `copal-install` knows it. Vanilla is no loader, and Paper is not on
+    /// launcher-meta.
+    pub(crate) fn on_launcher_meta(self) -> Option<Loader> {
+        match self {
+            Self::Vanilla | Self::Paper => None,
+            Self::Fabric => Some(Loader::Fabric),
+            Self::Quilt => Some(Loader::Quilt),
+            Self::Forge => Some(Loader::Forge),
+            Self::NeoForge => Some(Loader::NeoForge),
         }
     }
 

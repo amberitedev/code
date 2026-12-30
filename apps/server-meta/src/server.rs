@@ -5,12 +5,12 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use std::io::{Read, Seek};
 
 use anyhow::{Context, Result, bail, ensure};
-use minecraft_meta_manifest::minecraft::{Library, VersionManifest};
-use minecraft_meta_manifest::profile::{
+use copal_install::meta::minecraft::{Library, VersionManifest};
+use copal_install::meta::profile::{
     Processor, ProfileMetadata, SERVER_CLASSPATH_SEPARATOR, SERVER_JAR,
     SERVER_LIBRARY_DIRECTORY, ServerProfile,
 };
-use minecraft_meta_manifest::util::get_path_from_artifact;
+use copal_install::meta::util::get_path_from_artifact;
 
 use crate::remote::Remote;
 
@@ -409,9 +409,9 @@ fn vendor_outputs<R: Read + Seek>(
 /// The maven coordinate of a repository-relative jar path.
 fn coordinate(path: &str) -> Result<String> {
     let coordinate =
-        minecraft_meta_manifest::util::MavenCoordinate::from_maven_path(
-            &format!("maven/{path}"),
-        )?;
+        copal_install::meta::util::MavenCoordinate::from_maven_path(&format!(
+            "maven/{path}"
+        ))?;
     let mut name = format!(
         "{}:{}:{}",
         coordinate.group_id, coordinate.artifact_id, coordinate.version

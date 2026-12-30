@@ -1,4 +1,4 @@
-use minecraft_meta_manifest::fabriclike;
+use copal_install::meta::fabriclike;
 use rsfx::import;
 use rsfx::rpc::{RpcContext, RpcServerBuilder};
 

@@ -1,14 +1,19 @@
 use std::{str::FromStr, sync::LazyLock};
 
-use anyhow::{Context, ensure};
 use derive_more::Display;
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 
-use crate::util::de_error;
+/// A library's name or path that is not a Maven artifact.
+#[derive(Debug, thiserror::Error)]
+#[error("{artifact:?} is not a Maven artifact: {reason}")]
+pub struct BadArtifact {
+    artifact: String,
+    reason: &'static str,
+}
 
 /// Returns the repository-relative path used by launcher library caches.
-pub fn get_path_from_artifact(artifact: &str) -> anyhow::Result<String> {
+pub fn get_path_from_artifact(artifact: &str) -> Result<String, BadArtifact> {
     let coordinate: MavenCoordinate = artifact.parse()?;
     Ok(coordinate.to_maven_path()["maven/".len()..].to_owned())
 }
@@ -42,52 +47,61 @@ impl MavenCoordinate {
         )
     }
 
-    pub fn from_maven_path(path: &str) -> anyhow::Result<Self> {
+    pub fn from_maven_path(path: &str) -> Result<Self, BadArtifact> {
+        let bad = |reason| BadArtifact {
+            artifact: path.to_owned(),
+            reason,
+        };
         let relative = path
             .strip_prefix("maven/")
-            .context("missing maven/ prefix")?;
+            .ok_or_else(|| bad("missing maven/ prefix"))?;
         let (directories, filename) = relative
             .rsplit_once('/')
-            .context("missing artifact filename")?;
+            .ok_or_else(|| bad("missing artifact filename"))?;
         let (directories, version) = directories
             .rsplit_once('/')
-            .context("missing version directory")?;
+            .ok_or_else(|| bad("missing version directory"))?;
         let (group, artifact_id) = directories
             .rsplit_once('/')
-            .context("missing artifact directory")?;
+            .ok_or_else(|| bad("missing artifact directory"))?;
         for segment in group.split('/') {
             segment
                 .parse::<CoordinatePart>()
-                .context("invalid group directory")?;
-            ensure!(
-                !segment.contains('.'),
-                "group directory contains a dot: {segment:?}"
-            );
+                .map_err(|_| bad("invalid group directory"))?;
+            if segment.contains('.') {
+                return Err(bad("a group directory contains a dot"));
+            }
         }
         let group_id = group
             .replace('/', ".")
-            .parse()
-            .context("invalid group ID")?;
-        let artifact_id: CoordinatePart =
-            artifact_id.parse().context("invalid artifact ID")?;
-        let version: CoordinatePart =
-            version.parse().context("invalid version")?;
+            .parse::<CoordinatePart>()
+            .map_err(|_| bad("invalid group ID"))?;
+        let artifact_id: CoordinatePart = artifact_id
+            .parse::<CoordinatePart>()
+            .map_err(|_| bad("invalid artifact ID"))?;
+        let version: CoordinatePart = version
+            .parse::<CoordinatePart>()
+            .map_err(|_| bad("invalid version"))?;
         let prefix = format!("{artifact_id}-{version}");
-        let suffix = filename
-            .strip_prefix(&prefix)
-            .context("filename does not match artifact and version")?;
+        let suffix = filename.strip_prefix(&prefix).ok_or_else(|| {
+            bad("filename does not match artifact and version")
+        })?;
         let (classifier, extension) =
             if let Some(extension) = suffix.strip_prefix('.') {
                 (None, extension)
             } else {
                 let suffix = suffix
                     .strip_prefix('-')
-                    .context("invalid artifact filename suffix")?;
+                    .ok_or_else(|| bad("invalid artifact filename suffix"))?;
                 let (classifier, extension) = suffix
                     .rsplit_once('.')
-                    .context("missing artifact extension")?;
+                    .ok_or_else(|| bad("missing artifact extension"))?;
                 (
-                    Some(classifier.parse().context("invalid classifier")?),
+                    Some(
+                        classifier
+                            .parse::<CoordinatePart>()
+                            .map_err(|_| bad("invalid classifier"))?,
+                    ),
                     extension,
                 )
             };
@@ -96,7 +110,11 @@ impl MavenCoordinate {
             artifact_id,
             version,
             classifier,
-            extension: Some(extension.parse().context("invalid extension")?),
+            extension: Some(
+                extension
+                    .parse::<CoordinatePart>()
+                    .map_err(|_| bad("invalid extension"))?,
+            ),
         })
     }
 }
@@ -124,47 +142,69 @@ impl CoordinatePart {
 }
 
 impl FromStr for CoordinatePart {
-    type Err = anyhow::Error;
+    type Err = BadArtifact;
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
         static PATTERN: LazyLock<Regex> = LazyLock::new(|| {
             Regex::new(r"\A[A-Za-z0-9_+ -]+(?:\.[A-Za-z0-9_+ -]+)*\z")
                 .expect("valid coordinate part regex")
         });
-        ensure!(PATTERN.is_match(s), "invalid Maven coordinate part: {s:?}");
-
+        if !PATTERN.is_match(s) {
+            return Err(BadArtifact {
+                artifact: s.to_owned(),
+                reason: "invalid part",
+            });
+        }
         Ok(Self(s.to_owned()))
     }
 }
 
 impl FromStr for MavenCoordinate {
-    type Err = anyhow::Error;
+    type Err = BadArtifact;
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
+        let bad = |reason| BadArtifact {
+            artifact: s.to_owned(),
+            reason,
+        };
         let (coordinate, extension) = match s.split_once('@') {
             Some((coordinate, extension)) => (
                 coordinate,
-                Some(extension.parse().context("invalid extension")?),
+                Some(
+                    extension
+                        .parse::<CoordinatePart>()
+                        .map_err(|_| bad("invalid extension"))?,
+                ),
             ),
             None => (s, None),
         };
         let (group_id, remaining) = coordinate
             .split_once(':')
-            .context("missing group ID separator")?;
+            .ok_or_else(|| bad("missing group ID separator"))?;
         let (artifact_id, remaining) = remaining
             .split_once(':')
-            .context("missing artifact ID separator")?;
+            .ok_or_else(|| bad("missing artifact ID separator"))?;
         let (version, classifier) = match remaining.split_once(':') {
             Some((version, classifier)) => (
                 version,
-                Some(classifier.parse().context("invalid classifier")?),
+                Some(
+                    classifier
+                        .parse::<CoordinatePart>()
+                        .map_err(|_| bad("invalid classifier"))?,
+                ),
             ),
             None => (remaining, None),
         };
         Ok(Self {
-            group_id: group_id.parse().context("invalid group ID")?,
-            artifact_id: artifact_id.parse().context("invalid artifact ID")?,
-            version: version.parse().context("invalid version")?,
+            group_id: group_id
+                .parse::<CoordinatePart>()
+                .map_err(|_| bad("invalid group ID"))?,
+            artifact_id: artifact_id
+                .parse::<CoordinatePart>()
+                .map_err(|_| bad("invalid artifact ID"))?,
+            version: version
+                .parse::<CoordinatePart>()
+                .map_err(|_| bad("invalid version"))?,
             classifier,
             extension,
         })
@@ -186,7 +226,7 @@ impl<'de> Deserialize<'de> for MavenCoordinate {
         D: serde::Deserializer<'de>,
     {
         let s = String::deserialize(deserializer)?;
-        s.parse::<Self>().map_err(de_error::<D>)
+        s.parse::<Self>().map_err(serde::de::Error::custom)
     }
 }
 

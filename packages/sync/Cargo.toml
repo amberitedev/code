@@ -12,9 +12,9 @@ anyhow = { workspace = true }
 bytes = { workspace = true }
 chardetng = { workspace = true }
 chrono = { workspace = true }
+copal-install = { workspace = true }
 encoding_rs = { workspace = true }
 engine = { workspace = true }
-minecraft-meta-manifest = { workspace = true }
 parking_lot = { workspace = true }
 phf = { workspace = true }
 quartz_nbt = { workspace = true }

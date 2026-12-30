@@ -1,4 +1,4 @@
-use minecraft_meta_manifest::minecraft::Version;
+use copal_install::meta::minecraft::Version;
 use serde::{Deserialize, Serialize};
 
 // If modified, also update QuickPlayServerVersion.java

@@ -126,7 +126,7 @@ pub struct CachedEmbeddedContentMetadata {
 pub enum CacheValue {
     File(CachedFile),
     LoaderManifest(CachedLoaderManifest),
-    MinecraftManifest(minecraft_meta_manifest::minecraft::Catalog),
+    MinecraftManifest(copal_install::meta::minecraft::Catalog),
     FileHash(CachedFileHash),
     ModpackFiles(CachedModpackFiles),
     EmbeddedContentMetadata(CachedEmbeddedContentMetadata),
@@ -245,7 +245,7 @@ fn file_hash_path_from_cache_key(key: &str) -> Option<&str> {
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct CachedLoaderManifest {
     pub loader: String,
-    pub manifest: minecraft_meta_manifest::fabriclike::Manifest,
+    pub manifest: copal_install::meta::fabriclike::Manifest,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -446,7 +446,7 @@ impl_cache_methods!(
 
 impl_cache_method_singular!((
     MinecraftManifest,
-    minecraft_meta_manifest::minecraft::Catalog
+    copal_install::meta::minecraft::Catalog
 ));
 
 impl CachedEntry {
@@ -787,7 +787,7 @@ impl CachedEntry {
                     .iter()
                     .map(|x| {
                         let metadata =
-                            crate::launcher::profile::loader_manifest_metadata_from_cache_key(
+                            copal_install::loaders::loader_manifest_metadata_from_cache_key(
                                 &x.key().to_string(),
                             );
 
@@ -838,7 +838,7 @@ impl CachedEntry {
                     env!("MODRINTH_LAUNCHER_META_URL"),
                     format!(
                         "minecraft/v{}/manifest.json",
-                        minecraft_meta_manifest::minecraft::CURRENT_FORMAT_VERSION
+                        copal_install::meta::minecraft::CURRENT_FORMAT_VERSION
                     ),
                     None,
                     CacheValue::MinecraftManifest

@@ -1,26 +1,16 @@
 //! Minecraft CLI argument logic
 use crate::instance::QuickPlayType;
-use crate::launcher::library::LibraryExt;
+use crate::launcher::QuickPlayVersion;
 use crate::launcher::quick_play_version::QuickPlayServerVersion;
-use crate::launcher::{QuickPlayVersion, parse_rules};
-use crate::{
-    state::{MemorySettings, WindowSize},
-    util::{io::IOError, platform::classpath_separator},
-};
+use crate::state::{MemorySettings, WindowSize};
 
 use anyhow::Context;
+use copal_install::meta::minecraft::{Argument, ArgumentValue, VersionType};
+use copal_install::platform::classpath_separator;
+use copal_install::rules::{QuickPlay, parse_rules};
 use copal_sandbox::minecraft::JVM_ARGUMENTS;
 use dunce::canonicalize;
-use itertools::Itertools;
-use minecraft_meta_manifest::{
-    minecraft::{Argument, ArgumentValue, Library, VersionType},
-    profile::SidedDataEntry,
-    util::get_path_from_artifact,
-};
-use shared::Side;
-use std::io::{BufRead, BufReader, ErrorKind};
-
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use uuid::Uuid;
 
 // Replaces the space separator with a newline character, as to not split the arguments
@@ -31,72 +21,12 @@ const LAUNCHER_MANAGED_JVM_ARGUMENTS: &[&str] = &[
     "-Dmodrinth.internal.ipc.port",
 ];
 
-pub fn get_class_paths(
-    libraries_path: &Path,
-    libraries: &[Library],
-    java_arch: &str,
-    minecraft_updated: bool,
-) -> crate::Result<Vec<PathBuf>> {
-    libraries
-        .iter()
-        .filter_map(|library| {
-            if let Some(rules) = &library.rules
-                && !parse_rules(
-                    rules,
-                    java_arch,
-                    &QuickPlayType::None,
-                    minecraft_updated,
-                )
-            {
-                return None;
-            }
-
-            if !library.include_in_classpath || library.is_native() {
-                return None;
-            }
-
-            Some(
-                get_lib_path(libraries_path, &library.name, false)
-                    .map(PathBuf::from),
-            )
-        })
-        .process_results(|iter| iter.unique().collect())
-}
-
-pub fn get_class_paths_jar<T: AsRef<str>>(
-    libraries_path: &Path,
-    libraries: &[T],
-    java_arch: &str,
-) -> crate::Result<String> {
-    let cps = libraries
-        .iter()
-        .map(|library| get_lib_path(libraries_path, library.as_ref(), false))
-        .collect::<Result<Vec<_>, _>>()?;
-
-    Ok(cps.join(classpath_separator(java_arch)))
-}
-
-pub fn get_lib_path(
-    libraries_path: &Path,
-    lib: &str,
-    allow_not_exist: bool,
-) -> crate::Result<String> {
-    let path = libraries_path.join(get_path_from_artifact(lib)?);
-
-    let path = match canonicalize(&path) {
-        Ok(p) => p,
-        Err(err) if err.kind() == ErrorKind::NotFound && allow_not_exist => {
-            path
-        }
-        Err(err) => {
-            return Err(err).context(crate::ErrorKind::LauncherError(format!(
-                "could not canonicalize library path {}",
-                path.display()
-            )));
-        }
-    };
-
-    Ok(path.to_string_lossy().to_string())
+fn quick_play(quick_play: &QuickPlayType) -> QuickPlay {
+    match quick_play {
+        QuickPlayType::None => QuickPlay::None,
+        QuickPlayType::Singleplayer(_) => QuickPlay::World,
+        QuickPlayType::Server(_) => QuickPlay::Server,
+    }
 }
 
 pub fn get_jvm_arguments(
@@ -371,7 +301,12 @@ where
                 }
             }
             Argument::Ruled { rules, value } => {
-                if parse_rules(rules, java_arch, quick_play_type, true) {
+                if parse_rules(
+                    rules,
+                    java_arch,
+                    quick_play(quick_play_type),
+                    true,
+                ) {
                     match value {
                         ArgumentValue::Single(arg) => {
                             parsed_arguments.push(parse_function(
@@ -392,108 +327,6 @@ where
     }
 
     Ok(())
-}
-
-pub fn get_processor_arguments(
-    libraries_path: &Path,
-    arguments: &[impl AsRef<str>],
-    data: &indexmap::IndexMap<String, SidedDataEntry>,
-    side: Side,
-) -> crate::Result<Vec<String>> {
-    // We use iterator combinators to make sure that 1 input argument maps
-    // to exactly 1 output argument. Otherwise you might get issues that take
-    // days to debug *sigh*
-    //
-    // Arguments can be enclosed in square brackets [] if they are not taken
-    // literally, but are actually resolved to the path of a library we
-    // previously downloaded.
-    // For example, `[net.neoforged:neoform:1.21.10-20251010.172816:mappings@tsrg.lzma]`.
-    //
-    // Otherwise, arguments may contain `{KEY}` variable placeholders, which
-    // must be replaced with the corresponding value from `data`.
-    // Importantly, variables might not *just* be `{KEY}`, but may also be
-    // e.g. `{KEY}/some more values`. For example, `{ROOT}/libraries/`.
-    // Therefore, it is important that we don't just check if the variable is
-    // enclosed in `{}`s, but actually do a find-and-replace with all variables.
-    //
-    // Currently, we do it in a naive way where we iterate over every `data`
-    // entry and just `.replace()`, which is not efficient, but we shouldn't
-    // have a lot of entries in `data`, and this code is not run often anyway.
-
-    arguments
-        .iter()
-        .map(|arg| {
-            let arg = arg.as_ref();
-            if let Some(arg) = arg.strip_prefix('[')
-                && let Some(lib_key) = arg.strip_suffix(']')
-            {
-                // this should resolve to the path of a library
-                get_lib_path(libraries_path, lib_key, true)
-            } else {
-                let mut arg = arg.to_string();
-
-                // replace variables like `{PATH}` to their real values
-                for (key, entry) in data {
-                    let value = match side {
-                        Side::Client => &entry.client,
-                        Side::Server => &entry.server,
-                    };
-                    let replacement = if let Some(arg) = value.strip_prefix('[')
-                        && let Some(lib_key) = arg.strip_suffix(']')
-                    {
-                        // if the value of `PATH` in `data` is also a library key,
-                        // it'll be enclosed in `[]`s, and we resolve it to a real lib path
-                        get_lib_path(libraries_path, lib_key, true)?
-                    } else {
-                        // otherwise we just take the value in `data` literally
-                        value.clone()
-                    };
-
-                    arg = arg.replace(&format!("{{{key}}}"), &replacement);
-                }
-
-                Ok(arg)
-            }
-        })
-        .collect::<crate::Result<Vec<_>>>()
-}
-
-pub async fn get_processor_main_class(
-    path: String,
-) -> crate::Result<Option<String>> {
-    let main_class = tokio::task::spawn_blocking(move || {
-        let zipfile = std::fs::File::open(&path)
-            .map_err(|e| IOError::with_path(e, &path))?;
-        let mut archive = zip::ZipArchive::new(zipfile).context(
-            crate::ErrorKind::LauncherError(format!(
-                "cannot read processor at {path}"
-            )),
-        )?;
-
-        let file = archive.by_name("META-INF/MANIFEST.MF").context(
-            crate::ErrorKind::LauncherError(format!(
-                "cannot read processor manifest at {path}"
-            )),
-        )?;
-
-        let reader = BufReader::new(file);
-
-        for line in reader.lines() {
-            let mut line = line.map_err(IOError::from)?;
-            line.retain(|c| !c.is_whitespace());
-
-            if line.starts_with("Main-Class:")
-                && let Some(class) = line.split(':').nth(1)
-            {
-                return Ok(Some(class.to_string()));
-            }
-        }
-
-        Ok::<Option<String>, crate::Error>(None)
-    })
-    .await??;
-
-    Ok(main_class)
 }
 
 #[cfg(test)]

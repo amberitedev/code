@@ -16,7 +16,8 @@ packages/sync             Rust. Keeps a player's settings, packs and servers the
 packages/connect          Rust leaf. Direct connections between two programs
 packages/sharing-storage  Rust leaf. A Core's storage for shares
 packages/sharing          Rust leaf. What a share is, and moving one to and from friends
-packages/(Modrinth's)     Rust leaves such as minecraft-meta-manifest
+packages/copal/*          Rust leaves that know nothing about Amberite: installing, running and
+                          sandboxing Minecraft
 packages/client-runtime   TypeScript. The Effect services the App and the website call
 packages/ui               Effect UI components. Looks only
 apps/backend              Effect on Cloudflare Workers
