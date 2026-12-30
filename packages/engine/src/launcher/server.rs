@@ -1,4 +1,4 @@
-//! A server-side engine's installs: the server jar, each loader's server install, and the Java
+//! A server's installs: the server jar, each loader's server install, and the Java
 //! command a host runs. The engine only builds the command; the host starts the process.
 
 pub mod paper;
@@ -85,7 +85,7 @@ pub async fn server_command(
         &content_set.game_version,
         content_set.loader,
         content_set.loader_version.as_deref(),
-        &engine.directories,
+        Side::Server,
     )
     .await?;
     let args = match (content_set.loader, &loader_version) {
@@ -99,6 +99,7 @@ pub async fn server_command(
         ) => {
             let info = super::download::download_version_info(
                 engine,
+                Side::Server,
                 version,
                 loader_version.as_ref(),
                 None,
@@ -132,6 +133,7 @@ pub async fn java_major(
         super::resolve_minecraft_manifest(game_version, engine).await?;
     let info = super::download::download_version_info(
         engine,
+        Side::Server,
         &minecraft.versions[index],
         None,
         None,

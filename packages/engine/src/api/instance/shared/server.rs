@@ -84,6 +84,7 @@ pub async fn followed_shared_instance_version(
     )
     .await?;
     super::install::shared_instance_install_data(
+        metadata.instance.kind.side(),
         shared_instance_id,
         read.share.as_ref(),
         None,

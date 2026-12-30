@@ -191,9 +191,9 @@ Engine calls move one area at a time, the Files tab first (`contracts/src/engine
   `fn io_error<E: From<LinkRefused> + From<FileBusy>>(..) -> Failure<E>`. A call that does not
   declare an error a helper raises does not compile. Access goes through `Handlers::on_instance`, or `on_caller` and `on_host` for a call with no
   instance.
-- **Dispatch on the instance's kind, not the engine's side.** Moved calls join `InstanceRpcs`.
+- **Dispatch on the instance's kind, not the engine's host.** Moved calls join `InstanceRpcs`.
   What a player's instance and a server do differently goes behind a method of
-  `engine::kinds::Kind`, reached with `engine.kinds.of(&engine.kind_of(id))`. A call only one
+  `engine::kinds::Kind`, reached with `engine.kinds.of` and the kind `engine.kind_of(id)` reads. A call only one
   kind does answers `NotForThisKind` for the other, and declares it. `Handlers::on_played_instance`
   does that check for the calls only a player's instance does (worlds and the server list).
 - **Calls not moved yet stay on `EngineError`.** Where one shares a moved helper, convert at its

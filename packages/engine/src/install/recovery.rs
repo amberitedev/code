@@ -158,7 +158,7 @@ pub(crate) async fn prepare_instance_update_backup(
                     .map(|binding| binding.blob_sha512.clone())
                     .collect::<Vec<_>>();
                 let scoped_paths = scoped_paths.map(|mut paths| {
-                    if state.side == shared::Side::Server {
+                    if metadata.instance.kind.is_server() {
                         paths.extend(
                             files.iter().map(|file| file.relative_path.clone()),
                         );
@@ -182,7 +182,7 @@ pub(crate) async fn prepare_instance_update_backup(
                 let mut addon_folders = Vec::new();
                 match &scoped_paths {
                     Some(paths) => {
-                        if state.side == shared::Side::Server {
+                        if metadata.instance.kind.is_server() {
                             for folder in
                                 server_addon_folders(&instance_path, &files, paths)
                                     .await?
@@ -237,7 +237,7 @@ pub(crate) async fn prepare_instance_update_backup(
                         .await?;
                     }
                 }
-                if state.side == shared::Side::Server {
+                if metadata.instance.kind.is_server() {
                     copy_path(
                         &kept_pack(state, &metadata.instance.id),
                         &staging_dir.join(KEPT_PACK),
@@ -634,6 +634,13 @@ pub(crate) async fn restore_instance_update(
     let instance_id = &metadata.instance.id;
     state.instance_locks.content(instance_id, async {
     state.content_store.with_files(async {
+    // Deleted while this waited: its files would come back with no instance to go with.
+    if instance_rows::get_instance_by_id(instance_id, &state.pool)
+        .await?
+        .is_none()
+    {
+        return Ok(());
+    }
     let _lease = state.content_store.lease().await;
     if crate::state::instance_has_running_process(instance_id, state).await? {
         bail!(ErrorKind::InputError(
@@ -735,7 +742,7 @@ pub(crate) async fn restore_instance_update(
             .await?;
         }
     }
-    if state.side == shared::Side::Server {
+    if metadata.instance.kind.is_server() {
         let kept = kept_pack(state, instance_id);
         remove_path(&kept).await?;
         copy_path(
@@ -1256,6 +1263,14 @@ mod tests {
         let renamed = std::fs::read_to_string(mods.join("renamed.jar"));
         assert_eq!(renamed.unwrap(), "stored");
         assert!(!mods.join("a.jar").exists());
+
+        crate::state::remove_instance("local:stored", &engine)
+            .await
+            .unwrap();
+        restore_instance_update(&backup, &metadata, &engine)
+            .await
+            .unwrap();
+        assert!(!instance.exists());
     }
 
     /// Restoring what is left of it would delete the rest from the instance.

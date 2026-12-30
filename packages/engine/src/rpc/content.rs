@@ -919,7 +919,7 @@ fn without_host_paths(
     engine: &Engine,
     mut items: Vec<ContentItem>,
 ) -> Vec<ContentItem> {
-    if engine.side == shared::Side::Server {
+    if engine.host == crate::Host::Core {
         for metadata in items
             .iter_mut()
             .filter_map(|item| item.embedded_metadata.as_mut())

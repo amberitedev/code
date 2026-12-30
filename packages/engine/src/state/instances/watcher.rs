@@ -3,7 +3,8 @@ use crate::api::instance::CONFIG_DIRECTORY;
 use crate::changes;
 use crate::feeds::{Feeds, emit_warning};
 use crate::state::{
-    DirectoryInfo, InstanceInstallStage, ProjectType, attached_world_data,
+    DirectoryInfo, Instance, InstanceInstallStage, ProjectType,
+    attached_world_data,
 };
 use crate::worlds::WorldType;
 use dashmap::{DashMap, mapref::entry::Entry};
@@ -33,7 +34,6 @@ use tokio::sync::{
 use super::adapters::sqlite::instance_rows;
 
 pub struct FileWatcher {
-    side: Side,
     watcher: RwLock<Watching>,
     content_syncs: DashMap<String, bool>,
 }
@@ -54,19 +54,17 @@ struct Root {
     /// The folder as watched.
     path: PathBuf,
     instance_id: String,
+    side: Side,
 }
 
 impl Watching {
     /// The instance whose folder holds `path`, and the name of the entry in that folder it is or
     /// is under: `None` for the folder itself.
-    fn locate<'a>(&self, path: &'a Path) -> Option<(&str, Option<&'a OsStr>)> {
+    fn locate<'a>(&self, path: &'a Path) -> Option<(&Root, Option<&'a OsStr>)> {
         path.ancestors().find_map(|folder| {
             let root = self.roots.get(folder)?;
             let mut inside = path.strip_prefix(folder).ok()?.components();
-            Some((
-                root.instance_id.as_str(),
-                inside.next().map(|c| c.as_os_str()),
-            ))
+            Some((root, inside.next().map(|c| c.as_os_str())))
         })
     }
 
@@ -220,9 +218,8 @@ fn queue_content_sync(instance_id: String, state: Arc<Engine>) {
     });
 }
 
-pub(crate) fn init_watcher(
-    side: Side,
-) -> crate::Result<(FileWatcher, Receiver<DebounceEventResult>)> {
+pub(crate) fn init_watcher()
+-> crate::Result<(FileWatcher, Receiver<DebounceEventResult>)> {
     let (tx, rx) = channel(1);
     let file_watcher = new_debouncer_opt::<_, WriteOnlyWatcher, _>(
         Duration::from_secs_f32(1.0),
@@ -236,7 +233,6 @@ pub(crate) fn init_watcher(
 
     Ok((
         FileWatcher {
-            side,
             watcher: RwLock::new(Watching {
                 debouncer: file_watcher,
                 roots: HashMap::new(),
@@ -279,14 +275,14 @@ pub(crate) fn watch_instance_events(
                     for (e, event_path) in events.iter().flat_map(|event| {
                         event.paths.iter().map(move |path| (event, path))
                     }) {
-                        if let Some((instance_id, first_file_name)) =
+                        if let Some((root, first_file_name)) =
                             watching.locate(event_path)
                         {
-                            let instance_id = instance_id.to_owned();
+                            let instance_id = root.instance_id.clone();
                             touched.insert(instance_id.clone());
                             let sync_content =
                                 first_file_name.as_ref().is_some_and(|name| {
-                                    content_folders(state.side)
+                                    content_folders(root.side)
                                         .any(|folder| *name == folder)
                                 });
                             if !sync_content
@@ -437,18 +433,16 @@ pub(crate) async fn watch_instances_init(
     };
 
     for instance in instances {
-        watch_instance_folder(&instance.id, &instance.path, watcher, dirs)
-            .await;
+        watch_instance_folder(&instance, watcher, dirs).await;
     }
 }
 
 pub(crate) async fn watch_instance_folder(
-    instance_id: &str,
-    instance_path: &str,
+    instance: &Instance,
     watcher: &FileWatcher,
     dirs: &DirectoryInfo,
 ) {
-    let full_instance_path = dirs.instances_dir().join(instance_path);
+    let full_instance_path = dirs.instances_dir().join(&instance.path);
 
     let Ok(metadata) = tokio::fs::metadata(&full_instance_path).await else {
         return;
@@ -470,13 +464,14 @@ pub(crate) async fn watch_instance_folder(
     }
     let root = || Root {
         path: full_instance_path.clone(),
-        instance_id: instance_id.to_owned(),
+        instance_id: instance.id.clone(),
+        side: instance.kind.side(),
     };
     if let Ok(canonical) = full_instance_path.canonicalize() {
         watching.roots.insert(canonical, root());
     }
     watching.roots.insert(full_instance_path.clone(), root());
-    for sub_path in watched_subpaths(watcher.side) {
+    for sub_path in watched_subpaths(instance.kind.side()) {
         watching.attach(&full_instance_path.join(sub_path));
     }
 }
@@ -492,7 +487,7 @@ async fn attach_or_drop(
         .filter_map(|path| {
             let root = watching.roots.get(path.parent()?)?;
             let name = path.file_name()?;
-            watched_subpaths(watcher.side)
+            watched_subpaths(root.side)
                 .any(|sub| name == sub)
                 .then(|| root.path.join(name))
         })
@@ -533,24 +528,23 @@ fn watched_subpaths(side: Side) -> impl Iterator<Item = &'static str> {
 }
 
 pub(crate) async fn unwatch_instance_folder(
-    instance_id: &str,
-    instance_path: &str,
+    instance: &Instance,
     watcher: &FileWatcher,
     dirs: &DirectoryInfo,
 ) {
-    let full_instance_path = dirs.instances_dir().join(instance_path);
+    let full_instance_path = dirs.instances_dir().join(&instance.path);
     let mut watching = watcher.watcher.write().await;
     if watching
         .roots
         .get(&full_instance_path)
-        .is_none_or(|root| root.instance_id != instance_id)
+        .is_none_or(|root| root.instance_id != instance.id)
     {
         return;
     }
     watching
         .roots
         .retain(|_, root| root.path != full_instance_path);
-    for sub_path in watched_subpaths(watcher.side) {
+    for sub_path in watched_subpaths(instance.kind.side()) {
         watching.unwatch(&full_instance_path.join(sub_path));
     }
     watching.unwatch(&full_instance_path);
@@ -592,6 +586,10 @@ mod tests {
     use crate::state::instances::adapters::sqlite::content_rows;
     use crate::state::instances::commands::set_instance_install_stage;
     use crate::state::tests::{add_instance, engine, link_dir, write};
+    use crate::state::{
+        ClientConfig, InstanceKind, LauncherFeatureVersion, ReleaseChannel,
+        ServerConfig,
+    };
 
     /// Each invalidation of `key` from now on. The list it opens with is read before this answers.
     async fn invalidations(
@@ -606,6 +604,27 @@ mod tests {
         futures::StreamExt::map(read, drop)
     }
 
+    /// The instance `id`, a player's or a server, in the folder `path`.
+    fn instance(kind: InstanceKind, id: &str, path: &str) -> Instance {
+        let now = chrono::Utc::now();
+        Instance {
+            id: id.to_owned(),
+            kind,
+            path: path.to_owned(),
+            applied_content_set_id: None,
+            install_stage: InstanceInstallStage::Installed,
+            launcher_feature_version: LauncherFeatureVersion::MOST_RECENT,
+            update_channel: ReleaseChannel::Release,
+            name: id.to_owned(),
+            icon_path: None,
+            created: now,
+            modified: now,
+            last_played: None,
+            submitted_time_played: 0,
+            recent_time_played: 0,
+        }
+    }
+
     #[tokio::test(flavor = "multi_thread")]
     async fn a_content_folder_is_watched_once_it_appears_and_never_made() {
         crate::install_crypto_provider();
@@ -616,9 +635,9 @@ mod tests {
         std::fs::create_dir_all(&root).unwrap();
         let mut synced =
             invalidations(&engine, crate::changes::keys::instance("a")).await;
+        let client = InstanceKind::Client(ClientConfig {});
         watch_instance_folder(
-            "a",
-            "Survival",
+            &instance(client, "a", "Survival"),
             &engine.file_watcher,
             &engine.directories,
         )
@@ -664,8 +683,10 @@ mod tests {
         .await
         .unwrap();
         // Its events go nowhere, so only the event below attaches anything.
-        let (watcher, _) = init_watcher(Side::Client).unwrap();
-        watch_instance_folder("a", "Survival", &watcher, &dirs).await;
+        let (watcher, _) = init_watcher().unwrap();
+        let client = InstanceKind::Client(ClientConfig {});
+        let client = instance(client, "a", "Survival");
+        watch_instance_folder(&client, &watcher, &dirs).await;
 
         let mods = real.join("Survival").join("mods");
         std::fs::create_dir(&mods).unwrap();
@@ -684,7 +705,17 @@ mod tests {
         )
         .await
         .unwrap();
-        watch_instance_folder("b", "srv", &watcher, &core_dirs).await;
+        let server = InstanceKind::Server(ServerConfig::new(25565));
+        let server = instance(server, "b", "srv");
+        watch_instance_folder(&server, &watcher, &core_dirs).await;
+        // Only a server's plugins are content.
+        let plugins = servers.join("srv").join("plugins");
+        let app_plugins = instances.join("Survival").join("plugins");
+        std::fs::create_dir(&plugins).unwrap();
+        std::fs::create_dir(real.join("Survival").join("plugins")).unwrap();
+        attach_or_drop(&watcher, [&plugins, &app_plugins]).await;
+        assert!(watcher.watcher.read().await.folders.contains(&plugins));
+        assert!(!watcher.watcher.read().await.folders.contains(&app_plugins));
         for (path, instance, first) in [
             (mods.canonicalize().unwrap().join("a.jar"), "a", "mods"),
             (watched.join("a.jar"), "a", "mods"),
@@ -696,14 +727,16 @@ mod tests {
         ] {
             let watching = watcher.watcher.read().await;
             assert_eq!(
-                watching.locate(&path),
+                watching
+                    .locate(&path)
+                    .map(|(root, first)| (root.instance_id.as_str(), first)),
                 Some((instance, Some(OsStr::new(first)))),
                 "{path:?}"
             );
         }
-        unwatch_instance_folder("b", "srv", &watcher, &core_dirs).await;
+        unwatch_instance_folder(&server, &watcher, &core_dirs).await;
 
-        unwatch_instance_folder("a", "Survival", &watcher, &dirs).await;
+        unwatch_instance_folder(&client, &watcher, &dirs).await;
         let watching = watcher.watcher.read().await;
         assert!(watching.roots.is_empty() && watching.folders.is_empty());
     }

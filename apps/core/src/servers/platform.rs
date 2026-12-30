@@ -8,7 +8,7 @@ use engine::{
     install::Unfinished,
     state::{
         AppliedContentSetPatch, EditInstance, InstanceInstallStage,
-        InstanceLink, ModLoader,
+        InstanceKind, InstanceLink, ModLoader, ServerConfig,
     },
 };
 use serde::{Deserialize, Serialize};
@@ -39,14 +39,16 @@ pub async fn platform(
     }))
 }
 
-/// The engine instance of a new server, with nothing installed.
+/// The engine instance of a new server on `port`, with nothing installed.
 pub async fn create(
     engine: &Engine,
     id: &str,
     name: &str,
+    port: u16,
 ) -> engine::Result<()> {
     engine::instance::create(
         engine,
+        InstanceKind::Server(ServerConfig::new(port)),
         name.to_owned(),
         String::new(),
         ModLoader::Vanilla,

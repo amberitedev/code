@@ -183,8 +183,17 @@ impl Handlers {
             + From<InstanceNotFound>
             + From<NotForThisKind>,
     {
-        let caller = self.on_existing_instance(call, instance).await?;
-        let kind = self.engine.kind_of(instance);
+        let caller = self.on_instance(call, instance).await?;
+        let kind = self
+            .engine
+            .kind_of(instance)
+            .await
+            .map_err(|error| die(format!("{error:#}")))?
+            .ok_or_else(|| {
+                fail(InstanceNotFound {
+                    instance_id: instance.to_owned(),
+                })
+            })?;
         if self.engine.kinds.of(&kind).is_played() == played {
             return Ok(caller);
         }

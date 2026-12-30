@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "\n\t\tSELECT id, source, excluded_synced_server_id, nbt, position\n\t\tFROM instance_servers\n\t\tWHERE instance_id = ?\n\t\tORDER BY position\n\t\t",
+  "query": "\n\t\tSELECT id, source, excluded_synced_server_id, nbt, position\n\t\tFROM instance_server_list\n\t\tWHERE instance_id = ?\n\t\tORDER BY position\n\t\t",
   "describe": {
     "columns": [
       {
@@ -9,7 +9,7 @@
         "type_info": "Text",
         "origin": {
           "Table": {
-            "table": "instance_servers",
+            "table": "instance_server_list",
             "name": "id"
           }
         }
@@ -20,7 +20,7 @@
         "type_info": "Text",
         "origin": {
           "Table": {
-            "table": "instance_servers",
+            "table": "instance_server_list",
             "name": "source"
           }
         }
@@ -31,7 +31,7 @@
         "type_info": "Text",
         "origin": {
           "Table": {
-            "table": "instance_servers",
+            "table": "instance_server_list",
             "name": "excluded_synced_server_id"
           }
         }
@@ -42,7 +42,7 @@
         "type_info": "Blob",
         "origin": {
           "Table": {
-            "table": "instance_servers",
+            "table": "instance_server_list",
             "name": "nbt"
           }
         }
@@ -53,7 +53,7 @@
         "type_info": "Integer",
         "origin": {
           "Table": {
-            "table": "instance_servers",
+            "table": "instance_server_list",
             "name": "position"
           }
         }
@@ -70,5 +70,5 @@
       false
     ]
   },
-  "hash": "d8f74c9d677ac6cc41503f1c88d3b360940b0419833a5679133fff5faaa81201"
+  "hash": "bff1b2c355aacc294c2cbfe4e7bac123d5c0c27cd697f3fe42b7d55de542724b"
 }

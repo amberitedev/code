@@ -108,7 +108,8 @@ fn start(state: &Desktop) {
                 &mut state.synced_options().packs.queue.lock().all,
             );
             if all {
-                match engine::state::list_instances(state.pool()).await {
+                match crate::synced_options::state::list_instances(&state).await
+                {
                     Ok(instances) => {
                         state
                             .synced_options()
@@ -119,7 +120,7 @@ fn start(state: &Desktop) {
                             .extend(
                                 instances
                                     .into_iter()
-                                    .map(|metadata| metadata.instance.id),
+                                    .map(|synced| synced.metadata.instance.id),
                             );
                     }
                     Err(error) => {

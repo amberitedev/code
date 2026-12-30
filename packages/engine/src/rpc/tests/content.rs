@@ -40,11 +40,9 @@ async fn modrinth_host(
     dir: &std::path::Path,
     side: Side,
 ) -> (Arc<Engine>, RpcClient<EngineRpcs>, BackingPersistence) {
-    let mut config = config(dir.to_path_buf()).await;
-    config.side = side;
+    let config = config(dir.to_path_buf()).await;
     let page = config.persistence.clone();
-    let engine = Engine::new(config).await.unwrap();
-    add_instance(&engine, "mine", "mine").await;
+    let engine = super::engine_with_mine(config, side).await;
     std::fs::create_dir_all(mine(dir).join("mods")).unwrap();
     let client = serve(Arc::clone(&engine), Arc::new(super::Host));
     (engine, client, page)

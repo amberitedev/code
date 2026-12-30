@@ -27,11 +27,12 @@ async fn resolve_launch_version_info(
         &context.applied_content_set.game_version,
         context.applied_content_set.loader,
         context.applied_content_set.loader_version.as_deref(),
-        &state.directories,
+        context.instance.kind.side(),
     )
     .await?;
     let version_info = crate::launcher::download::download_version_info(
         state,
+        context.instance.kind.side(),
         version,
         loader_version.as_ref(),
         None,

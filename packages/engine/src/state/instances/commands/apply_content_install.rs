@@ -500,7 +500,11 @@ pub(crate) async fn add_downloaded_project_version_with_enabled(
     }
     let stored_file = downloaded.file.store_file(&state.content_store).await?;
     let replaced = match replace_path {
-        Some(path) if state.side == Side::Server => {
+        Some(path)
+            if instance_rows::instance_side(instance_id, &state.pool)
+                .await?
+                == Side::Server =>
+        {
             let path = path.trim_end_matches(".disabled");
             content_rows::tracked_file(&state.pool, instance_id, path).await?
         }
@@ -658,14 +662,15 @@ async fn content_folder(
     instance_id: &str,
     project_type: ProjectType,
 ) -> crate::Result<String> {
-    if state.side == shared::Side::Client
-        || project_type != ProjectType::DataPack
-    {
+    if project_type != ProjectType::DataPack {
         return Ok(project_type.get_folder().to_owned());
     }
     let instance = instance_rows::get_instance_by_id(instance_id, &state.pool)
         .await?
         .ok_or_else(|| ErrorKind::InputError("unknown instance".to_string()))?;
+    if instance.kind.is_client() {
+        return Ok(project_type.get_folder().to_owned());
+    }
     let dir = state.directories.instances_dir().join(&instance.path);
     let level = tokio::task::spawn_blocking(move || {
         crate::util::server_files::level_name_at(&dir)

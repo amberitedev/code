@@ -1309,7 +1309,7 @@ pub async fn sha1_file_async_with_progress(
     Ok((size, hasher.digest().to_string()))
 }
 
-/// The client a server engine downloads pack content with: only allowed hosts, public
+/// The client a server downloads pack content with: only allowed hosts, public
 /// addresses and checked redirects (`pack_hosts`).
 pub(crate) fn pack_client() -> reqwest::Result<reqwest::Client> {
     crate::util::pack_hosts::client(reqwest_client_builder_with_timeout())
@@ -1322,7 +1322,7 @@ pub(crate) enum PackHash<'a> {
     Sha512(&'a str),
 }
 
-/// Download `url` with a server engine's pack client into `path`, checked against `hash`, and cut
+/// Download `url` with a server's pack client into `path`, checked against `hash`, and cut
 /// off once it passes `limit` bytes. The file at `path` is only ever whole and checked.
 pub(crate) async fn fetch_pack_file(
     client: &reqwest::Client,

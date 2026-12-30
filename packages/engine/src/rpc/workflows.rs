@@ -436,7 +436,7 @@ impl Handlers {
     + Send
     + use<> {
         // A run's icon is a path on this machine, which a Core's callers cannot open.
-        let remote = self.engine.side == shared::Side::Server;
+        let remote = self.engine.host == crate::Host::Core;
         self.engine.workflows.runs.changes().map(move |mut runs| {
             if remote {
                 for run in &mut runs {

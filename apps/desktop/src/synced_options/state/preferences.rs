@@ -1,4 +1,5 @@
-//! Which options each instance shares.
+//! Which options each instance shares. Every write of an `options.txt`, a `servers.dat` or a
+//! hotbar goes through a [`SyncedInstance`], which only a player's instance is: a server has none.
 
 use crate::state::Desktop;
 use engine::data::{
@@ -23,18 +24,32 @@ impl Deref for SyncedInstance {
     }
 }
 
-/// `metadata` with the options it shares.
+/// `metadata` with the options it shares, `None` for a server.
 pub(crate) async fn with_synced_options(
     state: &Desktop,
     metadata: &InstanceMetadata,
-) -> engine::Result<SyncedInstance> {
-    Ok(SyncedInstance {
+) -> engine::Result<Option<SyncedInstance>> {
+    if metadata.instance.kind.is_server() {
+        return Ok(None);
+    }
+    Ok(Some(SyncedInstance {
         synced: instance_synced_options(&metadata.instance.id, state.db())
             .await?,
         metadata: metadata.clone(),
-    })
+    }))
 }
 
+/// Whether the instance is a server, which none of this is for.
+pub(crate) async fn is_server(
+    state: &Desktop,
+    instance_id: &str,
+) -> engine::Result<bool> {
+    let metadata =
+        engine::state::get_instance(instance_id, state.pool()).await?;
+    Ok(metadata.is_some_and(|metadata| metadata.instance.kind.is_server()))
+}
+
+/// The player's instance `instance_id`, `None` for a server too.
 pub(crate) async fn get_instance(
     state: &Desktop,
     instance_id: &str,
@@ -44,10 +59,10 @@ pub(crate) async fn get_instance(
     else {
         return Ok(None);
     };
-    let synced = instance_synced_options(instance_id, state.db()).await?;
-    Ok(Some(SyncedInstance { metadata, synced }))
+    with_synced_options(state, &metadata).await
 }
 
+/// Every player's instance.
 pub(crate) async fn list_instances(
     state: &Desktop,
 ) -> engine::Result<Vec<SyncedInstance>> {
@@ -55,6 +70,7 @@ pub(crate) async fn list_instances(
     Ok(engine::state::list_instances(state.pool())
         .await?
         .into_iter()
+        .filter(|metadata| metadata.instance.kind.is_client())
         .map(|metadata| SyncedInstance {
             synced: synced.remove(&metadata.instance.id).unwrap_or_default(),
             metadata,

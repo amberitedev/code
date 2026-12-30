@@ -11,6 +11,7 @@ use crate::pack::install_from::{
 };
 use crate::state::GameOptionsPackSource;
 use crate::state::instances::ContentSourceKind;
+use crate::state::instances::adapters::sqlite::instance_rows;
 use crate::state::instances::commands::{
     ContentOrigin, InstallContent, install_stored_file,
 };
@@ -665,7 +666,11 @@ async fn install_zipped_mrpack_files_with_reporter_inner(
             version_id,
             file_hashes,
             project_ids,
-            mrpack_instance_paths(&file, state.side).await?,
+            mrpack_instance_paths(
+                &file,
+                instance_rows::instance_side(&instance_id, &state.pool).await?,
+            )
+            .await?,
             &state.pool,
         )
         .await?;
@@ -683,7 +688,6 @@ async fn install_zipped_mrpack_files_with_reporter_inner(
         Some(&pack.version_id),
         &pack.dependencies,
         ignore_lock,
-        &state.directories,
     )
     .await?;
 
@@ -692,7 +696,7 @@ async fn install_zipped_mrpack_files_with_reporter_inner(
         .ok_or(crate::ErrorKind::InputError(format!(
             "unknown instance {instance_id}"
         )))?;
-    if state.side == shared::Side::Server {
+    if metadata.instance.kind.is_server() {
         return super::sandboxed_install::install_pack(
             state,
             instance_id,

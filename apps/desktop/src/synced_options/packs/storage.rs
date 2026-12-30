@@ -266,7 +266,11 @@ async fn recover_pack_from_instances(
     library: &PackLibrary,
     state: &Desktop,
 ) -> engine::Result<StoredFileHandle> {
-    for instance in instance_rows::list_instances(state.pool()).await? {
+    let instances = instance_rows::list_instances(state.pool())
+        .await?
+        .into_iter()
+        .filter(|instance| instance.kind.is_client());
+    for instance in instances {
         validate_instance_path(&instance.path)?;
         let base = state.directories.instances_dir().join(&instance.path);
         if let Some(placement) = library

@@ -565,10 +565,7 @@ mod tests {
     #[tokio::test]
     async fn settings_default_until_set() {
         let db = db::memory().await;
-        server_rows::create(&db, "a", |_| true)
-            .await
-            .unwrap()
-            .unwrap();
+        server_rows::create(&db, "a").await.unwrap();
         let server = "a";
         assert_eq!(get(&db, server).await.unwrap(), defaults());
         let changed = Restarts {

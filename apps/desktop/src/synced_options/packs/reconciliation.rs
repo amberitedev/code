@@ -983,10 +983,11 @@ async fn capture_after_change(
     state: &Desktop,
     instance_id: &str,
 ) -> engine::Result<()> {
-    let metadata =
-        crate::synced_options::state::get_instance(state, instance_id)
-            .await?
-            .ok_or(ErrorKind::InputError("unknown instance".to_owned()))?;
+    let Some(metadata) =
+        crate::synced_options::state::get_instance(state, instance_id).await?
+    else {
+        return Ok(());
+    };
     let mut preparation =
         super::worker::Preparation::new(state, &metadata).await;
     let mut library = preparation.library().await?;

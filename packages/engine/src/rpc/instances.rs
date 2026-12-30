@@ -174,9 +174,9 @@ pub(super) fn to_instance(
     let content = metadata.applied_content_set;
     let instance = metadata.instance;
     // A Core's own paths mean nothing to the App that reads its instances.
-    let local = engine.side != shared::Side::Server;
+    let local = engine.host == crate::Host::App;
     Instance {
-        kind: engine.kind_of(&instance.id),
+        kind: (&instance.kind).into(),
         id: instance.id,
         path: instance.path,
         install_stage: install_stage(instance.install_stage),

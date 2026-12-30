@@ -5,9 +5,10 @@ use crate::install::{
     InstallPhaseDetails, InstallPhaseId, InstallProgress,
     InstallProgressReporter,
 };
+use crate::state::instances::adapters::sqlite::instance_rows;
 use crate::state::{
     AppliedContentSetPatch, CacheBehaviour, CachedEntry, ContentSourceKind,
-    DirectoryInfo, EditInstance, InstanceInstallStage, InstanceLink,
+    EditInstance, InstanceInstallStage, InstanceLink,
 };
 use crate::util::fetch::{
     DownloadMeta, DownloadReason, FetchProgressFn, fetch,
@@ -511,7 +512,6 @@ pub async fn set_instance_information(
     pack_version_id: Option<&str>,
     dependencies: &HashMap<PackDependency, String>,
     _ignore_lock: bool,
-    directories: &DirectoryInfo,
 ) -> crate::Result<()> {
     let mut game_version: Option<&String> = None;
     let mut mod_loader = None;
@@ -552,7 +552,7 @@ pub async fn set_instance_information(
             game_version,
             mod_loader,
             loader_version.cloned().as_deref(),
-            directories,
+            instance_rows::instance_side(&instance_id, &state.pool).await?,
         )
         .await?
     } else {

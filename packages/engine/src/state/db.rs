@@ -26,6 +26,7 @@ pub const TABLES: &[&str] = &[
     "instance_launch_overrides",
     "instance_links",
     "instance_quarantines",
+    "instance_servers",
     "instances",
     "java_versions",
     "processes",

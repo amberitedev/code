@@ -1,0 +1,21 @@
+{
+  "db_name": "SQLite",
+  "query": "\n\t\tSELECT EXISTS (\n\t\t\tSELECT 1 FROM instance_links WHERE parent_instance_id = ?\n\t\t) AS \"found!: bool\"\n\t\t",
+  "describe": {
+    "columns": [
+      {
+        "name": "found!: bool",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "39a095e8167d522c9fb8c9b059b6bf2519666e75bb07545822a20b75e8a2cd82"
+}

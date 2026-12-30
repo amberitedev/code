@@ -344,7 +344,7 @@ pub(super) async fn current_shared_content(
         if !include_entry
             || !entry.enabled
             || !sharing::rules::shares_content(entry.project_type.into())
-            || (state.side == shared::Side::Server
+            || (metadata.instance.kind.is_server()
                 && entry.client_requirement
                     == crate::state::ContentRequirement::Unsupported)
         {
@@ -415,7 +415,10 @@ pub(super) async fn collect_publish_snapshot(
                 None,
                 state,
             ),
-            collect_shareable_files(&instance_path, state.side),
+            collect_shareable_files(
+                &instance_path,
+                metadata.instance.kind.side(),
+            ),
         )?
     } else {
         (
@@ -953,7 +956,7 @@ pub(super) async fn publish_current_content(
         })
         .collect::<Vec<_>>();
     let (content, files) = push::build_version(
-        share_scope(state.side),
+        share_scope(metadata.instance.kind.side()),
         push::VersionInput {
             modrinth_ids: snapshot.version_ids,
             modpack_id,
@@ -986,7 +989,7 @@ pub(super) async fn publish_current_content(
         &content,
         files,
         push::KeptConfigs {
-            scope: share_scope(state.side),
+            scope: share_scope(metadata.instance.kind.side()),
             removed: removed_paths,
             locate: &locate,
         },

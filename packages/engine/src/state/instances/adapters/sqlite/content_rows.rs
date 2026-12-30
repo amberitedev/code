@@ -1378,10 +1378,10 @@ pub(crate) async fn upsert_content_update_check(
     Ok(())
 }
 
-// A server engine's record of the files it tracks: `instance_files` joined with the entry that
+// A server's record of the files it tracks: `instance_files` joined with the entry that
 // says where each came from. Rows of the pack's client-only files are `missing`.
 
-/// A file a server engine tracks, by its enabled path. This is what pack installs read and
+/// A file of a server Amberite tracks, by its enabled path. This is what pack installs read and
 /// write.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct TrackedFile {

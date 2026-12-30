@@ -22,18 +22,17 @@ use crate::api::pack::install_mrpack::{
 };
 use crate::api::pack::sandboxed_install::{instance_dir, open_folder};
 use crate::state::content_store::validate_relative;
-use crate::state::instances::adapters::sqlite::content_rows;
+use crate::state::instances::adapters::sqlite::{content_rows, instance_rows};
 use crate::state::instances::commands::resolve_icon_path;
 use crate::state::{
-    CachedEntry, ContentSourceKind, Engine, InstanceInstallStage, InstanceLink,
-    ModLoader, ProjectType,
+    CachedEntry, ClientConfig, ContentSourceKind, Engine, InstanceInstallStage,
+    InstanceKind, InstanceLink, ModLoader, ProjectType,
 };
 use crate::util::fetch::DownloadReason;
 use crate::util::server_files;
 use crate::workflows::RunProgress;
 use anyhow::bail;
 use serde::{Deserialize, Serialize};
-use shared::Side;
 use std::collections::HashSet;
 use std::future::Future;
 use std::path::Path;
@@ -62,6 +61,7 @@ impl NewInstance {
     ) -> crate::Result<crate::state::InstanceMetadata> {
         crate::api::instance::create(
             state,
+            InstanceKind::Client(ClientConfig {}),
             self.name,
             self.game_version,
             self.loader,
@@ -232,16 +232,16 @@ pub(crate) async fn remove_existing_pack_content(
     state: &Engine,
     instance_id: &str,
 ) -> crate::Result<HashSet<String>> {
-    // A server's pack install plans the update over the files it tracks.
-    if state.side == shared::Side::Server {
-        return Ok(HashSet::new());
-    }
     let metadata = crate::state::instances::commands::get_instance_metadata(
         instance_id,
         &state.pool,
     )
     .await?
     .ok_or(ErrorKind::InputError("unknown instance".to_string()))?;
+    // A server's pack install plans the update over the files it tracks.
+    if metadata.instance.kind.is_server() {
+        return Ok(HashSet::new());
+    }
     match &metadata.link {
         InstanceLink::ModrinthModpack { .. }
         | InstanceLink::ServerProjectModpack { .. } => {}
@@ -536,7 +536,10 @@ pub(crate) async fn pack_backup_scope(
 ) -> crate::Result<Vec<String>> {
     let mut paths = content_folders();
     let old = match linked_pack(report, state, metadata).await? {
-        Some(pack) => mrpack_instance_paths(&pack.file, state.side).await?,
+        Some(pack) => {
+            mrpack_instance_paths(&pack.file, metadata.instance.kind.side())
+                .await?
+        }
         None => recorded_pack_paths(metadata, state).await?,
     };
     let instance_id = &metadata.instance.id;
@@ -615,7 +618,8 @@ async fn pack_paths(
             generate_pack_from_file(state, path, instance_id.to_owned()).await?
         }
     };
-    let paths = mrpack_instance_paths(&pack.file, state.side).await?;
+    let side = instance_rows::instance_side(instance_id, &state.pool).await?;
+    let paths = mrpack_instance_paths(&pack.file, side).await?;
     without_server_files(state, instance_id, paths).await
 }
 
@@ -626,10 +630,10 @@ pub(crate) async fn without_server_files(
     instance_id: &str,
     mut paths: Vec<String>,
 ) -> crate::Result<Vec<String>> {
-    if state.side == Side::Client {
+    let metadata = instance_metadata(instance_id, state).await?;
+    if metadata.instance.kind.is_client() {
         return Ok(paths);
     }
-    let metadata = instance_metadata(instance_id, state).await?;
     let folder = open_folder(&instance_dir(state, &metadata)).await?;
     Ok(tokio::task::spawn_blocking(move || {
         let level = server_files::level_name(&folder);

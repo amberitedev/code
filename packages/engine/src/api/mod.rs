@@ -14,16 +14,16 @@ pub mod worlds;
 
 pub mod data {
     pub use crate::state::{
-        AppliedContentSetPatch, CacheBehaviour, CachedEntry, ContentFile,
-        ContentItem, ContentItemOwner, ContentItemProject, ContentItemVersion,
-        CreateInstance, DirectoryInfo, EditInstance, Hooks,
-        InstanceInstallCandidate, InstanceInstallTarget,
-        InstanceLaunchOverridesPatch, InstanceLink, InstanceMetadata,
-        InstanceSyncedOption, InstanceSyncedOptions, InstanceTabVisibility,
-        JavaVersion, LinkedModpackInfo, MemorySettings, ModLoader, OwnerType,
-        ProcessMetadata, ProjectType, SandboxMode, SandboxOverrides,
-        SandboxSettings, SharedInstanceAttachment, SharedInstanceRole,
-        WindowSize,
+        AccessState, AppliedContentSetPatch, AutoStart, CacheBehaviour,
+        CachedEntry, ClientConfig, ContentFile, ContentItem, ContentItemOwner,
+        ContentItemProject, ContentItemVersion, CreateInstance, DirectoryInfo,
+        EditInstance, Hooks, InstanceInstallCandidate, InstanceInstallTarget,
+        InstanceKind, InstanceLaunchOverridesPatch, InstanceLink,
+        InstanceMetadata, InstanceSyncedOption, InstanceSyncedOptions,
+        InstanceTabVisibility, JavaVersion, LinkedModpackInfo, MemorySettings,
+        ModLoader, OwnerType, ProcessMetadata, ProjectType, SandboxMode,
+        SandboxOverrides, SandboxSettings, ServerConfig, ServerLinkError,
+        SharedInstanceAttachment, SharedInstanceRole, WindowSize,
     };
 }
 

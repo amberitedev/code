@@ -805,7 +805,7 @@ mod tests {
         ));
         let sync = sync(backend(&fake).await).await;
         sqlx::query(
-            "INSERT INTO servers (id, port) VALUES ('s1', 25565); \
+            "INSERT INTO servers (id) VALUES ('s1'); \
              INSERT INTO sessions VALUES ('x', x'00', 'owner', 'Laptop', 0, 0, 9999999999)",
         )
         .execute(&sync.db)

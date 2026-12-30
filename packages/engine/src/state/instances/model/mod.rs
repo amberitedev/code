@@ -21,6 +21,9 @@ pub use self::instance::*;
 mod install_candidate;
 pub use self::install_candidate::*;
 
+mod kind;
+pub use self::kind::*;
+
 mod launch;
 pub use self::launch::*;
 

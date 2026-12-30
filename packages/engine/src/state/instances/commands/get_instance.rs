@@ -14,6 +14,9 @@ pub struct InstanceMetadata {
     pub icon_config: Option<IconConfig>,
     pub applied_content_set: ContentSet,
     pub link: InstanceLink,
+    /// The player's instance this server is linked to.
+    #[serde(default)]
+    pub parent_id: Option<String>,
     pub shared_instance: Option<SharedInstanceAttachment>,
     #[serde(default)]
     pub quarantined: bool,
@@ -97,6 +100,7 @@ fn instance_metadata(
         icon_config: record.icon_config,
         applied_content_set: record.applied_content_set,
         link: record.link,
+        parent_id: record.parent_id,
         shared_instance: record.shared_instance,
         quarantined,
         launch_overrides: record.launch_overrides,

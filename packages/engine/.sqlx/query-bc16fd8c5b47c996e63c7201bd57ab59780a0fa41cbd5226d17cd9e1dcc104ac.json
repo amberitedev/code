@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "\n\t\tINSERT INTO instance_servers (\n\t\t\tinstance_id,\n\t\t\tport,\n\t\t\tmemory_mb,\n\t\t\tjava_args,\n\t\t\tjava_path,\n\t\t\tauto_start,\n\t\t\taccess_state,\n\t\t\tpriority_order,\n\t\t\teula_accepted_at\n\t\t)\n\t\tVALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)\n\t\t",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 9
+    },
+    "nullable": []
+  },
+  "hash": "bc16fd8c5b47c996e63c7201bd57ab59780a0fa41cbd5226d17cd9e1dcc104ac"
+}

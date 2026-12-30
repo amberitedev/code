@@ -4,6 +4,7 @@ use crate::ErrorKind;
 use crate::feeds::Feeds;
 use anyhow::Context;
 use rsfx::sql_sqlite::SqliteClient;
+use shared::Side;
 use std::path::{Path, PathBuf};
 use tokio::fs;
 
@@ -87,6 +88,23 @@ impl DirectoryInfo {
     #[inline]
     pub fn version_dir(&self, version: &str) -> PathBuf {
         self.versions_dir().join(version)
+    }
+
+    /// The resolved version info of `version` in its folder. A server's holds what its loader
+    /// adds for servers, so the two sides never share a loader's.
+    pub fn version_info_file(
+        &self,
+        version: &str,
+        has_loader: bool,
+        side: Side,
+    ) -> PathBuf {
+        let server = if has_loader && side == Side::Server {
+            "-server"
+        } else {
+            ""
+        };
+        self.version_dir(version)
+            .join(format!("{version}{server}.json"))
     }
 
     /// Get the Minecraft libraries metadata directory

@@ -414,7 +414,7 @@ pub(crate) async fn count_linked_modpack_content(
     let files = files
         .into_iter()
         .filter(|file| {
-            (!file.missing || state.side == shared::Side::Server)
+            (!file.missing || resolved.instance.kind.is_server())
                 && project_type_for_file(file).is_some()
                 && !excluded_before_lookup(
                     filter,
@@ -811,7 +811,7 @@ async fn content_projects_for_scope_inner(
     .await?;
     // On a server, a missing file is a client-only file of the pack, listed as not installed.
     files.retain(|file| {
-        (!file.missing || state.side == shared::Side::Server)
+        (!file.missing || resolved.instance.kind.is_server())
             && project_type_for_file(file).is_some()
             && !excluded_before_lookup(
                 filter,
@@ -1111,7 +1111,7 @@ async fn content_files_to_content_items(
             }
         })
         .collect::<Vec<_>>();
-    if let Some(sides) = server_sides(&instance.id, state).await? {
+    if let Some(sides) = server_sides(instance, state).await? {
         for item in &mut items {
             item.server = Some(sides.of(&item.file_path, item.enabled));
             item.enabled = sides.enabled(&item.file_path, item.enabled);
@@ -1149,30 +1149,31 @@ pub(super) async fn modification_times(
     .await?)
 }
 
-/// Where a server's addons run; `None` on an App.
+/// Where a server's addons run; `None` for a player's instance.
 pub(super) struct Sides {
     recorded: HashMap<String, EntrySides>,
     skipped: HashSet<String>,
 }
 
 pub(super) async fn server_sides(
-    instance_id: &str,
+    instance: &Instance,
     state: &Engine,
 ) -> crate::Result<Option<Sides>> {
-    if state.side != shared::Side::Server {
+    if instance.kind.is_client() {
         return Ok(None);
     }
     let recorded =
-        sqlite::content_rows::tracked_files(&state.pool, instance_id)
+        sqlite::content_rows::tracked_files(&state.pool, &instance.id)
             .await?
             .into_iter()
             .map(|(row, sides)| (row.relative_path, sides))
             .collect();
-    let skipped = sqlite::content_rows::skipped_files(&state.pool, instance_id)
-        .await?
-        .into_iter()
-        .map(|file| file.relative_path)
-        .collect();
+    let skipped =
+        sqlite::content_rows::skipped_files(&state.pool, &instance.id)
+            .await?
+            .into_iter()
+            .map(|file| file.relative_path)
+            .collect();
     Ok(Some(Sides { recorded, skipped }))
 }
 
