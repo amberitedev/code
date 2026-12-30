@@ -373,16 +373,16 @@ mod tests {
             .unwrap();
         // SAFETY: it takes nothing.
         let us = unsafe { libc::geteuid() }.to_string();
-        let theirs = String::from_utf8_lossy(&listed.stdout)
-            .lines()
-            .filter_map(|line| {
-                let mut fields = line.split_whitespace();
-                let pid = fields.next()?.parse().ok()?;
-                let theirs = fields.next()? != us;
-                let zombie = fields.next()?.starts_with('Z');
-                (pid > 1 && theirs && !zombie).then_some(pid)
-            })
-            .next();
+        let theirs =
+            String::from_utf8_lossy(&listed.stdout)
+                .lines()
+                .find_map(|line| {
+                    let mut fields = line.split_whitespace();
+                    let pid = fields.next()?.parse().ok()?;
+                    let theirs = fields.next()? != us;
+                    let zombie = fields.next()?.starts_with('Z');
+                    (pid > 1 && theirs && !zombie).then_some(pid)
+                });
         // There is none in some containers.
         if let Some(pid) = theirs {
             assert!(Process::running(pid).unwrap().is_some());
