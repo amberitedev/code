@@ -38,6 +38,11 @@ pub(super) enum Origin {
     Staged { sha256: String },
     /// The transaction made this folder.
     Directory,
+    /// The transaction made this folder and what is in it, which moves as one.
+    Filled {
+        /// What [`Contents`] hashed to when it was written.
+        listing: String,
+    },
 }
 
 /// What the changes planned so far leave at a path.
@@ -47,6 +52,8 @@ pub(super) enum Spot {
     Item(usize),
     /// Whatever is on disk at this path now, if anything is.
     Disk(String),
+    /// Inside a folder that moves as one.
+    InFilled,
     Nothing,
 }
 
@@ -175,6 +182,7 @@ impl Plan {
                 Origin::Staged { .. } | Origin::Directory => {
                     return Spot::Nothing;
                 }
+                Origin::Filled { .. } => return Spot::InFilled,
             },
             None => (path.to_owned(), 0),
         };
@@ -264,7 +272,9 @@ impl Plan {
             .iter()
             .filter_map(|item| match &item.origin {
                 Origin::Disk { path, .. } => Some((item, path.as_str())),
-                Origin::Staged { .. } | Origin::Directory => None,
+                Origin::Staged { .. }
+                | Origin::Directory
+                | Origin::Filled { .. } => None,
             })
             .collect();
         takes.sort_by_key(|(_, path)| Reverse(depth(path)));

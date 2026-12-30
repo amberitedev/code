@@ -281,6 +281,10 @@ fn old() -> Tree {
         ("mods/lithium.jar", Some("lithium")),
         ("resourcepacks", None),
         ("resourcepacks/pack.zip", Some("pack")),
+        ("world", None),
+        ("world/level.dat", Some("old level")),
+        ("world/playerdata", None),
+        ("world/playerdata/a.dat", Some("a")),
     ])
 }
 
@@ -299,7 +303,15 @@ async fn change(tx: &mut Transaction) -> Result<(), TxError> {
     tx.write_file("packs/resource/new.zip", text("new")).await?;
     tx.write_file("packs/resource/pack.zip", text("pack 2"))
         .await?;
-    tx.make_directory("shaders/empty").await
+    tx.make_directory("shaders/empty").await?;
+    tx.remove("world").await?;
+    tx.write_directory("world", |world| -> Result<(), TxError> {
+        for (path, content) in [("level.dat", "level"), ("region/r.mca", "r")] {
+            world.write(path, &mut content.as_bytes()).unwrap();
+        }
+        Ok(())
+    })
+    .await
 }
 
 fn new() -> Tree {
@@ -316,6 +328,10 @@ fn new() -> Tree {
         ("packs/resource/pack.zip", Some("pack 2")),
         ("shaders", None),
         ("shaders/empty", None),
+        ("world", None),
+        ("world/level.dat", Some("level")),
+        ("world/region", None),
+        ("world/region/r.mca", Some("r")),
     ])
 }
 
@@ -337,11 +353,12 @@ async fn changes_all_happen_or_none_do() {
             change(tx).await?;
             Err::<(), _>(TxError::Conflict {
                 path: "from the body".into(),
+                undone: true,
             })
         })
         .await;
     assert!(
-        matches!(failed, Err(TxError::Conflict { path }) if path == "from the body")
+        matches!(failed, Err(TxError::Conflict { path, .. }) if path == "from the body")
     );
     assert_eq!(tree(dir.path()), old());
 
@@ -373,6 +390,10 @@ async fn a_crash_anywhere_leaves_the_folder_wholly_old_or_new() {
                 Err(error) => Err(error),
             };
             finished = !power.went_out();
+            let left = theirs(dir.path());
+            let folder = Folder::open(dir.path()).unwrap();
+            let half_done = TxFileSystem::is_half_done(&folder).unwrap();
+            drop(folder);
 
             let again = Power::for_changes(second);
             let recovered = builder(dir.path(), &again).make().await;
@@ -390,15 +411,80 @@ async fn a_crash_anywhere_leaves_the_folder_wholly_old_or_new() {
                 end == old() || end == new(),
                 "{first}, {second}: {end:#?}"
             );
+            assert!(half_done || end == left, "{first}, {second}: {left:#?}");
             // What the caller was told is true.
             if done.is_ok() {
                 assert_eq!(end, new(), "{first}, {second}");
+                assert!(!half_done, "{first}, {second}");
             }
             ends[usize::from(end == new())] += 1;
             if recovery_finished {
                 break;
             }
         }
+        if finished {
+            break;
+        }
+    }
+    assert!(ends[0] > 0 && ends[1] > 0, "{ends:?}");
+}
+
+/// Not a test by itself: the process that `a_killed_process_leaves_the_folder_wholly_old_or_new`
+/// starts, which ends before one of its changes.
+#[tokio::test]
+async fn the_process_that_is_killed() {
+    let Ok(root) = std::env::var(KILLED_IN) else {
+        return;
+    };
+    let fs = fs(Path::new(&root)).await;
+    if std::env::var(CHANGES).is_ok() {
+        fs.with_transaction(async |tx| change(tx).await)
+            .await
+            .unwrap();
+    }
+}
+
+const KILLED_IN: &str = "COPAL_FILES_TEST_FOLDER";
+const CHANGES: &str = "COPAL_FILES_TEST_CHANGES";
+
+/// Whether the process got to its end, starting on `root` and, with `changes`, changing it.
+fn ends_by_itself(root: &Path, changes: bool, die_at: usize) -> bool {
+    let mut process =
+        std::process::Command::new(std::env::current_exe().unwrap());
+    process
+        .args(["--exact", "tx::tests::the_process_that_is_killed"])
+        .env(KILLED_IN, root)
+        .env(crate::crash_test::DIE_AT, die_at.to_string())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null());
+    if changes {
+        process.env(CHANGES, "1");
+    }
+    let status = process.status().unwrap();
+    assert!(
+        status.success() || status.code() == Some(crate::crash_test::DIED),
+        "{status}"
+    );
+    status.success()
+}
+
+/// A process that ends before any of its changes, and a next one that ends while it cleans up, each
+/// time somewhere else. The tests around this one stop at every pair of changes; this one shows that
+/// a real process does the same.
+#[tokio::test]
+async fn a_killed_process_leaves_the_folder_wholly_old_or_new() {
+    let mut ends = [0, 0];
+    for first in 0.. {
+        let second = first * 7 % 30;
+        let dir = tempfile::tempdir().unwrap();
+        lay(dir.path(), &old());
+        let finished = ends_by_itself(dir.path(), true, first);
+        ends_by_itself(dir.path(), false, second);
+        fs(dir.path()).await;
+        let end = tree(dir.path());
+        assert!(end == old() || end == new(), "{first}, {second}: {end:#?}");
+        assert!(!finished || end == new(), "{first}, {second}");
+        ends[usize::from(end == new())] += 1;
         if finished {
             break;
         }
@@ -426,7 +512,10 @@ async fn a_power_cut_that_loses_renames_leaves_the_folder_wholly_old_or_new() {
                         change(tx).await?;
                         if fails {
                             tx.apply().await?;
-                            return Err(TxError::Conflict { path: "x".into() });
+                            return Err(TxError::Conflict {
+                                path: "x".into(),
+                                undone: true,
+                            });
                         }
                         Ok(())
                     })
@@ -519,7 +608,10 @@ async fn a_power_cut_after_a_crash_leaves_the_folder_wholly_old_or_new() {
                                 stored.lock().unwrap().push(id);
                                 return Ok(());
                             }
-                            Err(TxError::Conflict { path: "x".into() })
+                            Err(TxError::Conflict {
+                                path: "x".into(),
+                                undone: true,
+                            })
                         })
                         .await;
                 }
@@ -571,6 +663,7 @@ async fn what_a_person_does_after_a_crash_survives_a_power_cut() {
                                 tx.apply().await?;
                                 Err::<(), _>(TxError::Conflict {
                                     path: "x".into(),
+                                    undone: true,
                                 })
                             })
                             .await;
@@ -671,6 +764,7 @@ async fn one_failure_anywhere_ends_as_the_caller_is_told() {
                             Body::Fails => {
                                 return Err(TxError::Conflict {
                                     path: "x".into(),
+                                    undone: true,
                                 });
                             }
                         }
@@ -830,11 +924,14 @@ async fn a_hand_edit_is_kept_and_so_is_the_old_file() {
                 }
                 // A file of theirs in a folder of ours.
                 std::fs::write(dir.path().join("shaders/theirs"), "x").unwrap();
-                Err::<(), _>(TxError::Conflict { path: "x".into() })
+                Err::<(), _>(TxError::Conflict {
+                    path: "x".into(),
+                    undone: true,
+                })
             })
             .await;
         assert!(
-            matches!(conflict, Err(TxError::Conflict { path }) if path == "mods/sodium.jar")
+            matches!(conflict, Err(TxError::Conflict { path, undone: false }) if path == "mods/sodium.jar")
         );
         let mut expected = old();
         expected.insert(
@@ -877,7 +974,7 @@ async fn an_edit_after_a_change_was_planned_is_kept() {
                 })
                 .await;
             assert!(
-                matches!(conflict, Err(TxError::Conflict { path }) if path == "config/a.toml")
+                matches!(conflict, Err(TxError::Conflict { path, undone: true }) if path == "config/a.toml")
             );
             let mut expected = old();
             let edited = (!by_folder).then(|| "edited meanwhile".to_owned());
@@ -926,7 +1023,7 @@ async fn an_edit_in_a_folder_that_goes_is_kept() {
             })
             .await;
         assert!(
-            matches!(&conflict, Err(TxError::Conflict { path }) if path == changed),
+            matches!(&conflict, Err(TxError::Conflict { path, undone: true }) if path == changed),
             "{changed}: {conflict:?}"
         );
         assert_eq!(tree(dir.path()), expected);
@@ -967,13 +1064,46 @@ async fn a_file_written_again_in_a_folder_that_goes_is_kept() {
         })
         .await;
     assert!(
-        matches!(&conflict, Err(TxError::Conflict { path }) if path == "config/a.toml"),
+        matches!(&conflict, Err(TxError::Conflict { path, undone: false }) if path == "config/a.toml"),
         "{conflict:?}"
     );
     let mut expected = old();
     expected.insert("config/a.toml".into(), Some("again".into()));
     expected.insert("config/a.toml.old".into(), Some("a = 1".into()));
     assert_eq!(tree(dir.path()), expected);
+}
+
+/// Someone changes a folder that was written whole before it goes back.
+#[tokio::test]
+async fn an_edit_in_a_folder_written_whole_is_kept() {
+    let dir = tempfile::tempdir().unwrap();
+    lay(dir.path(), &old());
+    let conflict = fs(dir.path())
+        .await
+        .with_transaction(async |tx| {
+            change(tx).await?;
+            let inside = tx.write_file("world/new", text("new")).await;
+            assert_eq!(
+                platform_tag(&inside.unwrap_err()),
+                None,
+                "it is one thing"
+            );
+            tx.apply().await?;
+            std::fs::write(dir.path().join("world/mine"), "mine").unwrap();
+            Err::<(), _>(TxError::Conflict {
+                path: "x".into(),
+                undone: true,
+            })
+        })
+        .await;
+    assert!(
+        matches!(&conflict, Err(TxError::Conflict { path, undone: false }) if path == "world"),
+        "{conflict:?}"
+    );
+    let tree = tree(dir.path());
+    assert_eq!(tree["world/mine"].as_deref(), Some("mine"));
+    assert_eq!(tree["world.old/level.dat"].as_deref(), Some("old level"));
+    assert_eq!(tree["mods/sodium.jar"].as_deref(), Some("sodium 1"));
 }
 
 /// Going back checks that a file is still ours, then moves it: an edit in between is kept too, also
@@ -997,19 +1127,31 @@ async fn an_edit_while_going_back_is_kept() {
             }
         });
         power.0.lock().unwrap().left = Some(count);
-        if let Ok(fs) = builder(dir.path(), &power).make().await {
+        let heard = Arc::new(Mutex::new(false));
+        let hearing = |power: &Power| {
+            let heard = Arc::clone(&heard);
+            builder(dir.path(), power).on_conflict(move |_| {
+                *heard.lock().unwrap() = true;
+                Ok(())
+            })
+        };
+        if let Ok(fs) = hearing(&power).make().await {
             let _ = fs
                 .with_transaction(async |tx| {
                     tx.write_file("a", text("ours")).await?;
                     tx.apply().await?;
-                    Err::<(), _>(TxError::Conflict { path: "x".into() })
+                    Err::<(), _>(TxError::Conflict {
+                        path: "x".into(),
+                        undone: true,
+                    })
                 })
                 .await;
         }
-        let _ = builder(dir.path(), &Power::default()).make().await;
+        let _ = hearing(&Power::default()).make().await;
         fs(dir.path()).await;
         let expected = if *edited.lock().unwrap() {
             kept += 1;
+            assert!(*heard.lock().unwrap(), "{count}");
             tree_of(&[("a", Some("mine")), ("a.old", Some("old"))])
         } else {
             tree_of(&[("a", Some("old"))])
@@ -1020,6 +1162,65 @@ async fn an_edit_while_going_back_is_kept() {
         }
     }
     assert!(kept > 1);
+}
+
+/// A change that could not be undone is still reported when going back is cut short after it.
+#[tokio::test]
+async fn an_edit_is_reported_however_often_going_back_is_cut_short() {
+    let mut late = 0;
+    for count in 0.. {
+        let dir = tempfile::tempdir().unwrap();
+        let [a, new] = ["a", "new"].map(|name| dir.path().join(name));
+        std::fs::write(&a, "old").unwrap();
+        let power = Power::default();
+        let heard = Arc::new(Mutex::new(Vec::new()));
+        let hearing = |power: &Power| {
+            let heard = Arc::clone(&heard);
+            builder(dir.path(), power).on_conflict(move |path| {
+                heard.lock().unwrap().push(path.to_owned());
+                Ok(())
+            })
+        };
+        let fs = hearing(&power).make().await.unwrap();
+        let first = fs
+            .with_transaction(async |tx| {
+                tx.write_file("a", text("ours")).await?;
+                tx.write_file("new", text("ours")).await?;
+                tx.apply().await?;
+                std::fs::write(&new, "mine").unwrap();
+                power.0.lock().unwrap().left = Some(count);
+                Err::<(), _>(TxError::Conflict {
+                    path: "x".into(),
+                    undone: true,
+                })
+            })
+            .await;
+        // Without a journal it had ended, and only the answer was lost.
+        let unended = dir.path().join(HOME).exists()
+            && std::fs::read_dir(dir.path().join(HOME))
+                .unwrap()
+                .map(|entry| entry.unwrap().path())
+                .any(|home| {
+                    ["taking", "placing", "placed"]
+                        .iter()
+                        .any(|journal| home.join(journal).exists())
+                });
+        let second = hearing(&Power::default()).make().await;
+        assert!(heard.lock().unwrap().iter().any(|p| p == "new"), "{count}");
+        let told = |result: Option<TxError>| matches!(result, Some(TxError::Conflict { path, undone: false }) if path == "new");
+        if unended {
+            late += 1;
+            assert!(told(second.err()), "{count}");
+        } else if !power.went_out() {
+            assert!(told(first.err()), "{count}");
+        }
+        let expected = tree_of(&[("a", Some("old")), ("new", Some("mine"))]);
+        assert_eq!(tree(dir.path()), expected, "{count}");
+        if !power.went_out() {
+            break;
+        }
+    }
+    assert!(late > 2, "{late}");
 }
 
 /// Windows does not let anyone delete it: the folder is open.
@@ -1118,11 +1319,14 @@ async fn a_planted_link_is_never_followed() {
             std::fs::rename(dir.path().join("mods"), dir.path().join("moved"))
                 .unwrap();
             plant(outside.path(), &dir.path().join("mods"));
-            Err::<(), _>(TxError::Conflict { path: "x".into() })
+            Err::<(), _>(TxError::Conflict {
+                path: "x".into(),
+                undone: true,
+            })
         })
         .await;
     assert!(
-        matches!(conflict, Err(TxError::Conflict { path }) if path == "mods/sodium.jar")
+        matches!(conflict, Err(TxError::Conflict { path, .. }) if path == "mods/sodium.jar")
     );
     assert_eq!(
         std::fs::read_to_string(dir.path().join("sodium.jar.old")).unwrap(),
@@ -1247,7 +1451,10 @@ mod windows {
                 change(tx).await?;
                 tx.apply().await?;
                 held = Some(hold(&dir.path().join("mods/sodium.jar")));
-                Err::<(), _>(TxError::Conflict { path: "x".into() })
+                Err::<(), _>(TxError::Conflict {
+                    path: "x".into(),
+                    undone: true,
+                })
             })
             .await;
         assert!(matches!(stuck, Err(TxError::Unfinished(_))), "{stuck:?}");
@@ -1297,6 +1504,8 @@ enum Op {
     Remove(String),
     Rename(String, String),
     MakeDirectory(String),
+    /// A folder written whole, with this text in a file in it.
+    WriteDirectory(String, String),
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -1310,7 +1519,8 @@ enum End {
 }
 
 /// The changes on a map, one after another.
-fn model(tree: &mut Tree, op: &Op) -> Result<(), ()> {
+/// `whole` are the folders this transaction wrote whole, which it cannot change inside.
+fn model(tree: &mut Tree, whole: &mut Vec<String>, op: &Op) -> Result<(), ()> {
     fn within(path: &str, folder: &str) -> bool {
         path.strip_prefix(folder)
             .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
@@ -1332,6 +1542,22 @@ fn model(tree: &mut Tree, op: &Op) -> Result<(), ()> {
         path.rsplit_once('/')
             .map_or(Ok(()), |(parent, _)| make(tree, parent))
     }
+    let (Op::Write(path, _)
+    | Op::Remove(path)
+    | Op::Rename(path, _)
+    | Op::MakeDirectory(path)
+    | Op::WriteDirectory(path, _)) = op;
+    let to = match op {
+        Op::Rename(_, to) => to,
+        _ => path,
+    };
+    if whole.iter().any(|whole| {
+        [path, to]
+            .into_iter()
+            .any(|path| path != whole && within(path, whole))
+    }) {
+        return Err(());
+    }
     let mut next = tree.clone();
     match op {
         Op::Write(path, text) => {
@@ -1344,6 +1570,7 @@ fn model(tree: &mut Tree, op: &Op) -> Result<(), ()> {
         Op::Remove(path) => {
             next.get(path).ok_or(())?;
             next.retain(|other, _| !within(other, path));
+            whole.retain(|other| !within(other, path));
         }
         Op::Rename(from, to) => {
             next.get(from).ok_or(())?;
@@ -1354,6 +1581,11 @@ fn model(tree: &mut Tree, op: &Op) -> Result<(), ()> {
                 make_parent(&mut next, to)?;
                 if next.contains_key(to) {
                     return Err(());
+                }
+                for whole in whole.iter_mut() {
+                    if within(whole, from) {
+                        *whole = format!("{to}{}", &whole[from.len()..]);
+                    }
                 }
                 next = next
                     .into_iter()
@@ -1368,6 +1600,16 @@ fn model(tree: &mut Tree, op: &Op) -> Result<(), ()> {
             }
         }
         Op::MakeDirectory(path) => make(&mut next, path)?,
+        Op::WriteDirectory(path, text) => {
+            make_parent(&mut next, path)?;
+            if next.contains_key(path) {
+                return Err(());
+            }
+            next.insert(path.clone(), None);
+            next.insert(format!("{path}/a"), None);
+            next.insert(format!("{path}/a/b"), Some(text.clone()));
+            whole.push(path.clone());
+        }
     }
     *tree = next;
     Ok(())
@@ -1379,6 +1621,14 @@ async fn run(tx: &mut Transaction, op: &Op) -> Result<(), TxError> {
         Op::Remove(path) => tx.remove(path).await,
         Op::Rename(from, to) => tx.rename(from, to).await,
         Op::MakeDirectory(path) => tx.make_directory(path).await,
+        Op::WriteDirectory(path, text) => {
+            let text = text.clone();
+            tx.write_directory(path, move |folder| {
+                folder.write("a/b", &mut text.as_bytes()).unwrap();
+                Ok(())
+            })
+            .await
+        }
     }
 }
 
@@ -1393,6 +1643,8 @@ fn an_op() -> impl Strategy<Value = Op> {
         2 => a_path().prop_map(Op::Remove),
         3 => (a_path(), a_path()).prop_map(|(from, to)| Op::Rename(from, to)),
         1 => a_path().prop_map(Op::MakeDirectory),
+        2 => (a_path(), "[xyz]")
+            .prop_map(|(path, text)| Op::WriteDirectory(path, text)),
     ]
 }
 
@@ -1425,6 +1677,7 @@ proptest! {
             let mut before = Tree::new();
             for (ops, end) in transactions {
                 let mut after = before.clone();
+                let mut whole = Vec::new();
                 let power = match end {
                     End::Crash(first, ..) => Power::for_changes(first),
                     _ => Power::default(),
@@ -1434,7 +1687,7 @@ proptest! {
                     done = fs
                         .with_transaction(async |tx| {
                             for op in &ops {
-                                let expected = model(&mut after, op);
+                                let expected = model(&mut after, &mut whole, op);
                                 let result = run(tx, op).await;
                                 if !power.went_out() {
                                     // One that fails changes nothing, and the rest go on.
@@ -1446,7 +1699,7 @@ proptest! {
                             }
                             match end {
                                 End::Fail | End::FailApplied => {
-                                    Err(TxError::Conflict { path: "x".into() })
+                                    Err(TxError::Conflict { path: "x".into(), undone: true })
                                 }
                                 End::Commit | End::Crash(..) => Ok(()),
                             }
