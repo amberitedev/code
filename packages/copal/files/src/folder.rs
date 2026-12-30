@@ -117,11 +117,13 @@ pub fn open_child(dir: &Dir, name: &str, path: &str) -> io::Result<Dir> {
     if dir.symlink_metadata(name)?.file_type().is_symlink() {
         return Err(link(path));
     }
-    dir.open_dir_nofollow(name)
-        .map_err(|error| match error.kind() {
-            io::ErrorKind::NotFound => error,
-            _ => link(path),
-        })
+    dir.open_dir_nofollow(name).map_err(|error| {
+        // Swapped for a link or a file since. A folder that is still one is only busy or closed to us.
+        match dir.symlink_metadata(name) {
+            Ok(found) if !found.is_dir() => link(path),
+            _ => error,
+        }
+    })
 }
 
 /// Whether `error` says another program holds the file. Rust reports Windows' sharing and lock
@@ -196,8 +198,11 @@ pub fn open_plain(
                 format!("this account may not read {path}"),
             ));
         }
-        Err(error) if dir.symlink_metadata(name).is_ok() => {
-            let _ = error;
+        Err(_)
+            if dir
+                .symlink_metadata(name)
+                .is_ok_and(|found| !found.is_file()) =>
+        {
             return Err(not_plain());
         }
         Err(error) => return Err(error),
@@ -245,7 +250,10 @@ impl Folder {
     }
 
     /// The folder holding `path`, and the last part of `path`.
-    fn parent<'a>(&self, path: &'a str) -> io::Result<(Dir, &'a str)> {
+    pub(crate) fn parent<'a>(
+        &self,
+        path: &'a str,
+    ) -> io::Result<(Dir, &'a str)> {
         match path.rsplit_once('/') {
             Some((parent, name)) => Ok((self.open_dir(Some(parent))?, name)),
             None => Ok((self.dir.try_clone()?, path)),
@@ -437,7 +445,7 @@ fn staging() -> String {
 /// Make what was created and renamed in `dir` durable. Windows cannot sync a folder; NTFS journals
 /// the change itself.
 #[cfg_attr(windows, allow(unused_variables))]
-fn sync_dir(dir: &Dir) -> io::Result<()> {
+pub(crate) fn sync_dir(dir: &Dir) -> io::Result<()> {
     #[cfg(unix)]
     {
         use rustix::fs::{Mode, OFlags, openat};
@@ -456,7 +464,7 @@ fn sync_dir(dir: &Dir) -> io::Result<()> {
 /// Unix: the umask keeps what a program creates from its group, but whoever shares the folder must
 /// be able to change what is placed here, as they would their own files. Windows inherits the folder's permissions.
 #[cfg_attr(windows, allow(unused_variables))]
-fn shared(dir: &Dir, path: &Path, folder: bool) -> io::Result<()> {
+pub(crate) fn shared(dir: &Dir, path: &Path, folder: bool) -> io::Result<()> {
     #[cfg(unix)]
     {
         use cap_std::fs::{Permissions, PermissionsExt};
