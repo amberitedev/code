@@ -454,6 +454,12 @@ fn plan(
         .collect();
     let wanted_keys: HashSet<String> =
         wanted.keys().map(|path| key(path)).collect();
+    let is_kept_out = |path: &str| match kind {
+        ContentSourceKind::SharedInstance => {
+            server_files::is_never_shared(path)
+        }
+        _ => server_files::is_player_list(path),
+    };
     let mut steps = Vec::new();
     for (path, want) in wanted {
         let row = rows.get(&key(path)).copied();
@@ -464,6 +470,7 @@ fn plan(
         }
         let goes = goes(path);
         if goes != Goes::ToItsPath
+            || server_files::is_never_shared(path)
             || server_files::is_server_owned(path, level_name)
         {
             if copal_files::fold_case(path)
@@ -474,7 +481,7 @@ fn plan(
                     steps.push(Step::FillProperties { entry });
                 }
             } else if goes != Goes::Nowhere
-                && !server_files::is_player_list(path)
+                && !is_kept_out(path)
                 && sha1(path).is_none()
             {
                 steps.push(Step::Place {
@@ -1411,6 +1418,34 @@ mod server_pack_tests {
         assert_eq!(server.read("ops.json"), None);
         assert_eq!(server.read("Ops.txt"), None);
         assert_eq!(server.rows().await, rows(&[]), "they are the server's");
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn the_pack_of_a_share_brings_no_files_a_server_is_run_by() {
+        let server = server().await;
+        let link = InstanceLink::SharedInstance {
+            modpack_project_id: None,
+            modpack_version_id: Some("v".into()),
+        };
+        let patch = EditInstance {
+            link: Some(link),
+            ..Default::default()
+        };
+        server.state.instances.apply_edit(ID, patch).await.unwrap();
+        server
+            .install(
+                "",
+                &[
+                    ("overrides/eula.txt", b"eula"),
+                    ("overrides/permissions.yml", b"all"),
+                    ("overrides/config/a.toml", b"a"),
+                ],
+            )
+            .await;
+
+        assert_eq!(server.read("eula.txt"), None);
+        assert_eq!(server.read("permissions.yml"), None);
+        assert_eq!(server.rows().await, rows(&[("config/a.toml", false)]));
     }
 
     #[tokio::test(flavor = "multi_thread")]

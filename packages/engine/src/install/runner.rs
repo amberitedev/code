@@ -564,7 +564,10 @@ pub(crate) async fn shared_update_backup_scope(
         .filter(|file| file.file_type == crate::api::instance::CONFIG_FILE_TYPE)
         .map(|file| &file.file_name)
         .chain(data.removed_config_files.iter().map(|file| &file.file_name))
-        .filter(|path| validate_relative(path).is_ok())
+        .filter(|path| {
+            validate_relative(path).is_ok()
+                && !server_files::is_never_shared(path)
+        })
         .collect::<Vec<_>>();
     worlds.brings(shared_files.iter().map(|path| path.as_str()));
     paths.extend(shared_files.iter().filter_map(|path| worlds.undone(path)));
@@ -633,7 +636,8 @@ pub(crate) async fn undone_paths(
             let level = server_files::level_name(&folder);
             paths.retain(|path| {
                 !server_files::is_player_list(path)
-                    && !(server_files::is_server_owned(path, &level)
+                    && !((server_files::is_never_shared(path)
+                        || server_files::is_server_owned(path, &level))
                         && folder.exists(path))
             });
         }
