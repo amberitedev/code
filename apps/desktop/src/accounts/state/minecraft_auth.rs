@@ -1,3 +1,4 @@
+use crate::accounts::AccountDb;
 use anyhow::Context;
 use base64::Engine;
 use base64::prelude::{BASE64_STANDARD, BASE64_URL_SAFE_NO_PAD};
@@ -13,7 +14,6 @@ use p256::pkcs8::{DecodePrivateKey, EncodePrivateKey, LineEnding};
 use rand::RngExt;
 use reqwest::header::HeaderMap;
 use reqwest::{Response, StatusCode};
-use rsfx::sql_sqlite::SqliteClient;
 use serde::de::DeserializeOwned;
 use serde::ser::SerializeStruct;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
@@ -197,13 +197,13 @@ pub struct MinecraftLoginFlow {
     pub auth_request_uri: String,
 }
 
-#[tracing::instrument]
+#[tracing::instrument(skip(db))]
 pub async fn login_begin(
     prompt: MicrosoftPrompt,
-    exec: impl sqlx::Executor<'_, Database = sqlx::Sqlite> + Copy,
+    db: &AccountDb,
 ) -> engine::Result<MinecraftLoginFlow> {
     let (pair, current_date) =
-        DeviceTokenPair::refresh_and_get_device_token(Utc::now(), exec, true)
+        DeviceTokenPair::refresh_and_get_device_token(Utc::now(), db, true)
             .await?;
 
     let verifier = generate_oauth_challenge();
@@ -233,14 +233,11 @@ pub async fn login_begin(
 pub async fn login_finish(
     code: &str,
     flow: MinecraftLoginFlow,
-    db: &SqliteClient,
+    db: &AccountDb,
 ) -> engine::Result<Credentials> {
-    let (pair, _) = DeviceTokenPair::refresh_and_get_device_token(
-        Utc::now(),
-        db.pool(),
-        true,
-    )
-    .await?;
+    let (pair, _) =
+        DeviceTokenPair::refresh_and_get_device_token(Utc::now(), db, true)
+            .await?;
 
     let oauth_token = oauth_token(code, &flow.verifier).await?;
     let sisu_authorize = sisu_authorize(
@@ -314,22 +311,23 @@ struct SavedAccount {
     expires: i64,
 }
 
-impl From<SavedAccount> for Credentials {
-    fn from(saved: SavedAccount) -> Self {
-        Self {
+impl SavedAccount {
+    /// None when its tokens cannot be read, which makes it signed out.
+    fn unseal(self, db: &AccountDb) -> Option<Credentials> {
+        Some(Credentials {
             offline_profile: MinecraftProfile {
-                id: Uuid::parse_str(&saved.uuid).unwrap_or_default(),
-                name: saved.username,
+                id: Uuid::parse_str(&self.uuid).unwrap_or_default(),
+                name: self.username,
                 ..MinecraftProfile::default()
             },
-            access_token: saved.access_token,
-            refresh_token: saved.refresh_token,
+            access_token: db.unseal(&self.access_token)?,
+            refresh_token: db.unseal(&self.refresh_token)?,
             expires: Utc
-                .timestamp_opt(saved.expires, 0)
+                .timestamp_opt(self.expires, 0)
                 .single()
                 .unwrap_or_else(Utc::now),
-            active: saved.active == 1,
-        }
+            active: self.active == 1,
+        })
     }
 }
 
@@ -403,7 +401,7 @@ impl Credentials {
 
     /// Refreshes the authentication tokens for this user if they are expired, or
     /// very close to expiration.
-    async fn refresh(&mut self, db: &SqliteClient) -> engine::Result<()> {
+    async fn refresh(&mut self, db: &AccountDb) -> engine::Result<()> {
         // Use a margin of 5 minutes to give e.g. Minecraft and potentially
         // other operations that depend on a fresh token 5 minutes to complete
         // from now, and deal with some classes of clock skew
@@ -415,7 +413,7 @@ impl Credentials {
         let (pair, current_date) =
             DeviceTokenPair::refresh_and_get_device_token(
                 oauth_token.date,
-                db.pool(),
+                db,
                 true,
             )
             .await?;
@@ -599,7 +597,7 @@ impl Credentials {
     /// successfully refreshed unless the network is unreachable or times out.
     #[tracing::instrument(skip(db))]
     pub async fn get_default_credential(
-        db: &SqliteClient,
+        db: &AccountDb,
     ) -> engine::Result<Option<Credentials>> {
         let credentials = Self::get_active(db).await?;
 
@@ -645,7 +643,7 @@ impl Credentials {
 
     /// Fetches the currently selected credentials from the database, attempting
     /// to refresh them if they are expired.
-    pub async fn get_active(db: &SqliteClient) -> engine::Result<Option<Self>> {
+    pub async fn get_active(db: &AccountDb) -> engine::Result<Option<Self>> {
         let res = sqlx::query_as!(
             SavedAccount,
             "
@@ -658,9 +656,8 @@ impl Credentials {
         .fetch_optional(db.pool())
         .await?;
 
-        Ok(match res {
-            Some(x) => {
-                let mut credentials = Self::from(x);
+        Ok(match res.and_then(|saved| saved.unseal(db)) {
+            Some(mut credentials) => {
                 credentials.refresh(db).await.ok();
                 Some(credentials)
             }
@@ -672,7 +669,7 @@ impl Credentials {
     /// when that does.
     pub async fn renewed(
         id: Uuid,
-        db: &SqliteClient,
+        db: &AccountDb,
     ) -> engine::Result<Option<Self>> {
         let id = id.as_hyphenated().to_string();
         let saved = sqlx::query_as!(
@@ -687,10 +684,10 @@ impl Credentials {
         )
         .fetch_optional(db.pool())
         .await?;
-        let Some(saved) = saved else {
+        let Some(mut credentials) = saved.and_then(|saved| saved.unseal(db))
+        else {
             return Ok(None);
         };
-        let mut credentials = Self::from(saved);
         credentials.refresh(db).await?;
         Ok(Some(credentials))
     }
@@ -699,7 +696,7 @@ impl Credentials {
     pub async fn set_proven_name(
         id: Uuid,
         name: Option<&str>,
-        db: &SqliteClient,
+        db: &AccountDb,
     ) -> engine::Result<()> {
         let id = id.as_hyphenated().to_string();
         sqlx::query!(
@@ -715,7 +712,7 @@ impl Credentials {
     }
 
     /// The accounts whose Minecraft name is not the one the Amberite backend knows.
-    pub async fn renamed(db: &SqliteClient) -> engine::Result<Vec<Uuid>> {
+    pub async fn renamed(db: &AccountDb) -> engine::Result<Vec<Uuid>> {
         let proven = sqlx::query!(
             r#"
             SELECT uuid, proven_name AS "proven_name!"
@@ -743,7 +740,7 @@ impl Credentials {
     }
 
     pub async fn get_all(
-        db: &SqliteClient,
+        db: &AccountDb,
     ) -> engine::Result<DashMap<Uuid, Self>> {
         let rows = sqlx::query_as!(
             SavedAccount,
@@ -758,8 +755,7 @@ impl Credentials {
 
         // Refreshing reads and writes the pool, so the rows are read first.
         let all = DashMap::new();
-        for x in rows {
-            let mut credentials = Self::from(x);
+        for mut credentials in rows.into_iter().filter_map(|x| x.unseal(db)) {
             credentials.refresh(db).await.ok();
             all.insert(credentials.offline_profile.id, credentials);
         }
@@ -767,10 +763,12 @@ impl Credentials {
         Ok(all)
     }
 
-    pub async fn upsert(&self, db: &SqliteClient) -> engine::Result<()> {
+    pub async fn upsert(&self, db: &AccountDb) -> engine::Result<()> {
         let profile = self.maybe_online_profile().await;
         let expires = self.expires.timestamp();
         let uuid = profile.id.as_hyphenated().to_string();
+        let access_token = db.seal(&self.access_token);
+        let refresh_token = db.seal(&self.refresh_token);
 
         if self.active {
             sqlx::query!(
@@ -797,8 +795,8 @@ impl Credentials {
             uuid,
             self.active,
             profile.name,
-            self.access_token,
-            self.refresh_token,
+            access_token,
+            refresh_token,
             expires,
         )
             .execute(db.pool())
@@ -807,7 +805,7 @@ impl Credentials {
         Ok(())
     }
 
-    pub async fn remove(uuid: Uuid, db: &SqliteClient) -> engine::Result<()> {
+    pub async fn remove(uuid: Uuid, db: &AccountDb) -> engine::Result<()> {
         let uuid = uuid.as_hyphenated().to_string();
 
         sqlx::query!(
@@ -824,7 +822,7 @@ impl Credentials {
 }
 
 /// Every write of an account tells the account list, whichever path made it.
-fn changed(db: &SqliteClient) {
+fn changed(db: &AccountDb) {
     db.reactivity()
         .invalidate([crate::accounts::keys::MINECRAFT]);
 }
@@ -873,13 +871,13 @@ pub struct DeviceTokenPair {
 }
 
 impl DeviceTokenPair {
-    #[tracing::instrument(skip(exec))]
+    #[tracing::instrument(skip(db))]
     async fn refresh_and_get_device_token(
         current_date: DateTime<Utc>,
-        exec: impl sqlx::Executor<'_, Database = sqlx::Sqlite> + Copy,
+        db: &AccountDb,
         persist: bool,
     ) -> engine::Result<(Self, DateTime<Utc>)> {
-        let pair = Self::get(exec).await?;
+        let pair = Self::get(db).await?;
 
         if let Some(mut pair) = pair {
             if pair.token.not_after > current_date {
@@ -889,7 +887,7 @@ impl DeviceTokenPair {
 
                 pair.token = res.value;
                 if persist {
-                    pair.upsert(exec).await?;
+                    pair.upsert(db).await?;
                 }
 
                 Ok((pair, res.date))
@@ -904,16 +902,14 @@ impl DeviceTokenPair {
             };
 
             if persist {
-                pair.upsert(exec).await?;
+                pair.upsert(db).await?;
             }
 
             Ok((pair, res.date))
         }
     }
 
-    async fn get(
-        exec: impl sqlx::Executor<'_, Database = sqlx::Sqlite>,
-    ) -> engine::Result<Option<Self>> {
+    async fn get(db: &AccountDb) -> engine::Result<Option<Self>> {
         let res = sqlx::query!(
             r#"
             SELECT
@@ -921,12 +917,14 @@ impl DeviceTokenPair {
             FROM minecraft_device_tokens
             "#
         )
-            .fetch_optional(exec)
+            .fetch_optional(db.pool())
             .await?;
 
         if let Some(x) = res
             && let Ok(uuid) = Uuid::parse_str(&x.uuid)
-            && let Ok(private_key) = SigningKey::from_pkcs8_pem(&x.private_key)
+            && let Some(token) = db.unseal(&x.token)
+            && let Some(private_key) = db.unseal(&x.private_key)
+            && let Ok(private_key) = SigningKey::from_pkcs8_pem(&private_key)
         {
             return Ok(Some(Self {
                 token: DeviceToken {
@@ -938,7 +936,7 @@ impl DeviceTokenPair {
                         .timestamp_opt(x.not_after, 0)
                         .single()
                         .unwrap_or_else(Utc::now),
-                    token: x.token,
+                    token,
                     display_claims: serde_json::from_value(x.display_claims)
                         .unwrap_or_default(),
                 },
@@ -954,10 +952,7 @@ impl DeviceTokenPair {
         Ok(None)
     }
 
-    pub async fn upsert(
-        &self,
-        exec: impl sqlx::Executor<'_, Database = sqlx::Sqlite>,
-    ) -> engine::Result<()> {
+    pub async fn upsert(&self, db: &AccountDb) -> engine::Result<()> {
         let uuid = self.key.id.as_hyphenated().to_string();
         let issue_instant = self.token.issue_instant.timestamp();
         let not_after = self.token.not_after.timestamp();
@@ -965,8 +960,9 @@ impl DeviceTokenPair {
             .key
             .key
             .to_pkcs8_pem(LineEnding::default())
-            .map_err(MinecraftAuthenticationError::PEMSerialize)?
-            .to_string();
+            .map_err(MinecraftAuthenticationError::PEMSerialize)?;
+        let key = db.seal(&key);
+        let token = db.seal(&self.token.token);
         let display_claims = serde_json::to_string(&self.token.display_claims)?;
 
         sqlx::query!(
@@ -989,10 +985,10 @@ impl DeviceTokenPair {
             self.key.y,
             issue_instant,
             not_after,
-            self.token.token,
+            token,
             display_claims,
         )
-            .execute(exec)
+            .execute(db.pool())
             .await?;
 
         Ok(())
@@ -1830,7 +1826,7 @@ mod persistence_tests {
     use super::*;
     use sqlx::sqlite::SqlitePoolOptions;
 
-    async fn pool() -> SqliteClient {
+    async fn pool() -> AccountDb {
         let pool = SqlitePoolOptions::new()
             .max_connections(1)
             .connect("sqlite::memory:")
@@ -1848,7 +1844,9 @@ mod persistence_tests {
         .execute(&pool)
         .await
         .unwrap();
-        rsfx::sql_sqlite::sqlite_client::from_pool(pool)
+        AccountDb::with_new_key(rsfx::sql_sqlite::sqlite_client::from_pool(
+            pool,
+        ))
     }
 
     /// Seeds the profile cache, so `upsert` never asks Mojang for the profile.
@@ -1869,6 +1867,21 @@ mod persistence_tests {
             refresh_token: format!("refresh-{name}"),
             expires: Utc::now() + Duration::hours(1),
             active,
+        }
+    }
+
+    fn device_token_pair() -> DeviceTokenPair {
+        DeviceTokenPair {
+            key: generate_key().unwrap(),
+            token: DeviceToken {
+                issue_instant: Utc::now(),
+                not_after: Utc::now() + Duration::days(1),
+                token: "device-token".to_string(),
+                display_claims: HashMap::from([(
+                    "xdi".to_string(),
+                    json!([{ "did": "device" }]),
+                )]),
+            },
         }
     }
 
@@ -1904,7 +1917,7 @@ mod persistence_tests {
     async fn removing_an_account_tells_the_account_list() {
         use futures::StreamExt as _;
 
-        let pool = pool().await;
+        let pool = Arc::new(pool().await);
         let uuid = Uuid::new_v4();
         credentials(uuid, "Alex", true)
             .await
@@ -1938,25 +1951,85 @@ mod persistence_tests {
     #[tokio::test]
     async fn device_token_and_private_key_round_trip_through_sqlite() {
         let pool = pool().await;
-        let pair = DeviceTokenPair {
-            key: generate_key().unwrap(),
-            token: DeviceToken {
-                issue_instant: Utc::now(),
-                not_after: Utc::now() + Duration::days(1),
-                token: "device-token".to_string(),
-                display_claims: HashMap::from([(
-                    "xdi".to_string(),
-                    json!([{ "did": "device" }]),
-                )]),
-            },
-        };
-        pair.upsert(pool.pool()).await.unwrap();
+        let pair = device_token_pair();
+        pair.upsert(&pool).await.unwrap();
 
-        let loaded = DeviceTokenPair::get(pool.pool()).await.unwrap().unwrap();
+        let loaded = DeviceTokenPair::get(&pool).await.unwrap().unwrap();
         assert_eq!(loaded.token.token, pair.token.token);
         assert_eq!(loaded.token.display_claims, pair.token.display_claims);
         assert_eq!(loaded.key.id, pair.key.id);
         assert_eq!(loaded.key.key.to_bytes(), pair.key.key.to_bytes());
+    }
+
+    #[tokio::test]
+    async fn a_database_without_its_key_holds_no_token_and_signs_nobody_in() {
+        use crate::accounts::state::ModrinthCredentials;
+
+        let dir = tempfile::tempdir().unwrap();
+        let api = "https://accounts.example/";
+        let open = || {
+            let accounts = engine::AccountEndpoints::new(api).unwrap();
+            crate::data_dir::tests::open(dir.path(), Some(accounts))
+        };
+        let steve = credentials(Uuid::new_v4(), "Steve", true).await;
+        let amberite = ModrinthCredentials {
+            session: "amberite-session".into(),
+            expires: Utc::now() + Duration::days(1),
+            user_id: "user".into(),
+            active: true,
+        };
+
+        let desktop = open().await.unwrap();
+        let db = desktop.accounts();
+        steve.upsert(db).await.unwrap();
+        amberite.upsert(db).await.unwrap();
+        device_token_pair().upsert(db).await.unwrap();
+        let read = ModrinthCredentials::get_active(db).await.unwrap();
+        assert_eq!(read.unwrap().session, "amberite-session");
+        desktop.db().close().await;
+        drop(desktop);
+
+        let file = std::fs::read(dir.path().join("app.db")).unwrap();
+        let holds = |text: &str| {
+            file.windows(text.len()).any(|part| part == text.as_bytes())
+        };
+        assert!(holds("Steve"), "the account is in the file");
+        for secret in [
+            "access-Steve",
+            "refresh-Steve",
+            "amberite-session",
+            "device-token",
+            "PRIVATE KEY",
+        ] {
+            assert!(!holds(secret), "{secret} is readable");
+        }
+
+        // As when the database is copied to another computer.
+        std::fs::remove_file(dir.path().join("sign-in.key")).unwrap();
+        let desktop = open().await.unwrap();
+        let db = desktop.accounts();
+        crate::accounts::self_hosted::bind_origin(db, &desktop.sessions)
+            .await
+            .unwrap();
+        assert!(desktop.sessions.backend().is_none());
+        assert!(
+            Credentials::get_default_credential(db)
+                .await
+                .unwrap()
+                .is_none()
+        );
+        assert!(Credentials::get_all(db).await.unwrap().is_empty());
+        assert!(DeviceTokenPair::get(db).await.unwrap().is_none());
+        let secrets = crate::accounts::saved_secrets(db, &desktop.sessions)
+            .await
+            .unwrap();
+        assert_eq!(secrets.minecraft[0].name, "Steve", "logs still hide it");
+        assert_eq!(secrets.minecraft[0].access_token, "");
+
+        steve.upsert(db).await.unwrap();
+        let again = Credentials::get_active(db).await.unwrap().unwrap();
+        assert_eq!(again.access_token, "access-Steve");
+        assert_eq!(Credentials::get_all(db).await.unwrap().len(), 1);
     }
 
     #[test]

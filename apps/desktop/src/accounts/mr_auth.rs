@@ -18,7 +18,7 @@ pub async fn save_session(
         user_id: session.user_id,
         active: true,
     };
-    creds.upsert(state.pool()).await?;
+    creds.upsert(state.accounts()).await?;
     // The account lists read the origin too, so they hear of this write as well.
     sqlx::query("INSERT INTO self_hosted_account_origins (user_id,origin) VALUES (?,?) ON CONFLICT(user_id) DO UPDATE SET origin=excluded.origin")
         .bind(&creds.user_id).bind(engine::self_hosted::accounts::origin(&state.sessions)).execute(state.db()).await?;
@@ -37,7 +37,7 @@ pub async fn logout(
 }
 
 async fn sign_out(state: &Desktop, presence: &Presence) -> engine::Result<()> {
-    ModrinthCredentials::deactivate_all(state.pool()).await?;
+    ModrinthCredentials::deactivate_all(state.accounts()).await?;
     crate::accounts::self_hosted::set_sessions(&state.sessions, None);
     presence.main_socket.disconnect().await?;
 
@@ -51,7 +51,7 @@ pub async fn set_active(
     user_id: &str,
 ) -> engine::Result<()> {
     let users =
-        ModrinthCredentials::get_all(state.db(), &state.sessions).await?;
+        ModrinthCredentials::get_all(state.accounts(), &state.sessions).await?;
     let Some(mut creds) =
         users.into_iter().find(|creds| creds.user_id == user_id)
     else {
@@ -59,7 +59,7 @@ pub async fn set_active(
     };
 
     creds.active = true;
-    creds.upsert(state.pool()).await?;
+    creds.upsert(state.accounts()).await?;
     crate::accounts::self_hosted::set_sessions(&state.sessions, Some(&creds));
     reconnect_friends(state, presence).await?;
 
@@ -73,7 +73,7 @@ pub async fn remove_user(
     user_id: &str,
 ) -> engine::Result<()> {
     if let Some(creds) =
-        ModrinthCredentials::get_all(state.db(), &state.sessions)
+        ModrinthCredentials::get_all(state.accounts(), &state.sessions)
             .await?
             .into_iter()
             .find(|creds| creds.user_id == user_id)
@@ -82,9 +82,12 @@ pub async fn remove_user(
     {
         tracing::warn!("Could not revoke account session: {error}");
     }
-    ModrinthCredentials::remove(user_id, state.pool()).await?;
+    ModrinthCredentials::remove(user_id, state.accounts()).await?;
 
-    if ModrinthCredentials::get_active(state.db()).await?.is_none() {
+    if ModrinthCredentials::get_active(state.accounts())
+        .await?
+        .is_none()
+    {
         crate::accounts::self_hosted::set_sessions(&state.sessions, None);
         presence.main_socket.disconnect().await?;
     }
@@ -109,7 +112,7 @@ pub async fn get_credentials(
     presence: &Presence,
 ) -> engine::Result<Option<ModrinthCredentials>> {
     let current =
-        ModrinthCredentials::get_and_refresh(state.pool(), &state.sessions)
+        ModrinthCredentials::get_and_refresh(state.accounts(), &state.sessions)
             .await?;
     if current.is_none() {
         presence.main_socket.disconnect().await?;
@@ -142,7 +145,7 @@ mod tests {
             user_id: "user".into(),
             active: true,
         };
-        credentials.upsert(state.pool()).await.unwrap();
+        credentials.upsert(state.accounts()).await.unwrap();
         crate::accounts::self_hosted::set_sessions(
             &state.sessions,
             Some(&credentials),

@@ -48,7 +48,7 @@ pub async fn sign_in(
         .await?;
     mr_auth::save_session(desktop, presence, signed_in.session).await?;
     let id = account.offline_profile.id;
-    Credentials::set_proven_name(id, Some(&proven.name), desktop.pool())
+    Credentials::set_proven_name(id, Some(&proven.name), desktop.accounts())
         .await?;
     Ok(())
 }
@@ -69,7 +69,7 @@ pub async fn link(
         return Ok(false);
     }
     // They go on playing as whom they did.
-    let playing = Credentials::get_active(desktop.pool()).await?;
+    let playing = Credentials::get_active(desktop.accounts()).await?;
     account.active = playing.is_none_or(|one| one.offline_profile.id == id);
     minecraft_auth::save(desktop, account).await?;
     set_proven_names(desktop, &proven, &[]).await?;
@@ -107,7 +107,7 @@ async fn set_proven_names(
     others: &[Uuid],
 ) -> Result<(), LinkError> {
     for (id, one) in proven.iter().filter(|(id, _)| !others.contains(id)) {
-        Credentials::set_proven_name(*id, Some(&one.name), desktop.pool())
+        Credentials::set_proven_name(*id, Some(&one.name), desktop.accounts())
             .await?;
     }
     Ok(())
@@ -119,7 +119,7 @@ pub async fn update_names(desktop: &Desktop) -> Result<(), LinkError> {
     let Ok(session) = session(desktop) else {
         return Ok(());
     };
-    let renamed = Credentials::renamed(desktop.pool()).await?;
+    let renamed = Credentials::renamed(desktop.accounts()).await?;
     if renamed.is_empty() {
         return Ok(());
     }
@@ -134,7 +134,7 @@ pub async fn update_names(desktop: &Desktop) -> Result<(), LinkError> {
             linked.iter().any(|account| account.id == id)
         });
     for id in gone {
-        Credentials::set_proven_name(id, None, desktop.pool()).await?;
+        Credentials::set_proven_name(id, None, desktop.accounts()).await?;
     }
     let origin = origin(&session.base_url);
     let proofs = stream::iter(renamed)
@@ -167,7 +167,7 @@ async fn prove_saved(
     id: Uuid,
     origin: &str,
 ) -> engine::Result<Proven> {
-    let account = Credentials::renewed(id, desktop.pool())
+    let account = Credentials::renewed(id, desktop.accounts())
         .await?
         .ok_or(ErrorKind::NoMinecraftProfile)?;
     Ok(prove(&account, origin).await?)

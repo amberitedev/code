@@ -14,6 +14,7 @@ async-tungstenite = { workspace = true, features = ["tokio-runtime", "tokio-rust
 base64 = { workspace = true }
 bytemuck = { workspace = true, features = ["extern_crate_alloc"] }
 bytes = { workspace = true }
+chacha20poly1305 = { workspace = true }
 chrono = { workspace = true }
 # Reaching a paired Core with no port forwarded (`cores`).
 connect = { workspace = true }

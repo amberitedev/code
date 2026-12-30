@@ -93,7 +93,7 @@ impl MainSocket {
         let sessions = &state.sessions;
 
         let credentials =
-            ModrinthCredentials::get_and_refresh(state.pool(), sessions)
+            ModrinthCredentials::get_and_refresh(state.accounts(), sessions)
                 .await?;
 
         // Friends live only on our backend, so without one there is no socket.
@@ -277,7 +277,7 @@ impl MainSocket {
                     );
                     if refused
                         && credentials
-                            .renew(state.pool(), sessions)
+                            .renew(state.accounts(), sessions)
                             .await?
                             .is_none()
                     {

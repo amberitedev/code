@@ -9,7 +9,8 @@ import { sql } from '../src/rows.ts'
 /**
  * Adds Minecraft accounts to an App's launcher, made up but good for signing in to Amberite: the
  * dev stack stands in for Mojang. An account of the stack stands for its main Minecraft account.
- * The first one is active.
+ * The first one is active. The App encrypts the tokens it saves; only a debug build also reads
+ * plain ones, when they start with `dev:`.
  */
 export async function minecraftAccounts(
 	app: App,
@@ -23,7 +24,7 @@ export async function minecraftAccounts(
 		await sql(
 			app,
 			`INSERT INTO minecraft_users (uuid, active, username, access_token, refresh_token, expires)
-			VALUES (?, ?, ?, ?, '', ?)`,
+			VALUES (?, ?, ?, ?, 'dev:', ?)`,
 			[id, index === 0 ? 1 : 0, name, `dev:${id}:${name}`, Date.UTC(2100, 0) / 1000],
 		)
 	}

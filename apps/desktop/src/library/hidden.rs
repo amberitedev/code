@@ -7,7 +7,8 @@ use engine::ErrorKind;
 pub async fn get_hidden_instance_ids(
     state: &Desktop,
 ) -> engine::Result<Vec<String>> {
-    let Some(user_id) = accounts::active_modrinth_user_id(state.db()).await?
+    let Some(user_id) =
+        accounts::active_modrinth_user_id(state.accounts()).await?
     else {
         return Ok(Vec::new());
     };
@@ -21,7 +22,7 @@ pub async fn set_instance_hidden(
     instance_id: &str,
     hidden: bool,
 ) -> engine::Result<()> {
-    let user_id = accounts::active_modrinth_user_id(state.db())
+    let user_id = accounts::active_modrinth_user_id(state.accounts())
         .await?
         .ok_or(ErrorKind::NotLoggedIn)?;
 

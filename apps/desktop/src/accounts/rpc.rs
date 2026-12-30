@@ -96,11 +96,13 @@ pub fn handlers(
                 async move {
                     let desktop = host.ready().await.map_err(never)?;
                     let account = match minecraft_id {
-                        Some(id) => Credentials::renewed(id, desktop.pool())
-                            .await
-                            .map_err(minecraft_failed)?
-                            .ok_or(AccountNotFound { id: id.to_string() })
-                            .map_err(account_rpcs::SignInError::from)?,
+                        Some(id) => {
+                            Credentials::renewed(id, desktop.accounts())
+                                .await
+                                .map_err(minecraft_failed)?
+                                .ok_or(AccountNotFound { id: id.to_string() })
+                                .map_err(account_rpcs::SignInError::from)?
+                        }
                         None => {
                             add_minecraft_account(&desktop, &host.app).await?
                         }
@@ -173,7 +175,7 @@ pub fn handlers(
                 async move {
                     let desktop = host.ready().await.map_err(never)?;
                     let saved = ModrinthCredentials::get_all(
-                        desktop.db(),
+                        desktop.accounts(),
                         &desktop.sessions,
                     )
                     .await
@@ -225,7 +227,7 @@ pub fn handlers(
                     // Someone who signed out may be adding this one to an account they have, and
                     // a new account of its own would keep it from being linked.
                     let first = ModrinthCredentials::get_all(
-                        desktop.db(),
+                        desktop.accounts(),
                         &desktop.sessions,
                     )
                     .await
@@ -310,7 +312,8 @@ where
 
 async fn accounts(desktop: &Desktop) -> engine::Result<Accounts> {
     let saved =
-        ModrinthCredentials::get_all(desktop.db(), &desktop.sessions).await?;
+        ModrinthCredentials::get_all(desktop.accounts(), &desktop.sessions)
+            .await?;
     let signed_in =
         saved
             .iter()
