@@ -3,6 +3,7 @@ pub(crate) mod move_app_directory;
 use crate::ErrorKind;
 use crate::feeds::Feeds;
 use anyhow::Context;
+use copal_install::folders::Folders;
 use rsfx::sql_sqlite::SqliteClient;
 use shared::Side;
 use std::path::{Path, PathBuf};
@@ -82,6 +83,11 @@ impl DirectoryInfo {
         self.metadata_dir
             .clone()
             .unwrap_or_else(|| self.config_dir.join(METADATA_FOLDER_NAME))
+    }
+
+    /// Where `copal-install` keeps the files instances share.
+    pub fn game_folders(&self) -> Folders {
+        Folders::new(self.metadata_dir())
     }
 
     pub fn install_backups_dir(&self) -> PathBuf {

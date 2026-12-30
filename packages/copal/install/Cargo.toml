@@ -10,7 +10,7 @@ description = "Get Minecraft, its loaders and Java ready to run."
 derive_more = { workspace = true, features = ["display"] }
 dunce = { workspace = true }
 futures = { workspace = true }
-hex = { workspace = true }
+hex = { workspace = true, features = ["serde"] }
 indexmap = { workspace = true, features = ["serde"] }
 itertools = { workspace = true }
 jiff = { workspace = true, features = ["serde"] }

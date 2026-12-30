@@ -22,6 +22,7 @@ use crate::util::rpc::RpcServerBuilder;
 use crate::{Engine, ErrorKind};
 use anyhow::{Context, bail};
 use chrono::Utc;
+use copal_install::download::Existing;
 use copal_install::meta::fabriclike::{LoaderVersion, Manifest};
 use copal_install::version::ResolvedVersion as VersionInfo;
 use copal_install::{library, meta as d, processor};
@@ -39,6 +40,7 @@ pub(crate) mod hooks;
 mod sandbox;
 
 pub mod download;
+mod downloads;
 pub mod quick_play_version;
 pub mod server;
 
@@ -554,11 +556,19 @@ async fn install_minecraft_inner(
 		.await?,
 	}
     if instance.kind.is_server() && content_set.loader == ModLoader::Paper {
-        let build = server::paper::install(
+        let build = copal_install::paper::install(
             state,
+            &state.directories.game_folders(),
             &version.id,
-            content_set.loader_version.as_deref(),
-            repairing,
+            content_set
+                .loader_version
+                .as_deref()
+                .filter(|build| !matches!(*build, "latest" | "stable")),
+            if repairing {
+                Existing::Replace
+            } else {
+                Existing::Keep
+            },
         )
         .await?;
         crate::state::instances::commands::set_applied_content_set_loader_version(
@@ -573,7 +583,7 @@ async fn install_minecraft_inner(
         .directories
         .version_dir(&version_jar)
         .join(format!("{version_jar}.jar"));
-    let server_jar = server::server_jar_path(&state.directories, &version.id);
+    let server_jar = state.directories.game_folders().server_jar(&version.id);
     if let Some(processors) = &version_info.processors {
         let libraries_dir = state.directories.libraries_dir();
 
@@ -621,7 +631,7 @@ async fn install_minecraft_inner(
 
             // Forge processors (90-100)
             for (index, processor) in processors.iter().enumerate() {
-                if !server::runs_on(processor, instance.kind.side()) {
+                if !processor::runs_on(processor, install_side(instance.kind.side())) {
                     if let Some(reporter) = &reporter {
                         reporter
                             .update(

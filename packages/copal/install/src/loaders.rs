@@ -5,6 +5,15 @@ use crate::meta::profile::{
     CURRENT_NEOFORGE_FORMAT_VERSION, CURRENT_QUILT_FORMAT_VERSION,
 };
 
+/// A mod loader that is listed on launcher-meta. Paper is not one: see [`crate::paper`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Loader {
+    Fabric,
+    Quilt,
+    Forge,
+    NeoForge,
+}
+
 /// Metadata for locating and caching a loader manifest.
 #[derive(Debug, Clone)]
 pub struct LoaderManifestMetadata {

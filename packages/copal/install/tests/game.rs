@@ -13,6 +13,7 @@ use copal_install::download::{
 use copal_install::folders::Folders;
 use copal_install::game::Install;
 use copal_install::version::ResolvedVersion;
+use copal_install::{paper, server};
 use serde_json::json;
 use tempfile::TempPath;
 
@@ -23,6 +24,9 @@ const INDEX: &str = "https://mojang.test/index.json";
 const LIBRARY: &str = "https://mojang.test/library.jar";
 const NATIVES: &str = "https://mojang.test/natives.jar";
 const ASSET: &str = "https://resources.download.minecraft.net/aa/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+const PAPER: &str = "https://paper.test/paper.jar";
+const PAPER_BUILDS: &str =
+    "https://fill.papermc.io/v3/projects/paper/versions/1.0/builds";
 const GUESS: &str = "https://maven.test/org/guess/1/guess-1.jar";
 
 /// Serves files by URL and remembers what it was asked for.
@@ -289,4 +293,79 @@ async fn a_server_gets_its_jar_and_libraries_only() {
             "versions/1.0/server.jar"
         ]
     );
+}
+
+/// Paper for 1.0: build 2 is stable, build 3 is not.
+fn paper_files() -> Files {
+    let build = |id: u32, channel: &str| {
+        json!({
+            "id": id,
+            "channel": channel,
+            "downloads": {"server:default": {"url": PAPER, "checksums": {"sha256": "d".repeat(64)}}},
+        })
+    };
+    let builds =
+        json!([build(1, "STABLE"), build(3, "BETA"), build(2, "STABLE")]);
+    Files {
+        files: HashMap::from([
+            (PAPER_BUILDS, builds.to_string().into_bytes()),
+            (PAPER, b"paper".to_vec()),
+        ]),
+        asked: Mutex::default(),
+    }
+}
+
+#[tokio::test]
+async fn paper_installs_its_newest_stable_build_or_the_one_asked_for() {
+    let folder = tempfile::tempdir().unwrap();
+    let folders = Folders::new(folder.path());
+    let files = paper_files();
+    let install =
+        |build| paper::install(&files, &folders, "1.0", build, Existing::Keep);
+
+    assert_eq!(install(None).await.unwrap(), "2");
+    assert!(
+        files
+            .asked
+            .lock()
+            .unwrap()
+            .contains(&(PAPER.to_owned(), Hash::Sha256([0xdd; 32])))
+    );
+    assert_eq!(install(Some("3")).await.unwrap(), "3");
+    assert_eq!(
+        files_in(folder.path()),
+        ["paper/paper-1.0-2.jar", "paper/paper-1.0-3.jar"]
+    );
+    assert_eq!(
+        server::paper_arguments(&folders, "1.0", "2").unwrap(),
+        [
+            "-jar",
+            &folders.paper_jar("1.0", "2").to_string_lossy(),
+            "--nogui"
+        ]
+    );
+
+    files.asked();
+    install(Some("2")).await.unwrap();
+    assert_eq!(files.asked(), [PAPER_BUILDS]);
+}
+
+#[tokio::test]
+async fn a_paper_build_that_is_not_there_is_named() {
+    let folder = tempfile::tempdir().unwrap();
+    let folders = Folders::new(folder.path());
+    let files = paper_files();
+    let error =
+        paper::install(&files, &folders, "1.0", Some("9"), Existing::Keep)
+            .await
+            .unwrap_err();
+    assert_eq!(error.to_string(), "Paper has no build 9 for Minecraft 1.0");
+    assert!(matches!(
+        server::paper_arguments(&folders, "1.0", "9"),
+        Err(InstallError::NoPaperJar { .. })
+    ));
+    assert!(matches!(
+        server::paper_arguments(&folders, "1.0", "../9"),
+        Err(InstallError::NotAVersion(_))
+    ));
 }

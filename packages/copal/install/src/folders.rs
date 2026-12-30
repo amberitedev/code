@@ -30,6 +30,11 @@ impl Folders {
         self.version(game_version).join("server.jar")
     }
 
+    pub fn paper_jar(&self, game_version: &str, build: &str) -> PathBuf {
+        let name = format!("paper-{game_version}-{build}.jar");
+        self.0.join("paper").join(name)
+    }
+
     pub fn libraries(&self) -> PathBuf {
         self.0.join("libraries")
     }

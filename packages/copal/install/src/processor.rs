@@ -7,8 +7,19 @@ use indexmap::IndexMap;
 use zip::ZipArchive;
 
 use crate::library::path_of;
-use crate::meta::profile::SidedDataEntry;
+use crate::meta::profile::{Processor, SidedDataEntry};
 use crate::{InstallError, Side};
+
+/// Whether `step` runs on `side`. A step that names no side runs on both.
+pub fn runs_on(step: &Processor, side: Side) -> bool {
+    let name = match side {
+        Side::Client => "client",
+        Side::Server => "server",
+    };
+    step.sides
+        .as_ref()
+        .is_none_or(|sides| sides.iter().any(|side| side == name))
+}
 
 pub fn arguments(
     libraries_path: &Path,
@@ -98,4 +109,30 @@ fn read_main_class(
         }
     }
     Ok(None)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_step_runs_on_the_side_it_names() {
+        let step = |sides: Option<&[&str]>| Processor {
+            jar: "a:b:1".to_owned(),
+            classpath: Vec::new(),
+            args: Vec::new(),
+            outputs: None,
+            sides: sides.map(|sides| {
+                sides.iter().map(|side| side.to_string()).collect()
+            }),
+        };
+        for (sides, client, server) in [
+            (Some(&["client"][..]), true, false),
+            (Some(&["server"][..]), false, true),
+            (None, true, true),
+        ] {
+            assert_eq!(runs_on(&step(sides), Side::Client), client);
+            assert_eq!(runs_on(&step(sides), Side::Server), server);
+        }
+    }
 }

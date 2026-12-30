@@ -12,9 +12,11 @@ pub mod game;
 pub mod library;
 pub mod loaders;
 pub mod meta;
+pub mod paper;
 pub mod platform;
 pub mod processor;
 pub mod rules;
+pub mod server;
 pub mod version;
 
 /// Whether files are for the game a player runs or for a server.
@@ -46,6 +48,21 @@ pub enum InstallError {
         path: PathBuf,
         source: serde_json::Error,
     },
+    #[error("{url} answered something that could not be read")]
+    Answer {
+        url: String,
+        source: serde_json::Error,
+    },
+    #[error("{0:?} is not a version")]
+    NotAVersion(String),
+    #[error("Paper has no build {build} for Minecraft {game_version}")]
+    NoPaperBuild { build: String, game_version: String },
+    #[error("Paper has no stable build for Minecraft {0}")]
+    NoStablePaper(String),
+    #[error("Paper {build} for Minecraft {game_version} is not installed")]
+    NoPaperJar { build: String, game_version: String },
+    #[error("{0} was installed without a server profile")]
+    NoServerProfile(String),
     #[error("an install step was stopped")]
     Stopped(#[from] tokio::task::JoinError),
 }

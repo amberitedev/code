@@ -1,5 +1,6 @@
 //! The version info a game or a server starts from: Mojang's, with its loader's on top.
 
+use crate::InstallError;
 use crate::meta::minecraft::VersionManifest;
 use crate::meta::profile::{
     DUMMY_REPLACE_STRING, Processor, ProfileMetadata, ServerProfile,
@@ -43,6 +44,22 @@ impl std::ops::Deref for ResolvedVersion {
 impl std::ops::DerefMut for ResolvedVersion {
     fn deref_mut(&mut self) -> &mut Self::Target {
         &mut self.minecraft
+    }
+}
+
+/// `version`, if it is plainly one: letters, digits, dots and dashes, starting with a letter or
+/// digit, with no `..`. Versions go into links and paths.
+pub(crate) fn checked(version: &str) -> Result<&str, InstallError> {
+    let plain = version.len() <= 64
+        && version.starts_with(|c: char| c.is_ascii_alphanumeric())
+        && !version.contains("..")
+        && version
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-'));
+    if plain {
+        Ok(version)
+    } else {
+        Err(InstallError::NotAVersion(version.to_owned()))
     }
 }
 
@@ -107,6 +124,31 @@ pub fn merge_server_profile(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_plain_version_goes_into_a_link_or_path() {
+        for good in [
+            "47.2.0",
+            "1.20.1-47.2.0",
+            "21.1.77",
+            "20.2.3-beta",
+            "24w14a",
+        ] {
+            assert!(checked(good).is_ok(), "{good}");
+        }
+        for bad in [
+            "47.2.0?x=/../../../../pwn",
+            "..",
+            "../47.2.0",
+            "47.2.0/../x",
+            r"47.2.0\x",
+            ".hidden",
+            "",
+            "47 2",
+        ] {
+            assert!(checked(bad).is_err(), "{bad}");
+        }
+    }
 
     #[test]
     fn a_server_profile_replaces_what_the_installer_did() {

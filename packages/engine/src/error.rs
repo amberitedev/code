@@ -2,6 +2,8 @@
 use crate::data::ModLoader;
 use crate::util;
 use crate::util::io::IOError;
+use copal_install::InstallError;
+use copal_install::download::DownloadError;
 use data_url::DataUrlError;
 use hickory_resolver::net::NetError;
 use rsfx::Never;
@@ -436,8 +438,8 @@ pub fn error_code(error: &Error) -> &'static str {
             copal_run::JavaError::Io(_) => "filesystem_error",
             _ => "java_error",
         }
-    } else if error.is::<copal_install::InstallError>() {
-        "launcher_error"
+    } else if let Some(error) = error.downcast_ref::<InstallError>() {
+        install_error_code(error)
     } else if error.is::<ZipError>() {
         "archive_error"
     } else if error.is::<serde::de::value::Error>()
@@ -458,6 +460,19 @@ pub fn error_code(error: &Error) -> &'static str {
         "database_error"
     } else {
         "internal_error"
+    }
+}
+
+fn install_error_code(error: &InstallError) -> &'static str {
+    match error {
+        InstallError::Download(DownloadError::NoAnswer { .. }) => {
+            "network_error"
+        }
+        InstallError::Download(DownloadError::WrongHash { .. }) => "hash_error",
+        InstallError::Download(
+            DownloadError::DiskFull(_) | DownloadError::Disk { .. },
+        ) => "filesystem_error",
+        _ => "launcher_error",
     }
 }
 

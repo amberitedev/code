@@ -149,3 +149,13 @@ pub fn path_of(
 
     Ok(path.to_string_lossy().to_string())
 }
+
+/// `path` in full, as Java has to be given it.
+pub(crate) fn canonical(path: &Path) -> Result<String, InstallError> {
+    dunce::canonicalize(path)
+        .map(|path| path.to_string_lossy().into_owned())
+        .map_err(|source| InstallError::Library {
+            path: path.to_owned(),
+            source,
+        })
+}

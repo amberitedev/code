@@ -546,7 +546,7 @@ fn missing_server_bytes(
     game_version: &str,
     force: bool,
 ) -> crate::Result<u64> {
-    let path = super::server::server_jar_path(&st.directories, game_version);
+    let path = st.directories.game_folders().server_jar(game_version);
     Ok(if should_download(path.exists(), force) {
         server_download(version, game_version)?.size as u64
     } else {
@@ -562,7 +562,7 @@ async fn download_server_jar(
     progress: Option<MinecraftDownloadProgress>,
 ) -> crate::Result<()> {
     let download = server_download(version, game_version)?;
-    let path = super::server::server_jar_path(&st.directories, game_version);
+    let path = st.directories.game_folders().server_jar(game_version);
     if should_download(path.exists(), force) {
         let bytes = fetch_minecraft_file(
             st,
