@@ -11,9 +11,9 @@ use engine::{
     worlds::ServerJoins,
 };
 use quartz_nbt::NbtCompound;
+use sync::SyncedOptions;
 
-use crate::state::{Desktop, DesktopState};
-use crate::synced_options as synced;
+use crate::state::DesktopState;
 
 rsfx::import!({ ContentRow } from "@amberite/contracts/engine");
 
@@ -31,13 +31,13 @@ impl DesktopHooks {
     }
 
     /// The engine these hooks serve, which is alive while it calls them.
-    fn desktop(&self) -> Desktop {
+    fn synced(&self) -> SyncedOptions {
         let engine = self
             .engine
             .get()
             .and_then(Weak::upgrade)
             .expect("the engine binds its hooks and outlives their calls");
-        Desktop::new(engine, Arc::clone(&self.state))
+        SyncedOptions::new(engine, Arc::clone(&self.state.synced_options))
     }
 }
 
@@ -62,10 +62,10 @@ impl InstanceHooks for DesktopHooks {
         instance_id: &'a str,
     ) -> BoxFuture<'a, engine::Result<()>> {
         Box::pin(async move {
-            if synced::state::is_server(&self.desktop(), instance_id).await? {
+            if sync::state::is_server(&self.synced(), instance_id).await? {
                 return Ok(());
             }
-            synced::prepare_instance_update(&self.desktop(), instance_id).await
+            sync::prepare_instance_update(&self.synced(), instance_id).await
         })
     }
 
@@ -76,27 +76,26 @@ impl InstanceHooks for DesktopHooks {
         overrides: PackOverrides<'a>,
     ) -> BoxFuture<'a, engine::Result<()>> {
         Box::pin(async move {
-            let desktop = self.desktop();
-            if synced::state::is_server(&desktop, instance_id).await? {
+            let synced = self.synced();
+            if sync::state::is_server(&synced, instance_id).await? {
                 return Ok(());
             }
             match overrides.servers {
                 PackServers::Untouched => {}
                 PackServers::Ignored => {
-                    synced::discard_modpack_servers(instance_id, &desktop)
-                        .await?;
+                    sync::discard_modpack_servers(instance_id, &synced).await?;
                 }
                 PackServers::Pack(path) => {
-                    synced::capture_modpack_server_override(
-                        &desktop,
+                    sync::capture_modpack_server_override(
+                        &synced,
                         instance_id,
                         path,
                     )
                     .await?;
                 }
             }
-            if let Err(error) = synced::capture_game_options_pack_base(
-                &desktop,
+            if let Err(error) = sync::capture_game_options_pack_base(
+                &synced,
                 instance_id,
                 overrides.game_options,
             )
@@ -106,7 +105,7 @@ impl InstanceHooks for DesktopHooks {
                     "The pack was applied, but its options.txt could not be captured for game-settings sync: {error}"
                 );
             }
-            synced::reconcile_instance_after_pack_update(&desktop, instance_id)
+            sync::reconcile_instance_after_pack_update(&synced, instance_id)
                 .await
         })
     }
@@ -127,13 +126,13 @@ impl InstanceHooks for DesktopHooks {
         rows: &'a mut [ContentRow],
     ) -> BoxFuture<'a, engine::Result<()>> {
         Box::pin(async move {
-            synced::decorate_content(instance_id, rows, &self.desktop()).await
+            sync::decorate_content(instance_id, rows, &self.synced()).await
         })
     }
 
     fn installed<'a>(&'a self, _: &'a Engine, _: &'a str) -> BoxFuture<'a, ()> {
         Box::pin(async move {
-            crate::synced_options::queue_game_locale_index(&self.desktop());
+            sync::queue_game_locale_index(&self.synced());
         })
     }
 
@@ -144,7 +143,7 @@ impl InstanceHooks for DesktopHooks {
         path: &'a str,
     ) -> BoxFuture<'a, ()> {
         Box::pin(async move {
-            synced::sync_new_pack(&self.desktop(), instance_id, path).await
+            sync::sync_new_pack(&self.synced(), instance_id, path).await
         })
     }
 
@@ -155,9 +154,9 @@ impl InstanceHooks for DesktopHooks {
         paths: &'a [&'a str],
     ) -> BoxFuture<'a, ()> {
         Box::pin(async move {
-            if paths.iter().any(|path| synced::is_pack_path(path)) {
-                synced::reconcile_synced_packs_after_content_change(
-                    &self.desktop(),
+            if paths.iter().any(|path| sync::is_pack_path(path)) {
+                sync::reconcile_synced_packs_after_content_change(
+                    &self.synced(),
                     instance_id,
                 )
                 .await;
@@ -203,13 +202,13 @@ impl InstanceHooks for DesktopHooks {
         metadata: &'a InstanceMetadata,
     ) -> BoxFuture<'a, engine::Result<Vec<ServerRecord>>> {
         Box::pin(async move {
-            let desktop = self.desktop();
+            let synced = self.synced();
             let Some(metadata) =
-                synced::state::with_synced_options(&desktop, metadata).await?
+                sync::state::with_synced_options(&synced, metadata).await?
             else {
                 return Ok(Vec::new());
             };
-            synced::list_server_records(&metadata, &desktop).await
+            sync::list_server_records(&metadata, &synced).await
         })
     }
 
@@ -220,13 +219,13 @@ impl InstanceHooks for DesktopHooks {
         data: NbtCompound,
     ) -> BoxFuture<'a, engine::Result<String>> {
         Box::pin(async move {
-            let desktop = self.desktop();
+            let synced = self.synced();
             let Some(metadata) =
-                synced::state::with_synced_options(&desktop, metadata).await?
+                sync::state::with_synced_options(&synced, metadata).await?
             else {
                 return Err(no_server_list());
             };
-            synced::add_user_server(&metadata, data, &desktop).await
+            sync::add_user_server(&metadata, data, &synced).await
         })
     }
 
@@ -237,13 +236,13 @@ impl InstanceHooks for DesktopHooks {
         data: NbtCompound,
     ) -> BoxFuture<'a, engine::Result<()>> {
         Box::pin(async move {
-            let desktop = self.desktop();
+            let synced = self.synced();
             let Some(metadata) =
-                synced::state::with_synced_options(&desktop, metadata).await?
+                sync::state::with_synced_options(&synced, metadata).await?
             else {
                 return Ok(());
             };
-            synced::ensure_managed_server(&metadata, data, &desktop).await
+            sync::ensure_managed_server(&metadata, data, &synced).await
         })
     }
 
@@ -257,19 +256,19 @@ impl InstanceHooks for DesktopHooks {
         accept_textures: Option<bool>,
     ) -> BoxFuture<'a, engine::Result<()>> {
         Box::pin(async move {
-            let desktop = self.desktop();
+            let synced = self.synced();
             let Some(metadata) =
-                synced::state::with_synced_options(&desktop, metadata).await?
+                sync::state::with_synced_options(&synced, metadata).await?
             else {
                 return Err(no_server_list());
             };
-            synced::update_server_by_index(
+            sync::update_server_by_index(
                 &metadata,
                 index,
                 name,
                 address,
                 accept_textures,
-                &desktop,
+                &synced,
             )
             .await
         })
@@ -282,13 +281,13 @@ impl InstanceHooks for DesktopHooks {
         index: usize,
     ) -> BoxFuture<'a, engine::Result<()>> {
         Box::pin(async move {
-            let desktop = self.desktop();
+            let synced = self.synced();
             let Some(metadata) =
-                synced::state::with_synced_options(&desktop, metadata).await?
+                sync::state::with_synced_options(&synced, metadata).await?
             else {
                 return Err(no_server_list());
             };
-            synced::remove_server_by_index(&metadata, index, &desktop).await
+            sync::remove_server_by_index(&metadata, index, &synced).await
         })
     }
 
@@ -298,10 +297,10 @@ impl InstanceHooks for DesktopHooks {
         instance_id: &'a str,
     ) -> BoxFuture<'a, engine::Result<()>> {
         Box::pin(async move {
-            if synced::state::is_server(&self.desktop(), instance_id).await? {
+            if sync::state::is_server(&self.synced(), instance_id).await? {
                 return Ok(());
             }
-            synced::remove_managed_servers(instance_id, &self.desktop()).await
+            sync::remove_managed_servers(instance_id, &self.synced()).await
         })
     }
 
@@ -311,10 +310,10 @@ impl InstanceHooks for DesktopHooks {
         instance_id: &'a str,
     ) -> BoxFuture<'a, engine::Result<()>> {
         Box::pin(async move {
-            if synced::state::is_server(&self.desktop(), instance_id).await? {
+            if sync::state::is_server(&self.synced(), instance_id).await? {
                 return Ok(());
             }
-            synced::discard_modpack_servers(instance_id, &self.desktop()).await
+            sync::discard_modpack_servers(instance_id, &self.synced()).await
         })
     }
 
@@ -326,7 +325,7 @@ impl InstanceHooks for DesktopHooks {
         mode: DesyncServerMode,
     ) -> BoxFuture<'a, engine::Result<()>> {
         Box::pin(async move {
-            synced::desync_server(&self.desktop(), instance_id, server_id, mode)
+            sync::desync_server(&self.synced(), instance_id, server_id, mode)
                 .await
         })
     }
@@ -340,6 +339,7 @@ fn no_server_list() -> engine::Error {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+    use crate::state::Desktop;
     use engine::data::{
         ClientConfig, InstanceKind, InstanceLink, InstanceSyncedOption,
         ModLoader, ServerConfig,
@@ -357,9 +357,14 @@ pub(crate) mod tests {
             InstanceSyncedOption::MultiplayerServers,
             InstanceSyncedOption::CreativeHotbars,
         ] {
-            synced::set_global_synced_option(&engine, option, false, None)
-                .await
-                .unwrap();
+            sync::set_global_synced_option(
+                engine.synced_options(),
+                option,
+                false,
+                None,
+            )
+            .await
+            .unwrap();
         }
         engine
     }
@@ -446,7 +451,9 @@ pub(crate) mod tests {
             create_as(&engine, InstanceKind::Server(ServerConfig::new(25565)))
                 .await;
         let id = server.instance.id.as_str();
-        let synced = synced::state::list_instances(&engine).await.unwrap();
+        let synced = sync::state::list_instances(engine.synced_options())
+            .await
+            .unwrap();
         assert_eq!(
             synced
                 .iter()
@@ -455,7 +462,7 @@ pub(crate) mod tests {
             [player.instance.id.as_str()]
         );
         assert!(
-            synced::state::get_instance(&engine, id)
+            sync::state::get_instance(engine.synced_options(), id)
                 .await
                 .unwrap()
                 .is_none()
@@ -497,7 +504,7 @@ pub(crate) mod tests {
             .unwrap();
         hooks.discard_modpack_servers(&engine, id).await.unwrap();
         hooks.remove_managed_servers(&engine, id).await.unwrap();
-        synced::reconcile_instance_synced_options(&engine, id)
+        sync::reconcile_instance_synced_options(engine.synced_options(), id)
             .await
             .unwrap();
         let folder = folder(id).await;

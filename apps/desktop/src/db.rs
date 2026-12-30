@@ -142,7 +142,7 @@ pub async fn reconcile_instances(engine: &Desktop) -> engine::Result<()> {
     .into_iter()
     .collect();
     for instance_id in instances.difference(&preferred) {
-        crate::synced_options::state::insert_default_instance_sync_preferences(
+        sync::state::insert_default_instance_sync_preferences(
             instance_id,
             pool,
         )
@@ -237,13 +237,11 @@ mod tests {
         )
         .await
         .unwrap();
-        crate::synced_options::state::insert_default_instance_sync_preferences(
-            "removed", pool,
-        )
-        .await
-        .unwrap();
+        sync::state::insert_default_instance_sync_preferences("removed", pool)
+            .await
+            .unwrap();
         let synced = async || {
-            crate::synced_options::state::all_instance_synced_options(pool)
+            sync::state::all_instance_synced_options(pool)
                 .await
                 .unwrap()
         };

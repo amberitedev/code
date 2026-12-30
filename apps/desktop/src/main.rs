@@ -34,7 +34,6 @@ mod screenshots;
 mod settings;
 mod skins;
 mod state;
-mod synced_options;
 
 #[cfg(target_os = "macos")]
 mod macos;

@@ -219,11 +219,9 @@ pub async fn set_client(
     let sql = state.engine().pool();
     let _guard = state.synced_options().lock().await;
     let current = client(sql).await?;
-    let synced =
-        crate::synced_options::state::game_options_sync_is_enabled(state.db())
-            .await?;
+    let synced = sync::state::game_options_sync_is_enabled(state.db()).await?;
     let current_fullscreen = if synced {
-        crate::synced_options::shared_fullscreen_value(state)
+        sync::shared_fullscreen_value(state.synced_options())
             .await?
             .unwrap_or(current.force_fullscreen)
     } else {
@@ -231,8 +229,8 @@ pub async fn set_client(
     };
     let shared_fullscreen_changed =
         if synced && current_fullscreen != settings.force_fullscreen {
-            crate::synced_options::update_shared_fullscreen_from_app(
-                state,
+            sync::update_shared_fullscreen_from_app(
+                state.synced_options(),
                 settings.force_fullscreen,
             )
             .await?
@@ -244,7 +242,7 @@ pub async fn set_client(
 
     if shared_fullscreen_changed {
         let result =
-            crate::synced_options::sync_all_participating_instances(state)
+            sync::sync_all_participating_instances(state.synced_options())
                 .await;
         if result.failed > 0 {
             tracing::warn!(

@@ -7,9 +7,8 @@ use std::sync::{Arc, Weak};
 use dashmap::DashMap;
 use engine::Engine;
 use sqlx::SqlitePool;
+use sync::SyncedOptions;
 use tokio::sync::{Mutex, OwnedMutexGuard};
-
-use crate::synced_options::state::SyncedOptions;
 
 /// The App's engine with app.db and the state that lives as long as it. Clones share both. It
 /// derefs to the engine, so engine calls take it as they are.
@@ -17,12 +16,13 @@ use crate::synced_options::state::SyncedOptions;
 pub struct Desktop {
     engine: Arc<Engine>,
     state: Arc<DesktopState>,
+    synced_options: SyncedOptions,
 }
 
 /// What the App keeps beside its engine.
 pub struct DesktopState {
     pub(crate) db: SqlitePool,
-    pub(crate) synced_options: SyncedOptions,
+    pub(crate) synced_options: Arc<sync::State>,
     screenshots: DashMap<String, Arc<Mutex<()>>>,
 }
 
@@ -30,7 +30,7 @@ impl DesktopState {
     pub fn new(db: SqlitePool) -> Self {
         Self {
             db,
-            synced_options: SyncedOptions::default(),
+            synced_options: Arc::new(sync::State::new(crate::settings::CLIENT)),
             screenshots: DashMap::default(),
         }
     }
@@ -38,7 +38,15 @@ impl DesktopState {
 
 impl Desktop {
     pub fn new(engine: Arc<Engine>, state: Arc<DesktopState>) -> Self {
-        Self { engine, state }
+        let synced_options = SyncedOptions::new(
+            Arc::clone(&engine),
+            Arc::clone(&state.synced_options),
+        );
+        Self {
+            engine,
+            state,
+            synced_options,
+        }
     }
 
     pub fn engine(&self) -> &Arc<Engine> {
@@ -58,7 +66,7 @@ impl Desktop {
     }
 
     pub(crate) fn synced_options(&self) -> &SyncedOptions {
-        &self.state.synced_options
+        &self.synced_options
     }
 
     /// Serializes screenshot changes in one instance.

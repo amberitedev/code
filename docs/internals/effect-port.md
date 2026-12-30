@@ -12,6 +12,7 @@ packages/contracts        TypeScript. Effect schemas and RPC groups for every pr
 packages/shared           TypeScript and Rust. Anything shared, inside one language or between
                           the two
 packages/engine           Rust. What the App and a Core both do to an instance
+packages/sync             Rust. Keeps a player's settings, packs and servers the same in every instance
 packages/connect          Rust leaf. Direct connections between two programs
 packages/sharing-storage  Rust leaf. A Core's storage for shares
 packages/sharing          Rust leaf. What a share is, and moving one to and from friends
@@ -28,7 +29,7 @@ apps/web                  later: website with server control
 Imports go one way, and apps never import each other. Everything imports `contracts`, and
 almost everything imports `shared`.
 
-- **Rust:** `shared`, then the leaves, then `engine`, then `desktop` and `core`.
+- **Rust:** `shared`, then the leaves, then `engine`, then `sync` for the App, then `desktop` and `core`.
 - **TypeScript:** `shared`, then `ui` and `client-runtime`, then `app` and `web`. The `backend`
   imports only `contracts` and `shared`.
 

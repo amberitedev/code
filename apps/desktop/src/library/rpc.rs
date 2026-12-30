@@ -238,8 +238,8 @@ pub fn handlers(
                 let ready = ready();
                 async move {
                     let desktop = ready.await.map_err(Failure::die)?;
-                    let found = crate::synced_options::stop_instance_option(
-                        &desktop,
+                    let found = sync::stop_instance_option(
+                        desktop.synced_options(),
                         &instance_id,
                         SyncedOption::MultiplayerServers,
                     )

@@ -5,5 +5,29 @@ edition.workspace = true
 rust-version.workspace = true
 description = "Keep a player's game settings the same in every instance."
 
+# Works on the engine's instances, so it is above the engine. Its queries are checked against the
+# App's migrations, where its tables are: `.sqlx` comes from `vp run sqlx:prepare`.
+[dependencies]
+anyhow = { workspace = true }
+bytes = { workspace = true }
+chardetng = { workspace = true }
+chrono = { workspace = true }
+encoding_rs = { workspace = true }
+engine = { workspace = true }
+minecraft-meta-manifest = { workspace = true }
+parking_lot = { workspace = true }
+phf = { workspace = true }
+quartz_nbt = { workspace = true }
+rsfx = { workspace = true, features = ["import", "sql-sqlite"] }
+serde = { workspace = true, features = ["derive"] }
+serde_json = { workspace = true }
+sha1_smol = { workspace = true }
+shared = { workspace = true }
+sqlx = { workspace = true, features = ["macros", "runtime-tokio", "sqlite"] }
+tokio = { workspace = true, features = ["fs", "macros", "rt", "sync", "time"] }
+tracing = { workspace = true }
+uuid = { workspace = true, features = ["v4"] }
+zip = { workspace = true }
+
 [lints]
 workspace = true

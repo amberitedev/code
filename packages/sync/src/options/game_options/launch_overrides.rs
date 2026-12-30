@@ -1,0 +1,96 @@
+//! Writes synced settings and launcher overrides before Minecraft starts.
+
+use super::options_file::{GameOptionsDocument, options_path, read_document};
+use super::write_shared_settings::{
+    apply_shared_settings_to_instance, remember_synced_file,
+    sync_is_active_for_instance,
+};
+use crate::state::SyncedInstance;
+use crate::state::SyncedOptions;
+use crate::state::{
+    game_options_sync_is_enabled, load_game_option_preferences,
+};
+use engine::ErrorKind;
+use engine::state::InstanceMetadata;
+use engine::util::io;
+use std::collections::HashSet;
+
+pub(super) fn currently_launcher_owned_keys(
+    metadata: &InstanceMetadata,
+) -> HashSet<String> {
+    let mut keys = HashSet::new();
+    if metadata.launch_overrides.force_fullscreen.is_some() {
+        keys.insert("fullscreen".to_string());
+    }
+    keys
+}
+
+/// Writes canonical settings to `options.txt` before launch.
+pub async fn sync_before_launch(
+    state: &SyncedOptions,
+    instance_id: &str,
+) -> engine::Result<()> {
+    let _guard = state.lock().await;
+    let metadata = crate::state::get_instance(state, instance_id)
+        .await?
+        .ok_or(ErrorKind::InputError("unknown instance".to_string()))?;
+    if sync_is_active_for_instance(&metadata, state).await? {
+        let _ =
+            apply_shared_settings_to_instance(&metadata, state, false).await?;
+    }
+    Ok(())
+}
+
+/// Applies the instance's fullscreen override after shared settings, or the App's
+/// `force_fullscreen` when fullscreen is not synced for the instance.
+///
+/// Stores the written file's hash so the watcher ignores the app's write.
+pub async fn apply_launcher_overrides(
+    state: &SyncedOptions,
+    instance_id: &str,
+    force_fullscreen: bool,
+) -> engine::Result<()> {
+    let _guard = state.lock().await;
+    let metadata = crate::state::get_instance(state, instance_id)
+        .await?
+        .ok_or(ErrorKind::InputError("unknown instance".to_string()))?;
+    let fullscreen = match metadata.launch_overrides.force_fullscreen {
+        Some(fullscreen) => fullscreen,
+        None if force_fullscreen
+            && !fullscreen_is_synced(&metadata, state).await? =>
+        {
+            true
+        }
+        None => return Ok(()),
+    };
+    let path = options_path(&metadata, state);
+    let (mut document, input_bytes) = if path.exists() {
+        read_document(&path).await?
+    } else {
+        (
+            GameOptionsDocument::for_instance(&metadata, state)
+                .await?
+                .unwrap_or_else(GameOptionsDocument::empty),
+            Vec::new(),
+        )
+    };
+    document.set("fullscreen", &fullscreen.to_string(), true)?;
+    let output_bytes = document.serialize()?;
+    if output_bytes != input_bytes {
+        io::write(&path, &output_bytes).await?;
+    }
+    remember_synced_file(instance_id, &output_bytes, state).await?;
+    Ok(())
+}
+
+async fn fullscreen_is_synced(
+    metadata: &SyncedInstance,
+    state: &SyncedOptions,
+) -> engine::Result<bool> {
+    Ok(metadata.synced.game_options
+        && game_options_sync_is_enabled(state.db()).await?
+        && load_game_option_preferences(state.db())
+            .await?
+            .get("fullscreen")
+            .is_some_and(|preference| preference.enabled))
+}

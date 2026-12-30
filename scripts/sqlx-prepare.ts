@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 
-// `vp run sqlx:prepare`: writes packages/engine/.sqlx and apps/desktop/.sqlx again, after a query or a
-// migration changed. Each crate's queries are checked against a database made from its own
-// migrations. Uses this checkout's `target`, so run no other Cargo command here meanwhile.
+// `vp run sqlx:prepare`: writes the `.sqlx` folders of the engine, sync and the App again, after a
+// query or a migration changed. Each crate's queries are checked against a database made from its
+// own migrations, and sync's against the App's, where its tables are. Uses this checkout's `target`, so run no other Cargo command here meanwhile.
 
 import * as NodeChildProcess from 'node:child_process'
 import * as NodeFS from 'node:fs'
@@ -16,8 +16,16 @@ type Crate = {
 	readonly dir: string
 	/** Touched so the query macros run again. */
 	readonly entry: string
+	/** The crate whose migrations make its tables, when that is another. */
+	readonly migrations?: string
 }
 const engine: Crate = { name: 'engine', dir: 'packages/engine', entry: 'src/lib.rs' }
+const sync: Crate = {
+	name: 'sync',
+	dir: 'packages/sync',
+	entry: 'src/lib.rs',
+	migrations: 'apps/desktop',
+}
 const app: Crate = { name: 'amberite-app', dir: 'apps/desktop', entry: 'src/main.rs' }
 const databases = NodePath.join(root, 'target', 'sqlx')
 NodeFS.mkdirSync(databases, { recursive: true })
@@ -39,11 +47,11 @@ function check(crate: Crate, database?: string): boolean {
 	return run.status === 0
 }
 
-for (const crate of [engine, app]) {
+for (const crate of [engine, sync, app]) {
 	const database = NodePath.join(databases, `${crate.name}.db`)
 	NodeFS.rmSync(database, { force: true })
 	const db = new NodeSqlite.DatabaseSync(database)
-	const migrations = NodePath.join(root, crate.dir, 'migrations')
+	const migrations = NodePath.join(root, crate.migrations ?? crate.dir, 'migrations')
 	for (const file of NodeFS.readdirSync(migrations).sort()) {
 		if (file.endsWith('.sql')) db.exec(NodeFS.readFileSync(NodePath.join(migrations, file), 'utf8'))
 	}
@@ -58,7 +66,9 @@ for (const crate of [engine, app]) {
 }
 
 if (!check(engine, NodePath.join(databases, 'engine.db'))) process.exit(1)
-// Compiles the engine as the App uses it from the files just written, so the App's check below
-// compiles only the App against its own database. The App's own queries fail here.
-check(app)
-if (!check(app, NodePath.join(databases, 'amberite-app.db'))) process.exit(1)
+// The first check compiles what a crate depends on from the files just written, so the second
+// compiles only that crate against its own database. The crate's own queries fail in the first.
+for (const crate of [sync, app]) {
+	check(crate)
+	if (!check(crate, NodePath.join(databases, `${crate.name}.db`))) process.exit(1)
+}
