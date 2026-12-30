@@ -14,7 +14,7 @@ use rsfx::{RcMap, Scope, rc_map};
 use tokio::{
     io::{AsyncRead, AsyncWrite, ReadBuf},
     runtime::Handle,
-    sync::{Mutex, SetOnce},
+    sync::{Mutex, OwnedMutexGuard, SetOnce},
 };
 
 use crate::{
@@ -107,11 +107,19 @@ impl<I: Introducer> Connections<I> {
         }
     }
 
-    async fn slot(&self, peer: PeerId) -> Result<(Slot, Hold), DialError> {
+    async fn slot(
+        &self,
+        peer: PeerId,
+    ) -> Result<(OwnedMutexGuard<State>, Hold), DialError> {
         let hold = Hold::new();
         let slot = self.slots.get(peer, &hold.scope).await;
         // A slot is made without fail, so only a closed owner has none.
-        Ok((slot.map_err(|_| DialError::Closed)?, hold))
+        let state = slot.map_err(|_| DialError::Closed)?.lock_owned().await;
+        // The owner may have closed the slot while this waited for it.
+        if self.closed.initialized() {
+            return Err(DialError::Closed);
+        }
+        Ok((state, hold))
     }
 
     /// The connection to `peer`, held until the lease is dropped. With none open, `peer` is
@@ -121,8 +129,7 @@ impl<I: Introducer> Connections<I> {
     }
 
     async fn get_open(&self, peer: PeerId) -> Result<Lease, DialError> {
-        let (slot, hold) = self.slot(peer).await?;
-        let mut state = slot.lock().await;
+        let (mut state, hold) = self.slot(peer).await?;
         if let Some(connection) = state.open() {
             return Ok(Lease::new(connection, hold));
         }
@@ -154,8 +161,7 @@ impl<I: Introducer> Connections<I> {
         answer: Answer,
     ) -> Result<Lease, DialError> {
         self.while_open(async {
-            let (slot, hold) = self.slot(peer).await?;
-            let mut state = slot.lock().await;
+            let (mut state, hold) = self.slot(peer).await?;
             let connection = match state.open() {
                 Some(connection) => connection,
                 None => self.reach(&mut state, peer, answer).await?,
