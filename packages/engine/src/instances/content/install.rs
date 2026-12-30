@@ -714,12 +714,12 @@ impl Content {
     ) -> crate::Result<bool> {
         let scope =
             resolve_content_scope(instance_id, None, &self.pool).await?;
-        content_rows::is_instance_file_locked(
+        Ok(content_rows::is_instance_file_locked(
             &scope.instance.id,
             project_path,
             &self.pool,
         )
-        .await
+        .await?)
     }
 
     pub(crate) async fn set_project_locked(
@@ -733,13 +733,17 @@ impl Content {
                 let scope =
                     resolve_content_scope(instance_id, None, &self.pool)
                         .await?;
-                content_rows::set_instance_file_locked(
+                let found = content_rows::set_instance_file_locked(
                     &scope.instance.id,
                     project_path,
                     locked,
                     &self.pool,
                 )
-                .await
+                .await?;
+                if !found {
+                    bail!(crate::state::ContentProblem::NotFound);
+                }
+                Ok(())
             })
             .await
     }

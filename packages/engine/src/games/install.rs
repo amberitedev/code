@@ -220,7 +220,8 @@ impl Games {
         commands::set_applied_content_set_protocol_version(
             id, protocol, &self.pool,
         )
-        .await
+        .await?;
+        Ok(())
     }
 }
 

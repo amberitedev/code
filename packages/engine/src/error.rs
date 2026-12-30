@@ -1,5 +1,6 @@
 //! Theseus error type
 use crate::data::ModLoader;
+use crate::state::instances::RecordError;
 use crate::util;
 use crate::util::io::IOError;
 use copal_install::InstallError;
@@ -443,6 +444,12 @@ pub fn error_code(error: &Error) -> &'static str {
         }
     } else if let Some(error) = error.downcast_ref::<InstallError>() {
         install_error_code(error)
+    } else if let Some(error) = error.downcast_ref::<RecordError>() {
+        match error {
+            RecordError::Database(_) => "database_error",
+            RecordError::Json(_) => "parse_error",
+            _ => "internal_error",
+        }
     } else if error.is::<ZipError>() {
         "archive_error"
     } else if error.is::<serde::de::value::Error>()

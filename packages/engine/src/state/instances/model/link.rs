@@ -1,3 +1,4 @@
+use crate::state::instances::RecordError;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -65,7 +66,7 @@ impl SharedInstanceRole {
         }
     }
 
-    pub fn from_stored_str(value: &str) -> crate::Result<Self> {
+    pub fn from_stored_str(value: &str) -> Result<Self, RecordError> {
         match value {
             "owner" => Ok(Self::Owner),
             "member" => Ok(Self::Member),

@@ -1,4 +1,5 @@
 use crate::state::ModLoader;
+use crate::state::instances::RecordError;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
@@ -36,7 +37,7 @@ impl ContentSourceKind {
         }
     }
 
-    pub fn parse(value: &str) -> crate::Result<Self> {
+    pub fn parse(value: &str) -> Result<Self, RecordError> {
         match value {
             "local" => Ok(Self::Local),
             "modrinth_modpack" => Ok(Self::ModrinthModpack),
@@ -68,7 +69,7 @@ impl ContentSetStatus {
         }
     }
 
-    pub fn parse(value: &str) -> crate::Result<Self> {
+    pub fn parse(value: &str) -> Result<Self, RecordError> {
         match value {
             "available" => Ok(Self::Available),
             "installing" => Ok(Self::Installing),

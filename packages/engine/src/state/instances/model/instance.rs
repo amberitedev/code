@@ -1,8 +1,8 @@
 use super::InstanceKind;
+use crate::state::instances::RecordError;
 use crate::state::{
     InstanceInstallStage, LauncherFeatureVersion, ReleaseChannel,
 };
-use anyhow::Context;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
@@ -85,8 +85,6 @@ pub struct Instance {
 pub(crate) fn playtime_to_storage(
     value: u64,
     column: &str,
-) -> crate::Result<i64> {
-    i64::try_from(value).context(crate::ErrorKind::InputError(format!(
-        "expected {column} to fit in SQLite INTEGER"
-    )))
+) -> Result<i64, RecordError> {
+    i64::try_from(value).map_err(|_| RecordError::TooLarge(column.to_owned()))
 }

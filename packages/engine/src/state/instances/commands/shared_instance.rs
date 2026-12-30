@@ -1,3 +1,4 @@
+use crate::state::instances::RecordError;
 use crate::state::instances::adapters::sqlite::{content_rows, instance_rows};
 use crate::state::instances::{
     ContentSetRemoteRef, ContentSetRemoteRefType, ContentSetSyncProvider,
@@ -12,13 +13,11 @@ pub(crate) async fn attach_shared_instance(
     instance_id: &str,
     input: SharedInstanceAttachmentInput,
     pool: &SqliteClient,
-) -> crate::Result<()> {
+) -> Result<(), RecordError> {
     let metadata =
         instance_rows::get_instance_metadata_by_id(instance_id, pool)
             .await?
-            .ok_or(crate::ErrorKind::InputError(
-                "unknown instance".to_string(),
-            ))?;
+            .ok_or(RecordError::NoInstance)?;
     let content_set_id = metadata.applied_content_set.id;
     let attachment = SharedInstanceAttachment::from(input);
     let sync_state =
@@ -42,7 +41,7 @@ pub(crate) async fn attach_shared_instance(
         .await?;
         content_rows::upsert_content_set_sync_state(&sync_state, &mut *tx)
             .await?;
-        Ok::<_, crate::Error>(())
+        Ok::<_, RecordError>(())
     })
     .await?;
 
@@ -52,7 +51,7 @@ pub(crate) async fn attach_shared_instance(
 pub(crate) async fn clear_shared_instance(
     instance_id: &str,
     pool: &SqliteClient,
-) -> crate::Result<()> {
+) -> Result<(), RecordError> {
     let Some(metadata) =
         instance_rows::get_instance_metadata_by_id(instance_id, pool).await?
     else {
@@ -89,7 +88,7 @@ pub(crate) async fn clear_shared_instance(
         .await?;
         content_rows::delete_content_set_sync_state(&content_set_id, &mut *tx)
             .await?;
-        Ok::<_, crate::Error>(())
+        Ok::<_, RecordError>(())
     })
     .await?;
 
@@ -100,7 +99,7 @@ pub(crate) async fn set_shared_instance_quarantined(
     instance_id: &str,
     quarantined: bool,
     pool: &SqliteClient,
-) -> crate::Result<()> {
+) -> Result<(), RecordError> {
     pool.with_transaction(async |tx| {
         instance_rows::set_instance_quarantined(
             instance_id,
@@ -108,7 +107,7 @@ pub(crate) async fn set_shared_instance_quarantined(
             &mut *tx,
         )
         .await?;
-        Ok::<_, crate::Error>(())
+        Ok::<_, RecordError>(())
     })
     .await?;
 
@@ -119,7 +118,7 @@ pub(crate) async fn set_shared_instance_restored_from_remote(
     instance_id: &str,
     restored_from_remote: bool,
     pool: &SqliteClient,
-) -> crate::Result<()> {
+) -> Result<(), RecordError> {
     instance_rows::set_shared_instance_restored_from_remote(
         instance_id,
         restored_from_remote,
@@ -131,7 +130,7 @@ pub(crate) async fn set_shared_instance_restored_from_remote(
 pub(crate) async fn shared_instance_pushed_version(
     instance_id: &str,
     pool: &SqliteClient,
-) -> crate::Result<Option<String>> {
+) -> Result<Option<String>, RecordError> {
     instance_rows::shared_instance_pushed_version(instance_id, pool).await
 }
 
@@ -139,7 +138,7 @@ pub(crate) async fn set_shared_instance_pushed_version(
     instance_id: &str,
     versions: Option<&str>,
     pool: &SqliteClient,
-) -> crate::Result<()> {
+) -> Result<(), RecordError> {
     instance_rows::set_shared_instance_pushed_version(
         instance_id,
         versions,
@@ -154,13 +153,11 @@ pub(crate) async fn set_shared_instance_sync_status(
     applied_version: Option<i32>,
     latest_version: Option<i32>,
     pool: &SqliteClient,
-) -> crate::Result<()> {
+) -> Result<(), RecordError> {
     let metadata =
         instance_rows::get_instance_metadata_by_id(instance_id, pool)
             .await?
-            .ok_or(crate::ErrorKind::InputError(
-                "unknown instance".to_string(),
-            ))?;
+            .ok_or(RecordError::NoInstance)?;
     let Some(mut attachment) = metadata.shared_instance else {
         return Ok(());
     };
@@ -177,7 +174,7 @@ pub(crate) async fn set_shared_instance_sync_status(
     pool.with_transaction(async |tx| {
         content_rows::upsert_content_set_sync_state(&sync_state, &mut *tx)
             .await?;
-        Ok::<_, crate::Error>(())
+        Ok::<_, RecordError>(())
     })
     .await?;
 
@@ -187,12 +184,12 @@ pub(crate) async fn set_shared_instance_sync_status(
 pub(crate) async fn mark_shared_instance_stale(
     instance_id: &str,
     pool: &SqliteClient,
-) -> crate::Result<()> {
+) -> Result<(), RecordError> {
     if let Some(sync_state) = stale_sync_state(instance_id, pool).await? {
         pool.with_transaction(async |tx| {
             content_rows::upsert_content_set_sync_state(&sync_state, &mut *tx)
                 .await?;
-            Ok::<_, crate::Error>(())
+            Ok::<_, RecordError>(())
         })
         .await?;
     }
@@ -202,7 +199,7 @@ pub(crate) async fn mark_shared_instance_stale(
 pub(crate) async fn stale_sync_state(
     instance_id: &str,
     pool: &SqliteClient,
-) -> crate::Result<Option<ContentSetSyncState>> {
+) -> Result<Option<ContentSetSyncState>, RecordError> {
     let Some(metadata) =
         instance_rows::get_instance_metadata_by_id(instance_id, pool).await?
     else {

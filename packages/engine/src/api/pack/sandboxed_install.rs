@@ -796,7 +796,9 @@ async fn install_kept_pack(
         apply_steps(state, metadata, &folder, worlds, &index, steps, &staged)
             .await?;
         content_rows::set_server_overrides(&state.pool, id, &turned_on).await?;
-        content_rows::set_skipped_files(&state.pool, id, set_id, &skipped).await
+        content_rows::set_skipped_files(&state.pool, id, set_id, &skipped)
+            .await?;
+        Ok(())
     }
     .await;
     let _ = tokio::fs::remove_dir_all(&staging).await;

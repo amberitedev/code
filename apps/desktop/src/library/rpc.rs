@@ -445,7 +445,7 @@ where
             async move {
                 let list = groups::list_groups(&db).await?;
                 let memberships = groups::list_memberships(&db).await?;
-                Ok(InstanceGroups {
+                Ok::<_, engine::Error>(InstanceGroups {
                     groups: list
                         .into_iter()
                         .map(|group| InstanceGroup {
@@ -473,8 +473,8 @@ fn invalid_name<E: From<InvalidGroupName>>(error: engine::Error) -> Failure<E> {
 }
 
 /// Reading or writing app.db failed: a bug, not an answer.
-fn die<E>(error: engine::Error) -> Failure<E> {
-    Failure::die(format!("{error:#}"))
+fn die<E>(error: impl Into<engine::Error>) -> Failure<E> {
+    Failure::die(format!("{:#}", error.into()))
 }
 
 fn not_written<E: From<FileNotWritten>>(reason: String) -> Failure<E> {
