@@ -564,7 +564,7 @@ impl Updater {
             hash.update(&chunk);
             file.write_all(&chunk).await?;
         }
-        file.sync_all().await?;
+        engine::util::io::finish(&mut file).await?;
         if size != candidate.file.size
             || hex::encode(hash.finalize()) != candidate.file.sha256
         {

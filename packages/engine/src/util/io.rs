@@ -7,7 +7,7 @@ use std::{
     path::Path,
 };
 use tempfile::NamedTempFile;
-use tokio::task::spawn_blocking;
+use tokio::{io::AsyncWriteExt, task::spawn_blocking};
 
 #[derive(Debug, thiserror::Error)]
 pub enum IOError {
@@ -377,6 +377,13 @@ pub fn sync_dir(folder: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
+/// Puts what was written to `file` on disk. A tokio file reports a failed write only at the next
+/// write or flush, so `sync_all` alone calls a cut-off file whole.
+pub async fn finish(file: &mut tokio::fs::File) -> std::io::Result<()> {
+    file.flush().await?;
+    file.sync_all().await
+}
+
 pub fn is_same_disk(old_dir: &Path, new_dir: &Path) -> Result<bool> {
     #[cfg(unix)]
     {
@@ -547,5 +554,22 @@ pub fn format_bytes(bytes: u64) -> String {
         format!("{bytes} B")
     } else {
         format!("{value:.1} {unit}")
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn a_file_whose_last_write_failed_is_not_finished() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("mod.jar");
+        std::fs::write(&path, "old").unwrap();
+        // Opened for reading only, so the write fails and a sync works.
+        let mut file = tokio::fs::File::open(&path).await.unwrap();
+        file.write_all(b"new").await.unwrap();
+
+        assert!(finish(&mut file).await.is_err());
     }
 }
