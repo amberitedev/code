@@ -45,6 +45,9 @@ const RECORDED: &str = "recorded-";
 /// The server looks for our note five times a second, but may be busy loading.
 const CONNECTS_WITHIN: Duration = Duration::from_secs(5);
 
+/// Longer than another start keeps the lock.
+const LOCKED_WITHIN: Duration = Duration::from_secs(30);
+
 #[derive(Debug, thiserror::Error)]
 pub enum StartError {
     #[error("this server is already running")]
@@ -54,6 +57,8 @@ pub enum StartError {
         .0.display()
     )]
     UnreadableFolder(PathBuf),
+    #[error("another program does not let go of {}", .0.display())]
+    Locked(PathBuf),
     /// Whether the last one still runs, or the one that just started. That one does not: a Java that
     /// nobody could write down ends itself.
     #[error(transparent)]
@@ -210,10 +215,10 @@ impl Start {
     /// that nobody can find.
     ///
     /// Java needs to write in [`java_folder`](Launch::java_folder) and to what is in there by then. The
-    /// rest of the run folder it only needs to list and read, also [`settings`](Launch::settings), which
-    /// only you may read at first. Do not let it write there: a mod could choose what
-    /// [`Server::kill`] ends, or keep every program from connecting. In the server's own folder it needs
-    /// to be allowed to lock a file.
+    /// rest of the run folder it only needs to list, and to read [`agent`](Launch::agent) and
+    /// [`settings`](Launch::settings) there. Give it no more: a mod that may write there chooses what
+    /// [`Server::kill`] ends, and on Windows one that may read a file can keep us from using it. In the
+    /// server's own folder it needs to be allowed to lock a file.
     ///
     /// On Unix it also needs a process group of its own for [`Server::kill`]. To end it
     /// you need to be allowed to, which takes more than a normal user when it runs as another one.
@@ -233,16 +238,14 @@ impl Start {
         if !java_can_read(&self.run_folder) {
             return Err(StartError::UnreadableFolder(self.run_folder.clone()));
         }
+        // Before the lock too, which a mod of that server may hold.
+        if Server::find(&self.run_folder).await?.is_some() {
+            return Err(StartError::AlreadyRunning);
+        }
         let path = self.run_folder.join("lock");
-        loop {
-            // On Windows, a mod that may read the lock can take it for as long as its server runs.
-            if Server::find(&self.run_folder).await?.is_some() {
-                return Err(StartError::AlreadyRunning);
-            }
-            let locked = clock::timeout(Duration::from_secs(1), lock(&path));
-            if let Ok(locked) = locked.await {
-                return Ok(locked?);
-            }
+        match clock::timeout(LOCKED_WITHIN, lock(&path)).await {
+            Ok(locked) => Ok(locked?),
+            Err(_) => Err(StartError::Locked(path)),
         }
     }
 
@@ -266,8 +269,8 @@ impl Start {
         }
         // Java 1 may be slow, and read what is there for Java 2. So it is told this itself.
         let id = secret()?;
-        create_new(&run_folder.join("copal-run-agent.jar"))?
-            .write_all(AGENT)?;
+        let agent = run_folder.join("copal-run-agent.jar");
+        create_new(&agent)?.write_all(AGENT)?;
         let mut settings = String::new();
         let _ = write!(
             settings,
@@ -287,7 +290,7 @@ impl Start {
         write_private(&settings_file, &settings)?;
 
         let mut option = OsString::from("-javaagent:");
-        option.push(run_folder.join("copal-run-agent.jar"));
+        option.push(&agent);
         option.push(format!("={id},"));
         option.push(&run_folder);
         let mut crash = OsString::from("-XX:ErrorFile=");
@@ -315,6 +318,7 @@ impl Start {
             folder: self.folder,
             run_folder: run_folder.clone(),
             java_folder,
+            agent,
             settings: settings_file,
             output,
         })?;
@@ -350,11 +354,14 @@ pub struct Launch {
     pub args: Vec<OsString>,
     /// Where to run it.
     pub folder: PathBuf,
-    /// Where it finds what we tell it. It has to list this and read what is in there.
+    /// Where it finds what we tell it. It has to list this.
     pub run_folder: PathBuf,
     /// Where it writes about itself, in the run folder.
     pub java_folder: PathBuf,
-    /// In the run folder too. It has a secret that lets anybody run commands on the server.
+    /// In the run folder too. It has to read this.
+    pub agent: PathBuf,
+    /// And this, which only you may read at first. It has a secret that lets anybody run commands on
+    /// the server.
     pub settings: PathBuf,
     /// For both its output and its errors. Open for appending, which it has to stay: the agent
     /// empties it when it gets too big.
@@ -651,8 +658,7 @@ fn language_has(_path: &Path) -> bool {
     true
 }
 
-/// Notes for an earlier run. One that stays does no harm,
-/// and a mod can make one that cannot be removed.
+/// Notes for an earlier run. One that stays does no harm.
 fn remove_notes(run_folder: &Path) -> io::Result<()> {
     for entry in fs::read_dir(run_folder)? {
         let name = entry?.file_name();
@@ -869,6 +875,9 @@ mod tests {
         assert!(matches!(refused, StartError::AlreadyRunning), "{refused}");
         java.kill().unwrap();
         java.wait().unwrap();
+        tokio::time::pause();
+        let refused = start().await.err().unwrap();
+        assert!(matches!(refused, StartError::Locked(_)), "{refused}");
         fs::remove_dir_all(&folder).unwrap();
     }
 

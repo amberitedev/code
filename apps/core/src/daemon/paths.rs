@@ -67,7 +67,7 @@ pub const FOLDERS: [Folder; 9] = [
     Folder {
         name: "servers",
         servers: ServersAccess::ReadWrite,
-        holds: "per server: world, mods, config. A mod can write here, and add files to its own run folder",
+        holds: "per server: world, mods, config. A mod can write here, and in the `java` folder of its own run folder",
     },
     Folder {
         name: "meta",
@@ -179,7 +179,7 @@ impl Paths {
     }
 
     /// The run folder copal-run uses for one server: how to reach it while it runs, what it prints,
-    /// and how it ended. The server can add files here, so Core trusts none that it did not write.
+    /// and how it ended. The server only writes in the `java` folder in it.
     pub fn minecraft(&self, server_id: &str) -> PathBuf {
         self.run(server_id).join("minecraft")
     }

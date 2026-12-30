@@ -315,12 +315,12 @@ mod platform {
         Ok(())
     }
 
-    /// `amberite-servers` may read what is in its own run folder.
+    /// `amberite-servers` may list its own run folder.
     pub fn create_run_folder(path: &Path, run_as: &RunAs) -> io::Result<()> {
         std::fs::create_dir_all(path)?;
         match run_as {
             RunAs::Core => Ok(()),
-            RunAs::Servers { .. } => folders::show_run_folder(path),
+            RunAs::Servers { .. } => folders::show(path),
         }
     }
 
@@ -417,6 +417,8 @@ mod platform {
                 }
             }
             RunAs::Servers { password } => {
+                folders::show(&launch.agent)?;
+                folders::show(&launch.settings)?;
                 folders::open_java_folder(&launch.java_folder)?;
                 folders::open_output(&Output::file(&launch.run_folder))?;
                 let token = logon(SERVERS, password)?;
