@@ -40,9 +40,7 @@ impl FileStamp {
 /// Returns the file's modification time as signed nanoseconds since the Unix
 /// epoch, reinterpreted as `u64` so pre-1970 timestamps stay distinct from one
 /// another and cast back to the correct negative `i64`.
-pub(crate) fn file_modified_at_ns(
-    metadata: &std::fs::Metadata,
-) -> std::io::Result<u64> {
+fn file_modified_at_ns(metadata: &std::fs::Metadata) -> std::io::Result<u64> {
     let signed_ns = match metadata
         .modified()?
         .duration_since(std::time::UNIX_EPOCH)

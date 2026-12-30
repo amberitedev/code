@@ -20,7 +20,6 @@ pub use self::change::{ContentOrigin, InstallContent};
 pub(crate) use self::embedded::{
     Embedded, infer_project_type_path, names_client_only,
 };
-pub(crate) use self::hashes::file_modified_at_ns;
 pub use self::hashes::{FileHashes, FileStamp};
 pub use self::install::{
     DownloadedProjectVersion, InstanceInstallProjectRequest, no_preferences,

@@ -1,5 +1,4 @@
 use crate::ErrorKind;
-use crate::saved::Freshness;
 use crate::state::{ContentProblem, ContentSourceKind, Engine, ProjectType};
 use crate::util::fetch;
 use anyhow::bail;
@@ -186,17 +185,6 @@ pub async fn add_project_from_path(
     crate::changes::instance(&state.pool, instance_id);
 
     Ok(project_path)
-}
-
-#[tracing::instrument(skip(state))]
-pub async fn is_file_on_modrinth(
-    state: &Engine,
-    path: &Path,
-) -> crate::Result<bool> {
-    let (_, hash) = fetch::sha1_file_async(path).await?;
-    let files = state.modrinth.files(&[&hash], Freshness::New).await?;
-
-    Ok(!files.is_empty())
 }
 
 #[tracing::instrument(skip(state))]
