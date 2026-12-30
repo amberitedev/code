@@ -1,16 +1,15 @@
 name: Dev Build
 
 # Builds the App and Core the way a checkout's dev stack runs them, under the key prewarm gives
-# that build, so `scripts/dev-runner.ts` downloads them instead of compiling. It builds main and
-# the newest push of every branch; a checkout takes main's builds and those of its own commits. A
-# checkout whose Rust matches none of them compiles its own.
+# that build, so `scripts/dev-runner.ts` downloads them instead of compiling. It builds main,
+# and a branch when asked; a checkout takes main's builds and those of its own commits. A checkout
+# whose Rust matches none of them compiles its own.
 
 on:
   push:
-    # Branches only: a tag's build would repeat its commit's.
-    branches: ['**']
+    branches: [main]
     # Everything but what the build never reads, so a new folder cannot be forgotten.
-    paths:
+    paths: &paths
       - '**'
       - '!*.md'
       - '!.agents/**'
@@ -33,6 +32,11 @@ on:
       - '!scripts/**'
       - scripts/dev-runner.ts
       - scripts/prewarm.ts
+  # GitHub's machines are few, so a branch builds only when somebody needs it: a pull request from its
+  # `ready` label on, or any branch by hand.
+  pull_request:
+    types: [labeled, synchronize]
+    paths: *paths
   workflow_dispatch:
 
 permissions:
@@ -44,12 +48,13 @@ permissions:
 # progress finishes and saves its output, and of the pushes that arrive meanwhile only the newest
 # waits its turn.
 concurrency:
-  group: dev-programs-${{ github.ref }}
+  group: dev-programs-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
   windows:
     name: Windows
+    if: github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'ready')
     runs-on: windows-latest
     defaults:
       run:
@@ -63,6 +68,8 @@ jobs:
         with:
           submodules: true
           persist-credentials: false
+          # The branch's own commit and not its merge with main, so the build is the one its checkout looks for.
+          ref: ${{ github.event.pull_request.head.sha }}
       - uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
         with:
           node-version-file: .nvmrc

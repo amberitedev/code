@@ -39,6 +39,7 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       rust: ${{ steps.filter.outcome == 'skipped' || steps.filter.outputs.rust == 'true' }}
+      live: ${{ github.event_name != 'pull_request' || steps.filter.outputs.live == 'true' }}
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
@@ -73,6 +74,13 @@ jobs:
               - packages/sharing/**
               - packages/sharing-storage/**
               - packages/sync/**
+              - .github/workflows/ci.yml
+            live:
+              - packages/contracts/src/modrinth*
+              - packages/client-runtime/src/modrinth*
+              - packages/shared/cases/modrinth-cache.json
+              - packages/modrinth-ui-dev/**
+              - apps/backend/src/accounts/mojang-keys*
               - .github/workflows/ci.yml
 
   checks:
@@ -161,10 +169,12 @@ jobs:
           key: typecheck-${{ github.sha }}
 
   # Our Modrinth contract against Modrinth's live spec, and modrinth-ui-dev against the App on
-  # Modrinth's main. It fails when Modrinth changes, not when we do, so it is its own job. To run it
-  # only on a schedule: `if: github.event_name == 'schedule'`.
+  # Modrinth's main. It fails when Modrinth changes, not when we do, so it is its own job, and a pull
+  # request runs it only when it touches what is tested. Main and the weekly run always do.
   live:
     name: Modrinth compatibility
+    needs: changes
+    if: needs.changes.outputs.live == 'true'
     runs-on: ${{ vars.CHECKS_RUNNER || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
