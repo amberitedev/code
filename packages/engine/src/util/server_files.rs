@@ -39,6 +39,13 @@ pub fn is_server_owned(path: &str, level_name: &str) -> bool {
     {
         return true;
     }
+    is_in_level(&path, level_name)
+}
+
+/// Whether `path` is in a folder of the world `level_name`, its nether and its end included, or is
+/// one.
+pub fn is_in_level(path: &str, level_name: &str) -> bool {
+    let path = fold_case(path);
     let level = level_name.trim_matches('/');
     [
         level.to_owned(),

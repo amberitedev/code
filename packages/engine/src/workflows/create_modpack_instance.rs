@@ -12,6 +12,7 @@ use crate::api::pack::install_from::{
     CreatePackLocation, get_local_pack_instance,
 };
 use crate::install::InstallPhaseId as Phase;
+use crate::install::new_worlds::NewWorlds;
 use crate::install::runner::{
     NewInstance, install_pack, modpack_details, modpack_instance,
 };
@@ -125,6 +126,7 @@ async fn install(
             if let Some(step) = super::stub::next(instance_id) {
                 return step.run().await;
             }
+            let worlds = NewWorlds::of(engine, instance_id).await?;
             install_pack(
                 &progress,
                 location,
@@ -134,8 +136,10 @@ async fn install(
                 engine,
                 false,
                 false,
+                &worlds,
             )
-            .await
+            .await?;
+            worlds.move_in(engine).await
         })
         .await
 }

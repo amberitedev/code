@@ -2,6 +2,7 @@ use crate::Engine;
 use crate::api::instance::CONFIG_FILE_EXTENSIONS;
 use crate::api::server_list::MODPACK_SERVER_PATHS;
 use crate::feeds::loading_try_for_each_concurrent;
+use crate::install::new_worlds::{Goes, NewWorlds, saved_world};
 use crate::install::{
     InstallPhaseDetails, InstallPhaseId, InstallProgress,
     InstallProgressReporter, InstallProgressSecondary,
@@ -501,15 +502,17 @@ fn extract_zip_entry(
     ))
 }
 
-pub(crate) fn install_zipped_mrpack_files_with_reporter(
-    state: &Engine,
+/// Gathers the pack's new worlds in `worlds`, for the caller to move in.
+pub(crate) fn install_zipped_mrpack_files_with_reporter<'a>(
+    state: &'a Engine,
     create_pack: CreatePack,
     ignore_lock: bool,
     reason: DownloadReason,
     reporter: InstallProgressReporter,
     ignore_modpack_servers: bool,
     preserve_icon: bool,
-) -> impl Future<Output = crate::Result<String>> + Send + '_ {
+    worlds: &'a NewWorlds,
+) -> impl Future<Output = crate::Result<String>> + Send + 'a {
     Box::pin(install_zipped_mrpack_files_with_reporter_inner(
         state,
         create_pack,
@@ -518,6 +521,7 @@ pub(crate) fn install_zipped_mrpack_files_with_reporter(
         reporter,
         ignore_modpack_servers,
         preserve_icon,
+        worlds,
     ))
 }
 
@@ -529,6 +533,7 @@ async fn install_zipped_mrpack_files_with_reporter_inner(
     reporter: InstallProgressReporter,
     ignore_modpack_servers: bool,
     preserve_icon: bool,
+    worlds: &NewWorlds,
 ) -> crate::Result<String> {
     let file = create_pack.file;
     let description = create_pack.description.clone();
@@ -643,6 +648,7 @@ async fn install_zipped_mrpack_files_with_reporter_inner(
             &file,
             &reporter,
             modpack_details,
+            worlds,
         )
         .await;
     }
@@ -736,6 +742,10 @@ async fn install_zipped_mrpack_files_with_reporter_inner(
                     content_context.mark_downloaded(project_size).await?;
                     return Ok(());
                 }
+                let Some(target) = worlds.target(&project_path)? else {
+                    content_context.mark_downloaded(project_size).await?;
+                    return Ok(());
+                };
 
                 let progress_key = project_path.clone();
                 let progress_context = content_context.clone();
@@ -860,10 +870,7 @@ async fn install_zipped_mrpack_files_with_reporter_inner(
                 } else {
                     let destination = state
                         .content_store
-                        .instance_path(
-                            &content_context.instance_path,
-                            &project_path,
-                        )
+                        .instance_path(&content_context.instance_path, &target)
                         .await?;
                     file.copy_to(&destination, &state.io_semaphore).await?;
                 }
@@ -929,10 +936,15 @@ async fn install_zipped_mrpack_files_with_reporter_inner(
                     "Skipping modpack override with an unsupported path: {filename}"
                 );
             }
+            let world_is_there = filename
+                .strip_prefix("overrides/")
+                .or_else(|| filename.strip_prefix("client-overrides/"))
+                .is_some_and(|path| worlds.goes(path) == Goes::Nowhere);
             (is_override
                 && !shadowed_sync_override
                 && !ignored_servers
-                && !unsupported_path)
+                && !unsupported_path
+                && !world_is_there)
                 .then(|| (index, file.clone()))
         })
         .collect::<Vec<_>>();
@@ -1016,6 +1028,12 @@ async fn install_zipped_mrpack_files_with_reporter_inner(
 			.or_else(|_| relative_override_file_path.strip_prefix("client-overrides"))
             .context(format!("failed to strip override prefix from override file path {relative_override_file_path}"))?;
 
+        let Some(target) =
+            worlds.target(relative_override_file_path.as_str())?
+        else {
+            continue;
+        };
+
         let managed = crate::state::content_store::is_managed_content_path(
             relative_override_file_path.as_str(),
         );
@@ -1031,10 +1049,7 @@ async fn install_zipped_mrpack_files_with_reporter_inner(
             None => {
                 state
                     .content_store
-                    .instance_path(
-                        &instance_path,
-                        relative_override_file_path.as_str(),
-                    )
+                    .instance_path(&instance_path, &target)
                     .await?
             }
         };
@@ -1359,6 +1374,9 @@ pub async fn remove_all_related_files(
                 .await?;
             continue;
         }
+        if saved_world(file.path.as_str()).is_some() {
+            continue;
+        }
         match io::remove_file(instance_full_path.join(file.path.as_str())).await
         {
             Ok(_) => (),
@@ -1383,7 +1401,9 @@ pub async fn remove_all_related_files(
             .strip_prefix("overrides")
             .or_else(|_| relative_override_file_path.strip_prefix("client-overrides"))
             .context(format!("failed to strip override prefix from override file path {relative_override_file_path}"))?;
-        if relative_override_file_path.as_str() == "options.txt" {
+        if relative_override_file_path.as_str() == "options.txt"
+            || saved_world(relative_override_file_path.as_str()).is_some()
+        {
             continue;
         }
         if crate::state::content_store::is_managed_content_path(
@@ -1426,6 +1446,7 @@ pub(crate) async fn remove_recorded_pack_files(
             continue;
         };
         if matches!(path.as_str(), "icon.png" | "options.txt")
+            || saved_world(path.as_str()).is_some()
             || crate::state::content_store::is_managed_content_path(
                 path.as_str(),
             )

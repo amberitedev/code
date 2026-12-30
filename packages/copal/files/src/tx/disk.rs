@@ -60,7 +60,7 @@ impl From<&Metadata> for There {
 pub(super) type Contents = BTreeMap<PathBuf, There>;
 
 /// Do `work`, again for a moment while another program holds what is at `path`.
-pub(super) fn patient<T>(
+pub fn patient<T>(
     path: &str,
     mut work: impl FnMut() -> io::Result<T>,
 ) -> io::Result<T> {

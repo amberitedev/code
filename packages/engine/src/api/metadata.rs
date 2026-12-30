@@ -40,6 +40,11 @@ impl GameVersions {
         }
     }
 
+    #[cfg(test)]
+    pub async fn save_minecraft(&self, versions: VersionManifest) {
+        self.minecraft.save(MinecraftVersions, versions).await;
+    }
+
     /// Forgets them all, so they are downloaded again.
     pub async fn clear(&self) -> crate::Result<()> {
         self.minecraft.clear().await?;

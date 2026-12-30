@@ -166,6 +166,13 @@ where
         Ok(answers)
     }
 
+    /// Saves `answer` as if it was just given.
+    #[cfg(test)]
+    pub async fn save(&self, key: K, answer: T) {
+        let answer = Exit::succeed(Dated::now(answer));
+        self.store.set_many(&[(key, answer)]).await.unwrap();
+    }
+
     /// Forgets every answer.
     pub async fn clear(&self) -> crate::Result<()> {
         Ok(self.store.clear().await?)

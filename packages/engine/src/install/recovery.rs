@@ -647,7 +647,7 @@ impl SharedInstanceUpdateRollback {
 }
 
 /// `path` as this system's disks compare it, which on Windows and macOS is without case.
-fn name_on_disk(path: &str) -> String {
+pub(super) fn name_on_disk(path: &str) -> String {
     if cfg!(any(windows, target_os = "macos")) {
         copal_files::fold_case(path)
     } else {
