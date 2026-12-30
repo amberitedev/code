@@ -386,18 +386,18 @@ fn logging(paths: &Paths, prefix: &str) {
         .max_log_files(7)
         .build(paths.logs())
         .ok();
-    let _ = tracing_subscriber::registry()
-        .with(
-            EnvFilter::try_from_default_env()
-                .unwrap_or_else(|_| EnvFilter::new("core_cli=info")),
-        )
-        .with(tracing_subscriber::fmt::layer())
-        .with(file.map(|file| {
-            tracing_subscriber::fmt::layer()
-                .with_ansi(false)
-                .with_writer(file)
-        }))
-        .try_init();
+    let _ =
+        tracing_subscriber::registry()
+            .with(EnvFilter::try_from_default_env().unwrap_or_else(|_| {
+                EnvFilter::new("core_cli=info,connect=info")
+            }))
+            .with(tracing_subscriber::fmt::layer())
+            .with(file.map(|file| {
+                tracing_subscriber::fmt::layer()
+                    .with_ansi(false)
+                    .with_writer(file)
+            }))
+            .try_init();
 }
 
 /// Hold the lock that keeps a second Core off this data folder, until the process exits.

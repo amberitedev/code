@@ -1,15 +1,14 @@
-//! This Core's address on the internet. Asked of the home router first (UPnP and NAT-PMP have a
-//! call for it), then of a public STUN server. Never of the backend.
+//! This computer's addresses: on its own network, and on the internet. The latter is asked of the
+//! home router first (UPnP and NAT-PMP have a call for it), then of a public STUN server.
 
 use std::{
     net::{IpAddr, Ipv4Addr, SocketAddr},
     time::Duration,
 };
 
-use connect::stun;
 use tokio::net::UdpSocket;
 
-use super::{is_public, router::Router};
+use crate::{ip::is_public, router::Router, stun};
 
 const STUN_TIMEOUT: Duration = Duration::from_secs(3);
 

@@ -53,7 +53,8 @@ impl Introducer for Nearby {
         let places = self.0.lock().expect("not poisoned").get(&core).copied();
         let Place { own, last } = places.unwrap_or_default();
         let mut candidates = Vec::new();
-        if let Some(own) = own {
+        // A Core lets nobody in from a public address without an introduction.
+        if let Some(own) = own.filter(|own| is_private(own.ip())) {
             // Listing the networks may wait for a router.
             let here =
                 tokio::task::spawn_blocking(move || on_own_network(own.ip()));
@@ -63,7 +64,11 @@ impl Introducer for Nearby {
         }
         if let Some(last) = last
             && is_private(last.ip())
-            && !candidates.contains(&last)
+            // Loopback is dialed alone, from a socket no firewall asks about.
+            && candidates.iter().all(|own| {
+                *own != last
+                    && own.ip().is_loopback() == last.ip().is_loopback()
+            })
         {
             candidates.push(last);
         }

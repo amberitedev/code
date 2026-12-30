@@ -25,12 +25,12 @@ clap = { workspace = true, features = ["derive"] }
 # Every prompt, spinner and step line the CLI shows in a terminal.
 cliclack = "0.5.7"
 color-eyre = { workspace = true }
-# The owner's devices reach the API with no port forwarded (`network::connect`).
-connect = { workspace = true }
+# The owner's devices reach the API with no port forwarded, and the router forwards the rest
+# (`network`).
+connect = { workspace = true, features = ["forwarding"] }
 # Colours for what cliclack does not draw itself. The version cliclack uses.
 console = "0.16.6"
 copal-files = { workspace = true }
-crab_nat = "0.8.1"
 dunce = { workspace = true }
 # The engine runs this Core's instances, as it runs the App's.
 engine = { workspace = true }
@@ -41,13 +41,11 @@ hex = { workspace = true }
 http-body-util = "0.1.3"
 hyper = { workspace = true, features = ["client", "http1"] }
 hyper-util = { workspace = true, features = ["client-legacy", "http1", "http2", "server-auto", "service", "tokio"] }
-igd-next = { version = "0.17.1", features = ["aio_tokio"] }
 # The ids Minecraft gives players on a server with `online-mode=false`.
 md-5 = "0.11.0"
 minecraft-meta-manifest = { workspace = true }
 # Checks the signature on the Core's release manifests.
 minisign-verify = "0.2.4"
-netdev = "0.46.3"
 rand = { workspace = true }
 rcgen = "0.14.7"
 reqwest = { workspace = true, features = ["json", "rustls-no-provider", "stream"] }

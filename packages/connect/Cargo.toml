@@ -4,12 +4,14 @@ edition.workspace = true
 
 # Direct connections between two programs with no port forwarded: both sides learn each other's
 # addresses from whoever introduces them, send toward each other so their routers let the other in,
-# and open QUIC pinned to each other's certificate. Also which IPs are public, and TLS pinned to a
-# certificate. It stands alone: of our crates it imports only rsfx, and nothing in it is about
-# Amberite. CI checks the first.
+# and open QUIC pinned to each other's certificate. Also which IPs are public, TLS pinned to a
+# certificate, and opening ports on the home router and this computer's firewall. It stands alone:
+# of our crates it imports only rsfx, and nothing in it is about Amberite. CI checks the first.
 [dependencies]
+crab_nat = { version = "0.8.1", optional = true }
 futures = { workspace = true }
 hex = { workspace = true }
+igd-next = { version = "0.17.1", features = ["aio_tokio"], optional = true }
 netdev = "0.46.3"
 quinn = { version = "0.11.12", default-features = false, features = ["runtime-tokio", "rustls-ring"] }
 rand = { workspace = true }
@@ -19,14 +21,27 @@ ring = "0.17.14"
 rsfx = { package = "rsfx-core", path = "../effect-rs/packages/effect/core", version = "0.1.0", default-features = false }
 # The ring backend avoids aws-lc-sys's CMake build on Windows.
 rustls = { workspace = true, features = ["ring", "std", "tls12"] }
+serde = { workspace = true, features = ["derive"], optional = true }
 sha2 = { workspace = true }
 # One socket for IPv6 and IPv4.
 socket2 = "0.6.5"
 thiserror = { workspace = true }
 tokio = { workspace = true, features = ["io-util", "macros", "net", "rt", "sync", "time"] }
+tracing = { workspace = true, optional = true }
 
 [dev-dependencies]
+serde_json = { workspace = true }
 tokio = { workspace = true, features = ["io-util", "macros", "net", "rt", "sync", "time"] }
+
+[target."cfg(target_os = \"linux\")".dependencies]
+nix = { version = "0.30.1", features = ["user"], optional = true }
+
+[target."cfg(windows)".dependencies]
+windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_System_Registry"], optional = true }
+
+[features]
+# Asking the router and this computer's own firewall to open ports, for a program that has some.
+forwarding = ["dep:crab_nat", "dep:igd-next", "dep:nix", "dep:serde", "dep:tracing", "dep:windows-sys"]
 
 [lints]
 workspace = true

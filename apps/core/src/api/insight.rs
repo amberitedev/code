@@ -2,6 +2,7 @@
 
 use std::sync::Arc;
 
+use connect::diagnosis::Case;
 use rsfx::rpc::{Failure, RpcContext, RpcServerBuilder};
 
 use super::{Core, busy, die, unary};
@@ -12,7 +13,7 @@ use crate::{
         GetMachine, GetMachineError,
     },
     network::{
-        diagnosis::{Case, Mark},
+        diagnosis::Mark,
         forward::{self, Report},
     },
     servers::{ServerError, memory, server_rows},
@@ -113,7 +114,7 @@ impl Core {
             server_id.clone(),
         );
         // Run to the end even if the caller leaves, so the next look finds the report.
-        tokio::spawn(async move { network.check(servers, id).await })
+        tokio::spawn(async move { network.check(&servers, &id).await })
             .await
             .map_err(die)?;
         self.servers.list_changed();

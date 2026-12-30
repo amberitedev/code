@@ -192,7 +192,6 @@ dependencies = [
  "connect",
  "console",
  "copal-files",
- "crab_nat",
  "dunce",
  "engine",
  "fs4",
@@ -201,12 +200,10 @@ dependencies = [
  "http-body-util",
  "hyper",
  "hyper-util",
- "igd-next",
  "libc",
  "md-5",
  "minecraft-meta-manifest",
  "minisign-verify",
- "netdev",
  "nix 0.30.1",
  "rand 0.10.3",
  "rcgen",
@@ -1455,19 +1452,26 @@ dependencies = [
 name = "connect"
 version = "0.0.0"
 dependencies = [
+ "crab_nat",
  "futures",
  "hex",
+ "igd-next",
  "netdev",
+ "nix 0.30.1",
  "quinn",
  "rand 0.10.3",
  "rcgen",
  "ring",
  "rsfx-core",
  "rustls",
+ "serde",
+ "serde_json",
  "sha2 0.11.1",
  "socket2",
  "thiserror 2.0.21",
  "tokio",
+ "tracing",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
