@@ -62,15 +62,15 @@ The server connects to your program, not the other way around. A program in a Wi
 
 ## How it works
 
-`Start` adds a small Java agent, `agent/`, to the server. It finds the method Minecraft's own RCON uses to run a command, by what the code does instead of by its name, so one agent fits every version and mod loader. Who is online and how long ticks take come from lists Minecraft already keeps for itself, found the same way. Tested on Windows, and 1.8.8 and older on Linux, with:
+`Start` adds a small Java agent, `agent/`, to the server. It finds the method Minecraft's own RCON uses to run a command, by what the code does instead of by its name, so one agent fits every version and mod loader. Who is online and how long ticks take come from lists Minecraft already keeps for itself, found the same way. Tested on Windows or Linux with:
 
-|          |                                                                       |
-| -------- | --------------------------------------------------------------------- |
-| Vanilla  | 1.6.4, 1.7.10, 1.8.9, 1.12.2, 1.16.5, 1.20.1, 1.21.1, 1.21.11, 26.4.1 |
-| Paper    | 1.7.10, 1.8.8, 1.12.2, 1.16.5, 1.20.1, 1.21.1, 1.21.11, 26.4.1        |
-| Fabric   | 1.16.5, 1.21.1, 26.4.1                                                |
-| Forge    | 1.7.10, 1.12.2, 1.20.1, 1.21.1                                        |
-| NeoForge | 21.1, 26.4.1                                                          |
+|          |                                                                               |
+| -------- | ----------------------------------------------------------------------------- |
+| Vanilla  | 1.6.4, 1.7.10, 1.8.9, 1.12.2, 1.16.5, 1.20.1, 1.21.1, 1.21.11, 26.4.1         |
+| Paper    | 1.7.10, 1.8.8, 1.9.4, 1.11.2, 1.12.2, 1.16.5, 1.20.1, 1.21.1, 1.21.11, 26.4.1 |
+| Fabric   | 1.16.5, 1.21.1, 26.4.1                                                        |
+| Forge    | 1.7.10, 1.12.2, 1.20.1, 1.21.1                                                |
+| NeoForge | 21.1, 26.4.1                                                                  |
 
 Before 1.8 it cannot tell who is online or how the server keeps up. The rest works.
 
