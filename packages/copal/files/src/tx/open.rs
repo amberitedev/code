@@ -167,7 +167,7 @@ impl Open {
         let on_disk = match &spot {
             Spot::Nothing => return Ok((There::Nothing, spot)),
             Spot::Disk(on_disk) => on_disk,
-            Spot::Item(index) => match &self.plan.items[*index].origin {
+            Spot::Item(index) => match &self.plan.items()[*index].origin {
                 Origin::Staged { .. } => {
                     let written = There::File {
                         size: 0,
@@ -196,10 +196,10 @@ impl Open {
         &mut self,
         change: impl FnOnce(&mut Self) -> Result<(), TxError>,
     ) -> Result<(), TxError> {
-        let planned = self.plan.items.len();
+        let planned = self.plan.items().len();
         let result = change(self);
         if result.is_err() {
-            self.plan.items.truncate(planned);
+            self.plan.truncate(planned);
         }
         result
     }
@@ -220,7 +220,7 @@ impl Open {
                 self.disk
                     .create_dir(&self.slot(slot))
                     .map_err(io_error(method, path))?;
-                self.plan.items.push(Item {
+                self.plan.add(Item {
                     slot,
                     origin: Origin::Directory,
                     place: Some(path.to_owned()),
@@ -270,7 +270,7 @@ impl Open {
             if there != There::Nothing {
                 open.plan.remove(&path, spot, there, HashMap::new());
             }
-            open.plan.items.push(Item {
+            open.plan.add(Item {
                 slot,
                 origin: Origin::Staged { sha256 },
                 place: Some(path.clone()),
@@ -305,17 +305,14 @@ impl Open {
             _ => None,
         };
         self.plan
-            .items
-            .iter()
-            .filter_map(|item| match (&item.origin, &item.place) {
-                (
-                    Origin::Disk {
-                        path: from,
-                        was: There::Directory,
-                        ..
-                    },
-                    Some(place),
-                ) if self.plan.within(place, path) => Some(from),
+            .inside(path)
+            .into_iter()
+            .filter_map(|index| match &self.plan.items()[index].origin {
+                Origin::Disk {
+                    path: from,
+                    was: There::Directory,
+                    ..
+                } => Some(from),
                 _ => None,
             })
             .chain(itself)
