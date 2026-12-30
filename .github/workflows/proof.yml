@@ -1,0 +1,71 @@
+name: Proof (temporary)
+# Tries a branch's Core as an installed service with a real Minecraft server. Never merged.
+on:
+  push:
+    branches: ['tmp/core-proof-**']
+permissions:
+  contents: read
+  actions: read
+env:
+  CARGO_TERM_COLOR: always
+  SQLX_OFFLINE: true
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      CARGO_INCREMENTAL: 1
+      AMBERITE_ENV: staging
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with: { submodules: true, persist-credentials: false }
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            target
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: rust-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-${{ github.sha }}
+          restore-keys: rust-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-
+      - run: node scripts/ci-restore-mtimes.ts target/ci-mtimes.json
+      - run: corepack enable && pnpm install --frozen-lockfile --filter . --filter '@amberite/contracts...' --filter '@rsfx/codegen...'
+      - run: cargo build -p amberite-core --locked && strip -o core-cli target/debug/core-cli
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with: { name: core-linux, path: core-cli }
+  linux:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix: { include: [{ minecraft: '1.12.2', level: '' }, { minecraft: '1.21.1', level: 'minecraft:flat' }, { minecraft: '1.12.2', level: 'minecraft:flat' }] }
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with: { persist-credentials: false }
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: { name: core-linux }
+      - run: chmod +x core-cli && node .github/proof/proof.mjs core-cli
+        env: { PROOF_MC: '${{ matrix.minecraft }}', PROOF_LEVEL: '${{ matrix.level }}' }
+  windows:
+    if: false
+    runs-on: windows-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix: { minecraft: ['1.21.1', '1.12.2'] }
+    defaults: { run: { shell: bash } }
+    env:
+      GH_TOKEN: ${{ github.token }}
+      PROOF_MC: ${{ matrix.minecraft }}
+      PROOF_LEVEL: ''
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
+        with: { node-version-file: .nvmrc }
+      - run: |
+          run=$(gh run list --workflow dev-programs.yml --branch "$(cat .github/proof/branch)" --status success --limit 1 --json databaseId --jq '.[0].databaseId')
+          gh run view "$run" --json headSha,url --jq '.headSha+" "+.url'
+          gh run download "$run" --dir programs
+          cp "$(find programs -name core-cli.exe | head -1)" core-cli.exe
+      - run: node .github/proof/proof.mjs core-cli.exe
