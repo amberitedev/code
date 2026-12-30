@@ -850,7 +850,7 @@ impl Files {
 
     /// Put staged files in place, all or none: each `(path, staged)` goes to `path` unless the
     /// instance's kind refuses one ([`FileGuard`]).
-    async fn place<E>(
+    pub(crate) async fn place<E>(
         &self,
         id: &str,
         placed: Vec<(String, PathBuf)>,
@@ -954,9 +954,7 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::rpc::engine_rpcs::{
-        ExtractInstanceZipError, WriteInstanceFileError,
-    };
+    use crate::engine_rpcs::{ExtractInstanceZipError, WriteInstanceFileError};
     use crate::state::tests::{add_instance, engine};
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::time::Duration;

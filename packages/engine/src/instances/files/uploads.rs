@@ -507,7 +507,7 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::rpc::engine_rpcs::AddInstanceUploadChunkError;
+    use crate::engine_rpcs::AddInstanceUploadChunkError;
 
     #[tokio::test(start_paused = true)]
     async fn an_upload_an_hour_without_a_request_goes_with_its_folder() {

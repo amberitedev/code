@@ -337,7 +337,7 @@ impl Steps {
                     InstallFailed {
                         phase: steps.runs.phase(&steps.execution_id),
                         kind: crate::rpc::failure_kind(&error),
-                        cause: crate::rpc::shared::cause(&error),
+                        cause: crate::failure::cause(&error),
                     }
                 })
         }

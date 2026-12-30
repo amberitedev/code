@@ -1,7 +1,6 @@
 //! Conversions of the engine's types that every part of the contract shares.
 
 use rsfx::import;
-use rsfx::rpc::Failure;
 use rsfx::schema::JsonCodec;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
