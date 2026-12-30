@@ -64,6 +64,9 @@ pub enum RemoteError {
     /// The connection broke before the answer, as it does when the server ends.
     #[error("the server is gone")]
     Disconnected,
+    /// Everybody is in who can be, or that one address has too many connections.
+    #[error("there are too many players")]
+    Full,
     /// We could not ask it to connect to us.
     #[error(transparent)]
     Io(#[from] io::Error),

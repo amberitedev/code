@@ -579,9 +579,8 @@ impl Server {
         key: &[u8],
     ) -> Result<(), RemoteError> {
         let from = made_up(key, real);
-        let _place = Place::take(&self.here, from)
-            .ok_or_else(|| io::Error::other("too many players"))?;
-        Ok(self.relay(port).await?.tcp(player, from).await?)
+        let _place = Place::take(&self.here, from).ok_or(RemoteError::Full)?;
+        self.relay(port).await?.tcp(player, from).await
     }
 
     /// The same as [`bring_in`](Self::bring_in) for UDP, such as of a voice mod, and for everybody who

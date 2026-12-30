@@ -19,6 +19,7 @@ use tokio::{
     io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, copy, split},
     net::UdpSocket,
     sync::mpsc,
+    time::Instant,
 };
 
 use crate::{
@@ -55,6 +56,7 @@ pub struct Relay {
 struct Talker {
     packets: mpsc::Sender<Vec<u8>>,
     from: Ipv4Addr,
+    came: Instant,
     /// Said more than one thing. A packet with a false address is mostly the only one.
     stays: bool,
 }
@@ -65,7 +67,7 @@ impl Relay {
         &self,
         player: impl AsyncRead + AsyncWrite,
         from: Ipv4Addr,
-    ) -> io::Result<()> {
+    ) -> Result<(), RemoteError> {
         let inside = self.open(Through::Tcp, from).await?;
         let (mut from_server, mut to_server) = split(inside);
         let (mut from_player, mut to_player) = split(player);
@@ -73,8 +75,8 @@ impl Relay {
             left = copy(&mut from_player, &mut to_server) => {
                 left?;
             }
-            // A pipe that the server closed can be an error too. What it said before has been sent.
-            _ = pass_on(&mut from_server, &mut to_player) => {
+            passed = pass_on(&mut from_server, &mut to_player) => {
+                passed?;
                 to_player.shutdown().await?;
             }
         }
@@ -111,9 +113,13 @@ impl Relay {
                         continue;
                     }
                     if talking.len() >= MOST_AT_ONCE {
-                        // Whoever has only said one thing makes room, for the next packet.
+                        // Whoever has only said one thing makes room, for the next packet. The oldest,
+                        // as somebody new had no time yet to say more.
                         if known.len() >= MOST_AT_ONCE {
-                            let quiet = known.iter().find(|(_, one)| !one.stays);
+                            let quiet = known
+                                .iter()
+                                .filter(|(_, one)| !one.stays)
+                                .min_by_key(|(_, one)| one.came);
                             if let Some(quiet) = quiet.map(|(real, _)| *real) {
                                 known.remove(&quiet);
                             }
@@ -126,7 +132,7 @@ impl Relay {
                     }
                     let (packets, said) = mpsc::channel(PACKETS_WAITING);
                     let _ = packets.try_send(packet);
-                    known.insert(real, Talker { packets, from, stays: false });
+                    known.insert(real, Talker { packets, from, came: Instant::now(), stays: false });
                     talking.push(async move {
                         if let Ok(inside) = self.open(Through::Udp, from).await {
                             let hear = async |packet: &[u8]| {
@@ -153,18 +159,17 @@ impl Relay {
         &self,
         through: Through,
         from: Ipv4Addr,
-    ) -> io::Result<impl AsyncRead + AsyncWrite + use<>> {
+    ) -> Result<impl AsyncRead + AsyncWrite + use<>, RemoteError> {
         let meeting = Meeting::new(&self.sandbox)?;
         let opens = async {
             self.remote
                 .open(through, &meeting.random, from, self.port)
-                .await
-                .map_err(io::Error::other)?;
-            meeting.with(&self.token).await
+                .await?;
+            Ok(meeting.with(&self.token).await?)
         };
         clock::timeout(OPENS_WITHIN, opens)
             .await
-            .map_err(io::Error::other)?
+            .map_err(|_| RemoteError::TimedOut)?
     }
 }
 
@@ -211,10 +216,10 @@ async fn pass_on(
 ) -> io::Result<()> {
     let mut bytes = vec![0; COPY_BYTES];
     loop {
-        let length = from.read(&mut bytes).await?;
-        if length == 0 {
+        // A pipe that the server closed can be an error too.
+        let Ok(length @ 1..) = from.read(&mut bytes).await else {
             return Ok(());
-        }
+        };
         clock::timeout(STUCK_FOR, async {
             to.write_all(&bytes[..length]).await?;
             to.flush().await
