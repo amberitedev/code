@@ -1,15 +1,14 @@
-use super::content_rows::project_type_from_str;
 use crate::state::ProjectType;
-use rsfx::sql::Transaction;
+use rsfx::sql::{SqlError, Transaction};
 use sqlx::{Executor, Sqlite};
 
 rsfx::import!({ ContentGroup } from "@amberite/contracts/engine");
 
 /// The instance's groups of every kind, each kind's in the order they are shown.
-pub(crate) async fn get_content_groups<'e, E>(
+pub(super) async fn list<'e, E>(
     instance_id: &str,
     exec: E,
-) -> crate::Result<Vec<ContentGroup>>
+) -> Result<Vec<ContentGroup>, SqlError>
 where
     E: Executor<'e, Database = Sqlite>,
 {
@@ -40,7 +39,17 @@ where
         if groups.last().is_none_or(|group| group.id != row.id) {
             groups.push(ContentGroup {
                 id: row.id,
-                project_type: project_type_from_str(&row.content_type)?.into(),
+                project_type: ProjectType::from_name(&row.content_type)
+                    .ok_or_else(|| {
+                        sqlx::Error::Decode(
+                            format!(
+                                "unknown content type {}",
+                                row.content_type
+                            )
+                            .into(),
+                        )
+                    })?
+                    .into(),
                 name: row.name,
                 item_keys: Vec::new(),
             });
@@ -52,11 +61,11 @@ where
     Ok(groups)
 }
 
-pub(crate) async fn get_content_group_ids(
+pub(super) async fn ids(
     instance_id: &str,
     project_type: ProjectType,
     tx: &mut Transaction<Sqlite>,
-) -> crate::Result<Vec<String>> {
+) -> Result<Vec<String>, SqlError> {
     let content_type = project_type.get_name();
     Ok(sqlx::query_scalar!(
         "
@@ -72,13 +81,13 @@ pub(crate) async fn get_content_group_ids(
 }
 
 /// Adds the group before the others of its kind.
-pub(crate) async fn insert_first_content_group(
+pub(super) async fn insert_first(
     id: &str,
     instance_id: &str,
     project_type: ProjectType,
     name: &str,
     tx: &mut Transaction<Sqlite>,
-) -> crate::Result<()> {
+) -> Result<(), SqlError> {
     let content_type = project_type.get_name();
     sqlx::query!(
         "
@@ -107,12 +116,12 @@ pub(crate) async fn insert_first_content_group(
 }
 
 /// Whether the instance had the group.
-pub(crate) async fn rename_content_group<'e, E>(
+pub(super) async fn rename<'e, E>(
     instance_id: &str,
     id: &str,
     name: &str,
     exec: E,
-) -> crate::Result<bool>
+) -> Result<bool, SqlError>
 where
     E: Executor<'e, Database = Sqlite>,
 {
@@ -128,11 +137,11 @@ where
 }
 
 /// Whether the instance had the group. Its memberships go with it.
-pub(crate) async fn delete_content_group<'e, E>(
+pub(super) async fn delete<'e, E>(
     instance_id: &str,
     id: &str,
     exec: E,
-) -> crate::Result<bool>
+) -> Result<bool, SqlError>
 where
     E: Executor<'e, Database = Sqlite>,
 {
@@ -146,11 +155,11 @@ where
     Ok(result.rows_affected() > 0)
 }
 
-pub(crate) async fn set_content_group_display_order(
+pub(super) async fn set_display_order(
     id: &str,
     display_order: i64,
     tx: &mut Transaction<Sqlite>,
-) -> crate::Result<()> {
+) -> Result<(), SqlError> {
     sqlx::query!(
         "UPDATE instance_content_groups SET display_order = ? WHERE id = ?",
         display_order,
@@ -162,13 +171,13 @@ pub(crate) async fn set_content_group_display_order(
 }
 
 /// Moves the item to the group, out of the one it was in.
-pub(crate) async fn upsert_content_group_membership(
+pub(super) async fn set_member(
     instance_id: &str,
     project_type: ProjectType,
     item_key: &str,
     group_id: &str,
     tx: &mut Transaction<Sqlite>,
-) -> crate::Result<()> {
+) -> Result<(), SqlError> {
     let content_type = project_type.get_name();
     sqlx::query!(
         "
@@ -187,12 +196,12 @@ pub(crate) async fn upsert_content_group_membership(
     Ok(())
 }
 
-pub(crate) async fn delete_content_group_membership(
+pub(super) async fn remove_member(
     instance_id: &str,
     project_type: ProjectType,
     item_key: &str,
     tx: &mut Transaction<Sqlite>,
-) -> crate::Result<()> {
+) -> Result<(), SqlError> {
     let content_type = project_type.get_name();
     sqlx::query!(
         "

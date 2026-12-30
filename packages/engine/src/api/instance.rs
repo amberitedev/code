@@ -1,7 +1,6 @@
 //! Theseus instance management interface
 
 mod content;
-mod content_groups;
 mod content_list;
 mod export_mrpack;
 mod files;
@@ -28,11 +27,6 @@ pub use self::content::{
     set_content_side, set_content_sides_unlocked, sync_content_files,
     watch_content,
 };
-pub use self::content_groups::{
-    create_content_group, delete_content_group, rename_content_group,
-    set_content_group_memberships, set_content_group_order,
-    watch_content_groups,
-};
 pub(crate) use self::content_list::InstanceContentSnapshot;
 pub use self::content_list::get_content_list;
 pub(crate) use self::export_mrpack::get_mrpack_environment;
@@ -49,7 +43,7 @@ pub use self::icon::{
 pub(crate) use self::icon::{cache_icon, cache_icon_from_path};
 pub use self::icon::{edit_icon_image, read_icon, remove_icon};
 pub use self::install::{get_optimal_jre_key, get_recommended_java_version};
-pub use self::lifecycle::{create, edit, link_server, remove, unlink_server};
+pub use self::lifecycle::{create, edit, remove};
 pub use self::paths::{get_full_path, get_mod_full_path};
 pub use self::projects::{
     InstallProjectWithDependenciesRequest, add_project_from_path,

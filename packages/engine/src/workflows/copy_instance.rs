@@ -141,7 +141,7 @@ async fn copy(
                 engine,
             )
             .await?;
-            crate::changes::instance(engine, id);
+            crate::changes::instance(&engine.pool, id);
             Ok(())
         })
         .await

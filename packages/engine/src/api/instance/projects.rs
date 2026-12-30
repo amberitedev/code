@@ -39,7 +39,7 @@ pub async fn update_project(
         .content_changed(state, instance_id, &[project_path, &path])
         .await;
     if !skip_send_event.unwrap_or(false) {
-        crate::changes::instance(state, instance_id);
+        crate::changes::instance(&state.pool, instance_id);
     }
 
     Ok(path)
@@ -68,7 +68,7 @@ pub async fn add_project_from_version(
         .hooks()
         .content_installed(state, instance_id, &project_path)
         .await;
-    crate::changes::instance(state, instance_id);
+    crate::changes::instance(&state.pool, instance_id);
 
     Ok(project_path)
 }
@@ -168,7 +168,7 @@ pub async fn switch_project_version_with_dependencies(
         .hooks()
         .content_changed(state, instance_id, &[project_path, &path])
         .await;
-    crate::changes::instance(state, &metadata.instance.id);
+    crate::changes::instance(&state.pool, &metadata.instance.id);
 
     Ok(path)
 }
@@ -193,7 +193,7 @@ pub async fn add_project_from_path(
         .hooks()
         .content_installed(state, instance_id, &project_path)
         .await;
-    crate::changes::instance(state, instance_id);
+    crate::changes::instance(&state.pool, instance_id);
 
     Ok(project_path)
 }
@@ -247,7 +247,7 @@ pub async fn toggle_disable_project(
         .hooks()
         .content_changed(state, instance_id, &[project])
         .await;
-    crate::changes::instance(state, instance_id);
+    crate::changes::instance(&state.pool, instance_id);
 
     Ok(res)
 }
@@ -270,7 +270,7 @@ pub async fn remove_project(
         .hooks()
         .content_changed(state, instance_id, &[project])
         .await;
-    crate::changes::instance(state, instance_id);
+    crate::changes::instance(&state.pool, instance_id);
 
     Ok(())
 }
@@ -291,7 +291,7 @@ pub async fn set_project_locked(
         state,
     )
     .await?;
-    crate::changes::instance(state, instance_id);
+    crate::changes::instance(&state.pool, instance_id);
 
     Ok(())
 }

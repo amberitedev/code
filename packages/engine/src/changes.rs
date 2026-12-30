@@ -4,6 +4,7 @@
 
 use crate::feeds::ChangedPaths;
 use crate::state::Engine;
+use rsfx::sql_sqlite::SqliteClient;
 
 rsfx::import!({
     ShareList, SharedInstanceSummary
@@ -49,8 +50,8 @@ pub mod keys {
 }
 
 /// An instance was made, edited or removed. Screenshots read again too: they show its name.
-pub fn instance(engine: &Engine, instance_id: &str) {
-    engine.pool.reactivity().invalidate([
+pub fn instance(pool: &SqliteClient, instance_id: &str) {
+    pool.reactivity().invalidate([
         keys::INSTANCES.to_owned(),
         keys::instance(instance_id),
         keys::SCREENSHOTS.to_owned(),
@@ -67,10 +68,8 @@ pub fn content(engine: &Engine, instance_id: &str) {
 
 /// An instance's content groups changed, or went with it. Its content did not, so nobody reads
 /// that again.
-pub fn content_groups(engine: &Engine, instance_id: &str) {
-    engine
-        .pool
-        .reactivity()
+pub fn content_groups(pool: &SqliteClient, instance_id: &str) {
+    pool.reactivity()
         .invalidate([keys::content_groups(instance_id)]);
 }
 

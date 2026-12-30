@@ -68,7 +68,7 @@ pub async fn invite_shared_instance_users(
                         .await?,
                 )
             };
-            crate::changes::instance(state, instance_id);
+            crate::changes::instance(&state.pool, instance_id);
             crate::changes::share(state, instance_id);
 
             SharedInstanceUsers::of(users.as_ref())
@@ -111,7 +111,7 @@ pub async fn create_shared_instance_invite_link(
             )
             .await?;
 
-            crate::changes::instance(state, instance_id);
+            crate::changes::instance(&state.pool, instance_id);
             crate::changes::share(state, instance_id);
 
             Ok(SharedInstanceInviteLink {
@@ -160,7 +160,7 @@ pub async fn revoke_shared_instance_invite(
             ensure_owner(&attachment)?;
 
             delete_remote_invite(&attachment.id, &invite_id, state).await?;
-            crate::changes::instance(state, instance_id);
+            crate::changes::instance(&state.pool, instance_id);
             crate::changes::share(state, instance_id);
             Ok(())
         })
@@ -198,7 +198,7 @@ pub async fn remove_shared_instance_users(
                 delete_remote_instance(&attachment.id, state).await?;
                 crate::state::clear_shared_instance(instance_id, &state.pool)
                     .await?;
-                crate::changes::instance(state, instance_id);
+                crate::changes::instance(&state.pool, instance_id);
                 crate::changes::share(state, instance_id);
                 super::history::forget_share_history(&attachment.id, state)
                     .await?;
@@ -214,7 +214,7 @@ pub async fn remove_shared_instance_users(
                         .await?,
                 )
             };
-            crate::changes::instance(state, instance_id);
+            crate::changes::instance(&state.pool, instance_id);
             crate::changes::share(state, instance_id);
 
             SharedInstanceUsers::of(users.as_ref())

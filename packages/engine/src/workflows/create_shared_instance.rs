@@ -115,7 +115,7 @@ async fn attach(
     data: &SharedInstanceInstallData,
 ) -> crate::Result<()> {
     attach_pending_shared_instance(instance_id, data, &engine.pool).await?;
-    crate::changes::instance(engine, instance_id);
+    crate::changes::instance(&engine.pool, instance_id);
     Ok(())
 }
 
@@ -136,7 +136,7 @@ async fn install(
                 .await?;
             finalize_shared_instance_attachment(instance_id, data, engine)
                 .await?;
-            crate::changes::instance(engine, instance_id);
+            crate::changes::instance(&engine.pool, instance_id);
             Ok(())
         })
         .await

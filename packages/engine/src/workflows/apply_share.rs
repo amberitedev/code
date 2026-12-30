@@ -147,7 +147,7 @@ async fn update(
             apply_shared_instance_update(&progress, engine, id, share).await?;
             restore_disabled_projects(id, disabled, engine).await?;
             finalize_shared_instance_attachment(id, share, engine).await?;
-            crate::changes::instance(engine, id);
+            crate::changes::instance(&engine.pool, id);
             crate::changes::share(engine, id);
             Ok(())
         })

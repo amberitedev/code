@@ -130,7 +130,7 @@ async fn restore(
             &engine.pool,
         )
         .await?;
-        crate::changes::instance(&engine, &instance_id);
+        crate::changes::instance(&engine.pool, &instance_id);
         Ok(())
     })
     .await;

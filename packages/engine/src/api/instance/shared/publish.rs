@@ -36,7 +36,7 @@ pub async fn unpublish_shared_instance(
             super::history::forget_share_history(&attachment.id, state).await?;
             detach_local_shared_instance(instance_id, metadata.link, state)
                 .await?;
-            crate::changes::instance(state, instance_id);
+            crate::changes::instance(&state.pool, instance_id);
             crate::changes::share(state, instance_id);
 
             Ok(())
@@ -85,7 +85,7 @@ pub async fn unlink_shared_instance(
 
             detach_local_shared_instance(instance_id, metadata.link, state)
                 .await?;
-            crate::changes::instance(state, instance_id);
+            crate::changes::instance(&state.pool, instance_id);
             crate::changes::share(state, instance_id);
 
             Ok(())
@@ -167,7 +167,7 @@ pub async fn publish_shared_instance(
             ),
         )
         .await?;
-    crate::changes::instance(state, instance_id);
+    crate::changes::instance(&state.pool, instance_id);
     crate::changes::share(state, instance_id);
 
     shared_attachment(instance_id, state).await?.ok_or(
@@ -255,7 +255,7 @@ pub async fn get_shared_instance_publish_preview(
             )
             .await?
             {
-                crate::changes::instance(state, instance_id);
+                crate::changes::instance(&state.pool, instance_id);
                 crate::changes::share(state, instance_id);
             }
             Ok::<_, crate::Error>(())
@@ -1619,7 +1619,7 @@ async fn ensure_owner_up_to_date(
             &state.pool,
         )
         .await?;
-        crate::changes::instance(state, instance_id);
+        crate::changes::instance(&state.pool, instance_id);
         crate::changes::share(state, instance_id);
         return Ok(());
     }
@@ -1636,7 +1636,7 @@ async fn ensure_owner_up_to_date(
         &state.pool,
     )
     .await?;
-    crate::changes::instance(state, instance_id);
+    crate::changes::instance(&state.pool, instance_id);
     crate::changes::share(state, instance_id);
     bail!(crate::ErrorKind::SharedInstanceOwnerBehind)
 }

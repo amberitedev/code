@@ -1091,7 +1091,7 @@ pub(crate) async fn reset_orphaned_install_stages(
             &state.pool,
         )
         .await?;
-        crate::changes::instance(state, &instance.id);
+        crate::changes::instance(&state.pool, &instance.id);
     }
     Ok(())
 }

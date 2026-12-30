@@ -280,7 +280,7 @@ async fn installed(engine: &Engine, instance_id: &str) -> crate::Result<()> {
     )
     .await?;
     engine.hooks().installed(engine, instance_id).await;
-    crate::changes::instance(engine, instance_id);
+    crate::changes::instance(&engine.pool, instance_id);
     Ok(())
 }
 

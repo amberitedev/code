@@ -172,7 +172,7 @@ async fn put_back(
     }
     discard_instance_update_backup(&staging, id, engine).await?;
     if exists {
-        crate::changes::instance(engine, id);
+        crate::changes::instance(&engine.pool, id);
     }
     Ok(())
 }
