@@ -51,7 +51,7 @@ pub enum TxError {
     #[error(transparent)]
     Platform(PlatformError),
     /// Someone changed `path` meanwhile. Their file stays. Where ours cannot go back to its place,
-    /// it is beside it as `<path>.old`.
+    /// it is beside it as `<path>.old`, with a number when that is taken, or at the top of the folder.
     #[error("{path} was changed by someone else meanwhile")]
     Conflict { path: String },
     /// A transaction could not be ended, such as when another program holds one of its files. The
@@ -169,7 +169,8 @@ impl TxFileSystem {
     /// Run `body`, whose changes stay when it returns `Ok`. On `Err`, or when this is dropped, the
     /// folder goes back to how it was, unless the log says that the transaction was committed.
     ///
-    /// Do not start another one on this folder inside `body`: it waits for this one.
+    /// Do not start another one on this folder inside `body`: it waits for this one. A
+    /// [`TxError::Conflict`] can also come from one that a crash left, before `body` runs.
     pub async fn with_transaction<A, E>(
         &self,
         body: impl AsyncFnOnce(&mut Transaction) -> Result<A, E>,
@@ -330,6 +331,9 @@ async fn go_back(
 ///
 /// Once they are committed, a file that [`Self::remove`] or [`Self::write_file`] took away is gone
 /// for good. Only the caller knows whether it was the last copy, so decide that first.
+///
+/// A change whose future was dropped may still be planned, so return `Err` when you stop waiting for
+/// one.
 ///
 /// Paths are relative to the folder, with `/` between their parts.
 pub struct Transaction {

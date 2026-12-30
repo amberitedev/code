@@ -1222,10 +1222,15 @@ mod windows {
             }
         });
         let fs = builder(dir.path(), &power).make().await.unwrap();
-        let busy = fs.with_transaction(async |tx| change(tx).await).await;
-        assert_eq!(
-            platform_tag(&busy.unwrap_err()),
-            Some(SystemErrorTag::Busy)
+        let busy = fs
+            .with_transaction(async |tx| change(tx).await)
+            .await
+            .unwrap_err();
+        assert_eq!(platform_tag(&busy), Some(SystemErrorTag::Busy));
+        assert!(
+            busy.to_string()
+                .contains("mods/lithium.jar is open in another"),
+            "{busy}"
         );
         assert_eq!(tree(dir.path()), old());
         assert!(held.lock().unwrap().take().is_some());

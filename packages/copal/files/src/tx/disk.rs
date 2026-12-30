@@ -86,13 +86,24 @@ impl Disk {
     /// Make one change.
     fn change<T>(
         &self,
-        #[cfg_attr(not(test), allow(unused_variables))] what: &'static str,
+        what: &'static str,
         path: &str,
+        change: impl FnMut() -> io::Result<T>,
+    ) -> io::Result<T> {
+        self.change_naming(path, what, path, change)
+    }
+
+    /// As [`Self::change`], where an error for a held file names `held`.
+    fn change_naming<T>(
+        &self,
+        held: &str,
+        #[cfg_attr(not(test), allow(unused_variables))] what: &'static str,
+        #[cfg_attr(not(test), allow(unused_variables))] path: &str,
         change: impl FnMut() -> io::Result<T>,
     ) -> io::Result<T> {
         #[cfg(test)]
         self.power.spend(what, path)?;
-        let done = patient(path, change)?;
+        let done = patient(held, change)?;
         #[cfg(test)]
         self.power.done()?;
         Ok(done)
@@ -222,7 +233,9 @@ impl Disk {
         to: &str,
         touched: &mut Touched,
     ) -> io::Result<()> {
-        self.change("rename", to, || {
+        // The other one is a slot, which tells no one what to close.
+        let held = if to.starts_with(HOME) { from } else { to };
+        self.change_naming(held, "rename", to, || {
             let (from_dir, from_name) = self.folder.parent(from)?;
             let (to_dir, to_name) = self.folder.parent(to)?;
             // First, so that an error always means that nothing moved.
