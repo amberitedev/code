@@ -195,6 +195,7 @@ fn act(action: &str) -> std::io::Result<String> {
         "read" => _ = std::fs::read(argument)?,
         "write" => std::fs::write(argument, "written")?,
         "list" => _ = std::fs::read_dir(argument)?,
+        "append" => _ = std::fs::File::options().append(true).open(argument)?,
         "hold" | "park" => return Ok("holding".into()),
         "connect" => {
             _ = TcpStream::connect((
@@ -374,6 +375,53 @@ async fn blocks_beat_what_the_command_gives() {
     command.rules.never = vec![PathRule::HardBlock(folder)];
     let env = SandboxEnv::new().await.unwrap();
     env.spawn(command).await.unwrap_err();
+}
+
+#[cfg_attr(target_os = "linux", ignore = "needs `bwrap` and `xdg-dbus-proxy`")]
+#[tokio::test]
+async fn output_goes_to_a_file_that_no_rule_gives() {
+    let fixture = Fixture::new();
+    let path = fixture.dir.path().join("output.log");
+    let output = std::fs::File::options()
+        .append(true)
+        .create(true)
+        .open(&path)
+        .unwrap();
+    let mut command = fixture.command(
+        "a",
+        &[
+            action("append", path.display()),
+            action("variable", ACTIONS),
+        ],
+    );
+    command.stdout = SandboxStdio::File(output);
+    let mut child = SandboxEnv::new()
+        .await
+        .unwrap()
+        .spawn(command)
+        .await
+        .unwrap();
+    assert!(child.stdout.is_none());
+    child.wait().await.unwrap();
+    let mut output = std::fs::File::open(&path).map(BufReader::new).unwrap();
+    assert_ne!(next_result(&mut output), OK);
+    assert_eq!(next_result(&mut output), OK);
+}
+
+#[cfg(unix)]
+#[cfg_attr(target_os = "linux", ignore = "needs `bwrap` and `xdg-dbus-proxy`")]
+#[tokio::test]
+async fn its_process_group_is_the_whole_sandbox() {
+    let fixture = Fixture::new();
+    let mut command = fixture.command("a", &["park".into()]);
+    command.die_with_parent = false;
+    let mut sandbox = fixture.start(command).await;
+    assert_eq!(sandbox.next(), "holding");
+    let group = -(sandbox.child.id().unwrap() as libc::pid_t);
+    assert_eq!(unsafe { libc::kill(group, libc::SIGKILL) }, 0);
+    // Its output ends only once every process inside has.
+    sandbox.results.read_to_end(&mut Vec::new()).unwrap();
+    assert!(!sandbox.child.wait().await.unwrap().success());
 }
 
 #[cfg(target_os = "macos")]

@@ -216,6 +216,12 @@ fn spawn(
             stdin_read = Some(HANDLE(owned.as_raw_handle()));
             handles_to_close.push(owned);
         }
+        SandboxStdio::File(file) => {
+            let handle =
+                duplicate_handle_as_inheritable(HANDLE(file.as_raw_handle()))?;
+            handles_to_close.push(to_owned_handle(handle)?);
+            stdin_read = Some(handle);
+        }
     }
     match stdout {
         SandboxStdio::Pipe => {
@@ -232,6 +238,12 @@ fn spawn(
             };
             stdout_write = Some(HANDLE(owned.as_raw_handle()));
             handles_to_close.push(owned);
+        }
+        SandboxStdio::File(file) => {
+            let handle =
+                duplicate_handle_as_inheritable(HANDLE(file.as_raw_handle()))?;
+            handles_to_close.push(to_owned_handle(handle)?);
+            stdout_write = Some(handle);
         }
         SandboxStdio::Null => {
             stdout_write = Some(null_device);
@@ -260,6 +272,12 @@ fn spawn(
             };
             stderr_write = Some(HANDLE(owned.as_raw_handle()));
             handles_to_close.push(owned);
+        }
+        SandboxStdio::File(file) => {
+            let handle =
+                duplicate_handle_as_inheritable(HANDLE(file.as_raw_handle()))?;
+            handles_to_close.push(to_owned_handle(handle)?);
+            stderr_write = Some(handle);
         }
         SandboxStdio::Null => {
             stderr_write = Some(null_device);

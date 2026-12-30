@@ -88,6 +88,10 @@ pub fn spawn(
             stdin_read = Some(read.as_raw_fd());
             fds_to_drop.push(read.into());
         }
+        SandboxStdio::File(file) => {
+            stdin_read = Some(file.as_raw_fd());
+            fds_to_drop.push(file.into());
+        }
     }
     match stdout {
         SandboxStdio::Pipe => {
@@ -95,6 +99,10 @@ pub fn spawn(
             stdout_read = Some(read);
             stdout_write = Some(write.as_raw_fd());
             fds_to_drop.push(write.into());
+        }
+        SandboxStdio::File(file) => {
+            stdout_write = Some(file.as_raw_fd());
+            fds_to_drop.push(file.into());
         }
         SandboxStdio::Null => {
             stdout_write = Some(dev_null);
@@ -107,6 +115,10 @@ pub fn spawn(
             stderr_read = Some(read);
             stderr_write = Some(write.as_raw_fd());
             fds_to_drop.push(write.into());
+        }
+        SandboxStdio::File(file) => {
+            stderr_write = Some(file.as_raw_fd());
+            fds_to_drop.push(file.into());
         }
         SandboxStdio::Null => {
             stderr_write = Some(dev_null);
@@ -176,6 +188,12 @@ pub fn spawn(
         }
         unsafe { libc::_exit(1) }
     }
+
+    // The child does so too. Whoever is first, it has one when this returns.
+    #[cfg(target_os = "macos")]
+    unsafe {
+        libc::setpgid(child_pid, child_pid)
+    };
 
     if double_fork {
         let mut status = 0 as libc::c_int;
@@ -414,6 +432,7 @@ fn exec(
     sandbox_profile: CString,
     sandbox_params: RawStringVec,
 ) -> anyhow::Result<()> {
+    cvt(unsafe { libc::setpgid(0, 0) }).context("making a process group")?;
     if let Some(workdir) = workdir {
         cvt_r(|| unsafe { libc::chdir(workdir) })
             .context("setting working directory")?;
