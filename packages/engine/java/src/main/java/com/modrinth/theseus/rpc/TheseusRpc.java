@@ -34,12 +34,14 @@ public final class TheseusRpc {
         this.handlers = handlers.build();
     }
 
-    public static void connectAndStart(String host, int port, RpcHandlers handlers) throws IOException {
+    public static void connectAndStart(String host, int port, String token, RpcHandlers handlers) throws IOException {
         if (RPC.get() != null) {
             throw new IllegalStateException("Can only connect to RPC once");
         }
 
         final Socket socket = new Socket(host, port);
+        // The launcher talks to nobody who does not say this first
+        socket.getOutputStream().write((token + '\n').getBytes(StandardCharsets.UTF_8));
         final TheseusRpc rpc = new TheseusRpc(socket, handlers);
         final Thread mainThread = new Thread(rpc::mainThread, "Theseus RPC Main");
         final Thread readThread = new Thread(rpc::readThread, "Theseus RPC Read");

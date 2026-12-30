@@ -12,7 +12,7 @@ use crate::state::{
 use copal_install::meta::minecraft::{LoggingConfiguration, LoggingSide};
 use copal_install::version::ResolvedVersion as VersionInfo;
 use copal_sandbox::{
-    PathRule, SandboxStdio,
+    LocalPrograms, PathRule, SandboxStdio,
     api::{SandboxApiChild, SandboxApiLauncher, SandboxApiService},
     minecraft::{MinecraftCommand, MinecraftLoggingConfig},
 };
@@ -23,15 +23,13 @@ use uuid::Uuid;
 
 const THESEUS_MINECRAFT_LAUNCHER_MAIN_CLASS: &str =
     "com.modrinth.theseus.MinecraftLaunch";
-const SANDBOX_API_PORT: u16 = 28881;
 /// The one Windows identity of every sandbox. Changing it asks each person for an administrator again.
 const SANDBOX_NAME: &str = "AmberiteMinecraftSandbox";
 
 static LOGIN_HANDLER: LazyLock<Arc<SimpleLoginHandler>> =
     LazyLock::new(Default::default);
-static SERVICE: LazyLock<SandboxApiService> = LazyLock::new(|| {
-    SandboxApiService::new(SANDBOX_API_PORT, LOGIN_HANDLER.clone())
-});
+static SERVICE: LazyLock<SandboxApiService> =
+    LazyLock::new(|| SandboxApiService::new(LOGIN_HANDLER.clone()));
 
 #[derive(Default)]
 struct SimpleLoginHandler {
@@ -55,24 +53,24 @@ pub(super) fn prepare_session(
     uuid: Uuid,
     access_token: String,
     sandboxed: bool,
-) -> Session {
+) -> crate::Result<Session> {
     if !sandboxed {
-        return Session {
+        return Ok(Session {
             access_token,
             child: None,
-        };
+        });
     }
 
     LOGIN_HANDLER
         .sessions
         .lock()
         .insert(uuid, access_token.into());
-    let child = SERVICE.clone().start(uuid);
+    let child = SERVICE.clone().start(uuid)?;
 
-    Session {
+    Ok(Session {
         access_token: child.get_dummy_access_token().to_string(),
         child: Some(child),
-    }
+    })
 }
 
 /// Whether a launch should run in the sandbox under `settings`.
@@ -176,6 +174,7 @@ pub(super) struct CommandInput<'a> {
     pub java_agent: PathBuf,
     pub classpath: Vec<PathBuf>,
     pub rpc_address: SocketAddr,
+    pub rpc_token: Uuid,
     pub instance_path: PathBuf,
     pub jvm_args: Vec<String>,
     pub game_args: Vec<String>,
@@ -203,10 +202,17 @@ pub(super) fn prepare_command(
     classpath.push(input.java_agent.clone());
     classpath.extend(input.classpath);
 
+    let mut local_programs = LocalPrograms::default();
+    let rpc_address = if session.child.is_some() {
+        local_programs.allow(input.rpc_address)
+    } else {
+        input.rpc_address
+    };
     let mut jvm_args = input.jvm_args;
     jvm_args.extend([
-        format!("-Dmodrinth.internal.ipc.host={}", input.rpc_address.ip()),
-        format!("-Dmodrinth.internal.ipc.port={}", input.rpc_address.port()),
+        format!("-Dmodrinth.internal.ipc.host={}", rpc_address.ip()),
+        format!("-Dmodrinth.internal.ipc.port={}", rpc_address.port()),
+        format!("-Dmodrinth.internal.ipc.token={}", input.rpc_token),
     ]);
 
     // Theseus needs reflective access to the game's main class across modules.
@@ -261,6 +267,7 @@ pub(super) fn prepare_command(
         .push(input.directories.libraries_dir());
     command.read_write_paths = input.granted_paths.read_write;
     command.allow_network = input.allow_network;
+    command.local_programs = local_programs;
     command.path_rules = vec![
         // Holds, unless the data directory was moved, the host's database
         PathRule::HardBlock(input.directories.config_dir.clone()),

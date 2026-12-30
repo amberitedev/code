@@ -12,6 +12,8 @@ const INPUTS: &[&str] = &[
     "agent/gradle",
     "agent/settings.gradle",
     "agent/src",
+    "../run/agent/src/main/java/copal/run/agent/Pipe.java",
+    "../run/agent/src/main/java/copal/run/agent/Proof.java",
 ];
 
 fn main() {

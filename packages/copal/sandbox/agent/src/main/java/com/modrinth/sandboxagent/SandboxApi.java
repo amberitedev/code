@@ -17,9 +17,9 @@ public class SandboxApi {
     private final String sandboxApiAuthorization;
     private final String baseUrl;
 
-    public SandboxApi(String secret, int port) {
+    public SandboxApi(String secret, String address) {
         this.sandboxApiAuthorization = "Bearer " + secret;
-        this.baseUrl = "http://127.0.0.1:" + port;
+        this.baseUrl = "http://" + address;
     }
 
     public static SandboxApi getOrInit() {
@@ -30,13 +30,12 @@ public class SandboxApi {
 		if (secret.isEmpty()) {
 			throw new RuntimeException("Missing -Dmodrinth.sandboxagent.secret argument");
 		}
-		String portStr = System.getProperty("modrinth.sandboxagent.port", "");
-		if (portStr.isEmpty()) {
-			throw new RuntimeException("Missing -Dmodrinth.sandboxagent.port argument");
+		String address = System.getProperty("modrinth.sandboxagent.address", "");
+		if (address.isEmpty()) {
+			throw new RuntimeException("Missing -Dmodrinth.sandboxagent.address argument");
 		}
-		int port = Integer.parseInt(portStr);
 
-		sandboxApi = new SandboxApi(secret, port);
+		sandboxApi = new SandboxApi(secret, address);
 		return sandboxApi;
     }
 

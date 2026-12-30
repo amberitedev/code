@@ -931,7 +931,7 @@ pub async fn launch_minecraft(
             credentials.uuid,
             credentials.access_token.clone(),
             sandboxed,
-        );
+        )?;
 
         let game_args = args::get_minecraft_arguments(
             args.get(&d::minecraft::ArgumentType::Game)
@@ -962,6 +962,7 @@ pub async fn launch_minecraft(
                 java_agent: main_class_path,
                 classpath,
                 rpc_address: rpc_server.address(),
+                rpc_token: rpc_server.token(),
                 instance_path: instance_path.clone(),
                 jvm_args,
                 game_args,

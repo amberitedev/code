@@ -58,6 +58,7 @@ pub(crate) mod appcontainer;
 mod drag_intercept;
 mod home;
 mod lock;
+mod relay;
 pub(crate) mod runas;
 mod sid;
 #[cfg(test)]

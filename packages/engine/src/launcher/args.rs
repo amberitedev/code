@@ -19,6 +19,7 @@ const TEMPORARY_REPLACE_CHAR: &str = "\n";
 const LAUNCHER_MANAGED_JVM_ARGUMENTS: &[&str] = &[
     "-Dmodrinth.internal.ipc.host",
     "-Dmodrinth.internal.ipc.port",
+    "-Dmodrinth.internal.ipc.token",
 ];
 
 fn quick_play(quick_play: &QuickPlayType) -> QuickPlay {
