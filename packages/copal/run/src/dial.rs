@@ -257,8 +257,10 @@ mod tests {
                 let note = loop {
                     let note = fs::read_dir(&looks).unwrap().next();
                     let note = note.map(|note| note.unwrap().file_name());
-                    if note.is_some() && note != before {
-                        break note.unwrap();
+                    if let Some(note) = note
+                        && before.as_ref() != Some(&note)
+                    {
+                        break note;
                     }
                 };
                 before = Some(note.clone());
