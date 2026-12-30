@@ -63,6 +63,9 @@ final class SafeWriteTransformer implements ClassFileTransformer {
     private static final String REPLACES =
             "FileOutputStream.<init> ?(?,OutputStream)V File.exists File.delete File.renameTo ";
     private static final String LOCKS = "FileOutputStream.<init> DataOutputStream.<init> DataOutputStream.writeLong ";
+    /** Bukkit gives a new world an id, once. */
+    private static final String NAMES =
+            "FileOutputStream.<init> DataOutputStream.<init> UUID.getMostSignificantBits DataOutputStream.writeLong ";
 
     @Override
     public byte[] transform(
@@ -170,7 +173,7 @@ final class SafeWriteTransformer implements ClassFileTransformer {
     private static boolean force(ClassNode node, MethodNode method) {
         String calls = Calls.of(node, method) + " ";
         int opens = calls.indexOf("FileOutputStream.<init>");
-        if (opens < 0 || calls.startsWith(LOCKS, opens)) {
+        if (opens < 0 || calls.startsWith(LOCKS, opens) || calls.startsWith(NAMES, opens)) {
             return false;
         }
         if (!calls.startsWith(REPLACES, opens)) {
