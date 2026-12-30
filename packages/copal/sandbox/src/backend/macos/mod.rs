@@ -1,5 +1,6 @@
 use std::{
     ffi::{CString, OsString},
+    fmt::Write as _,
     os::unix::ffi::OsStringExt,
     path::{Path, PathBuf},
     sync::Arc,
@@ -486,9 +487,10 @@ fn network(
     }
     for program in programs {
         let port = program.real.port();
-        profile.push_str(&format!(
-            "(allow network-outbound (remote ip \"localhost:{port}\"))\n"
-        ));
+        _ = writeln!(
+            profile,
+            "(allow network-outbound (remote ip \"localhost:{port}\"))"
+        );
     }
     profile
 }

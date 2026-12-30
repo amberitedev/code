@@ -173,7 +173,8 @@ fn spawn(
         registry_keys,
         environment: _,
         internet,
-        this_computer,
+        // Belongs to the identity: `allow_this_computer`
+        this_computer: _,
         // Every AppContainer has these
         desktop: _,
         portals: _,
@@ -543,15 +544,6 @@ fn spawn(
                 .into_iter()
                 .chain(relay_options)
                 .map(Into::into),
-        );
-    }
-
-    if this_computer
-        && !reaches_this_computer(&identity.as_psid(), false)
-            .context("reading AppContainer network isolation")?
-    {
-        tracing::warn!(
-            "starting a sandbox that can't connect to other programs on this computer, which an administrator has to allow"
         );
     }
 

@@ -115,11 +115,15 @@ impl SandboxApiChild {
 
     /// Arguments which make the game use the sandbox api, when running it with the
     /// sandbox agent. `address` is the one it has inside of the sandbox.
-    pub fn get_jvm_arguments(
-        &self,
-        address: SocketAddr,
-        requests: &Requests,
-    ) -> Vec<String> {
+    pub fn get_jvm_arguments(&self, address: SocketAddr) -> Vec<String> {
+        let requests = self
+            .0
+            .inner
+            .lock()
+            .children_by_secret
+            .get(&self.0.secret)
+            .map(|child| child.requests.clone())
+            .unwrap_or_default();
         let mut args = vec![
             format!("-Dmodrinth.sandboxagent.secret={}", self.0.secret),
             format!("-Dmodrinth.sandboxagent.address={address}"),
@@ -127,8 +131,8 @@ impl SandboxApiChild {
             "-Dmodrinth.sandboxagent.transform.openuri=true".to_owned(),
         ];
         for (transform, allowed) in [
-            ("dragdrop", exposes_dropped_files(requests)),
-            ("filedialog", shows_file_dialogs(requests)),
+            ("dragdrop", exposes_dropped_files(&requests)),
+            ("filedialog", shows_file_dialogs(&requests)),
         ] {
             if allowed {
                 args.push(format!(
@@ -156,7 +160,8 @@ impl SandboxApiChild {
         args
     }
 
-    /// What the game can ask for, which is nothing until this is called.
+    /// What the game can ask for, which is nothing until this is called. Its JVM arguments depend on
+    /// it.
     pub fn set_requests(&self, requests: Requests) {
         if let Some(child) = self
             .0

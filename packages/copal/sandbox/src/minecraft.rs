@@ -304,12 +304,11 @@ pub async fn setup_minecraft_command(
             .into(),
         );
 
-        let requests = &minecraft.rules.requests;
-        child.set_requests(requests.clone());
+        child.set_requests(minecraft.rules.requests.clone());
         let address = local_programs.allow(child.get_address());
         args.extend(
             child
-                .get_jvm_arguments(address, requests)
+                .get_jvm_arguments(address)
                 .into_iter()
                 .map(Into::into),
         );

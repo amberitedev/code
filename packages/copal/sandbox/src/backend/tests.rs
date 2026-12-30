@@ -169,10 +169,8 @@ fn inside() {
     let Ok(actions) = std::env::var(ACTIONS) else {
         return;
     };
-    // Dropped at the end, so what an action made is there for as long as this runs.
-    let mut kept = Vec::<Box<dyn std::any::Any>>::new();
     for action in actions.lines() {
-        let result = match act(action, &mut kept) {
+        let result = match act(action) {
             Ok(result) => result,
             Err(err) if err.kind() == std::io::ErrorKind::PermissionDenied => {
                 DENIED.to_owned()
@@ -191,21 +189,12 @@ fn inside() {
     }
 }
 
-fn act(
-    action: &str,
-    #[cfg_attr(
-        not(windows),
-        expect(
-            unused_variables,
-            reason = "only actions of Windows keep something"
-        )
-    )]
-    kept: &mut Vec<Box<dyn std::any::Any>>,
-) -> std::io::Result<String> {
+fn act(action: &str) -> std::io::Result<String> {
     let (name, argument) = action.split_once(' ').unwrap_or((action, ""));
     match name {
         "read" => _ = std::fs::read(argument)?,
         "write" => std::fs::write(argument, "written")?,
+        "list" => _ = std::fs::read_dir(argument)?,
         "hold" | "park" => return Ok("holding".into()),
         "connect" => {
             _ = TcpStream::connect((
@@ -219,7 +208,7 @@ fn act(
             }
         }
         #[cfg(windows)]
-        _ => return super::windows::tests::act(action, kept),
+        _ => return super::windows::tests::act(action),
         #[cfg(not(windows))]
         _ => panic!("unknown action {action}"),
     }
@@ -244,7 +233,7 @@ fn rows(fixture: &Fixture, port: u16) -> Vec<Row> {
         folders: _,
         registry_keys: _,
         environment: _,
-        // Alone it only opens other computers, and a test needs none of those.
+        // Only that it opens nothing here. A test doesn't connect to other computers.
         internet: _,
         this_computer: _,
         desktop: _,
@@ -281,6 +270,15 @@ fn rows(fixture: &Fixture, port: u16) -> Vec<Row> {
             // Nobody gave the permission that Windows needs for it.
             works: !cfg!(windows),
         },
+        #[cfg(not(target_os = "linux"))]
+        Row {
+            rules: SandboxRules {
+                internet: true,
+                ..Default::default()
+            },
+            action: action("connect", port),
+            works: false,
+        },
         #[cfg(windows)]
         Row {
             rules: SandboxRules {
@@ -290,14 +288,22 @@ fn rows(fixture: &Fixture, port: u16) -> Vec<Row> {
             action: action("read-registry", registry_key(fixture)),
             works: true,
         },
-        #[cfg(target_os = "linux")]
+        // Windows doesn't need it.
+        #[cfg(not(windows))]
         Row {
             rules: SandboxRules {
                 desktop: true,
                 ..Default::default()
             },
-            // Where the sound server is.
-            action: action("variable", "PULSE_SERVER"),
+            // Sound plugins, and files that the player picked.
+            action: action(
+                "list",
+                if cfg!(target_os = "macos") {
+                    "/Library/Audio/Plug-Ins"
+                } else {
+                    "/run/flatpak/doc"
+                },
+            ),
             works: true,
         },
     ]
@@ -333,16 +339,14 @@ async fn each_rule_allows_one_thing_and_nothing_works_without_one() {
     for (action, result) in actions.iter().zip(&closed) {
         assert_ne!(result, OK, "{action} without a rule");
     }
-    for (index, row) in rows.into_iter().enumerate() {
+    for row in rows {
         let results = fixture.results(row.rules, &actions).await;
-        for (other, action) in actions.iter().enumerate() {
-            let works = other == index && row.works;
+        for (action, result) in actions.iter().zip(&results) {
             assert_eq!(
-                results[other] == OK,
-                works,
-                "{action} with the rule for {}: {}",
-                row.action,
-                results[other]
+                result == OK,
+                *action == row.action && row.works,
+                "{action} with the rule for {}: {result}",
+                row.action
             );
         }
     }
@@ -369,4 +373,21 @@ async fn blocks_beat_what_the_command_gives() {
     command.rules.never = vec![PathRule::HardBlock(folder)];
     let env = SandboxEnv::new().await.unwrap();
     env.spawn(command).await.unwrap_err();
+}
+
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn a_local_program_can_be_reached_without_the_rest_of_this_computer() {
+    let fixture = Fixture::new();
+    let [given, other] = [(); 2]
+        .map(|()| TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap());
+    let [given, other] = [&given, &other].map(|it| it.local_addr().unwrap());
+    let actions = [given, other].map(|it| action("connect", it.port()));
+    let mut command = fixture.command("a", &actions);
+    command.rules.internet = true;
+    command.local_programs.allow(given);
+    let mut sandbox = fixture.start(command).await;
+    assert_eq!(sandbox.next(), OK);
+    assert_ne!(sandbox.next(), OK);
+    sandbox.finish().await;
 }

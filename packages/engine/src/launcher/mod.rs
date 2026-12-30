@@ -866,6 +866,7 @@ pub async fn launch_minecraft(
         .context("syncing instance content files")?;
     // Before the locks, as it can wait for a person.
     if sandbox_settings.allow_network
+        && wrapper.is_none()
         && sandbox::should_sandbox(
             sandbox_settings,
             &content_set.id,

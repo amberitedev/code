@@ -595,10 +595,7 @@ fn any_other_sandbox_ends_with_its_starter() {
 }
 
 /// What only a sandbox on Windows is asked to do.
-pub(in crate::backend) fn act(
-    action: &str,
-    kept: &mut Vec<Box<dyn std::any::Any>>,
-) -> std::io::Result<String> {
+pub(in crate::backend) fn act(action: &str) -> std::io::Result<String> {
     let (name, argument) = action.split_once(' ').unwrap_or((action, ""));
     let number = || argument.parse::<u32>().unwrap();
     unsafe {
@@ -617,7 +614,8 @@ pub(in crate::backend) fn act(
             "listen" => {
                 let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
                 let port = listener.local_addr()?.port();
-                kept.push(Box::new(listener));
+                // It listens for as long as the sandbox runs.
+                std::mem::forget(listener);
                 return Ok(port.to_string());
             }
             "open-pipe" => {
