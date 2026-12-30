@@ -1596,3 +1596,89 @@ fn validate_shared_instance_external_file_name(
 
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::state::tests::{add_instance, engine};
+
+    fn sha1(text: &str) -> String {
+        sha1_smol::Sha1::from(text).digest().to_string()
+    }
+
+    /// Members of an adventure map's share get the map once. Then it is theirs.
+    #[tokio::test]
+    async fn a_share_places_a_whole_world_and_leaves_one_played_in_alone() {
+        const ID: &str = "local:member";
+        let dir = tempfile::tempdir().unwrap();
+        let engine = engine(dir.path().join("app")).await;
+        add_instance(&engine, ID, "member").await;
+        let link = crate::state::EditInstance {
+            link: Some(shared_instance_link(None)),
+            ..Default::default()
+        };
+        crate::state::edit_instance(ID, link, &engine)
+            .await
+            .unwrap();
+        let metadata =
+            crate::state::get_instance(ID, &engine.pool).await.unwrap();
+        let set = metadata.unwrap().applied_content_set;
+        let instance = engine.directories.instances_dir().join("member");
+        std::fs::create_dir_all(&instance).unwrap();
+        let read =
+            |path: &str| std::fs::read_to_string(instance.join(path)).ok();
+        let write = |path: &str, text: &str| {
+            let path = instance.join(path);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text).unwrap();
+        };
+        // Files the version sends, those it still shares, and those that left it.
+        let apply = async |sent: &[(&str, &str)], left: &[(&str, &str)]| {
+            let files = sent.iter().map(|(path, text)| {
+                let local = dir.path().join(sha1(text));
+                std::fs::write(&local, text).unwrap();
+                serde_json::json!({
+                    "file_name": path, "file_type": CONFIG_FILE_TYPE, "url": "",
+                    "file_size": text.len(), "sha1": sha1(text), "local": local,
+                })
+            });
+            let left = left.iter().map(|(path, text)| {
+                serde_json::json!({
+                    "file_name": path, "file_size": text.len(), "sha1": sha1(text),
+                })
+            });
+            let data = serde_json::from_value(serde_json::json!({
+                "shared_instance_id": "share", "manager_id": null,
+                "name": "Friends", "version": 2, "modrinth_ids": [],
+                "external_files": files.collect::<Vec<_>>(),
+                "removed_config_files": left.collect::<Vec<_>>(),
+                "modpack": null, "game_version": set.game_version,
+                "loader": set.loader, "loader_version": set.loader_version,
+            }))
+            .unwrap();
+            let progress = engine.workflows.runs.progress("run");
+            apply_shared_instance_update(&progress, &engine, ID, &data)
+                .await
+                .unwrap();
+        };
+        const LEVEL: &str = "saves/Map/level.dat";
+        const REGION: &str = "saves/Map/region/a.mca";
+
+        apply(&[(LEVEL, "made"), (REGION, "made"), ("a.txt", "one")], &[])
+            .await;
+        assert_eq!(read(LEVEL).as_deref(), Some("made"));
+        assert_eq!(read(REGION).as_deref(), Some("made"));
+
+        write(LEVEL, "played");
+        write("saves/Map/playerdata/me.dat", "played");
+        apply(&[(LEVEL, "remade"), ("a.txt", "two")], &[(REGION, "made")])
+            .await;
+        assert_eq!(read("a.txt").as_deref(), Some("two"));
+        assert_eq!(read(LEVEL).as_deref(), Some("played"));
+        assert_eq!(read(REGION).as_deref(), Some("made"));
+        assert_eq!(
+            read("saves/Map/playerdata/me.dat").as_deref(),
+            Some("played")
+        );
+    }
+}

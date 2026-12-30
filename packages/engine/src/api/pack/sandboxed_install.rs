@@ -1391,6 +1391,55 @@ mod server_pack_tests {
     }
 
     #[tokio::test(flavor = "multi_thread")]
+    async fn a_pack_places_whole_worlds_and_leaves_the_ones_played_in_alone() {
+        const FILES: [&str; 3] =
+            ["world/level.dat", "world/region/a.mca", "lobby/level.dat"];
+        let server = server().await;
+        server
+            .install(
+                "",
+                &[
+                    ("overrides/world/level.dat", b"made"),
+                    ("overrides/world/region/a.mca", b"made"),
+                    ("overrides/lobby/level.dat", b"made"),
+                    ("overrides/config/a.toml", b"one"),
+                ],
+            )
+            .await;
+        for path in FILES {
+            assert_eq!(server.read(path).as_deref(), Some("made"), "{path}");
+        }
+        assert_eq!(server.rows().await, rows(&[("config/a.toml", false)]));
+
+        for path in FILES {
+            server.write(path, "played");
+        }
+        server.write("lobby/playerdata/me.dat", "played");
+        server
+            .install(
+                "",
+                &[
+                    ("overrides/world/level.dat", b"remade"),
+                    ("overrides/world/region/a.mca", b"remade"),
+                    ("overrides/world/region/b.mca", b"remade"),
+                    ("overrides/lobby/level.dat", b"remade"),
+                    ("overrides/lobby/region/b.mca", b"remade"),
+                    ("overrides/config/a.toml", b"two"),
+                ],
+            )
+            .await;
+        // The next one has neither world.
+        server.install("", &[]).await;
+
+        assert_eq!(server.read("config/a.toml"), None, "the pack dropped it");
+        for path in FILES.iter().chain(&["lobby/playerdata/me.dat"]) {
+            assert_eq!(server.read(path).as_deref(), Some("played"), "{path}");
+        }
+        assert_eq!(server.read("world/region/b.mca"), None);
+        assert_eq!(server.read("lobby/region/b.mca"), None);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
     async fn an_index_file_already_on_disk_is_recorded_without_a_download() {
         let server = server().await;
         server.write("config/big.toml", "already");

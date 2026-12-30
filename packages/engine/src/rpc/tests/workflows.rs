@@ -1114,6 +1114,167 @@ async fn a_paused_pack_install_blocks_launching_and_a_cancel_restores_its_backup
     );
 }
 
+/// A modpack whose only files are `overrides`, for a Minecraft version that never downloads.
+fn pack_with(overrides: &[(&str, &str)]) -> Vec<u8> {
+    use std::io::Write;
+
+    let mut pack = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    let options = zip::write::SimpleFileOptions::default();
+    pack.start_file("modrinth.index.json", options).unwrap();
+    pack.write_all(br#"{"formatVersion":1,"game":"minecraft","versionId":"1","name":"Pack","dependencies":{"minecraft":"1.21.1"},"files":[]}"#).unwrap();
+    for (path, text) in overrides {
+        pack.start_file(format!("overrides/{path}"), options)
+            .unwrap();
+        pack.write_all(text.as_bytes()).unwrap();
+    }
+    pack.finish().unwrap().into_inner()
+}
+
+/// The update stops at Minecraft, after it removed the old pack and placed the new one's files.
+#[tokio::test]
+async fn a_pack_update_its_retry_and_its_cancel_leave_played_worlds_alone() {
+    use sha1::Digest;
+
+    crate::install_crypto_provider();
+    let dir = tempfile::tempdir().unwrap();
+    let modrinth = FakeModrinth::default();
+    let api = modrinth.serve().await;
+    let mut config = config(dir.path().to_path_buf()).await;
+    config.modrinth_api = Some(api.clone());
+    let engine = Engine::new(config).await.unwrap();
+    let client = serve(Arc::clone(&engine), Arc::new(Host));
+    let catalog = serde_json::from_value(serde_json::json!({
+        "latest": { "release": "1.21.1", "snapshot": "1.21.1" },
+        "versions": [{
+            "id": "1.21.1", "type": "release", "url": format!("{api}none"),
+            "time": "2026-01-01T00:00:00Z", "releaseTime": "2026-01-01T00:00:00Z",
+            "sha1": "0".repeat(40), "complianceLevel": 1,
+        }],
+    }))
+    .unwrap();
+    CachedEntry::upsert_many(
+        &[CacheValue::MinecraftManifest(catalog).get_entry()],
+        &engine.pool,
+    )
+    .await
+    .unwrap();
+
+    let packs = [
+        (
+            "v1",
+            pack_with(&[
+                ("config/a.txt", "one"),
+                ("saves/Lobby/level.dat", "made"),
+                ("saves/Dropped/level.dat", "made"),
+            ]),
+        ),
+        (
+            "v2",
+            pack_with(&[
+                ("config/a.txt", "two"),
+                ("saves/Lobby/level.dat", "remade"),
+                ("saves/Lobby/region/b.mca", "remade"),
+                ("saves/New/level.dat", "made"),
+            ]),
+        ),
+    ];
+    let versions = packs.map(|(id, bytes)| {
+        let mut version =
+            modrinth_version(&api, id, "", "2026-01-01T00:00:00Z");
+        version["files"][0]["size"] = bytes.len().into();
+        version["files"][0]["hashes"] = serde_json::json!({
+            "sha1": hex::encode(sha1::Sha1::digest(&bytes)),
+            "sha512": hex::encode(sha2::Sha512::digest(&bytes)),
+        });
+        modrinth.answer_bytes(&format!("/v2/files/{id}.jar"), 200, bytes);
+        version
+    });
+    modrinth.answer("/v2/versions", 200, serde_json::json!(versions));
+
+    let id = "local:played";
+    add_instance(&engine, id, "played").await;
+    let link = crate::state::EditInstance {
+        link: Some(crate::state::InstanceLink::ModrinthModpack {
+            project_id: "p".into(),
+            version_id: "v1".into(),
+        }),
+        ..Default::default()
+    };
+    crate::state::edit_instance(id, link, &engine)
+        .await
+        .unwrap();
+    let instance = engine.directories.instances_dir().join("played");
+    let write = |path: &str, text: &str| {
+        let path = instance.join(path);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    };
+    let read = |path: &str| std::fs::read_to_string(instance.join(path)).ok();
+    let played = [
+        "saves/Lobby/level.dat",
+        "saves/Lobby/playerdata/me.dat",
+        "saves/Dropped/level.dat",
+        "saves/Mine/level.dat",
+    ];
+    write("config/a.txt", "one");
+    for path in played {
+        write(path, "played");
+    }
+    let worlds_are_as_played = || {
+        for path in played {
+            assert_eq!(read(path).as_deref(), Some("played"), "{path}");
+        }
+        assert_eq!(read("saves/Lobby/region/b.mca"), None);
+        assert_eq!(read("saves/New/level.dat"), None, "it is not whole yet");
+    };
+
+    let update = InstallPackToExistingInstance {
+        run_id: "played".into(),
+        instance_id: id.into(),
+        location: PackLocation::FromVersionId {
+            project_id: "p".into(),
+            version_id: "v2".into(),
+            title: "Pack".into(),
+            icon_url: None,
+        },
+    };
+    let execution_id = client
+        .call(InstallPackToExistingInstanceDiscard(update))
+        .await
+        .unwrap();
+    let failed = |rows: &BTreeMap<String, WorkflowRun>| {
+        failed_with(rows, &execution_id).is_some()
+    };
+    watch_until(&client, failed).await;
+    assert_eq!(read("config/a.txt").as_deref(), Some("two"));
+    worlds_are_as_played();
+
+    write("config/a.txt", "before the retry");
+    client
+        .call(InstallPackToExistingInstanceResume {
+            execution_id: execution_id.clone(),
+        })
+        .await
+        .unwrap();
+    let failed_again = |rows: &BTreeMap<String, WorkflowRun>| {
+        failed(rows) && read("config/a.txt").as_deref() == Some("two")
+    };
+    watch_until(&client, failed_again).await;
+    worlds_are_as_played();
+
+    client
+        .call(CancelWorkflow {
+            execution_id: execution_id.clone(),
+        })
+        .await
+        .unwrap();
+    watch_until(&client, gone(&execution_id)).await;
+    assert_eq!(read("config/a.txt").as_deref(), Some("one"));
+    worlds_are_as_played();
+    let saves = std::fs::read_dir(instance.join("saves")).unwrap();
+    assert_eq!(saves.count(), 3, "nothing is left beside the worlds");
+}
+
 /// The upload is the user's, not the install's to undo.
 #[tokio::test]
 async fn files_uploaded_while_a_failed_install_waits_survive_its_cancel() {

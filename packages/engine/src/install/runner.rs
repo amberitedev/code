@@ -799,8 +799,12 @@ mod tests {
                 .unwrap();
         let holds = |path: &str| scope.contains(&path.to_owned());
         assert!(holds("kubejs/a.js"), "{scope:?}");
-        assert!(holds("saves/map/a.txt"), "{scope:?}");
-        assert!(!holds("saves"), "a restore would undo the worlds in it");
+        assert!(
+            !scope
+                .iter()
+                .any(|path| path.starts_with("saves/map") || path == "saves"),
+            "a restore would write over the world: {scope:?}"
+        );
     }
 
     #[tokio::test]
