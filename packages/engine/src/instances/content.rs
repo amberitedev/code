@@ -3,6 +3,7 @@
 mod apply_updates;
 mod change;
 mod embedded;
+mod hashes;
 mod install;
 mod list;
 mod live;
@@ -11,11 +12,15 @@ mod updates;
 
 use std::sync::Arc;
 
+use rsfx::persistence::PersistenceStore;
 use rsfx::sql_sqlite::SqliteClient;
 
 pub(crate) use self::apply_updates::BulkUpdatePlan;
 pub use self::change::{ContentOrigin, InstallContent};
-pub(crate) use self::embedded::{infer_project_type_path, names_client_only};
+pub(crate) use self::embedded::{
+    Embedded, infer_project_type_path, names_client_only,
+};
+pub use self::hashes::{FileHashes, FileStamp};
 pub use self::install::{
     DownloadedProjectVersion, InstanceInstallProjectRequest, no_preferences,
 };
@@ -45,6 +50,8 @@ pub struct Content {
     pub(crate) feeds: Feeds,
     pub(crate) icons: Icons,
     pub(crate) modrinth: Modrinth,
+    pub hashes: FileHashes,
+    pub(crate) embedded: PersistenceStore<Embedded>,
     pub(crate) sessions: Sessions,
     pub(crate) api_semaphore: FetchSemaphore,
     pub(crate) fetch_semaphore: FetchSemaphore,
