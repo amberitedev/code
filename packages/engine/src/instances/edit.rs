@@ -1,5 +1,4 @@
 use super::{InstanceError, Instances};
-use crate::api::instance::ensure_installation_content_unlocked;
 use crate::changes;
 use crate::state::instances::{
     ContentSourceKind, Instance, InstanceKind, InstanceLaunchOverrides,
@@ -145,7 +144,10 @@ impl Instances {
                 instance_rows::get_instance_by_id(instance_id, &self.pool)
                     .await?
                     .ok_or(RecordError::NoInstance)?;
-            ensure_installation_content_unlocked(instance.install_stage)?;
+            if instance.install_stage.is_installing() && !self.host.is_install()
+            {
+                return Err(ContentProblem::Installing.into());
+            }
         }
         self.apply_edit(instance_id, patch).await?;
         let instance = crate::state::get_instance(instance_id, &self.pool)

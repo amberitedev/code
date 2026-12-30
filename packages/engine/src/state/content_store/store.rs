@@ -19,8 +19,6 @@ pub struct ContentStore {
     pub(crate) profiles: PathBuf,
     pub(crate) pool: SqliteClient,
     pub(super) cleanup_lock: Arc<RwLock<()>>,
-    /// Held by a clean-up, so that another waits for it. The engine starts one by itself.
-    pub(super) cleaning: Mutex<()>,
     /// Held while the library is told who uses what, so that an older list never comes last.
     pub(super) settling: Mutex<()>,
     pub(crate) runtime_cache_lock: RwLock<()>,
@@ -82,7 +80,6 @@ impl ContentStore {
             profiles: fs::canonicalize(&folders.instances).await?,
             pool,
             cleanup_lock: Arc::new(RwLock::new(())),
-            cleaning: Mutex::new(()),
             settling: Mutex::new(()),
             runtime_cache_lock: RwLock::new(()),
             download_locks: std::array::from_fn(|_| Mutex::new(())),

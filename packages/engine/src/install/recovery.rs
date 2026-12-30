@@ -11,8 +11,7 @@ use crate::state::{
     ContentSetSyncState, DirectoryInfo, Engine, InstanceFile, InstanceMetadata,
     ProjectType,
 };
-use crate::util::fetch::IoSemaphore;
-use crate::util::io::sync_files;
+use crate::util::io::{IoSemaphore, sync_files};
 use crate::workflows::Runs;
 use anyhow::{Context, bail};
 use async_walkdir::WalkDir;
@@ -1161,11 +1160,8 @@ pub(crate) async fn reset_orphaned_install_stages(
     state: &Engine,
 ) -> crate::Result<()> {
     for instance in instance_rows::list_instances(&state.pool).await? {
-        if !matches!(
-            instance.install_stage,
-            crate::state::InstanceInstallStage::MinecraftInstalling
-                | crate::state::InstanceInstallStage::PackInstalling
-        ) || !state.workflows.runs.for_instance(&instance.id).is_empty()
+        if !instance.install_stage.is_installing()
+            || !state.workflows.runs.for_instance(&instance.id).is_empty()
             || state.process_manager.is_running(&instance.id).await?
         {
             continue;

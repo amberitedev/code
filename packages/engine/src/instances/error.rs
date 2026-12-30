@@ -25,7 +25,4 @@ pub enum InstanceError {
     Running,
     #[error(transparent)]
     Store(#[from] StoreError),
-    /// The list of running games failed.
-    #[error(transparent)]
-    Host(anyhow::Error),
 }

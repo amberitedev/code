@@ -238,7 +238,7 @@ fn server_first(metadata: &InstanceMetadata) -> crate::Result<()> {
 fn changed(state: &Engine, instance_id: &str, path: &str) {
     crate::changes::paths(
         state.pool(),
-        &state.feeds,
+        state.feeds.paths(),
         instance_id,
         vec![path.to_owned()],
     );

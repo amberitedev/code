@@ -224,7 +224,7 @@ pub(super) async fn shared_instance_publish_diffs(
             {
                 // One that cannot be read counts as changed.
                 Some(
-                    crate::util::fetch::sha1_file_async(
+                    crate::util::content_hash::sha1_file_async(
                         instance_path.join(path),
                     )
                     .await

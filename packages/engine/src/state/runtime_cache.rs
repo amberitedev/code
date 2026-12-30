@@ -1,12 +1,13 @@
 use super::content_store::normalize;
+use crate::ErrorKind;
 use crate::state::instances::adapters::sqlite::instance_rows;
 use crate::state::{
     DirectoryInfo, InstanceLaunchContext, JavaVersion, ModLoader,
 };
-use crate::{Engine, ErrorKind};
 use anyhow::bail;
 use copal_install::meta::minecraft::{AssetsIndex, LoggingConfiguration};
 use copal_install::version::ResolvedVersion as VersionInfo;
+use rsfx::sql_sqlite::SqliteClient;
 use serde::de::DeserializeOwned;
 use shared::Side;
 use std::collections::{HashMap, HashSet};
@@ -28,15 +29,15 @@ pub(crate) struct RuntimeStorage {
 }
 
 impl RuntimeStorage {
-    pub async fn read(state: &Engine) -> crate::Result<Self> {
+    pub async fn read(
+        pool: &SqliteClient,
+        directories: &DirectoryInfo,
+    ) -> crate::Result<Self> {
         let mut contexts = Vec::new();
         let mut incomplete = false;
-        for instance in instance_rows::list_instances(&state.pool).await? {
-            match instance_rows::get_instance_launch_context(
-                &instance.id,
-                &state.pool,
-            )
-            .await
+        for instance in instance_rows::list_instances(pool).await? {
+            match instance_rows::get_instance_launch_context(&instance.id, pool)
+                .await
             {
                 Ok(Some(context)) => contexts.push(context),
                 Ok(None) => incomplete = true,
@@ -46,11 +47,11 @@ impl RuntimeStorage {
                 }
             }
         }
-        let java = JavaVersion::get_all(&state.pool)
+        let java = JavaVersion::get_all(pool)
             .await?
             .into_iter()
             .collect::<HashMap<_, _>>();
-        let mut dirs = state.directories.clone();
+        let mut dirs = directories.clone();
         dirs.config_dir = tokio::fs::canonicalize(&dirs.config_dir).await?;
         tokio::task::spawn_blocking(move || {
             Self::scan(dirs, contexts, java, incomplete)
@@ -519,7 +520,10 @@ mod tests {
                 fs::write(path, content).unwrap();
             }
 
-            let storage = RuntimeStorage::read(&engine).await.unwrap();
+            let storage =
+                RuntimeStorage::read(&engine.pool, &engine.directories)
+                    .await
+                    .unwrap();
             let found: HashSet<_> = storage
                 .files
                 .iter()

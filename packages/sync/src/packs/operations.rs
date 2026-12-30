@@ -96,7 +96,7 @@ pub(super) async fn pack_from_item(
     } else {
         vec![metadata.applied_content_set.game_version.clone()]
     };
-    let sha1 = engine::util::fetch::sha1_async(bytes.clone()).await?;
+    let sha1 = engine::util::content_hash::sha1_async(bytes.clone()).await?;
     let sha512 = cache_bytes(bytes, state).await?;
     let selected = if item.project_type == ProjectType::ResourcePack {
         match super::selection::selected_in_instance(

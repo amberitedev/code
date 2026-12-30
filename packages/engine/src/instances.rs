@@ -24,11 +24,30 @@ pub use self::edit::{
 };
 pub use self::error::InstanceError;
 pub(crate) use self::icons::{IconError, Icons};
+use crate::access::BoxFuture;
 use crate::state::content_store::ContentStore;
-use crate::state::instances::watcher::FileWatcher;
-use crate::state::{
-    InstanceFolders, InstanceHooks, InstanceLocks, ProcessManager,
-};
+use crate::state::{Instance, InstanceFolders, InstanceLocks};
+
+/// Which instances run now, in or outside this program.
+pub trait RunningInstances: Send + Sync {
+    /// Whether the instance runs. Where that cannot be found out, it may, so the answer is yes.
+    fn is_running<'a>(&'a self, instance_id: &'a str) -> BoxFuture<'a, bool>;
+}
+
+/// What the program does around its instances' changes.
+pub trait InstanceHost: Send + Sync {
+    /// Follows what changes in the instance's folder, which exists now.
+    fn watch<'a>(&'a self, instance: &'a Instance) -> BoxFuture<'a, ()>;
+
+    /// Lets go of the instance's folder, which is about to be deleted.
+    fn unwatch<'a>(&'a self, instance: &'a Instance) -> BoxFuture<'a, ()>;
+
+    /// Held while an instance's folder is deleted.
+    fn removing<'a>(&'a self) -> BoxFuture<'a, Box<dyn Send + 'a>>;
+
+    /// Whether the task that asks is an install, which may change the instance it installs.
+    fn is_install(&self) -> bool;
+}
 
 /// Makes, edits and deletes instances. Reading them needs only the database:
 /// [`crate::state::get_instance`] and [`crate::state::list_instances`].
@@ -37,7 +56,6 @@ pub struct Instances {
     pub(crate) folders: InstanceFolders,
     pub(crate) store: Arc<ContentStore>,
     pub(crate) locks: Arc<InstanceLocks>,
-    pub(crate) watcher: Arc<FileWatcher>,
-    pub(crate) processes: Arc<ProcessManager>,
-    pub(crate) hooks: Arc<dyn InstanceHooks>,
+    pub(crate) running: Arc<dyn RunningInstances>,
+    pub(crate) host: Arc<dyn InstanceHost>,
 }

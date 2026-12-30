@@ -197,17 +197,4 @@ impl ContentStore {
     ) -> Result<InstancePathContent, StoreError> {
         Ok(filesystem::inspect_instance_path(path).await?)
     }
-    pub(in crate::state::content_store) async fn any_instance_running(
-        &self,
-        processes: &crate::state::ProcessManager,
-    ) -> Result<bool, StoreError> {
-        for instance in
-            crate::state::instances::load_instance_rows(&self.pool).await?
-        {
-            if processes.is_running(&instance.id).await? {
-                return Ok(true);
-            }
-        }
-        Ok(false)
-    }
 }

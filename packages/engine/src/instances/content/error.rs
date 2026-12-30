@@ -43,9 +43,6 @@ pub enum ContentError {
     Saved(#[from] PersistenceError),
     #[error(transparent)]
     Store(#[from] StoreError),
-    /// The list of running games failed.
-    #[error(transparent)]
-    Host(#[from] anyhow::Error),
 }
 
 impl From<SqlError> for ContentError {

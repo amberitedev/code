@@ -5,7 +5,7 @@ use crate::state::content_store::{
 };
 use crate::state::instances::adapters::{filesystem, sqlite};
 use crate::state::instances::{Instance, InstanceFile, RecordError};
-use crate::state::{InstanceInstallStage, ModLoader, ProjectType};
+use crate::state::{ModLoader, ProjectType};
 use crate::util::server_files;
 use chrono::Utc;
 use copal_files::Folder;
@@ -40,11 +40,7 @@ impl ContentFiles {
             self,
             |instance_content| async move {
                 let instance = instance_content.instance();
-                if matches!(
-                    instance.install_stage,
-                    InstanceInstallStage::MinecraftInstalling
-                        | InstanceInstallStage::PackInstalling
-                ) {
+                if instance.install_stage.is_installing() {
                     let files = sqlite::content_rows::get_instance_files(
                         &instance.id,
                         &self.pool,
@@ -119,11 +115,7 @@ impl ContentFiles {
 
         InstanceContent::with(&instance.id, self, |instance_content| async move {
     let instance = instance_content.instance();
-    if matches!(
-        instance.install_stage,
-        InstanceInstallStage::MinecraftInstalling
-            | InstanceInstallStage::PackInstalling
-    ) {
+    if instance.install_stage.is_installing() {
         return Ok(sqlite::content_rows::get_instance_files(
             &instance.id,
             &self.pool,
@@ -131,7 +123,7 @@ impl ContentFiles {
         .await?);
     }
     let running =
-        self.process_manager.is_running(&instance.id).await?;
+        self.running.is_running(&instance.id).await;
     let renamed =
         !running && self.reconcile_instance_renames(instance).await?;
     let mut existing =
@@ -364,7 +356,7 @@ impl ContentFiles {
         .await?;
     if changed {
         crate::state::mark_shared_instance_stale(&instance.id, &self.pool).await?;
-        crate::changes::paths(&self.pool, &self.feeds,
+        crate::changes::paths(&self.pool, &self.changed_paths,
             &instance.id,
             changed_paths,
         );
@@ -771,7 +763,7 @@ impl ContentFiles {
         if !changed_paths.is_empty() {
             crate::changes::paths(
                 &self.pool,
-                &self.feeds,
+                &self.changed_paths,
                 &instance.id,
                 changed_paths,
             );

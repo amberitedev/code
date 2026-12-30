@@ -87,7 +87,7 @@ mod tests {
         assert_eq!(names, ["a.png"]);
 
         std::fs::write(folder.join("b.png"), b"png").unwrap();
-        engine::changes::screenshots(&desktop);
+        engine::changes::screenshots(desktop.pool());
         let joined = async {
             loop {
                 let rows = screenshots.next().await.unwrap().unwrap();

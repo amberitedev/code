@@ -157,12 +157,7 @@ impl Instances {
                 .await
                 .map_err(InstanceError::from)?;
 
-            crate::state::instances::watcher::watch_instance_folder(
-                &instance,
-                &self.watcher,
-                &self.folders.instances,
-            )
-            .await;
+            self.host.watch(&instance).await;
 
             Ok(instance)
         }
