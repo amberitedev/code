@@ -3,12 +3,12 @@
 //! Creates and restores queue in `backup_operations` and run one at a time, so a schedule, an
 //! update, and a person never copy at once.
 //!
-//! A running server is backed up hot: Core asks its shim to hold autosave off (the shim turns it
-//! back on itself after ten minutes, should Core never come back), runs `save-all flush`, waits
-//! for the save, lists and copies the files, and releases. A copy that would outlast the hold
-//! fails instead. A stopped server is held stopped for the copy. Mods that write outside the save
-//! cycle can still make a hot backup slightly inconsistent; that is accepted, but a file that
-//! grows past the size listed fails the backup rather than filling the disk.
+//! A running server is backed up hot: it writes its world and leaves it alone while Core lists and
+//! copies the files. It saves again by itself after ten minutes, should Core never come back, and a
+//! copy that is not done by then fails. A stopped server is held stopped for the copy. Mods that
+//! write outside the save cycle can still make a hot backup slightly inconsistent; that is
+//! accepted, but a file that grows past the size listed fails the backup rather than filling the
+//! disk.
 //!
 //! Every backup holds `core-backup.json`, naming the world folders and settings files it speaks
 //! for. A restore reads and checks the whole backup first, moves exactly those roots aside into
@@ -37,6 +37,7 @@ use std::{
 };
 
 rsfx::import!({ Action, ActionUser } from "@amberite/contracts/core");
+use copal_run::{RemoteError, Server};
 use rsfx::reactivity::Reactivity;
 use serde::{Deserialize, Serialize};
 use sqlx::SqlitePool;
@@ -50,8 +51,10 @@ use engine::{disk_room::LIMITS, server_files, util::io::sync_dir};
 use crate::{
     access::{activity, now},
     daemon::paths::Paths,
-    servers::{Phase, ServerError, Servers, console, players, properties},
-    util::if_present,
+    servers::{
+        Phase, RESUMES_WITHIN, ServerError, Servers, players, properties,
+    },
+    util::{if_present, write_json},
 };
 use records::{Kind, OpKind, OpState, Operation};
 pub use space::enough_space;
@@ -59,13 +62,10 @@ pub use space::enough_space;
 /// Settings files a backup keeps beside the worlds. Not its players' lists: an older world does
 /// not bring back someone banned, no longer allowed or no longer an operator since.
 const SETTINGS: [&str; 1] = ["server.properties"];
-/// How long autosave may stay off for one hot backup.
-const SAVE_HOLD_S: u64 = crate::servers::shim::MAX_SAVE_HOLD_S;
-/// How long Core waits for `save-all flush` to finish before copying anyway.
-const SAVE_WAIT: Duration = Duration::from_secs(120);
-/// A hot copy fails this long before the shim's hold runs out, so it never copies while saving
-/// is on again.
-const HOLD_MARGIN: Duration = Duration::from_secs(30);
+/// How long a server may not save for one hot backup.
+const PAUSE: Duration = Duration::from_secs(600);
+/// How long writing the whole world may take before a hot backup fails.
+const SAVES_WITHIN: Duration = Duration::from_secs(120);
 /// What a backup holds, inside it.
 const MANIFEST: &str = "core-backup.json";
 /// A restore's journal, in its folder.
@@ -176,9 +176,9 @@ impl Backups {
             .join(format!("restore-{}", Uuid::new_v4().simple()))
     }
 
-    /// Undo every restore a stopped Core left midway, holding its server meanwhile. A server
-    /// whose restore cannot be undone stays held.
-    async fn recover_restores(&self) {
+    /// Undo every restore a stopped Core left midway. One of a server that may run is undone once
+    /// it is off, which this does not wait for.
+    async fn recover_restores(self: &Arc<Self>) {
         let Ok(servers) = std::fs::read_dir(self.paths.backups()) else {
             return;
         };
@@ -186,45 +186,86 @@ impl Backups {
             let Ok(server_id) = server.file_name().into_string() else {
                 continue;
             };
-            let Ok(entries) = std::fs::read_dir(server.path()) else {
-                continue;
-            };
-            for entry in entries.filter_map(Result::ok) {
-                let stage = entry.path();
-                let is_restore = entry
-                    .file_name()
-                    .to_str()
-                    .is_some_and(|name| name.starts_with("restore-"));
-                if !is_restore || !stage.is_dir() {
-                    continue;
+            let may_run = self.servers.phase(&server_id).is_some();
+            let recover = Arc::clone(self).recover_restores_of(server_id);
+            if may_run {
+                tokio::spawn(recover);
+            } else {
+                recover.await;
+            }
+        }
+    }
+
+    /// [`recover_restores`](Self::recover_restores) of one server, holding it meanwhile. One
+    /// whose restore cannot be undone stays held.
+    async fn recover_restores_of(self: Arc<Self>, server_id: String) {
+        if self.restores_left(&server_id).is_empty() {
+            return;
+        }
+        let hold = loop {
+            self.servers
+                .until(|servers| servers.phase(&server_id).is_none())
+                .await;
+            match self.servers.hold_for_core(&server_id) {
+                Ok(hold) => break hold,
+                Err(ServerError::AlreadyRunning | ServerError::Installing) => {}
+                Err(error) => {
+                    warn!(server = %server_id, %error, "could not hold a server to undo its restore");
+                    return;
                 }
-                let hold = match self.servers.hold(&server_id) {
-                    Ok(hold) => hold,
-                    Err(error) => {
-                        warn!(server = %server_id, %error, "could not hold a server to undo its restore");
-                        continue;
-                    }
-                };
-                let root = self.paths.server(&server_id);
-                let undone = tokio::task::spawn_blocking(move || {
-                    let folder = Folder::open(&root)?;
-                    undo(&folder, &stage)
-                })
-                .await
-                .map_err(io::Error::other)
-                .map_err(Error::from)
-                .and_then(|result| result);
-                match undone {
-                    Ok(()) => {
-                        info!(server = %server_id, "undid a restore Core stopped during")
-                    }
-                    Err(error) => {
-                        warn!(server = %server_id, %error, "could not undo a restore; the server stays stopped and its old files are in backups");
-                        self.stuck.lock().expect("not poisoned").push(hold);
-                    }
+            }
+        };
+        for stage in self.restores_left(&server_id) {
+            let root = self.paths.server(&server_id);
+            let undone = tokio::task::spawn_blocking(move || {
+                let folder = Folder::open(&root)?;
+                undo(&folder, &stage)
+            })
+            .await
+            .map_err(io::Error::other)
+            .map_err(Error::from)
+            .and_then(|result| result);
+            match undone {
+                Ok(()) => {
+                    info!(server = %server_id, "undid a restore Core stopped during")
+                }
+                Err(error) => {
+                    warn!(server = %server_id, %error, "could not undo a restore; the server stays stopped and its old files are in backups");
+                    // A crash restart would wait for it forever.
+                    self.servers.owner_acted(&server_id);
+                    self.stuck.lock().expect("not poisoned").push(hold);
+                    return;
                 }
             }
         }
+    }
+
+    /// The folders of the server's restores that did not get to their end. Clears away those that
+    /// did.
+    fn restores_left(&self, server_id: &str) -> Vec<PathBuf> {
+        let Ok(entries) =
+            std::fs::read_dir(self.paths.backups().join(server_id))
+        else {
+            return Vec::new();
+        };
+        entries
+            .filter_map(Result::ok)
+            .filter(|entry| {
+                entry
+                    .file_name()
+                    .to_str()
+                    .is_some_and(|name| name.starts_with("restore-"))
+            })
+            .map(|entry| entry.path())
+            .filter(|stage| stage.is_dir())
+            .filter(|stage| {
+                let done = is_done(stage);
+                if done && let Err(error) = discard(stage) {
+                    warn!(server = %server_id, %error, "could not remove what a finished restore left");
+                }
+                !done
+            })
+            .collect()
     }
 
     /// Half-written zips and world downloads a stopped Core left behind.
@@ -567,10 +608,12 @@ impl Backups {
         // never lets a start in under the copy.
         let copying = self.servers.copying(server_id);
         let (hot, hold) = match self.servers.phase(server_id) {
-            Some(Phase::Running) => (true, None),
+            Some(Phase::Running) => {
+                (Some(self.servers.minecraft(server_id)?), None)
+            }
             // An install holds it stopped. One that waits for this backup changes nothing until
             // it is done.
-            Some(Phase::Installing) => (false, None),
+            Some(Phase::Installing) => (None, None),
             None => {
                 let hold =
                     self.servers.hold_for_core(server_id).map_err(|error| {
@@ -581,13 +624,7 @@ impl Backups {
                             error => error.into(),
                         }
                     })?;
-                (false, Some(hold))
-            }
-            Some(Phase::Unmanaged(_)) => {
-                return Err(Error::Conflict(
-                    "Another Core version started this server, so Core cannot hold its saves. Restart it, then back it up."
-                        .into(),
-                ));
+                (None, Some(hold))
             }
             Some(Phase::Starting | Phase::Stopping) => {
                 return Err(Error::Conflict(
@@ -599,48 +636,37 @@ impl Backups {
         // Kept until saving is on again, unless the backup holds the server stopped itself.
         let _copying = hold.is_none().then_some(copying);
         let save = async {
-            let deadline = if hot {
-                Some(self.hold_and_save(server_id).await?)
-            } else {
-                None
+            let deadline = match &hot {
+                Some(server) => Some(pause_saving(server).await?),
+                None => None,
             };
-            // After the save, which rewrites level.dat as 0600, and before the files are listed.
-            self.servers.share_with_core(server_id).await?;
             Ok(deadline)
         };
-        let result = copy(folder, destination, progress, save).await;
-        if hot && let Err(error) = self.servers.release_saves(server_id).await {
-            warn!(server = %server_id, %error, "could not turn autosave back on; the shim will");
-        }
-        result
-    }
-
-    /// Hold autosave off and wait for a full save to finish. Returns when the copy must be done.
-    async fn hold_and_save(&self, server_id: &str) -> Result<Instant, Error> {
-        let asked = Instant::now();
-        let held = self.servers.hold_saves(server_id, SAVE_HOLD_S).await?;
-        let deadline = asked + held.saturating_sub(HOLD_MARGIN);
-        let log = self.paths.console_log(server_id);
-        let (_, end) = console::tail(&log, 0)?;
-        let (sender, mut lines) = tokio::sync::mpsc::channel(256);
-        console::follow(log, end, sender);
-        if let Err(error) =
-            self.servers.command(server_id, "save-all flush").await
-        {
-            let _ = self.servers.release_saves(server_id).await;
-            return Err(error.into());
-        }
-        let wait =
-            SAVE_WAIT.min(deadline.saturating_duration_since(Instant::now()));
-        // Copying while the flush still writes could keep a half-written region file. The
-        // caller turns saving back on either way.
-        if !saved(&mut lines, wait).await {
-            return Err(Error::Conflict(format!(
-                "The server did not finish saving within {} seconds, so no backup was made; try again.",
-                wait.as_secs()
-            )));
-        }
-        Ok(deadline)
+        let share = {
+            let (servers, id) =
+                (Arc::clone(&self.servers), server_id.to_owned());
+            move || Ok(servers.share_with_core(&id)?)
+        };
+        let result = copy(folder, destination, progress, save, share).await;
+        let Some(server) = hot else {
+            return result;
+        };
+        let resumed =
+            tokio::time::timeout(RESUMES_WITHIN, server.resume_saving()).await;
+        let doubt = match resumed {
+            Ok(Ok(())) => return result,
+            // Its pause was over, or it stopped or crashed.
+            Ok(Err(error)) => error.to_string(),
+            Err(_) => {
+                warn!(server = %server_id, "could not turn saving back on; the server will");
+                "it does not answer".to_owned()
+            }
+        };
+        result?;
+        std::fs::remove_file(destination)?;
+        Err(Error::Conflict(format!(
+            "The server may have saved while its world was copied, so no backup was made; try again. ({doubt})"
+        )))
     }
 
     /// Replace the server's worlds and settings with a backup's. Holds the server so it cannot
@@ -726,8 +752,8 @@ impl Backups {
 
     /// Act on each server whose schedule has come due (see [`Self::due`]): try a failed backup
     /// again, back the server up when it runs or ran since Core last looked, or record that
-    /// Core looked and found nothing new. A server that is starting, stopping, installing, or
-    /// busy with another backup operation is left for the next check.
+    /// Core looked and found nothing new. A server that is starting, loading its world,
+    /// stopping, installing, or busy with another backup operation is left for the next check.
     pub async fn queue_due(&self) -> Result<(), Error> {
         let servers: Vec<String> = sqlx::query_scalar("SELECT id FROM servers")
             .fetch_all(&self.db)
@@ -752,7 +778,12 @@ impl Backups {
                 continue;
             }
             let phase = self.servers.phase(&server_id);
-            if phase.is_some_and(|phase| phase != Phase::Running) {
+            // One whose world still loads cannot save it.
+            let ready = || {
+                let insight = self.servers.insight(&server_id);
+                insight.is_some_and(|insight| insight.ready)
+            };
+            if phase.is_some_and(|phase| phase != Phase::Running || !ready()) {
                 continue;
             }
             if let Some(failed) = due
@@ -869,22 +900,26 @@ struct Due {
     last: Option<records::LastScheduled>,
 }
 
-/// Whether the console reports a finished save within `wait`.
-async fn saved(
-    lines: &mut tokio::sync::mpsc::Receiver<String>,
-    wait: Duration,
-) -> bool {
-    let reported = async {
-        while let Some(line) = lines.recv().await {
-            if line.contains("Saved the game")
-                || line.contains("Saved the world")
-            {
-                return true;
-            }
-        }
-        false
+/// Have a running server write its world and then leave it alone. Returns when the copy must be
+/// done.
+async fn pause_saving(server: &Server) -> Result<Instant, Error> {
+    let until = Instant::now() + PAUSE;
+    let paused = async {
+        // The pause of a backup that Core stopped during.
+        let _ = server.resume_saving().await;
+        server.pause_saving(PAUSE).await
     };
-    matches!(tokio::time::timeout(wait, reported).await, Ok(true))
+    match tokio::time::timeout(SAVES_WITHIN, paused).await {
+        Ok(Ok(())) => Ok(until),
+        Ok(Err(RemoteError::Refused(reason))) => Err(Error::Conflict(format!(
+            "{reason}. Stop the server, then back it up."
+        ))),
+        Ok(Err(error)) => Err(ServerError::from(error).into()),
+        Err(_) => Err(Error::Conflict(format!(
+            "The server did not finish saving within {} seconds, so no backup was made; try again.",
+            SAVES_WITHIN.as_secs()
+        ))),
+    }
 }
 
 /// The key `WatchBackups` reads a server's backups again on.
@@ -1095,28 +1130,37 @@ fn walk(
             folders.push(path.clone());
             walk(&child, &path, files, folders)?;
         } else if kind.is_file() {
-            files.push((path, entry.metadata()?.len()));
+            // Not the entry's own size: on Windows that is an old one while the game has the file open.
+            match dir.symlink_metadata(&name) {
+                Ok(metadata) => files.push((path, metadata.len())),
+                Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+                Err(error) => return Err(error.into()),
+            }
         }
         check_count(files.len() + folders.len())?;
     }
     Ok(())
 }
 
-/// Flush the server with `save`, which gives the time a hot copy must end by, then list its files,
-/// check the space, and zip them into `destination`. Once this returns the zip is on disk, so an
+/// Flush the server with `save`, which gives the time a hot copy must end by, let Core read what
+/// that wrote with `share`, then list its files, check the space, and zip them into `destination`. Once this returns the zip is on disk, so an
 /// older backup may go. Leaves nothing behind when it fails.
 async fn copy(
     folder: Arc<Folder>,
     destination: &Path,
     progress: impl Fn(f64) + Send + 'static,
     save: impl Future<Output = Result<Option<Instant>, Error>>,
+    share: impl Fn() -> Result<(), Error> + Send + 'static,
 ) -> Result<u64, Error> {
     let deadline = save.await?;
-    let listing = {
+    let (listing, share) = {
         let folder = Arc::clone(&folder);
-        tokio::task::spawn_blocking(move || files(&folder))
-            .await
-            .map_err(io::Error::other)??
+        tokio::task::spawn_blocking(move || {
+            share()?;
+            Ok::<_, Error>((files(&folder)?, share))
+        })
+        .await
+        .map_err(io::Error::other)??
     };
     let total: u64 = listing.files.iter().map(|(_, size)| size).sum();
     let parent = destination.parent().expect("backups are in a folder");
@@ -1126,7 +1170,7 @@ async fn copy(
     let result = {
         let (staged, destination) = (staged.clone(), destination.to_owned());
         tokio::task::spawn_blocking(move || {
-            write_zip(&folder, &listing, &staged, deadline, &progress)?;
+            write_zip(&folder, &listing, &staged, deadline, &progress, &share)?;
             std::fs::rename(&staged, &destination)?;
             // The folder above too: a server's first backup makes its folder.
             for folder in destination.ancestors().skip(1).take(2) {
@@ -1156,13 +1200,14 @@ fn write_zip(
     path: &Path,
     deadline: Option<Instant>,
     progress: &dyn Fn(f64),
+    share: &dyn Fn() -> Result<(), Error>,
 ) -> Result<(), Error> {
     use zip::{CompressionMethod, write::SimpleFileOptions};
     let late = || {
         deadline.is_some_and(|deadline| Instant::now() >= deadline).then(|| {
             Error::Conflict(format!(
-                "The copy would outlast the {} minutes autosave may stay off; stop the server and back it up then.",
-                SAVE_HOLD_S / 60
+                "The copy would outlast the {} minutes the server may go without saving; stop the server and back it up then.",
+                PAUSE.as_secs() / 60
             ))
         })
     };
@@ -1179,9 +1224,15 @@ fn write_zip(
     let mut done = 0u64;
     let mut buffer = vec![0; 256 * 1024];
     for (name, size) in &listing.files {
-        let Some(file) = folder.open_file(name)? else {
-            continue;
+        let file = match folder.open_file(name) {
+            // Minecraft wrote it again as 0600, as it does with a player who leaves.
+            Err(error) if error.kind() == io::ErrorKind::PermissionDenied => {
+                share()?;
+                folder.open_file(name)?
+            }
+            file => file?,
         };
+        let Some(file) = file else { continue };
         let compressed = name.ends_with(".mca") || name.ends_with(".mcc");
         let options = SimpleFileOptions::default()
             .compression_method(if compressed {
@@ -1242,7 +1293,7 @@ struct Journal {
 
 impl Journal {
     fn write(&self, stage: &Path) -> io::Result<()> {
-        crate::servers::shim::write_json(&stage.join(JOURNAL), self)
+        write_json(&stage.join(JOURNAL), self)
     }
 }
 
@@ -1391,6 +1442,14 @@ fn undo(folder: &Folder, stage: &Path) -> Result<(), Error> {
     }
     discard(stage)?;
     Ok(())
+}
+
+/// Whether a restore got to its end, so nothing of it is to undo.
+fn is_done(stage: &Path) -> bool {
+    std::fs::read(stage.join(JOURNAL))
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<Journal>(&bytes).ok())
+        .is_some_and(|journal| journal.step == Step::Done)
 }
 
 /// The journal of a restore that has none. One that stopped before its journal moved nothing. If

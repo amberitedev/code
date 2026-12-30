@@ -214,7 +214,6 @@ async fn ran(setup: &Setup) {
         &server_rows::Ended {
             at: now() - 50,
             outcome: server_rows::Outcome::Stopped,
-            exit_code: Some(0),
             last_lines: None,
         },
     )
@@ -647,13 +646,14 @@ async fn files_are_listed_after_the_save_so_what_it_wrote_is_kept() {
     let folder = Arc::new(Folder::open(&dir).unwrap());
     let destination = setup.paths.backups().join("after-save.zip");
     let flushed = dir.join("world").join("region").join("r.1.0.mca");
-    copy(folder, &destination, |_| {}, async {
+    let save = async {
         // What `save-all flush` writes.
         std::fs::write(&flushed, "flushed").unwrap();
         Ok(None)
-    })
-    .await
-    .unwrap();
+    };
+    copy(folder, &destination, |_| {}, save, || Ok(()))
+        .await
+        .unwrap();
     assert!(entries(&destination).contains(&"world/region/r.1.0.mca".into()));
 }
 
@@ -663,10 +663,8 @@ async fn a_copy_that_would_outlast_the_hold_fails_and_leaves_nothing() {
     let folder =
         Arc::new(Folder::open(&setup.paths.server(&setup.server)).unwrap());
     let destination = setup.paths.backups().join("late.zip");
-    let result = copy(folder, &destination, |_| {}, async {
-        Ok(Some(Instant::now()))
-    })
-    .await;
+    let save = async { Ok(Some(Instant::now())) };
+    let result = copy(folder, &destination, |_| {}, save, || Ok(())).await;
     assert!(matches!(result, Err(Error::Conflict(_))));
     assert!(!destination.exists());
     assert!(!destination.with_extension("zip.part").exists());
@@ -688,12 +686,52 @@ async fn a_copy_that_may_not_be_on_disk_fails_and_leaves_nothing() {
     // Files can be made in it, but it cannot be opened to sync it.
     std::fs::set_permissions(&backups, std::fs::Permissions::from_mode(0o300))
         .unwrap();
-    let result =
-        copy(folder, &backups.join("x.zip"), |_| {}, async { Ok(None) }).await;
+    let result = copy(
+        folder,
+        &backups.join("x.zip"),
+        |_| {},
+        async { Ok(None) },
+        || Ok(()),
+    )
+    .await;
     std::fs::set_permissions(&backups, std::fs::Permissions::from_mode(0o700))
         .unwrap();
     assert!(matches!(result, Err(Error::Io(_))));
     assert_eq!(std::fs::read_dir(&backups).unwrap().count(), 0);
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_file_that_became_private_during_the_copy_is_in_it() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let setup = setup().await;
+    let dir = setup.paths.server(&setup.server);
+    let folder = Folder::open(&dir).unwrap();
+    let listing = files(&folder).unwrap();
+    let level = dir.join("world/level.dat");
+    let set = |mode| {
+        std::fs::set_permissions(&level, std::fs::Permissions::from_mode(mode))
+    };
+    set(0o000).unwrap();
+    let path = setup.paths.backups().join("private.zip");
+    write_zip(&folder, &listing, &path, None, &|_| {}, &|| Ok(set(0o600)?))
+        .unwrap();
+    assert!(entries(&path).contains(&"world/level.dat".into()));
+}
+
+#[tokio::test]
+async fn a_file_the_game_has_open_is_listed_with_the_size_it_has_now() {
+    let setup = setup().await;
+    let server = setup.paths.server(&setup.server);
+    let mut region = std::fs::File::options()
+        .append(true)
+        .open(server.join("world/region/r.0.0.mca"))
+        .unwrap();
+    region.write_all(b" and more").unwrap();
+    let listing = files(&Folder::open(&server).unwrap()).unwrap();
+    let region = ("world/region/r.0.0.mca".to_owned(), 15);
+    assert!(listing.files.contains(&region), "{:?}", listing.files);
 }
 
 #[tokio::test]
@@ -709,7 +747,7 @@ async fn a_file_that_grows_past_its_listed_size_fails_the_copy() {
     }
     let path = setup.paths.backups().join("grown.zip");
     assert!(matches!(
-        write_zip(&folder, &listing, &path, None, &|_| {}),
+        write_zip(&folder, &listing, &path, None, &|_| {}, &|| Ok(())),
         Err(Error::Conflict(_))
     ));
 }
@@ -736,25 +774,6 @@ async fn a_world_file_a_restore_would_refuse_fails_the_backup() {
         .unwrap();
     assert!(setup.backups.wait(operation).await.is_err());
     assert!(!setup.backups.file(&setup.server, &id).exists());
-}
-
-#[tokio::test]
-async fn only_a_reported_save_counts_as_flushed() {
-    let (sender, mut lines) = tokio::sync::mpsc::channel(8);
-    sender
-        .send("[Server thread/INFO]: Saved the game".to_owned())
-        .await
-        .unwrap();
-    assert!(saved(&mut lines, Duration::from_secs(5)).await);
-    // Still saving when the time is up.
-    sender
-        .send("[Server thread/INFO]: Saving the game".to_owned())
-        .await
-        .unwrap();
-    assert!(!saved(&mut lines, Duration::from_millis(50)).await);
-    // The log ended without a save.
-    drop(sender);
-    assert!(!saved(&mut lines, Duration::from_secs(5)).await);
 }
 
 #[test]
@@ -785,8 +804,8 @@ fn a_manifest_naming_a_root_twice_is_refused() {
     }
 }
 
-/// A restore folder as a Core that stopped at `step` left it: the world moved aside, and while
-/// unpacking, part of the backup's world in its place.
+/// A restore folder as a Core that stopped at `step` left it: the world moved aside, and from
+/// unpacking on, part of the backup's world in its place.
 fn interrupted(setup: &Setup, step: Step) -> PathBuf {
     let server = Folder::open(&setup.paths.server(&setup.server)).unwrap();
     let stage = setup
@@ -798,14 +817,14 @@ fn interrupted(setup: &Setup, step: Step) -> PathBuf {
     let aside = Folder::open(&stage).unwrap();
     server.move_to("world", &aside, "old/world").unwrap();
     // By the time it unpacks, every root that existed is aside.
-    if step == Step::Unpack {
+    if step != Step::Aside {
         server
             .move_to("server.properties", &aside, "old/server.properties")
             .unwrap();
         server.write("world/level.dat", &mut &b"half"[..]).unwrap();
     }
     drop(aside);
-    crate::servers::shim::write_json(
+    write_json(
         &stage.join(JOURNAL),
         &Journal {
             v: 1,
@@ -846,6 +865,19 @@ async fn a_restore_core_stopped_during_is_undone_before_the_server_can_start() {
         assert!(setup.backups.stuck.lock().unwrap().is_empty());
         drop(setup.backups.servers.hold(&setup.server).unwrap());
     }
+}
+
+#[tokio::test]
+async fn what_a_finished_restore_left_goes_while_its_server_runs() {
+    let setup = setup().await;
+    let stage = interrupted(&setup, Step::Done);
+    setup.backups.servers.pretend_running(&setup.server);
+    // It would wait for the server to end, if there was something to undo.
+    let recover = Arc::clone(&setup.backups);
+    recover.recover_restores_of(setup.server.clone()).await;
+    assert!(!stage.exists());
+    let level = setup.paths.server(&setup.server).join("world/level.dat");
+    assert_eq!(std::fs::read_to_string(level).unwrap(), "half");
 }
 
 #[tokio::test]
@@ -905,7 +937,7 @@ async fn undoing_a_restore_again_after_it_stopped_midway_keeps_the_old_world() {
         }
         .join("blocked");
         std::fs::write(&blocked, "").unwrap();
-        crate::servers::shim::write_json(
+        write_json(
             &stage.join(JOURNAL),
             &Journal {
                 v: 1,

@@ -1,6 +1,5 @@
 //! Preparing a server to start: its folder, `eula.txt`, its address in `server.properties`, Java,
-//! and the command line the shim runs: the engine's command for the server, after Core's own
-//! JVM flags.
+//! and the command line: the engine's command for the server, after Core's own JVM flags.
 
 use std::{
     io::{self, Read, Write},
@@ -12,8 +11,7 @@ use color_eyre::eyre::{Result, eyre};
 pub use engine::server_files::property_key;
 use engine::{Engine, server::ServerCommand};
 
-use super::shim::{Launch, PROTOCOL};
-use super::{platform::Platform, server_rows::ServerRow};
+use super::{java::Launch, platform::Platform, server_rows::ServerRow};
 use crate::daemon::{folders, paths::Paths};
 
 /// Why a server cannot start yet.
@@ -23,14 +21,13 @@ pub enum NotReady {
     NotInstalled,
 }
 
-/// Everything the shim needs to start `server`. Writes `eula.txt` and the address first.
+/// Everything needed to start `server`. Writes `eula.txt` and the address first.
 /// `local_only` is `Config::local_only`.
 pub async fn prepare(
     paths: &Paths,
     engine: &Engine,
     server: &ServerRow,
     platform: Option<&Platform>,
-    run_id: &str,
     local_only: Option<IpAddr>,
 ) -> Result<Launch> {
     platform.ok_or(NotReady::NotInstalled)?;
@@ -49,20 +46,18 @@ pub async fn prepare(
         .await
         .map_err(|error| eyre!("{error:#}"))?;
     let java = java_for(engine, server, &command).await?;
-    Ok(launch(paths, server, java, command, run_id))
+    Ok(launch(paths, server, java, command))
 }
 
-/// What the shim runs: `java`, Core's flags, then the engine's arguments, in the engine's folder.
+/// What the server runs: `java`, Core's flags, then the engine's arguments, in the engine's
+/// folder.
 fn launch(
     paths: &Paths,
     server: &ServerRow,
     java: PathBuf,
     command: ServerCommand,
-    run_id: &str,
 ) -> Launch {
     Launch {
-        v: PROTOCOL,
-        run_id: run_id.to_owned(),
         java,
         args: args(paths, server, command.args),
         dir: command.cwd,
@@ -213,13 +208,25 @@ pub fn read_server_file(path: &Path) -> io::Result<String> {
 
 /// Create or replace a file in a server folder, once the open handle is known to be a plain file,
 /// never through a link. It is cut to its new length last, so a failed write leaves no empty file
-/// behind that reads as an empty list. Same limits as [`read_server_file`].
+/// behind that reads as an empty list. Minecraft can write it too, which Core's umask would keep it
+/// from. Same limits as [`read_server_file`].
 pub fn write_server_file(path: &Path, contents: &[u8]) -> io::Result<()> {
     let mut options = std::fs::File::options();
     options.write(true).create(true).truncate(false);
-    #[cfg(unix)]
-    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o660);
     let mut file = no_follow(&mut options).open(path).and_then(regular)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{MetadataExt, PermissionsExt};
+        let metadata = file.metadata()?;
+        // A mod may have linked a file of Core here.
+        if metadata.nlink() > 1 {
+            return Err(io::Error::other("the file has another name too"));
+        }
+        // One that Minecraft made is its own, and open to Core already.
+        if metadata.uid() == nix::unistd::geteuid().as_raw() {
+            file.set_permissions(std::fs::Permissions::from_mode(0o660))?;
+        }
+    }
     file.write_all(contents)?;
     file.set_len(contents.len() as u64)?;
     file.sync_all()
@@ -313,6 +320,27 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
+    fn what_core_writes_minecraft_can_change() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("ops.json");
+        // As Core's umask leaves it.
+        std::fs::write(&path, "[]").unwrap();
+        let set = |mode| {
+            std::fs::set_permissions(
+                &path,
+                std::fs::Permissions::from_mode(mode),
+            )
+        };
+        set(0o640).unwrap();
+        write_server_file(&path, b"[]\n").unwrap();
+        let mode = std::fs::metadata(&path).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o660);
+    }
+
+    #[cfg(unix)]
+    #[test]
     fn a_planted_link_is_not_followed() {
         let dir = tempfile::tempdir().unwrap();
         let target = dir.path().join("db");
@@ -322,6 +350,11 @@ mod tests {
         assert!(
             write_server_file(&dir.path().join("eula.txt"), b"eula=true\n")
                 .is_err()
+        );
+        assert_eq!(std::fs::read_to_string(&target).unwrap(), "secret");
+        std::fs::hard_link(&target, dir.path().join("ops.json")).unwrap();
+        assert!(
+            write_server_file(&dir.path().join("ops.json"), b"[]\n").is_err()
         );
         assert_eq!(std::fs::read_to_string(&target).unwrap(), "secret");
     }
@@ -342,7 +375,7 @@ mod tests {
     }
 
     #[test]
-    fn the_shim_runs_the_engines_command_after_cores_flags() {
+    fn a_server_runs_the_engines_command_after_cores_flags() {
         let paths = Paths::new("data");
         let server = ServerRow {
             id: "a".into(),
@@ -385,13 +418,8 @@ mod tests {
                 jvm_flags: flags.clone(),
                 ..server.clone()
             };
-            let launch = launch(
-                &paths,
-                &server,
-                command.java.clone(),
-                command.clone(),
-                "run",
-            );
+            let launch =
+                launch(&paths, &server, command.java.clone(), command.clone());
             let mut expected = match flags {
                 Some(_) => core_flags(&["-XX:+UseZGC"]),
                 None => core_flags(&super::super::memory::TUNED_FLAGS),

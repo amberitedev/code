@@ -27,6 +27,8 @@ connect = { workspace = true, features = ["forwarding"] }
 # Colours for what cliclack does not draw itself. The version cliclack uses.
 console = "0.16.6"
 copal-files = { workspace = true }
+# Runs the servers.
+copal-run = { workspace = true }
 dunce = { workspace = true }
 # The engine runs this Core's instances, as it runs the App's.
 engine = { workspace = true }
@@ -85,11 +87,8 @@ sharing = { workspace = true, features = ["testing"] }
 sharing-storage = { workspace = true, features = ["testing"] }
 tower = { version = "0.5.2", features = ["util"] }
 
-[target.'cfg(target_os = "macos")'.dependencies]
-libc = "0.2.186"
-
 [target."cfg(unix)".dependencies]
-nix = { version = "0.30.1", features = ["fs", "signal", "term", "user"] }
+nix = { version = "0.30.1", features = ["fs", "term", "user"] }
 
 [target."cfg(windows)".dependencies]
 windows-service = "0.8.1"
@@ -101,9 +100,7 @@ windows-sys = { version = "0.61.2", features = [
   "Win32_Security_Authorization",
   "Win32_Storage_FileSystem",
   "Win32_System_Console",
-  "Win32_System_Diagnostics_Debug",
   "Win32_System_JobObjects",
-  "Win32_System_Pipes",
   "Win32_System_Registry",
   "Win32_System_Services",
   "Win32_System_Threading",

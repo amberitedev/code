@@ -28,7 +28,7 @@ use serde::Deserialize;
 use serde_json::{Map, Value};
 
 use super::{
-    Phase, ServerError, Servers, insight,
+    Phase, ServerError, Servers,
     launch::{read_server_file, write_server_file},
     platform,
     player_files::{Entry, List, PlayerFiles, offline_id},
@@ -48,6 +48,8 @@ const NO_REASON: &str = "Banned by an operator.";
 const KICKED: &str = "You are not on this server's whitelist.";
 /// How often an open Access tab looks for changes the game made itself.
 const LOOK_EVERY: Duration = Duration::from_secs(2);
+/// How long the game may take to do what it is told.
+const ANSWERS_WITHIN: Duration = Duration::from_secs(10);
 /// How long the game may take to save a file.
 const SAVED_WITHIN: Duration = Duration::from_secs(10);
 /// How often Core looks whether the game saved it.
@@ -351,6 +353,20 @@ impl Servers {
             }
             Err(error) => {
                 set_whitelist(&dir, was_on)?;
+                // For one that comes late, as from a game that hung.
+                if on != was_on && self.game(id) == Game::On {
+                    let command = if was_on {
+                        "whitelist on"
+                    } else {
+                        "whitelist off"
+                    };
+                    let properties = dir.join("server.properties");
+                    if let Err(error) =
+                        self.tell_keeping(id, &properties, command).await
+                    {
+                        tracing::warn!(server = %id, %error, "could not take the whitelist's switch back");
+                    }
+                }
                 Err(error)
             }
         };
@@ -380,21 +396,18 @@ impl Servers {
         let written = || path.metadata().and_then(|meta| meta.modified());
         let ours = read_server_file(path)?;
         let before = written()?;
-        if !self.tell_running(id, command).await? {
+        let Some(answer) = self.tell_running(id, command).await? else {
             return Ok(true);
+        };
+        // It answers once it has written. Two writes can come so close that the file has the same
+        // time after both.
+        let saved = written()? != before || read_server_file(path)? != ours;
+        if saved {
+            write_server_file(path, ours.as_bytes())?;
+        } else {
+            tracing::info!(server = %id, command, answer, "the game saved nothing");
         }
-        let deadline = Instant::now() + SAVED_WITHIN;
-        while Instant::now() < deadline {
-            rsfx::clock::sleep(LOOK_AGAIN).await;
-            // Two writes can come so close that the file has the same time after both.
-            if written()? != before || read_server_file(path)? != ours {
-                // It may still be writing.
-                rsfx::clock::sleep(LOOK_AGAIN).await;
-                write_server_file(path, ours.as_bytes())?;
-                return Ok(true);
-            }
-        }
-        Ok(false)
+        Ok(saved)
     }
 
     /// Who changes the lists now. The lists are to be locked: a server that starts takes them as
@@ -408,8 +421,6 @@ impl Servers {
                 Game::On
             }
             Some(Phase::Starting | Phase::Running) => Game::Loading,
-            // Telling it says why it cannot be told.
-            Some(Phase::Unmanaged(_)) => Game::On,
         }
     }
 
@@ -1036,13 +1047,14 @@ impl Servers {
         let Some(command) = about(change.command, &name, change.rest) else {
             return Err(ServerError::Unconfirmed);
         };
-        if !self.tell_running(id, &command).await? {
+        let told = self.tell_running(id, &command).await;
+        if let Ok(None) = told {
             // It stopped meanwhile.
             return Ok(files.write(*list, after)?);
         }
+        // Minecraft answers once it has saved. A plugin may do that later.
         let deadline = Instant::now() + SAVED_WITHIN;
-        while Instant::now() < deadline {
-            rsfx::clock::sleep(LOOK_AGAIN).await;
+        while told.is_ok() && Instant::now() < deadline {
             if is_done(&files.read(*list)?) {
                 // It wrote names alone, and Core knows whose they are.
                 if files.by_name() {
@@ -1050,8 +1062,12 @@ impl Servers {
                 }
                 return Ok(());
             }
+            rsfx::clock::sleep(LOOK_AGAIN).await;
         }
-        // Takes another account off again, or one that comes late.
+        if let Ok(Some(answer)) = told {
+            tracing::warn!(server = %id, command, answer, "the game did not do it");
+        }
+        // Takes another account off again, or one that comes late, as from a game that hung.
         let lift = match list {
             List::Ops => "deop",
             List::Bans | List::Whitelist => "pardon",
@@ -1078,29 +1094,33 @@ impl Servers {
     }
 
     /// Runs a console command on a server that already read its files. One that has not started
-    /// Java yet reads what was written. Answers whether it ran.
+    /// Java yet reads what was written, and gives no answer.
     async fn tell_running(
         &self,
         id: &str,
         command: &str,
-    ) -> Result<bool, ServerError> {
+    ) -> Result<Option<String>, ServerError> {
         if self.is_frozen(id) {
             return Err(ServerError::Unconfirmed);
         }
         if self.phase(id) == Some(Phase::Stopping) {
-            return Ok(false);
+            return Ok(None);
         }
-        match self.command(id, command).await {
+        match self.command(id, command, Some(ANSWERS_WITHIN)).await {
+            // It has read its files, and Core has lost it for a moment.
+            Err(ServerError::Starting) if self.game(id) == Game::On => {
+                Err(ServerError::Unconfirmed)
+            }
             Err(
                 ServerError::NotRunning
                 | ServerError::Starting
                 | ServerError::Installing,
-            ) => Ok(false),
-            Err(ServerError::Shim(error)) => {
+            ) => Ok(None),
+            Err(ServerError::Minecraft(error)) => {
                 tracing::warn!(server = %id, %error, "could not tell the game");
                 Err(ServerError::Unconfirmed)
             }
-            told => told.map(|()| true),
+            told => told.map(Some),
         }
     }
 }
@@ -1108,7 +1128,8 @@ impl Servers {
 /// The console command about the player called `name`. Mods write the lists too, so there is none
 /// for a name that is no name.
 fn about(command: &str, name: &str, rest: &str) -> Option<String> {
-    insight::is_name(name)
+    // Geyser puts a dot before the names of Bedrock players.
+    is_name(name.strip_prefix('.').unwrap_or(name))
         .then(|| format!("{command} {name} {rest}").trim_end().to_owned())
 }
 
@@ -1517,7 +1538,7 @@ mod tests {
         let both = [on("Friend", true), on("Operator", true)];
 
         // It runs, and nothing reaches it.
-        let run = servers.pretend_running(&id);
+        servers.pretend_running(&id);
         let stranger = account("Stranger");
         for failed in [
             servers.allow(&id, &stranger).await,
@@ -1543,8 +1564,7 @@ mod tests {
         // No longer shared, the operator is not forgotten while the game would let them in.
         assert!(servers.share_with(&id, &[]).await.is_err());
         assert_eq!(allowed(&servers, &id).await, [on("Operator", true)]);
-        drop(run);
-        servers.live().remove(&id);
+        servers.pretend_ended(&id);
         servers.share_with(&id, &[]).await.unwrap();
         assert!(allowed(&servers, &id).await.is_empty());
     }

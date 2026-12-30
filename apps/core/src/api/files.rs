@@ -225,11 +225,15 @@ async fn download_world(
         .backups()
         .join(&id)
         .join(format!("download-{}.zip", Uuid::new_v4()));
-    core.backups
-        .snapshot(&id, &path, |_| {})
-        .await
-        .map_err(failed)?;
-    let body = temporary(path).await.map_err(failed)?;
+    let (state, server) = (Arc::clone(&core.0), id.clone());
+    // By itself, as it has to turn saving back on when the caller goes away too.
+    let body = tokio::spawn(async move {
+        state.backups.snapshot(&server, &path, |_| {}).await?;
+        Ok::<_, crate::backups::Error>(temporary(path).await?)
+    })
+    .await
+    .map_err(failed)?
+    .map_err(failed)?;
     activity::log(&core.db, &caller, Some(&id), Action::WorldDownloaded {})
         .await;
     Ok(WithHeaders {
