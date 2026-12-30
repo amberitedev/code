@@ -36,7 +36,7 @@ fn rule(core_port: u16) -> Rule {
         name: NAME,
         ports: Ports {
             tcp,
-            udp: vec![core_port..=core_port],
+            udp: std::iter::once(core_port..=core_port).collect(),
         },
     }
 }

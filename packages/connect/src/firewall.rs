@@ -535,6 +535,8 @@ mod platform {
 
 #[cfg(test)]
 mod tests {
+    use std::iter;
+
     use super::*;
 
     const NAME: &str = "Peer";
@@ -542,14 +544,14 @@ mod tests {
     fn wanted() -> Ports {
         Ports {
             tcp: vec![16662..=16662, 25565..=25664],
-            udp: vec![16662..=16662],
+            udp: iter::once(16662..=16662).collect(),
         }
     }
 
     fn only_udp() -> Ports {
         Ports {
             tcp: Vec::new(),
-            udp: vec![16662..=16662],
+            udp: iter::once(16662..=16662).collect(),
         }
     }
 
