@@ -650,8 +650,7 @@ impl Servers {
     }
 
     /// Ask a running server to save and stop. It finishes loading its world first.
-    async fn ask_to_stop(&self, id: &str) -> Result<(), ServerError> {
-        let java = self.minecraft(id)?;
+    async fn ask_to_stop(&self, java: &Server) -> Result<(), ServerError> {
         let deadline = Instant::now() + REACHABLE_WITHIN;
         let mut maybe_heard = false;
         loop {
@@ -669,7 +668,7 @@ impl Servers {
                 Err(error) => Err(error),
             };
             match asked {
-                Err(_) if !java::may_run(&java) => return Ok(()),
+                Err(_) if !java::may_run(java) => return Ok(()),
                 // It has only just started, or stands still for a moment.
                 Err(
                     RemoteError::Unreachable
@@ -739,21 +738,17 @@ impl Servers {
         if !cancelled && self.is_copying(id) {
             return Err(ServerError::BackingUp);
         }
-        // Before asking, which can take a while: one that crashes meanwhile was to stop.
-        let claimed = match self.live().get_mut(id) {
-            Some(phase) if *phase == Phase::Running => {
-                *phase = Phase::Stopping;
-                true
-            }
-            _ => false,
-        };
-        let run = self.run_of(id);
-        match self.ask_to_stop(id).await {
+        let java = match self.minecraft(id) {
             Err(ServerError::NotRunning | ServerError::Installing)
                 if cancelled =>
             {
-                Ok(())
+                return Ok(());
             }
+            java => java?,
+        };
+        // Before asking, which can take a while: one that crashes meanwhile was to stop.
+        let claimed = self.mark_stopping(id, &java);
+        match self.ask_to_stop(&java).await {
             Err(error) => {
                 if claimed {
                     self.set_phase(id, Phase::Running);
@@ -762,12 +757,22 @@ impl Servers {
             }
             Ok(()) => {
                 // Another stop that failed meanwhile may have taken this back.
-                if self.run_of(id) == run {
-                    self.set_phase(id, Phase::Stopping);
-                }
+                self.mark_stopping(id, &java);
                 Ok(())
             }
         }
+    }
+
+    /// Mark the server as stopping, unless `java` is no longer the one that runs. Whether it was
+    /// running until now.
+    fn mark_stopping(&self, id: &str, java: &Arc<Server>) -> bool {
+        let mut live = self.live();
+        if !self.java(id).is_some_and(|now| Arc::ptr_eq(&now, java)) {
+            return false;
+        }
+        live.get_mut(id).is_some_and(|phase| {
+            std::mem::replace(phase, Phase::Stopping) == Phase::Running
+        })
     }
 
     fn restarting(&self) -> MutexGuard<'_, HashSet<String>> {
@@ -885,7 +890,11 @@ impl Servers {
             *phase = Phase::Stopping;
         }
         self.restarting().insert(id.into());
-        if let Err(error) = self.ask_to_stop(id).await {
+        let asked = match self.minecraft(id) {
+            Ok(java) => self.ask_to_stop(&java).await,
+            Err(error) => Err(error),
+        };
+        if let Err(error) = asked {
             self.restarting().remove(id);
             self.set_phase(id, Phase::Running);
             return Err(error);
@@ -1344,6 +1353,32 @@ mod tests {
         assert_eq!(servers.phase("a"), Some(Phase::Running));
         std::fs::remove_dir(&unreadable).unwrap();
         servers.until(|servers| servers.phase("a").is_none()).await;
+        assert!(server_rows::open_runs(&db, "a").await.unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn core_looks_again_after_its_database_failed() {
+        let (_dir, paths, db) = left_running().await;
+        let unreadable = paths.minecraft("a").join("process");
+        std::fs::create_dir_all(&unreadable).unwrap();
+        let servers = Servers::open_for_test(paths, db.clone()).await;
+        let rename = |from, to| {
+            let sql = format!("ALTER TABLE {from} RENAME TO {to}");
+            let db = db.clone();
+            async move {
+                sqlx::query(sqlx::AssertSqlSafe(sql))
+                    .execute(&db)
+                    .await
+                    .unwrap()
+            }
+        };
+        rename("runs", "gone").await;
+        std::fs::remove_dir(&unreadable).unwrap();
+        assert!(!servers.look("a").await);
+        assert_eq!(servers.phase("a"), Some(Phase::Running));
+        rename("gone", "runs").await;
+        assert!(servers.look("a").await);
+        assert_eq!(servers.phase("a"), None);
         assert!(server_rows::open_runs(&db, "a").await.unwrap().is_empty());
     }
 
