@@ -1965,11 +1965,11 @@ mod persistence_tests {
     async fn a_database_without_its_key_holds_no_token_and_signs_nobody_in() {
         use crate::accounts::state::ModrinthCredentials;
 
-        let dir = tempfile::tempdir().unwrap();
+        let [here, elsewhere] = [(); 2].map(|()| tempfile::tempdir().unwrap());
         let api = "https://accounts.example/";
-        let open = || {
+        let open = |dir| {
             let accounts = engine::AccountEndpoints::new(api).unwrap();
-            crate::data_dir::tests::open(dir.path(), Some(accounts))
+            crate::data_dir::tests::open(dir, Some(accounts))
         };
         let steve = credentials(Uuid::new_v4(), "Steve", true).await;
         let amberite = ModrinthCredentials {
@@ -1979,7 +1979,7 @@ mod persistence_tests {
             active: true,
         };
 
-        let desktop = open().await.unwrap();
+        let desktop = open(here.path()).await.unwrap();
         let db = desktop.accounts();
         crate::accounts::self_hosted::bind_origin(db, &desktop.sessions)
             .await
@@ -1990,9 +1990,8 @@ mod persistence_tests {
         let read = ModrinthCredentials::get_active(db).await.unwrap();
         assert_eq!(read.unwrap().session, "amberite-session");
         desktop.db().close().await;
-        drop(desktop);
 
-        let file = std::fs::read(dir.path().join("app.db")).unwrap();
+        let file = std::fs::read(here.path().join("app.db")).unwrap();
         let holds = |text: &str| {
             file.windows(text.len()).any(|part| part == text.as_bytes())
         };
@@ -2007,9 +2006,9 @@ mod persistence_tests {
             assert!(!holds(secret), "{secret} is readable");
         }
 
-        // As when the database is copied to another computer.
-        std::fs::remove_file(dir.path().join("sign-in.key")).unwrap();
-        let desktop = open().await.unwrap();
+        // A copy of the database alone, as on another computer.
+        std::fs::write(elsewhere.path().join("app.db"), file).unwrap();
+        let desktop = open(elsewhere.path()).await.unwrap();
         let db = desktop.accounts();
         crate::accounts::self_hosted::bind_origin(db, &desktop.sessions)
             .await
