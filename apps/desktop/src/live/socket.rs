@@ -12,13 +12,14 @@ use engine::changes::ShareChange;
 use futures::{SinkExt, StreamExt};
 use rand::RngExt;
 use reqwest::header::{AUTHORIZATION, HeaderValue, USER_AGENT};
+use sharing::backend::BackendCallError;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex as SyncMutex};
 use std::time::{Duration, Instant};
 use tokio::sync::{Mutex, RwLock};
 
 rsfx::import!({
-    MainClientMessage, MainServerMessage, Paths
+    BackendError, MainClientMessage, MainServerMessage, Paths
 } from "@amberite/contracts/backend");
 
 pub(super) type WriteSocket =
@@ -268,11 +269,16 @@ impl MainSocket {
                 Err(e) => {
                     tracing::error!("Error connecting to main socket: {e:?}");
                     let read = self.live.refresh(sessions).await;
-                    // The session may have ended, such as by unlinking the Minecraft account it
-                    // signed in with.
-                    if read.is_err()
+                    // Such as by unlinking the Minecraft account it signed in with.
+                    let ended = matches!(
+                        &read,
+                        Ok(Err(BackendCallError::Refused(
+                            BackendError::InvalidCredentials(_)
+                        )))
+                    );
+                    if ended
                         && credentials
-                            .check(state.accounts(), sessions)
+                            .ended(state.accounts(), sessions)
                             .await?
                             .is_none()
                     {
@@ -280,7 +286,7 @@ impl MainSocket {
                         return Ok(());
                     }
                     self.live.connected(false);
-                    return read;
+                    return Ok(read??);
                 }
             }
         } else {

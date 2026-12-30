@@ -1,11 +1,7 @@
 use crate::accounts::AccountDb;
-use crate::accounts::self_hosted::{client, set_sessions};
+use crate::accounts::self_hosted::set_sessions;
 use engine::Sessions;
-use engine::self_hosted::accounts::api;
 use serde::{Deserialize, Serialize};
-use sharing::backend::BackendCallError;
-
-rsfx::import!({ BackendError, BackendRpcs } from "@amberite/contracts/backend");
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct ModrinthCredentials {
@@ -15,28 +11,13 @@ pub struct ModrinthCredentials {
 }
 
 impl ModrinthCredentials {
-    /// Asks the backend whether the session is over, and if so the account leaves this computer.
-    /// Whatever else goes wrong, such as no internet, changes nothing. Answers the account signed
-    /// in afterwards.
-    pub async fn check(
+    /// Takes the account off this computer, as the backend said that its session is over. Answers
+    /// the account signed in afterwards.
+    pub async fn ended(
         self,
         db: &AccountDb,
         sessions: &Sessions,
     ) -> engine::Result<Option<Self>> {
-        let Some(api) = api(sessions) else {
-            return Ok(Some(self));
-        };
-        let asked = client(api, &self.session)?
-            .call(backend_rpcs::GetCurrentUser)
-            .await;
-        if !matches!(
-            asked,
-            Err(BackendCallError::Refused(BackendError::InvalidCredentials(
-                _
-            )))
-        ) {
-            return Self::get_active(db).await;
-        }
         // Someone may have signed in again meanwhile, so only the session that is over goes. It
         // looks different each time it is sealed, so it is compared unsealed.
         let sealed: Option<String> = sqlx::query_scalar(
@@ -196,20 +177,22 @@ fn changed(db: &AccountDb) {
 mod tests {
     use super::*;
     use crate::live::MainSocket;
-    use backend_rpcs::GetCurrentUser;
+    use backend_rpcs::GetAccount;
     use sharing::backend::fake::FakeBackend;
     use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 
-    rsfx::import!({ AccountLocked, InvalidCredentials } from "@amberite/contracts/backend");
-    rsfx::rpc::rpc_group!(struct Users { GetCurrentUser });
+    rsfx::import!({
+        AccountLocked, BackendError, BackendRpcs, InvalidCredentials
+    } from "@amberite/contracts/backend");
+    rsfx::rpc::rpc_group!(struct Accounts { GetAccount });
 
-    /// A backend whose socket and calls refuse the session with `error`.
+    /// A backend that refuses the session with `error`.
     async fn refuses(error: BackendError) -> String {
         let fake = FakeBackend::default();
-        fake.fail::<GetCurrentUser>(error);
+        fake.fail::<GetAccount>(error);
         let server = fake
-            .server::<Users>()
-            .handle(fake.handler::<GetCurrentUser>())
+            .server::<Accounts>()
+            .handle(fake.handler::<GetAccount>())
             .build()
             .unwrap();
         fake.serve(server).await

@@ -258,7 +258,11 @@ export class AccountHub extends DurableObject<Env> {
 		const expired: WebSocket[] = []
 		if (due.length) {
 			const kept = await this.run(keepSessions(due.map((socket) => attachment(socket).sessionId)))
-			if (!kept) return this.ctx.storage.setAlarm(nowMillis() + KEEP_AGAIN_MS)
+			// Its last App may have left meanwhile, which the alarm is for as well.
+			if (!kept) {
+				const again = this.online().length ? KEEP_AGAIN_MS : AWAY_MS
+				return this.ctx.storage.setAlarm(nowMillis() + again)
+			}
 			for (const socket of due) {
 				const connection = attachment(socket)
 				if (kept.ids.includes(connection.sessionId))

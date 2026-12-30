@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex};
 use engine::Sessions;
 use engine::changes::ShareChange;
 use rsfx::SubscriptionRef;
-use sharing::backend::Backend;
+use sharing::backend::{Backend, BackendCallError};
 
 use crate::accounts::self_hosted::{backend, client};
 
@@ -70,18 +70,25 @@ impl LiveAccount {
         &self.notifications
     }
 
-    /// Asks the backend for the account, for when the socket does not open.
-    pub async fn refresh(&self, sessions: &Sessions) -> engine::Result<()> {
+    /// Asks the backend for the account, for when the socket does not open. Also answers how the
+    /// backend failed, which can be that the session ended.
+    pub async fn refresh(
+        &self,
+        sessions: &Sessions,
+    ) -> engine::Result<Result<(), BackendCallError>> {
         let Some(account) = account(sessions)? else {
-            return Ok(());
+            return Ok(Ok(()));
         };
-        let whole = account.backend.call(GetAccount).await?;
+        let whole = match account.backend.call(GetAccount).await {
+            Ok(whole) => whole,
+            Err(error) => return Ok(Err(error)),
+        };
         let mut known = self.lock();
         if known.user_id.as_ref() == Some(&account.user_id) {
             known.account = Some(whole);
             self.publish(&known);
         }
-        Ok(())
+        Ok(Ok(()))
     }
 
     /// What changed of the account, all of it on connecting. Answers the shares it shows
