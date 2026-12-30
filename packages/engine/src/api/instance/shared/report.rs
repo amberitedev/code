@@ -2,7 +2,6 @@ use crate::install::diagnostics::{
     write_environment_details, write_latest_log,
 };
 use crate::util::io::format_bytes;
-use crate::util::redactions::censor_support_text;
 use chrono::{DateTime, Utc};
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
@@ -245,5 +244,5 @@ pub async fn get_shared_instance_publish_support_details(
     };
     write_latest_log(&mut details, &state.directories).await;
 
-    Ok(Some(censor_support_text(details, state).await?))
+    Ok(Some(state.diagnostics.censor_support_text(details).await?))
 }

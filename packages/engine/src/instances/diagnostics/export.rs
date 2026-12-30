@@ -1,17 +1,19 @@
+use super::Diagnostics;
+use super::redactions::Redactor;
+use crate::ErrorKind;
 use crate::api::instance::InstanceContentSnapshot;
 use crate::state::InstanceLaunchOverrides;
 use crate::state::db_backup::{
     copy_db_files, create_sqlite_snapshot, remove_partial_backup,
 };
 use crate::util::io::IOError;
-use crate::util::redactions::Redactor;
-use crate::{Engine, ErrorKind};
 use flate2::read::GzDecoder;
 use serde::Serialize;
 use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode};
 use sqlx::{Connection, SqliteConnection};
 use std::collections::HashSet;
 use std::fs::File;
+use std::future::Future;
 use std::io::{BufRead, BufReader, BufWriter, Read, Write};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -125,239 +127,245 @@ const OPTIONS_FILES: [&str; 3] =
     ["options.txt", "optionsof.txt", "optionsshaders.txt"];
 const REDACTED: &str = "{REDACTED}";
 
-/// Zips every instance's logs, the App's logs and its database.
-pub async fn export_debug_info(
-    state: &Engine,
-    export_path: PathBuf,
-    cancel: CancellationToken,
-    on_progress: impl Fn(DebugInfoExportProgress) + Send + Sync + 'static,
-) -> crate::Result<bool> {
-    on_progress(preparing());
-    let directories = state.directories.clone();
-    let redactor = Redactor::load(state).await?;
-    let database_files = tempfile::tempdir()?;
-    let database_snapshot = database_files.path().join("database.db");
-    // Its own connection: the pool has one, and the snapshot reads the whole database.
-    let options = state.pool.pool().connect_options();
-    let mut connection = tokio::select! {
-        _ = cancel.cancelled() => return Ok(false),
-        connection = SqliteConnection::connect_with(&options) => connection?,
-    };
-    let snapshot =
-        create_sqlite_snapshot(&mut connection, &database_snapshot).await;
-    drop(connection);
-    if let Err(error) = snapshot {
-        tracing::warn!(
-            "Failed to snapshot app database for debug info export, copying the database files instead: {error}"
-        );
-        remove_partial_backup(&database_snapshot).await;
-        copy_db_files(options.get_filename(), &database_snapshot).await?;
-    }
-    if cancel.is_cancelled() {
-        return Ok(false);
-    }
-    let include_database = match drop_private_data(&database_snapshot).await {
-        Ok(()) => true,
-        Err(error) => {
+impl Diagnostics {
+    /// Zips every instance's logs, the App's logs and its database.
+    pub async fn export(
+        &self,
+        export_path: PathBuf,
+        cancel: CancellationToken,
+        on_progress: impl Fn(DebugInfoExportProgress) + Send + Sync + 'static,
+    ) -> crate::Result<bool> {
+        on_progress(preparing());
+        let directories = self.directories.clone();
+        let redactor = self.redactor().await?;
+        let database_files = tempfile::tempdir()?;
+        let database_snapshot = database_files.path().join("database.db");
+        // Its own connection: the pool has one, and the snapshot reads the whole database.
+        let options = self.pool.pool().connect_options();
+        let mut connection = tokio::select! {
+            _ = cancel.cancelled() => return Ok(false),
+            connection = SqliteConnection::connect_with(&options) => connection?,
+        };
+        let snapshot =
+            create_sqlite_snapshot(&mut connection, &database_snapshot).await;
+        drop(connection);
+        if let Err(error) = snapshot {
             tracing::warn!(
-                "Failed to remove the accounts from the app database snapshot, leaving it out of the debug info export: {error}"
+                "Failed to snapshot app database for debug info export, copying the database files instead: {error}"
             );
-            false
+            remove_partial_backup(&database_snapshot).await;
+            copy_db_files(options.get_filename(), &database_snapshot).await?;
         }
-    };
-    if cancel.is_cancelled() {
-        return Ok(false);
-    }
-    let environment = environment_entry(
-        serde_json::json!({
-            "config_dir": redactor.apply_path(&directories.config_dir),
-        }),
-        &redactor,
-    )?;
-    let database_dir = database_files.path().to_path_buf();
-
-    write_archive(
-        export_path,
-        redactor,
-        vec![environment],
-        Some(database_files),
-        cancel,
-        on_progress,
-        move |files, excluded_paths, cancel| {
-            if include_database {
-                collect_files(
-                    files,
-                    &database_dir,
-                    "database",
-                    Redaction::None,
-                    excluded_paths,
-                    cancel,
-                )?;
-            }
-            if let Some(logs_dir) = directories.launcher_logs_dir() {
-                collect_files(
-                    files,
-                    &logs_dir,
-                    "launcher_logs",
-                    Redaction::Log,
-                    excluded_paths,
-                    cancel,
-                )?;
-            }
-            let instances_dir = directories.instances_dir();
-            let entries = match std::fs::read_dir(&instances_dir) {
-                Ok(entries) => entries,
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                    return Ok(());
-                }
-                Err(error) => {
-                    return Err(
-                        IOError::with_path(error, &instances_dir).into()
-                    );
-                }
-            };
-            for entry in entries {
-                if cancel.is_cancelled() {
-                    return Ok(());
-                }
-                let entry = entry?;
-                if !entry.file_type()?.is_dir() {
-                    continue;
-                }
-                collect_instance_logs(
-                    files,
-                    &entry.path(),
-                    &format!(
-                        "instances/{}/",
-                        entry.file_name().to_string_lossy()
-                    ),
-                    excluded_paths,
-                    cancel,
-                )?;
-            }
-            Ok(())
-        },
-    )
-    .await
-}
-
-/// Zips one instance's logs, crash reports, configs and content list, with the App's latest log.
-pub async fn export_instance_debug_info(
-    state: &Engine,
-    instance_id: &str,
-    export_path: PathBuf,
-    cancel: CancellationToken,
-    on_progress: impl Fn(DebugInfoExportProgress) + Send + Sync + 'static,
-) -> crate::Result<bool> {
-    on_progress(preparing());
-    let directories = state.directories.clone();
-    let redactor = Redactor::load(state).await?;
-    let mut metadata = crate::state::get_instance(instance_id, &state.pool)
-        .await?
-        .ok_or_else(|| {
-            ErrorKind::InputError(format!(
-                "Instance {instance_id} does not exist"
-            ))
-        })?;
-    if cancel.is_cancelled() {
-        return Ok(false);
-    }
-    redact_launch_overrides(&mut metadata.launch_overrides);
-    let content = match tokio::select! {
-        _ = cancel.cancelled() => return Ok(false),
-        content = InstanceContentSnapshot::load(state, instance_id) => content,
-    } {
-        Ok(content) => Some(content),
-        Err(error) => {
-            tracing::warn!(
-                "Failed to list content for instance debug info export, leaving it out: {error}"
-            );
-            None
+        if cancel.is_cancelled() {
+            return Ok(false);
         }
-    };
-    let instance_dir =
-        directories.instances_dir().join(&metadata.instance.path);
-    let mut entries = vec![
-        environment_entry(
+        let include_database = match drop_private_data(&database_snapshot).await
+        {
+            Ok(()) => true,
+            Err(error) => {
+                tracing::warn!(
+                    "Failed to remove the accounts from the app database snapshot, leaving it out of the debug info export: {error}"
+                );
+                false
+            }
+        };
+        if cancel.is_cancelled() {
+            return Ok(false);
+        }
+        let environment = environment_entry(
             serde_json::json!({
-                "instance_dir": redactor.apply_path(&instance_dir),
+                "config_dir": redactor.apply_path(&directories.config_dir),
             }),
             &redactor,
-        )?,
-        json_entry("instance.json", &metadata, &redactor)?,
-    ];
-    if let Some(content) = content {
-        entries.push(json_entry("content.json", &content, &redactor)?);
-        entries.push(ExportEntry {
-            name: "content.txt",
-            contents: redactor.apply(
-                content
-                    .format(&metadata, ContentListFormat::Detailed)
-                    .into_bytes(),
-            ),
-        });
-    }
-    let launcher_logs_dir = directories.launcher_logs_dir();
+        )?;
+        let database_dir = database_files.path().to_path_buf();
 
-    write_archive(
-        export_path,
-        redactor,
-        entries,
-        None,
-        cancel,
-        on_progress,
-        move |files, excluded_paths, cancel| {
-            collect_instance_logs(
-                files,
-                &instance_dir,
-                "",
-                excluded_paths,
-                cancel,
-            )?;
-            for name in OPTIONS_FILES {
-                collect_files(
+        write_archive(
+            export_path,
+            redactor,
+            vec![environment],
+            Some(database_files),
+            cancel,
+            on_progress,
+            move |files, excluded_paths, cancel| {
+                if include_database {
+                    collect_files(
+                        files,
+                        &database_dir,
+                        "database",
+                        Redaction::None,
+                        excluded_paths,
+                        cancel,
+                    )?;
+                }
+                if let Some(logs_dir) = directories.launcher_logs_dir() {
+                    collect_files(
+                        files,
+                        &logs_dir,
+                        "launcher_logs",
+                        Redaction::Log,
+                        excluded_paths,
+                        cancel,
+                    )?;
+                }
+                let instances_dir = directories.instances_dir();
+                let entries = match std::fs::read_dir(&instances_dir) {
+                    Ok(entries) => entries,
+                    Err(error)
+                        if error.kind() == std::io::ErrorKind::NotFound =>
+                    {
+                        return Ok(());
+                    }
+                    Err(error) => {
+                        return Err(
+                            IOError::with_path(error, &instances_dir).into()
+                        );
+                    }
+                };
+                for entry in entries {
+                    if cancel.is_cancelled() {
+                        return Ok(());
+                    }
+                    let entry = entry?;
+                    if !entry.file_type()?.is_dir() {
+                        continue;
+                    }
+                    collect_instance_logs(
+                        files,
+                        &entry.path(),
+                        &format!(
+                            "instances/{}/",
+                            entry.file_name().to_string_lossy()
+                        ),
+                        excluded_paths,
+                        cancel,
+                    )?;
+                }
+                Ok(())
+            },
+        )
+        .await
+    }
+
+    /// Zips one instance's logs, crash reports, configs and `content`, with the App's latest log.
+    pub async fn export_instance(
+        &self,
+        instance_id: &str,
+        content: impl Future<Output = crate::Result<InstanceContentSnapshot>>,
+        export_path: PathBuf,
+        cancel: CancellationToken,
+        on_progress: impl Fn(DebugInfoExportProgress) + Send + Sync + 'static,
+    ) -> crate::Result<bool> {
+        on_progress(preparing());
+        let directories = self.directories.clone();
+        let redactor = self.redactor().await?;
+        let mut metadata = crate::state::get_instance(instance_id, &self.pool)
+            .await?
+            .ok_or_else(|| {
+                ErrorKind::InputError(format!(
+                    "Instance {instance_id} does not exist"
+                ))
+            })?;
+        if cancel.is_cancelled() {
+            return Ok(false);
+        }
+        redact_launch_overrides(&mut metadata.launch_overrides);
+        let content = match tokio::select! {
+            _ = cancel.cancelled() => return Ok(false),
+            content = content => content,
+        } {
+            Ok(content) => Some(content),
+            Err(error) => {
+                tracing::warn!(
+                    "Failed to list content for instance debug info export, leaving it out: {error}"
+                );
+                None
+            }
+        };
+        let instance_dir =
+            directories.instances_dir().join(&metadata.instance.path);
+        let mut entries = vec![
+            environment_entry(
+                serde_json::json!({
+                    "instance_dir": redactor.apply_path(&instance_dir),
+                }),
+                &redactor,
+            )?,
+            json_entry("instance.json", &metadata, &redactor)?,
+        ];
+        if let Some(content) = content {
+            entries.push(json_entry("content.json", &content, &redactor)?);
+            entries.push(ExportEntry {
+                name: "content.txt",
+                contents: redactor.apply(
+                    content
+                        .format(&metadata, ContentListFormat::Detailed)
+                        .into_bytes(),
+                ),
+            });
+        }
+        let launcher_logs_dir = directories.launcher_logs_dir();
+
+        write_archive(
+            export_path,
+            redactor,
+            entries,
+            None,
+            cancel,
+            on_progress,
+            move |files, excluded_paths, cancel| {
+                collect_instance_logs(
                     files,
-                    &instance_dir.join(name),
-                    name,
-                    Redaction::Log,
+                    &instance_dir,
+                    "",
                     excluded_paths,
                     cancel,
                 )?;
-            }
-            for name in CONFIG_DIRECTORIES {
-                let mut configs = Vec::new();
-                collect_files(
-                    &mut configs,
-                    &instance_dir.join(name),
-                    name,
-                    Redaction::Config,
-                    excluded_paths,
-                    cancel,
-                )?;
-                files.extend(configs.into_iter().filter(is_config_file));
-            }
-            if let Some(path) = launcher_logs_dir
-                .as_deref()
-                .and_then(latest_file)
-                .transpose()?
-            {
-                let name = path
-                    .file_name()
-                    .map(|name| name.to_string_lossy().into_owned())
-                    .unwrap_or_default();
-                collect_files(
-                    files,
-                    &path,
-                    &format!("launcher_logs/{name}"),
-                    Redaction::Log,
-                    excluded_paths,
-                    cancel,
-                )?;
-            }
-            Ok(())
-        },
-    )
-    .await
+                for name in OPTIONS_FILES {
+                    collect_files(
+                        files,
+                        &instance_dir.join(name),
+                        name,
+                        Redaction::Log,
+                        excluded_paths,
+                        cancel,
+                    )?;
+                }
+                for name in CONFIG_DIRECTORIES {
+                    let mut configs = Vec::new();
+                    collect_files(
+                        &mut configs,
+                        &instance_dir.join(name),
+                        name,
+                        Redaction::Config,
+                        excluded_paths,
+                        cancel,
+                    )?;
+                    files.extend(configs.into_iter().filter(is_config_file));
+                }
+                if let Some(path) = launcher_logs_dir
+                    .as_deref()
+                    .and_then(latest_file)
+                    .transpose()?
+                {
+                    let name = path
+                        .file_name()
+                        .map(|name| name.to_string_lossy().into_owned())
+                        .unwrap_or_default();
+                    collect_files(
+                        files,
+                        &path,
+                        &format!("launcher_logs/{name}"),
+                        Redaction::Log,
+                        excluded_paths,
+                        cancel,
+                    )?;
+                }
+                Ok(())
+            },
+        )
+        .await
+    }
 }
 
 /// Launch hooks and variables are free text, and people put tokens in them.
@@ -833,15 +841,17 @@ mod tests {
         write(instances.join("other/logs/latest.log"), "other\n");
 
         let path = dir.path().join("export.zip");
-        let saved = export_instance_debug_info(
-            &state,
-            "mine",
-            path.clone(),
-            CancellationToken::new(),
-            |_| {},
-        )
-        .await
-        .unwrap();
+        let saved = state
+            .diagnostics
+            .export_instance(
+                "mine",
+                InstanceContentSnapshot::load(&state, "mine"),
+                path.clone(),
+                CancellationToken::new(),
+                |_| {},
+            )
+            .await
+            .unwrap();
         assert!(saved);
 
         let files = read_zip(&path);
@@ -899,14 +909,11 @@ mod tests {
 
         let path = dir.path().join("export.zip");
         assert!(
-            export_debug_info(
-                &state,
-                path.clone(),
-                CancellationToken::new(),
-                |_| {},
-            )
-            .await
-            .unwrap()
+            state
+                .diagnostics
+                .export(path.clone(), CancellationToken::new(), |_| {},)
+                .await
+                .unwrap()
         );
 
         let mut archive =
@@ -947,19 +954,22 @@ mod tests {
         std::fs::create_dir(&saves).unwrap();
 
         let cancel = CancellationToken::new();
-        let saved = export_instance_debug_info(
-            &state,
-            "mine",
-            saves.join("export.zip"),
-            cancel.clone(),
-            move |progress| {
-                if matches!(progress.stage, DebugInfoExportStage::Exporting) {
-                    cancel.cancel();
-                }
-            },
-        )
-        .await
-        .unwrap();
+        let saved = state
+            .diagnostics
+            .export_instance(
+                "mine",
+                InstanceContentSnapshot::load(&state, "mine"),
+                saves.join("export.zip"),
+                cancel.clone(),
+                move |progress| {
+                    if matches!(progress.stage, DebugInfoExportStage::Exporting)
+                    {
+                        cancel.cancel();
+                    }
+                },
+            )
+            .await
+            .unwrap();
 
         assert!(!saved);
         assert_eq!(std::fs::read_dir(&saves).unwrap().count(), 0);

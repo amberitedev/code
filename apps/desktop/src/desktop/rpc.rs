@@ -3,7 +3,10 @@
 
 use std::{collections::BTreeMap, path::PathBuf, sync::Arc, time::Duration};
 
-use engine::debug_info;
+use engine::instance::InstanceContentSnapshot;
+use engine::instances::diagnostics::{
+    DebugInfoExportProgress, DebugInfoExportStage,
+};
 use futures::{Stream, StreamExt as _, stream};
 use rsfx::rpc::{Failure, RpcServerBuilder};
 use tokio::io::AsyncWriteExt as _;
@@ -290,16 +293,21 @@ pub fn handlers(
                     let exported = tokio::spawn(async move {
                         match instance_id {
                             Some(id) => {
-                                debug_info::export_instance_debug_info(
-                                    &desktop, &id, path, cancel, report,
-                                )
-                                .await
+                                let content = InstanceContentSnapshot::load(
+                                    &desktop, &id,
+                                );
+                                desktop
+                                    .diagnostics
+                                    .export_instance(
+                                        &id, content, path, cancel, report,
+                                    )
+                                    .await
                             }
                             None => {
-                                debug_info::export_debug_info(
-                                    &desktop, path, cancel, report,
-                                )
-                                .await
+                                desktop
+                                    .diagnostics
+                                    .export(path, cancel, report)
+                                    .await
                             }
                         }
                     });
@@ -377,10 +385,8 @@ where
     .filter_map(std::future::ready)
 }
 
-fn export_progress(
-    progress: debug_info::DebugInfoExportProgress,
-) -> DebugExportProgress {
-    use debug_info::DebugInfoExportStage as Stage;
+fn export_progress(progress: DebugInfoExportProgress) -> DebugExportProgress {
+    use DebugInfoExportStage as Stage;
     DebugExportProgress {
         done: progress.processed_bytes,
         total: progress.total_bytes,

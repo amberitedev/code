@@ -8,7 +8,10 @@ use engine::{
     Engine, InstanceHooks, PackOverrides, PackServers, SavedSecrets,
     access::BoxFuture,
     data::InstanceMetadata,
-    instances::worlds::{ServerJoins, ServerLists},
+    instances::{
+        diagnostics::Secrets,
+        worlds::{ServerJoins, ServerLists},
+    },
     server_list::{DesyncServerMode, ServerRecord},
 };
 use quartz_nbt::NbtCompound;
@@ -32,29 +35,24 @@ impl DesktopHooks {
     }
 
     /// The engine these hooks serve, which is alive while it calls them.
-    fn synced(&self) -> SyncedOptions {
-        let engine = self
-            .engine
+    fn engine(&self) -> Arc<Engine> {
+        self.engine
             .get()
             .and_then(Weak::upgrade)
-            .expect("the engine binds its hooks and outlives their calls");
-        SyncedOptions::new(engine, Arc::clone(&self.state.synced_options))
+            .expect("the engine binds its hooks and outlives their calls")
+    }
+
+    fn synced(&self) -> SyncedOptions {
+        SyncedOptions::new(
+            self.engine(),
+            Arc::clone(&self.state.synced_options),
+        )
     }
 }
 
 impl InstanceHooks for DesktopHooks {
     fn bind(&self, engine: Weak<Engine>) {
         let _ = self.engine.set(engine);
-    }
-
-    fn secrets<'a>(
-        &'a self,
-        engine: &'a Engine,
-    ) -> BoxFuture<'a, engine::Result<SavedSecrets>> {
-        Box::pin(crate::accounts::saved_secrets(
-            &self.state.accounts,
-            &engine.sessions,
-        ))
     }
 
     fn before_pack_update<'a>(
@@ -162,6 +160,18 @@ impl InstanceHooks for DesktopHooks {
                 )
                 .await;
             }
+        })
+    }
+}
+
+impl Secrets for DesktopHooks {
+    fn saved(&self) -> BoxFuture<'_, engine::Result<SavedSecrets>> {
+        Box::pin(async {
+            crate::accounts::saved_secrets(
+                &self.state.accounts,
+                &self.engine().sessions,
+            )
+            .await
         })
     }
 }

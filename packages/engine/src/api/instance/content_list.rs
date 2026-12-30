@@ -10,14 +10,14 @@ use crate::state::{
 rsfx::import!({ ContentListFormat } from "@amberite/contracts/engine");
 
 #[derive(Debug, Serialize)]
-pub(crate) struct InstanceContentSnapshot {
+pub struct InstanceContentSnapshot {
     linked_modpack: Option<LinkedModpackInfo>,
     modpack_content: Vec<ContentItem>,
     content: Vec<ContentItem>,
 }
 
 impl InstanceContentSnapshot {
-    pub(crate) async fn load(
+    pub async fn load(
         state: &Engine,
         instance_id: &str,
     ) -> crate::Result<Self> {

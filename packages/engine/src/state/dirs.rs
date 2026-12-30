@@ -226,20 +226,6 @@ impl DirectoryInfo {
         self.config_dir.join(SYNCED_OPTIONS_FOLDER_NAME)
     }
 
-    /// Gets the logs dir for a given instance path
-    #[inline]
-    pub fn instance_logs_dir(&self, instance_path: &str) -> PathBuf {
-        self.instances_dir().join(instance_path).join("logs")
-    }
-
-    /// Gets the crash reports dir for a given instance path
-    #[inline]
-    pub fn crash_reports_dir(&self, instance_path: &str) -> PathBuf {
-        self.instances_dir()
-            .join(instance_path)
-            .join("crash-reports")
-    }
-
     /// None when the host keeps no launcher logs.
     #[inline]
     pub fn launcher_logs_dir(&self) -> Option<PathBuf> {

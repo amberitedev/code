@@ -42,6 +42,7 @@ pub use feeds::{
     ChangedPaths, Feeds, LoadingBar, LoadingBarType, LogEvent, LogPayload,
     emit_loading, emit_warning, init_loading,
 };
+pub use instances::diagnostics::{SavedMinecraftAccount, SavedSecrets};
 pub use launcher::server;
 pub use launcher::{
     read_game_version_metadata_from_jar, resolve_minecraft_manifest,
@@ -51,7 +52,7 @@ pub use state::INSTANCES_FOLDER_NAME;
 pub use state::{
     BackendSession, BackendSessionKind, Engine, EngineConfig,
     GameOptionsPackSource, Host, InstanceHooks, ModrinthSession, PackOverrides,
-    PackServers, ProcessManager, SavedMinecraftAccount, SavedSecrets, Sessions,
+    PackServers, ProcessManager, Sessions,
 };
 pub use util::content_hash::encode_hex;
 pub use util::fetch::{

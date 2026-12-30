@@ -10,13 +10,13 @@ use super::engine_rpcs::{
     GetInstanceLogOutput, GetInstanceLogOutputError, ListInstanceLogs,
     ListInstanceLogsError, WatchLiveLog, WatchLiveLogError,
 };
-use super::shared::{die, fail, problem};
-use super::{EngineRpcs, Handlers, streams, unary};
-use crate::logs::LogProblem;
-use crate::{LogEvent, logs};
+use super::shared::{die, fail};
+use super::{EngineRpcs, Handlers, defect, streams, unary};
+use crate::LogEvent;
+use crate::instances::diagnostics::LogError;
 
 import!({
-    InvalidLogName, LiveLog, Log, LogInUse, LogNotFound, LogType
+    InvalidLogName, LiveLog, Log, LogInUse, LogNotFound
 } from "@amberite/contracts/engine");
 
 pub(super) fn register(
@@ -46,18 +46,11 @@ impl Handlers {
         call: RpcContext,
     ) -> Result<Vec<Log>, Failure<ListInstanceLogsError>> {
         self.on_existing_instance(&call, &instance_id).await?;
-        let logs = logs::get_logs(&self.engine, &instance_id, without_output)
+        self.engine
+            .diagnostics
+            .logs(&instance_id, without_output.unwrap_or(false))
             .await
-            .map_err(|error| die(format!("{error:#}")))?;
-        Ok(logs
-            .into_iter()
-            .map(|log| Log {
-                log_type: log_type(log.log_type),
-                filename: log.filename,
-                age: log.age,
-                output: log.output.map(logs::CensoredString::into_string),
-            })
-            .collect())
+            .map_err(|error| die(format!("{error:#}")))
     }
 
     async fn get_instance_log_output(
@@ -70,19 +63,17 @@ impl Handlers {
         call: RpcContext,
     ) -> Result<String, Failure<GetInstanceLogOutputError>> {
         self.on_existing_instance(&call, &instance_id).await?;
-        let output = logs::get_output_by_filename(
-            &self.engine,
-            &instance_id,
-            to_engine_log_type(log_type),
-            log_file_name(&filename)?,
-        )
-        .await
-        .map_err(|error| match problem(&error) {
-            Some(LogProblem::Missing) => not_found(&filename),
-            Some(LogProblem::NotALog) => invalid_name(&filename),
-            _ => die(format!("{error:#}")),
-        })?;
-        Ok(output.into_string())
+        self.engine
+            .diagnostics
+            .log(&instance_id, &log_type, log_file_name(&filename)?)
+            .await
+            .map_err(|error| match error {
+                LogError::Missing => not_found(&filename),
+                LogError::NotALog => invalid_name(&filename),
+                error @ (LogError::InUse | LogError::Other(_)) => {
+                    die(format!("{error:#}"))
+                }
+            })
     }
 
     async fn delete_instance_log(
@@ -95,20 +86,19 @@ impl Handlers {
         call: RpcContext,
     ) -> Result<(), Failure<DeleteInstanceLogError>> {
         self.on_existing_instance(&call, &instance_id).await?;
-        logs::delete_logs_by_filename(
-            &self.engine,
-            &instance_id,
-            to_engine_log_type(log_type),
-            log_file_name(&filename)?,
-        )
-        .await
-        .map_err(|error| match problem(&error) {
-            Some(LogProblem::Missing) => not_found(&filename),
-            Some(LogProblem::InUse) => fail(LogInUse {
-                filename: filename.clone(),
-            }),
-            _ => die(format!("{error:#}")),
-        })
+        self.engine
+            .diagnostics
+            .delete_log(&instance_id, &log_type, log_file_name(&filename)?)
+            .await
+            .map_err(|error| match error {
+                LogError::Missing => not_found(&filename),
+                LogError::InUse => fail(LogInUse {
+                    filename: filename.clone(),
+                }),
+                error @ (LogError::NotALog | LogError::Other(_)) => {
+                    die(format!("{error:#}"))
+                }
+            })
     }
 
     async fn clear_live_log(
@@ -117,9 +107,8 @@ impl Handlers {
         call: RpcContext,
     ) -> Result<(), Failure<ClearLiveLogError>> {
         self.on_existing_instance(&call, &instance_id).await?;
-        logs::clear_live_log_buffer(&self.engine, &instance_id)
-            .await
-            .map_err(|error| die(format!("{error:#}")))
+        self.engine.process_manager.remove_log_buffer(&instance_id);
+        Ok(())
     }
 
     /// Subscribes before reading the buffer, so no line is lost, and skips the streamed lines the
@@ -160,13 +149,15 @@ impl Handlers {
         &self,
         instance_id: &str,
     ) -> Result<(LiveLog, u64), Failure<E>> {
-        let (output, last) =
-            logs::get_live_log_buffer(&self.engine, instance_id)
-                .await
-                .map_err(|error| die(format!("{error:#}")))?;
-        let output = LiveLog::Buffered {
-            output: output.into_string(),
-        };
+        let (lines, last) =
+            self.engine.process_manager.get_log_buffer(instance_id);
+        let output = self
+            .engine
+            .diagnostics
+            .live_log(lines)
+            .await
+            .map_err(defect)?;
+        let output = LiveLog::Buffered { output };
         Ok((output, last))
     }
 }
@@ -182,20 +173,6 @@ fn live_log(event: LogEvent) -> LiveLog {
             throwable: event.throwable,
         },
         LogEvent::Legacy { message } => LiveLog::Legacy { message },
-    }
-}
-
-fn log_type(kind: logs::LogType) -> LogType {
-    match kind {
-        logs::LogType::InfoLog => LogType::InfoLog,
-        logs::LogType::CrashReport => LogType::CrashReport,
-    }
-}
-
-fn to_engine_log_type(kind: LogType) -> logs::LogType {
-    match kind {
-        LogType::InfoLog => logs::LogType::InfoLog,
-        LogType::CrashReport => logs::LogType::CrashReport,
     }
 }
 

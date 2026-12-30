@@ -1,83 +1,70 @@
-use crate::Engine;
-use crate::state::{SavedMinecraftAccount, SavedSecrets};
 use regex::bytes::{Captures, Regex};
-use serde::Serialize;
 use std::net::Ipv6Addr;
 use std::path::Path;
 use std::sync::LazyLock;
 
-#[derive(Serialize, Debug, Default)] // Not deserialize
-#[serde(transparent)]
-pub struct CensoredString(String);
-impl CensoredString {
-    pub fn into_string(self) -> String {
-        self.0
-    }
+use super::{SavedMinecraftAccount, SavedSecrets};
 
-    pub(crate) fn censor(
-        mut s: String,
-        credentials_list: &[SavedMinecraftAccount],
-    ) -> Self {
-        let Ok(username) = whoami::username_os() else {
-            return Self(
-                "[Log withheld: unable to determine computer username]".into(),
-            );
-        };
-        let username = username.to_string_lossy();
-        if username.is_empty() {
-            return Self(
-                "[Log withheld: unable to determine computer username]".into(),
-            );
-        }
+/// A game log as a person may share it: without the saved Minecraft accounts, this computer's
+/// username, and what mclogs hides.
+pub(super) fn censor_log(
+    mut s: String,
+    credentials_list: &[SavedMinecraftAccount],
+) -> String {
+    let Ok(username) = whoami::username_os() else {
+        return "[Log withheld: unable to determine computer username]".into();
+    };
+    let username = username.to_string_lossy();
+    if username.is_empty() {
+        return "[Log withheld: unable to determine computer username]".into();
+    }
+    s = s
+        .replace(&format!("/{username}/"), "/{COMPUTER_USERNAME}/")
+        .replace(&format!("\\{username}\\"), "\\{COMPUTER_USERNAME}\\");
+    for credentials in credentials_list {
+        replace_nonempty(
+            &mut s,
+            &credentials.access_token,
+            "{MINECRAFT_ACCESS_TOKEN}",
+        );
+        replace_nonempty(
+            &mut s,
+            &credentials.refresh_token,
+            "{MINECRAFT_TOKEN}",
+        );
         s = s
-            .replace(&format!("/{username}/"), "/{COMPUTER_USERNAME}/")
-            .replace(&format!("\\{username}\\"), "\\{COMPUTER_USERNAME}\\");
-        for credentials in credentials_list {
-            replace_nonempty(
-                &mut s,
-                &credentials.access_token,
-                "{MINECRAFT_ACCESS_TOKEN}",
+            .replace(&credentials.name, "{MINECRAFT_USERNAME}")
+            .replace(
+                &credentials.id.as_simple().to_string(),
+                "{MINECRAFT_UUID}",
+            )
+            .replace(
+                &credentials.id.as_hyphenated().to_string(),
+                "{MINECRAFT_UUID}",
             );
-            replace_nonempty(
-                &mut s,
-                &credentials.refresh_token,
-                "{MINECRAFT_TOKEN}",
-            );
-            s = s
-                .replace(&credentials.name, "{MINECRAFT_USERNAME}")
-                .replace(
-                    &credentials.id.as_simple().to_string(),
-                    "{MINECRAFT_UUID}",
-                )
-                .replace(
-                    &credentials.id.as_hyphenated().to_string(),
-                    "{MINECRAFT_UUID}",
-                );
-        }
-
-        Self(censor_log_text(s))
     }
+
+    censor_log_text(s)
 }
 
 /// Hides what a debug export must not carry: the saved accounts, this computer's username, and
 /// what the log and config patterns find.
-pub(crate) struct Redactor {
+pub(super) struct Redactor {
     secrets: Vec<(Vec<u8>, &'static str)>,
     /// The computer's username where a path to its home folder ends on it.
     username: Option<Regex>,
 }
 
 impl Redactor {
-    pub(crate) async fn load(state: &Engine) -> crate::Result<Self> {
-        let secrets = state.hooks().secrets(state).await?;
+    pub(super) fn for_this_computer(saved: SavedSecrets) -> Self {
         let username = whoami::username_os().ok();
-        Ok(Self::new(
-            secrets,
+        Self::new(
+            saved,
             username
                 .as_deref()
                 .map(|name| name.to_string_lossy())
                 .as_deref(),
-        ))
+        )
     }
 
     fn new(saved: SavedSecrets, username: Option<&str>) -> Self {
@@ -124,7 +111,7 @@ impl Redactor {
         Self { secrets, username }
     }
 
-    pub(crate) fn apply(&self, mut data: Vec<u8>) -> Vec<u8> {
+    pub(super) fn apply(&self, mut data: Vec<u8>) -> Vec<u8> {
         for (secret, replacement) in &self.secrets {
             data = replace_bytes(data, secret, replacement.as_bytes());
         }
@@ -140,11 +127,11 @@ impl Redactor {
 
     /// A config file with its secrets hidden too, or `None` when it holds one whose end no
     /// pattern can tell, such as a table or a block of text.
-    pub(crate) fn apply_config(&self, data: Vec<u8>) -> Option<Vec<u8>> {
+    pub(super) fn apply_config(&self, data: Vec<u8>) -> Option<Vec<u8>> {
         censor_config_patterns(data).map(|data| self.apply(data))
     }
 
-    pub(crate) fn apply_path(&self, path: &Path) -> String {
+    pub(super) fn apply_path(&self, path: &Path) -> String {
         let path = path.to_string_lossy().into_owned().into_bytes();
         String::from_utf8_lossy(&self.apply(path)).into_owned()
     }
@@ -168,11 +155,10 @@ fn replace_bytes(data: Vec<u8>, from: &[u8], to: &[u8]) -> Vec<u8> {
     output
 }
 
-pub(crate) async fn censor_support_text(
+pub(super) fn censor_support_text(
     mut text: String,
-    state: &Engine,
-) -> crate::Result<String> {
-    let secrets = state.hooks().secrets(state).await?;
+    secrets: &SavedSecrets,
+) -> String {
     for session in &secrets.modrinth_sessions {
         replace_nonempty(&mut text, session, "{MODRINTH_ACCESS_TOKEN}");
     }
@@ -185,7 +171,7 @@ pub(crate) async fn censor_support_text(
         );
     }
 
-    Ok(censor_log_text(text))
+    censor_log_text(text)
 }
 
 fn replace_nonempty(text: &mut String, value: &str, replacement: &str) {
@@ -402,7 +388,7 @@ fn censor_ipv6(data: &[u8], captures: &Captures<'_>) -> Option<Vec<u8>> {
 /// copyright (c) 2018-2024 Aternos GmbH, MIT license.
 ///
 /// See `THIRD_PARTY.md`.
-pub(crate) fn censor_log_patterns(data: Vec<u8>) -> Vec<u8> {
+pub(super) fn censor_log_patterns(data: Vec<u8>) -> Vec<u8> {
     apply_patterns(data, &LOG_PATTERNS)
 }
 
@@ -444,7 +430,7 @@ fn censor_log_text(text: String) -> String {
 #[cfg(test)]
 mod tests {
     use super::{Redactor, censor_config_patterns, censor_log_text};
-    use crate::state::{SavedMinecraftAccount, SavedSecrets};
+    use crate::instances::diagnostics::{SavedMinecraftAccount, SavedSecrets};
 
     fn censor_config(text: &str) -> Option<String> {
         censor_config_patterns(text.as_bytes().to_vec())

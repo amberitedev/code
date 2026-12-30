@@ -8,7 +8,6 @@ pub mod io;
 pub mod network;
 pub mod pack_hosts;
 pub mod protocol_version;
-pub mod redactions;
 pub mod rpc;
 pub mod server_files;
 pub mod server_ping;
