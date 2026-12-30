@@ -10,6 +10,8 @@ use sqlx::SqlitePool;
 use sync::SyncedOptions;
 use tokio::sync::{Mutex, OwnedMutexGuard};
 
+use crate::accounts::AccountDb;
+
 /// The App's engine with app.db and the state that lives as long as it. Clones share both. It
 /// derefs to the engine, so engine calls take it as they are.
 #[derive(Clone)]
@@ -22,14 +24,16 @@ pub struct Desktop {
 /// What the App keeps beside its engine.
 pub struct DesktopState {
     pub(crate) db: SqlitePool,
+    pub(crate) accounts: AccountDb,
     pub(crate) synced_options: Arc<sync::State>,
     screenshots: DashMap<String, Arc<Mutex<()>>>,
 }
 
 impl DesktopState {
-    pub fn new(db: SqlitePool) -> Self {
+    pub fn new(accounts: AccountDb) -> Self {
         Self {
-            db,
+            db: accounts.pool().clone(),
+            accounts,
             synced_options: Arc::new(sync::State::new(crate::settings::CLIENT)),
             screenshots: DashMap::default(),
         }
@@ -63,6 +67,11 @@ impl Desktop {
     /// app.db.
     pub fn db(&self) -> &SqlitePool {
         &self.state.db
+    }
+
+    /// app.db, for what reads or writes sign-ins.
+    pub fn accounts(&self) -> &AccountDb {
+        &self.state.accounts
     }
 
     pub(crate) fn synced_options(&self) -> &SyncedOptions {

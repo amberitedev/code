@@ -1,3 +1,4 @@
+use crate::accounts::AccountDb;
 use crate::state::{Desktop, DesktopState};
 use anyhow::Context;
 use engine::{AccountEndpoints, Engine, EngineConfig, Feeds};
@@ -32,7 +33,7 @@ pub async fn open(
     persistence: rsfx::persistence::BackingPersistence,
 ) -> anyhow::Result<Desktop> {
     let sql = crate::db::open(&settings_dir).await?;
-    let db = sql.pool().clone();
+    let accounts_db = AccountDb::open(sql.clone(), &settings_dir).await?;
     let settings = crate::settings::client(&sql).await?;
     let data_dir = engine::settings::prepare_data_dir(
         &settings_dir,
@@ -54,7 +55,7 @@ pub async fn open(
         },
     )
     .await?;
-    let state = Arc::new(DesktopState::new(db));
+    let state = Arc::new(DesktopState::new(accounts_db));
     let hooks = Arc::new(crate::hooks::DesktopHooks::new(Arc::clone(&state)));
     let config = EngineConfig {
         db: sql,

@@ -255,7 +255,7 @@ pub enum UrlOrBlob {
 #[tracing::instrument(skip(state))]
 pub async fn get_available_capes(state: &Desktop) -> engine::Result<Vec<Cape>> {
     let selected_credentials =
-        Credentials::get_default_credential(state.pool())
+        Credentials::get_default_credential(state.accounts())
             .await?
             .ok_or(ErrorKind::NotLoggedIn)?;
 
@@ -294,7 +294,7 @@ pub async fn get_available_capes(state: &Desktop) -> engine::Result<Vec<Cape>> {
 #[tracing::instrument(skip(state))]
 pub async fn get_available_skins(state: &Desktop) -> engine::Result<Vec<Skin>> {
     let Some(selected_credentials) =
-        Credentials::get_default_credential(state.pool()).await?
+        Credentials::get_default_credential(state.accounts()).await?
     else {
         let fallback_default_skin = get_fallback_default_skin()?;
 
@@ -515,7 +515,7 @@ pub async fn add_and_equip_custom_skin(
     let variant = png_util::arms_of(&texture_blob)?;
 
     let selected_credentials =
-        Credentials::get_default_credential(state.pool())
+        Credentials::get_default_credential(state.accounts())
             .await?
             .ok_or(ErrorKind::NotLoggedIn)?;
     let cape_id = cape.map(|cape| cape.id);
@@ -673,7 +673,7 @@ async fn add_and_equip_custom_skin_now(
 #[tracing::instrument(skip(state))]
 pub async fn equip_skin(state: &Desktop, skin: Skin) -> engine::Result<()> {
     let selected_credentials =
-        Credentials::get_default_credential(state.pool())
+        Credentials::get_default_credential(state.accounts())
             .await?
             .ok_or(ErrorKind::NotLoggedIn)?;
 
@@ -822,7 +822,7 @@ pub async fn remove_custom_skin(
     skin: Skin,
 ) -> engine::Result<()> {
     let selected_credentials =
-        Credentials::get_default_credential(state.pool())
+        Credentials::get_default_credential(state.accounts())
             .await?
             .ok_or(ErrorKind::NotLoggedIn)?;
 
@@ -864,7 +864,7 @@ pub async fn save_custom_skin(
     }
 
     let selected_credentials =
-        Credentials::get_default_credential(state.pool())
+        Credentials::get_default_credential(state.accounts())
             .await?
             .ok_or(ErrorKind::NotLoggedIn)?;
 

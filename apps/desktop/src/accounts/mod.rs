@@ -1,3 +1,4 @@
+mod account_db;
 pub mod amberite;
 pub mod minecraft_auth;
 pub mod mr_auth;
@@ -5,7 +6,8 @@ pub mod rpc;
 pub mod self_hosted;
 pub mod state;
 
-use state::MinecraftAuthenticationError;
+pub use account_db::AccountDb;
+use state::{MinecraftAuthenticationError, ModrinthCredentials};
 
 use crate::state::Desktop;
 
@@ -34,39 +36,38 @@ pub fn error_code(error: &engine::Error) -> &'static str {
 
 /// The signed-in Modrinth user.
 pub async fn active_modrinth_user_id(
-    pool: &sqlx::SqlitePool,
+    db: &AccountDb,
 ) -> engine::Result<Option<String>> {
-    Ok(
-        sqlx::query_scalar("SELECT id FROM modrinth_users WHERE active = TRUE")
-            .fetch_optional(pool)
-            .await?,
-    )
+    let active = ModrinthCredentials::get_active(db).await?;
+    Ok(active.map(|account| account.user_id))
 }
 
 /// The saved accounts that game logs and support details hide: every Minecraft account, and the
 /// Modrinth sessions saved for this engine's account service.
 pub async fn saved_secrets(
-    pool: &sqlx::SqlitePool,
+    db: &AccountDb,
     sessions: &engine::Sessions,
 ) -> engine::Result<engine::SavedSecrets> {
-    let modrinth_sessions = sqlx::query_scalar(
-        "SELECT users.session_id FROM modrinth_users users JOIN self_hosted_account_origins origins ON origins.user_id = users.id WHERE origins.origin = ? ORDER BY users.rowid",
-    )
-    .bind(engine::self_hosted::accounts::origin(sessions))
-    .fetch_all(pool)
-    .await?;
+    let modrinth_sessions = ModrinthCredentials::get_all(db, sessions)
+        .await?
+        .into_iter()
+        .map(|account| account.session)
+        .collect();
     let minecraft: Vec<(String, String, String, String)> = sqlx::query_as(
         "SELECT uuid, username, access_token, refresh_token FROM minecraft_users",
     )
-    .fetch_all(pool)
+    .fetch_all(db.pool())
     .await?;
     Ok(engine::SavedSecrets {
         minecraft: minecraft
             .into_iter()
+            // One whose tokens cannot be read still has a name to hide.
             .map(|(id, name, access_token, refresh_token)| {
                 engine::SavedMinecraftAccount {
-                    access_token,
-                    refresh_token,
+                    access_token: db.unseal(&access_token).unwrap_or_default(),
+                    refresh_token: db
+                        .unseal(&refresh_token)
+                        .unwrap_or_default(),
                     name,
                     id: uuid::Uuid::parse_str(&id).unwrap_or_default(),
                 }

@@ -33,9 +33,17 @@ impl CensoredString {
             .replace(&format!("/{username}/"), "/{COMPUTER_USERNAME}/")
             .replace(&format!("\\{username}\\"), "\\{COMPUTER_USERNAME}\\");
         for credentials in credentials_list {
+            replace_nonempty(
+                &mut s,
+                &credentials.access_token,
+                "{MINECRAFT_ACCESS_TOKEN}",
+            );
+            replace_nonempty(
+                &mut s,
+                &credentials.refresh_token,
+                "{MINECRAFT_TOKEN}",
+            );
             s = s
-                .replace(&credentials.access_token, "{MINECRAFT_ACCESS_TOKEN}")
-                .replace(&credentials.refresh_token, "{MINECRAFT_TOKEN}")
                 .replace(&credentials.name, "{MINECRAFT_USERNAME}")
                 .replace(
                     &credentials.id.as_simple().to_string(),

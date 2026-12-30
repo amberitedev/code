@@ -28,7 +28,7 @@ pub async fn begin_login(
     state: &Desktop,
     prompt: MicrosoftPrompt,
 ) -> engine::Result<MinecraftLoginFlow> {
-    crate::accounts::state::login_begin(prompt, state.db()).await
+    crate::accounts::state::login_begin(prompt, state.accounts()).await
 }
 
 /// The account signed in to, not in the launcher until it is [`save`]d.
@@ -38,7 +38,7 @@ pub async fn finish_login(
     code: &str,
     flow: MinecraftLoginFlow,
 ) -> engine::Result<Credentials> {
-    crate::accounts::state::login_finish(code, flow, state.pool()).await
+    crate::accounts::state::login_finish(code, flow, state.accounts()).await
 }
 
 #[tracing::instrument(skip_all)]
@@ -46,7 +46,7 @@ pub async fn save(
     state: &Desktop,
     account: &Credentials,
 ) -> engine::Result<()> {
-    account.upsert(state.pool()).await?;
+    account.upsert(state.accounts()).await?;
     mark_logged_into_minecraft(state).await;
     Ok(())
 }
@@ -66,13 +66,13 @@ pub async fn set_default_user(
     state: &Desktop,
     user: uuid::Uuid,
 ) -> engine::Result<()> {
-    let users = Credentials::get_all(state.pool()).await?;
+    let users = Credentials::get_all(state.accounts()).await?;
     let (_, mut user) = users
         .remove(&user)
         .context(format!("tried to get nonexistent user with ID {user}"))?;
 
     user.active = true;
-    user.upsert(state.pool()).await?;
+    user.upsert(state.accounts()).await?;
     Ok(())
 }
 
@@ -82,16 +82,16 @@ pub async fn remove_user(
     state: &Desktop,
     uuid: uuid::Uuid,
 ) -> engine::Result<()> {
-    let users = Credentials::get_all(state.pool()).await?;
+    let users = Credentials::get_all(state.accounts()).await?;
 
     if let Some((uuid, user)) = users.remove(&uuid) {
-        Credentials::remove(uuid, state.pool()).await?;
+        Credentials::remove(uuid, state.accounts()).await?;
 
         if user.active
             && let Some((_, mut user)) = users.into_iter().next()
         {
             user.active = true;
-            user.upsert(state.pool()).await?;
+            user.upsert(state.accounts()).await?;
         }
     }
 
@@ -103,7 +103,7 @@ pub async fn remove_user(
 pub async fn users(
     state: &Desktop,
 ) -> engine::Result<Vec<MinecraftAccountSummary>> {
-    let users = Credentials::get_all(state.pool()).await?;
+    let users = Credentials::get_all(state.accounts()).await?;
     let mut summaries = Vec::with_capacity(users.len());
     for (_, credentials) in users {
         summaries.push(credentials.account_summary().await);
@@ -116,5 +116,5 @@ pub async fn users(
 pub async fn default_credential(
     state: &Desktop,
 ) -> engine::Result<Option<Credentials>> {
-    Credentials::get_default_credential(state.pool()).await
+    Credentials::get_default_credential(state.accounts()).await
 }

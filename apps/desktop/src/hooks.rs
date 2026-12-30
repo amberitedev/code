@@ -52,7 +52,7 @@ impl InstanceHooks for DesktopHooks {
         engine: &'a Engine,
     ) -> BoxFuture<'a, engine::Result<SavedSecrets>> {
         Box::pin(crate::accounts::saved_secrets(
-            &self.state.db,
+            &self.state.accounts,
             &engine.sessions,
         ))
     }

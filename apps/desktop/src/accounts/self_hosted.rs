@@ -5,6 +5,7 @@ use engine::{
 use reqwest::Url;
 use sharing::backend::Backend;
 
+use crate::accounts::AccountDb;
 use crate::accounts::state::ModrinthCredentials;
 
 rsfx::import!({ BackendRpcs } from "@amberite/contracts/backend");
@@ -50,9 +51,10 @@ pub(crate) fn set_sessions(
 /// Copied development data may contain credentials for a different service.
 /// Deactivate them before any requests; preserve the rows for the original app.
 pub(crate) async fn bind_origin(
-    pool: &sqlx::SqlitePool,
+    db: &AccountDb,
     sessions: &Sessions,
 ) -> engine::Result<()> {
+    let pool = db.pool();
     let origin = origin(sessions);
     let previous: Option<String> = sqlx::query_scalar(
         "SELECT value FROM app_metadata WHERE key = 'account_origin'",
@@ -73,7 +75,7 @@ pub(crate) async fn bind_origin(
     sqlx::query("INSERT INTO app_metadata (key,value,updated_at) VALUES ('account_origin',?,unixepoch()) ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at").bind(origin).execute(pool).await?;
     set_sessions(
         sessions,
-        ModrinthCredentials::get_active(pool).await?.as_ref(),
+        ModrinthCredentials::get_active(db).await?.as_ref(),
     );
     Ok(())
 }
@@ -184,26 +186,22 @@ mod tests {
         .await
         .unwrap();
         let (pool, sessions) = (engine.db(), &engine.sessions);
-        credentials().upsert(engine.pool()).await.unwrap();
+        let db = engine.accounts();
+        credentials().upsert(db).await.unwrap();
         sqlx::query("INSERT INTO app_metadata(key,value,updated_at) VALUES ('account_origin','https://another-service.example/',unixepoch())")
             .execute(pool).await.unwrap();
         set_sessions(sessions, Some(&credentials()));
         assert!(sessions.backend().is_some());
-        bind_origin(pool, sessions).await.unwrap();
+        bind_origin(db, sessions).await.unwrap();
         assert!(
             sessions
                 .modrinth_token("https://accounts.example/v2/user")
                 .is_none()
         );
         assert!(sessions.backend().is_none());
+        assert!(ModrinthCredentials::get_active(db).await.unwrap().is_none());
         assert!(
-            ModrinthCredentials::get_active(pool)
-                .await
-                .unwrap()
-                .is_none()
-        );
-        assert!(
-            ModrinthCredentials::get_all(pool, sessions)
+            ModrinthCredentials::get_all(db, sessions)
                 .await
                 .unwrap()
                 .is_empty()
@@ -215,9 +213,9 @@ mod tests {
                 .unwrap();
         assert_eq!(count, 1);
         // A restart must not relabel foreign credentials as belonging to this service.
-        bind_origin(pool, sessions).await.unwrap();
+        bind_origin(db, sessions).await.unwrap();
         assert!(
-            ModrinthCredentials::get_all(pool, sessions)
+            ModrinthCredentials::get_all(db, sessions)
                 .await
                 .unwrap()
                 .is_empty()

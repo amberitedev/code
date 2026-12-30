@@ -221,7 +221,9 @@ the copy runs it against the source's files. So rsfx's macros name the files the
 workspace root, where Cargo runs rustc. Tests use paths relative to their crate, where
 `cargo test` runs them.
 
-The App signs in to a Core with a ticket and keeps that session in the OS keychain.
+The App signs in to a Core with a ticket and keeps that session in the OS keychain. The key that
+encrypts the accounts in app.db is there too, but only for a release App: a dev App and tests keep it
+in `sign-in.key` in their data folder, so worktrees leave no keys behind in the developer's keychain.
 
 The Worker runs through `wrangler dev --local`, with a config the runner writes from
 `apps/backend/src/bindings.ts`; D1, Durable Objects, and the R2 bucket that holds

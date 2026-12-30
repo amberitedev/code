@@ -1,8 +1,8 @@
+use crate::accounts::AccountDb;
 use crate::accounts::self_hosted::{client, set_sessions};
 use chrono::{DateTime, Duration, TimeZone, Utc};
 use engine::Sessions;
 use engine::self_hosted::accounts::api;
-use rsfx::sql_sqlite::SqliteClient;
 use serde::{Deserialize, Serialize};
 use sharing::backend::BackendCallError;
 
@@ -18,10 +18,10 @@ pub struct ModrinthCredentials {
 
 impl ModrinthCredentials {
     pub async fn get_and_refresh(
-        db: &SqliteClient,
+        db: &AccountDb,
         sessions: &Sessions,
     ) -> engine::Result<Option<Self>> {
-        match Self::get_active(db.pool()).await? {
+        match Self::get_active(db).await? {
             Some(account) if account.expires < Utc::now() => {
                 account.renew(db, sessions).await
             }
@@ -34,7 +34,7 @@ impl ModrinthCredentials {
     /// the account stays as it is.
     pub async fn renew(
         self,
-        db: &SqliteClient,
+        db: &AccountDb,
         sessions: &Sessions,
     ) -> engine::Result<Option<Self>> {
         let Some(api) = api(sessions) else {
@@ -49,7 +49,7 @@ impl ModrinthCredentials {
             Ok(answer) => sqlx::query(
                 "UPDATE modrinth_users SET session_id = ?, expires = ? WHERE id = ? AND session_id = ?",
             )
-            .bind(answer.session)
+            .bind(db.seal(&answer.session))
             .bind((Utc::now() + Duration::weeks(2)).timestamp()),
             Err(BackendCallError::Refused(
                 BackendError::InvalidCredentials(_),
@@ -61,20 +61,29 @@ impl ModrinthCredentials {
                 return Ok(Some(self));
             }
         };
-        write
-            .bind(&self.user_id)
-            .bind(&self.session)
-            .execute(db.pool())
-            .await?;
+        // A session looks different each time it is sealed, so it is compared unsealed.
+        let sealed: Option<String> = sqlx::query_scalar(
+            "SELECT session_id FROM modrinth_users WHERE id = ?",
+        )
+        .bind(&self.user_id)
+        .fetch_optional(db.pool())
+        .await?;
+        if let Some(sealed) = sealed
+            && db.unseal(&sealed).as_ref() == Some(&self.session)
+        {
+            write
+                .bind(&self.user_id)
+                .bind(sealed)
+                .execute(db.pool())
+                .await?;
+        }
         changed(db);
-        let active = Self::get_active(db.pool()).await?;
+        let active = Self::get_active(db).await?;
         set_sessions(sessions, active.as_ref());
         Ok(active)
     }
 
-    pub async fn get_active(
-        exec: impl sqlx::Executor<'_, Database = sqlx::Sqlite>,
-    ) -> engine::Result<Option<Self>> {
+    pub async fn get_active(db: &AccountDb) -> engine::Result<Option<Self>> {
         let res = sqlx::query!(
             "
             SELECT
@@ -83,48 +92,66 @@ impl ModrinthCredentials {
             WHERE active = TRUE
             "
         )
-        .fetch_optional(exec)
+        .fetch_optional(db.pool())
         .await?;
 
-        Ok(res.map(|x| Self {
-            session: x.session_id,
-            expires: Utc
-                .timestamp_opt(x.expires, 0)
-                .single()
-                .unwrap_or_else(Utc::now),
-            user_id: x.id,
-            active: x.active == 1,
+        Ok(res.and_then(|x| {
+            Some(Self {
+                session: db.unseal(&x.session_id)?,
+                expires: Utc
+                    .timestamp_opt(x.expires, 0)
+                    .single()
+                    .unwrap_or_else(Utc::now),
+                user_id: x.id,
+                active: x.active == 1,
+            })
         }))
     }
 
     pub async fn get_all(
-        exec: impl sqlx::Executor<'_, Database = sqlx::Sqlite>,
+        db: &AccountDb,
         sessions: &Sessions,
     ) -> engine::Result<Vec<Self>> {
         let res: Vec<(String, i64, String, i64)> = sqlx::query_as(
             "SELECT users.id, users.active, users.session_id, users.expires FROM modrinth_users users JOIN self_hosted_account_origins origins ON origins.user_id = users.id WHERE origins.origin = ? ORDER BY users.rowid",
         )
         .bind(engine::self_hosted::accounts::origin(sessions))
-        .fetch_all(exec)
+        .fetch_all(db.pool())
         .await?;
 
         Ok(res
             .into_iter()
-            .map(|(user_id, active, session, expires)| Self {
-                session,
-                expires: Utc
-                    .timestamp_opt(expires, 0)
-                    .single()
-                    .unwrap_or_else(Utc::now),
-                user_id,
-                active: active == 1,
+            .filter_map(|(user_id, active, session, expires)| {
+                Some(Self {
+                    session: db.unseal(&session)?,
+                    expires: Utc
+                        .timestamp_opt(expires, 0)
+                        .single()
+                        .unwrap_or_else(Utc::now),
+                    user_id,
+                    active: active == 1,
+                })
             })
             .collect())
     }
 
+    /// Whether an account is saved here, also one that cannot be read now.
+    pub async fn any_saved(
+        db: &AccountDb,
+        sessions: &Sessions,
+    ) -> engine::Result<bool> {
+        Ok(sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM modrinth_users users JOIN self_hosted_account_origins origins ON origins.user_id = users.id WHERE origins.origin = ?)",
+        )
+        .bind(engine::self_hosted::accounts::origin(sessions))
+        .fetch_one(db.pool())
+        .await?)
+    }
+
     /// Saves the account. Every write here tells the account lists, whichever path made it.
-    pub async fn upsert(&self, db: &SqliteClient) -> engine::Result<()> {
+    pub async fn upsert(&self, db: &AccountDb) -> engine::Result<()> {
         let expires = self.expires.timestamp();
+        let session = db.seal(&self.session);
 
         if self.active {
             Self::deactivate_all(db).await?;
@@ -141,7 +168,7 @@ impl ModrinthCredentials {
             ",
             self.user_id,
             self.active,
-            self.session,
+            session,
             expires,
         )
         .execute(db.pool())
@@ -150,7 +177,7 @@ impl ModrinthCredentials {
         Ok(())
     }
 
-    pub async fn deactivate_all(db: &SqliteClient) -> engine::Result<()> {
+    pub async fn deactivate_all(db: &AccountDb) -> engine::Result<()> {
         sqlx::query!(
             "
                 UPDATE modrinth_users
@@ -163,10 +190,7 @@ impl ModrinthCredentials {
         Ok(())
     }
 
-    pub async fn remove(
-        user_id: &str,
-        db: &SqliteClient,
-    ) -> engine::Result<()> {
+    pub async fn remove(user_id: &str, db: &AccountDb) -> engine::Result<()> {
         sqlx::query!(
             "
             DELETE FROM modrinth_users WHERE id = $1
@@ -180,7 +204,7 @@ impl ModrinthCredentials {
     }
 }
 
-fn changed(db: &SqliteClient) {
+fn changed(db: &AccountDb) {
     db.reactivity()
         .invalidate([crate::accounts::keys::ACCOUNTS]);
 }
@@ -231,14 +255,15 @@ mod tests {
                 user_id: "user".into(),
                 active: true,
             };
-            account.upsert(desktop.pool()).await.unwrap();
+            account.upsert(desktop.accounts()).await.unwrap();
             set_sessions(&desktop.sessions, Some(&account));
 
             // The backend that is off fails this.
             let _ = MainSocket::new().connect(&desktop).await;
 
             assert_eq!(desktop.sessions.backend().is_some(), stays);
-            let saved = ModrinthCredentials::get_active(desktop.db()).await;
+            let saved =
+                ModrinthCredentials::get_active(desktop.accounts()).await;
             assert_eq!(saved.unwrap().is_some(), stays);
         }
     }
