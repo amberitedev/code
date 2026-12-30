@@ -1,0 +1,38 @@
+name: proof
+# Throwaway: does an old server still lose inventories in a power cut, with the agent that forces them to the disk?
+on:
+  push:
+    branches: [proof/copal-run-old-saves]
+permissions:
+  contents: read
+jobs:
+  old:
+    name: ${{ matrix.server }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { server: paper-1.8.8, protocol: 47 }
+          - { server: paper-1.12.2, protocol: 340 }
+          - { server: paper-1.15.2, protocol: 578 }
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@b843ebf9b913146b38da2eaa7aeddf76074ae1ad # v6.1.0
+        with:
+          distribution: zulu
+          java-version: |
+            8
+            21
+      - run: (cd packages/copal/run/agent && rm copal-run-agent.jar && JAVA_HOME=$JAVA_HOME_21_X64 sh ./gradlew --no-daemon -q shadowJar && sha256sum copal-run-agent.jar)
+      - run: |
+          bash proof/servers.sh "$RUNNER_TEMP/servers" ${{ matrix.server }}
+          mkdir -p "$RUNNER_TEMP/base"; port=25700; jar=$PWD/packages/copal/run/agent/copal-run-agent.jar
+          for i in 1 2; do for agent in plain $jar; do
+            port=$((port + 1))
+            sudo PORT=$port python3 proof/old.py "$RUNNER_TEMP/servers/${{ matrix.server }}" ${{ matrix.protocol }} 14 "$RUNNER_TEMP/base" $agent $i > "$port.log" 2>&1 &
+          done; done
+          wait; tail -n 45 257*.log | cut -c1-900; [ "$(grep -l RESULT 257*.log | wc -l)" = 4 ]
