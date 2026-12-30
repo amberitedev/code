@@ -44,6 +44,7 @@ impl Core {
         call: RpcContext,
     ) -> Result<(), Failure<FollowInstanceError>> {
         let caller = self.on_server(&call, &id).await?;
+        let decided = self.servers.generation(&id);
         if self.servers.engine_installing(&id) {
             return Err(busy(&id, ServerError::Installing));
         }
@@ -79,6 +80,15 @@ impl Core {
         .execute(&self.db)
         .await
         .map_err(die)?;
+        // A Stop pressed while this read the version came last, so it stays off.
+        let stopped = self.servers.generation(&id) != decided
+            && !matches!(
+                self.servers.phase(&id),
+                Some(Phase::Starting | Phase::Running)
+            );
+        if stopped {
+            self.servers.take_start_after(&id).await.map_err(die)?;
+        }
         self.servers.list_changed();
         activity::log(&self.db, &caller, Some(&id), Action::ContentChanged {})
             .await;
@@ -92,7 +102,7 @@ impl Core {
                 }
             }
             None => {
-                if restart {
+                if restart && !stopped {
                     let (state, id) = (Arc::clone(&self.0), id.clone());
                     tokio::spawn(async move {
                         match state.servers.stop_for_update(&id).await {

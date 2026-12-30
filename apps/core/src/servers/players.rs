@@ -527,27 +527,43 @@ impl Servers {
         }
     }
 
-    /// Whom the owner bans or makes an operator in the console themselves, Core does not take back.
-    pub async fn console_decides(
+    /// Runs a command the owner gives. Whom they ban or make an operator with it, Core no longer
+    /// takes back, unless the command fails.
+    pub async fn owner_command(
         &self,
         id: &str,
         command: &str,
-    ) -> sqlx::Result<()> {
+    ) -> Result<String, ServerError> {
+        let decided = self.owner_decides(id, command).await?;
+        let answer = self.command(id, command, None).await;
+        if answer.is_err() {
+            for (list, account) in decided {
+                self.now_unconfirmed(id, list, &account).await?;
+            }
+        }
+        answer
+    }
+
+    async fn owner_decides(
+        &self,
+        id: &str,
+        command: &str,
+    ) -> Result<Vec<(List, Account)>, ServerError> {
         let mut words = command.trim_start_matches('/').split_whitespace();
-        let list = match words.next() {
+        let decides = match words.next() {
             Some("ban" | "minecraft:ban") => List::Bans,
             Some("op" | "minecraft:op") => List::Ops,
-            _ => return Ok(()),
+            _ => return Ok(Vec::new()),
         };
-        sqlx::query(
-            "DELETE FROM unconfirmed WHERE server_id = ? AND file = ? AND name = ? COLLATE NOCASE",
-        )
-        .bind(id)
-        .bind(list.json())
-        .bind(words.next())
-        .execute(&self.db)
-        .await?;
-        Ok(())
+        let name = words.next().unwrap_or_default();
+        let mut decided = self.unconfirmed(id).await?;
+        decided.retain(|(list, account)| {
+            *list == decides && account.name.eq_ignore_ascii_case(name)
+        });
+        for (list, account) in &decided {
+            self.settled(id, *list, account).await?;
+        }
+        Ok(decided)
     }
 
     async fn take_back_from_game(
@@ -561,6 +577,15 @@ impl Servers {
             List::Ops => "deop",
             List::Bans | List::Whitelist => "pardon",
         };
+        // The owner may have decided meanwhile.
+        if !self
+            .unconfirmed(id)
+            .await?
+            .iter()
+            .any(|(on, known)| *on == list && known.id == account.id)
+        {
+            return Ok(());
+        }
         // It does what it is told in order: with this answered, nothing comes any more.
         if let Some(command) = about(command, &account.name, "")
             && self.tell_running(id, &command).await?.is_none()
@@ -611,6 +636,23 @@ impl Servers {
                 Some((list, Account { id, name }))
             })
             .collect())
+    }
+
+    /// Whether the game puts `account` on `list` is not known, also by a Core that stops meanwhile.
+    async fn now_unconfirmed(
+        &self,
+        id: &str,
+        list: List,
+        account: &Account,
+    ) -> Result<(), ServerError> {
+        sqlx::query("INSERT OR REPLACE INTO unconfirmed VALUES (?, ?, ?, ?)")
+            .bind(id)
+            .bind(list.json())
+            .bind(&account.id)
+            .bind(&account.name)
+            .execute(&self.db)
+            .await?;
+        Ok(())
     }
 
     /// Whether the game put `account` on `list` is known.
@@ -1206,16 +1248,7 @@ impl Servers {
                 files.is(entry, &account) || entry.is_called(&account.name)
             });
         if is_new {
-            // First, so a Core that stops meanwhile still knows.
-            sqlx::query(
-                "INSERT OR REPLACE INTO unconfirmed VALUES (?, ?, ?, ?)",
-            )
-            .bind(id)
-            .bind(list.json())
-            .bind(&account.id)
-            .bind(&account.name)
-            .execute(&self.db)
-            .await?;
+            self.now_unconfirmed(id, *list, &account).await?;
         }
         let told = self.tell_running(id, &command).await;
         if let Ok(None) = told {
@@ -1854,8 +1887,10 @@ mod tests {
         };
         let game = Freezes::start(&servers, &id).await;
         servers.ban(&id, &vandal, None).await.unwrap_err();
-        servers.console_decides(&id, "/ban vandal").await.unwrap();
+        servers.owner_command(&id, "ban Vandal").await.unwrap_err();
+        assert_eq!(servers.unconfirmed(&id).await.unwrap().len(), 1);
         game.goes_on();
+        servers.owner_command(&id, "ban Vandal").await.unwrap();
         servers.check_players(&id).await;
         assert_eq!(names(&files, List::Bans), ["Griefer", "Vandal"]);
 

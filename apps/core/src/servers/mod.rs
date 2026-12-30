@@ -509,7 +509,10 @@ impl Servers {
     }
 
     /// Whether the server was to start again after its update, which it no longer is.
-    async fn take_start_after(&self, id: &str) -> sqlx::Result<bool> {
+    pub(crate) async fn take_start_after(
+        &self,
+        id: &str,
+    ) -> sqlx::Result<bool> {
         let taken = sqlx::query(
             "UPDATE follows SET start_after = 0 WHERE server_id = ? AND start_after",
         )
@@ -558,6 +561,9 @@ impl Servers {
                         continue;
                     }
                     self.take_retry(id);
+                    if updated {
+                        self.take_start_after(id).await?;
+                    }
                 }
                 return Err(ServerError::Installing);
             }
@@ -602,7 +608,8 @@ impl Servers {
             self.killed.lock().expect("not poisoned").remove(id);
             break server;
         };
-        // Not before, so a Core that stops while the start waits still knows of it.
+        // Not before, so a Core that stops while the start waits still knows of it. An update pushed
+        // in this very moment is applied once the server stops, but does not start it again.
         if let Err(error) = self.take_start_after(id).await {
             warn!(server = %id, %error, "could not record that the server starts");
         }
