@@ -371,12 +371,6 @@ async fn create_link(
                         original, target,
                     )
                     .await?;
-                    fs::File::options()
-                        .write(true)
-                        .open(target)
-                        .await?
-                        .sync_all()
-                        .await?;
                     if hash_file(original).await? != hash_file(target).await? {
                         bail!(ErrorKind::InputError(
                             "symlink fallback copy changed during migration"

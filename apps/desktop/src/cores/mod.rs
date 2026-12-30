@@ -349,7 +349,7 @@ impl Cores {
             let chunk = chunk.map_err(|error| lost(error.to_string()))?;
             file.write_all(&chunk).await.map_err(broken)?;
         }
-        file.flush().await.map_err(broken)?;
+        engine::util::io::finish(&mut file).await.map_err(broken)?;
         drop(file);
         partial.persist(&path).map_err(|error| broken(error.error))
     }

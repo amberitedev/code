@@ -1,5 +1,5 @@
 use std::fmt;
-use std::io;
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::SystemTime;
@@ -79,10 +79,6 @@ impl DirCache {
         Some(path)
     }
 
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "a cache, whose images are drawn again"
-    )]
     pub fn store(&self, key: &CacheKey, image: &[u8]) -> io::Result<PathBuf> {
         std::fs::create_dir_all(&self.directory)?;
         let path = self.path(key);
@@ -92,7 +88,10 @@ impl DirCache {
             std::process::id(),
             WRITES.fetch_add(1, Ordering::Relaxed)
         ));
-        std::fs::write(&temporary, image)?;
+        let mut file = std::fs::File::create_new(&temporary)?;
+        file.write_all(image)?;
+        file.sync_all()?;
+        drop(file);
         if let Err(error) = std::fs::rename(&temporary, &path) {
             let _ = std::fs::remove_file(&temporary);
             return Err(error);

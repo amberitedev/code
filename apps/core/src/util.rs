@@ -22,7 +22,7 @@ pub fn write_whole(path: &Path, contents: &[u8]) -> io::Result<()> {
 }
 
 /// Write a file that only its owner may read, whole or not at all. `prepare` gets the new file before
-/// it has its name, to give it another owner. Windows keeps the folder's own permissions.
+/// it has its name, to give it another owner or mode. Windows keeps the folder's own permissions.
 pub fn write_private(
     path: &Path,
     contents: &[u8],

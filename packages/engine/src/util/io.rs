@@ -280,7 +280,7 @@ fn try_openat2(
 /// The sandbox can't create links on Windows, other than to folders that it can
 /// already write to, so we don't need any special logic here.
 #[cfg(not(unix))]
-#[expect(clippy::disallowed_methods, reason = "the caller empties the file")]
+#[expect(clippy::disallowed_methods, reason = "a log, emptied on purpose")]
 pub fn open_no_follow(
     folder: &Path,
     path: &Path,

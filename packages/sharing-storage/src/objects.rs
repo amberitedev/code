@@ -295,7 +295,10 @@ impl Index {
 }
 
 /// Write `bytes` to `path` beside it and rename, so readers see the old file or the new one.
-#[expect(clippy::disallowed_methods, reason = "it is renamed over the old one")]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "a damaged one counts as missing"
+)]
 pub async fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let part = path.with_extension("json.part");
     tokio::fs::write(&part, bytes).await?;

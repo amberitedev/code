@@ -8,6 +8,7 @@ use std::path::Path;
 use std::path::PathBuf;
 
 use color_eyre::eyre::{Result, WrapErr, bail};
+use engine::util::io::sync_dir;
 use serde::{Deserialize, Serialize};
 
 use super::{
@@ -744,6 +745,7 @@ fn install_binary() -> Result<PathBuf> {
                 target.display()
             )
         })?;
+        sync_dir(dir)?;
     }
     #[cfg(unix)]
     {
@@ -760,21 +762,21 @@ fn install_binary() -> Result<PathBuf> {
 fn install_sudoers() -> Result<()> {
     use std::os::unix::fs::PermissionsExt;
 
-    use crate::util::write_whole;
-
     let helper = Path::new(HELPER);
     std::fs::create_dir_all(helper.parent().expect("the helper has a folder"))?;
-    write_whole(helper, HELPER_SCRIPT.as_bytes())?;
-    std::fs::set_permissions(helper, std::fs::Permissions::from_mode(0o755))?;
+    // Before it has its name, as a running server may start it at any moment.
+    write_private(helper, HELPER_SCRIPT.as_bytes(), |file| {
+        file.set_permissions(std::fs::Permissions::from_mode(0o755))
+    })?;
 
     // sudo skips files in sudoers.d with a dot in their name, so a half-written file is never
     // read. A file visudo rejects would break sudo for everyone, so it is checked first.
     let staged = format!("{SUDOERS}.new");
-    write_whole(
+    write_private(
         Path::new(&staged),
         format!("{CORE} ALL=({SERVERS}) NOPASSWD: {HELPER}\n").as_bytes(),
+        |file| file.set_permissions(std::fs::Permissions::from_mode(0o440)),
     )?;
-    std::fs::set_permissions(&staged, std::fs::Permissions::from_mode(0o440))?;
     let checked = std::process::Command::new("visudo")
         .args(["-cf", &staged])
         .output()?;
@@ -786,6 +788,7 @@ fn install_sudoers() -> Result<()> {
         );
     }
     std::fs::rename(&staged, SUDOERS)?;
+    sync_dir(Path::new(SUDOERS).parent().expect("it is in a folder"))?;
     Ok(())
 }
 

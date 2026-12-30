@@ -173,14 +173,16 @@ pub fn save(paths: &Paths, state: Option<&State>) -> io::Result<()> {
     write_json(&path, state)
 }
 
-/// Copy a file and wait until the copy is on disk.
-#[expect(
-    clippy::disallowed_methods,
-    reason = "the caller gives the copy its name once it is whole"
-)]
+/// Copy a file over what an earlier try left at `to`, and wait until the copy is on disk. `from`
+/// may be read-only.
 pub fn copy_synced(from: &Path, to: &Path) -> io::Result<()> {
-    std::fs::copy(from, to)?;
-    std::fs::File::options().write(true).open(to)?.sync_all()
+    if_present(std::fs::remove_file(to))?;
+    let mut from = std::fs::File::open(from)?;
+    let mut copy = std::fs::File::create_new(to)?;
+    io::copy(&mut from, &mut copy)?;
+    #[cfg(unix)]
+    copy.set_permissions(from.metadata()?.permissions())?;
+    copy.sync_all()
 }
 
 /// Each database's folder and its file name: Core's, which also holds the engine's tables.
@@ -294,6 +296,22 @@ mod tests {
         let paths = Paths::new(dir.path());
         crate::daemon::folders::create(&paths, None).unwrap();
         (dir, paths)
+    }
+
+    #[test]
+    fn a_read_only_program_is_copied_again_over_an_earlier_try() {
+        let dir = tempfile::tempdir().unwrap();
+        let [from, to] =
+            ["core-cli", "core-cli.new"].map(|n| dir.path().join(n));
+        std::fs::write(&from, "program").unwrap();
+        let mut permissions = std::fs::metadata(&from).unwrap().permissions();
+        permissions.set_readonly(true);
+        std::fs::set_permissions(&from, permissions).unwrap();
+
+        copy_synced(&from, &to).unwrap();
+        copy_synced(&from, &to).unwrap();
+
+        assert_eq!(std::fs::read(&to).unwrap(), b"program");
     }
 
     #[test]

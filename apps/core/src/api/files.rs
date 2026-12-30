@@ -316,7 +316,7 @@ async fn server_name<E: From<ServerNotFound> + From<FileFailed>>(
 /// server's run folder, which the server cannot write, with the disk's free space as its cap.
 #[expect(
     clippy::disallowed_methods,
-    reason = "an upload that is installed right away and never read after a crash"
+    reason = "the install starts only once all of it is on disk"
 )]
 async fn install_modpack(
     core: Core,
@@ -362,7 +362,7 @@ async fn install_modpack(
             .ok_or(NoRoomForPack {})?;
         file.write_all(&chunk).await.map_err(failed)?;
     }
-    file.flush().await.map_err(failed)?;
+    engine::util::io::finish(&mut file).await.map_err(failed)?;
     drop(file);
     let installed = platform::platform(&core.engine, &id)
         .await

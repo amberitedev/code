@@ -2,11 +2,11 @@ use crate::ErrorKind;
 use crate::state::content_store::PathError;
 use crate::state::content_store::model::InstancePathContent;
 use crate::util::content_hash::hash_file;
+use crate::util::io;
 use anyhow::bail;
 use std::fs::Metadata;
 use std::path::Path;
 use tokio::fs::{self, File};
-use tokio::io::AsyncWriteExt;
 
 pub(crate) async fn symlink_metadata_if_exists(
     path: &Path,
@@ -28,7 +28,7 @@ pub async fn sync_directory(path: &Path) -> crate::Result<()> {
 
 #[expect(
     clippy::disallowed_methods,
-    reason = "the caller gives the copy its name once it is whole"
+    reason = "a copy is renamed or checked once it is on disk"
 )]
 pub(crate) async fn writable_copy(
     source: &Path,
@@ -38,7 +38,7 @@ pub(crate) async fn writable_copy(
     let permissions = input.metadata().await?.permissions();
     let mut output = File::create(destination).await?;
     tokio::io::copy(&mut input, &mut output).await?;
-    output.flush().await?;
+    io::finish(&mut output).await?;
     fs::set_permissions(destination, permissions).await?;
     make_writable(destination).await
 }
