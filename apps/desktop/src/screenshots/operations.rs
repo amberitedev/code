@@ -235,11 +235,9 @@ pub async fn move_screenshots(
         let source_path = get_screenshot_path(state, key).await?;
         let target_path =
             available_target_path(&target_dir, &key.file_name).await?;
-        io::rename_or_move(&source_path, &target_path)
-            .await
-            .context(ErrorKind::InputError(
-                "could not move screenshot".to_string(),
-            ))?;
+        io::move_file(&source_path, &target_path).await.context(
+            ErrorKind::InputError("could not move screenshot".to_string()),
+        )?;
         let file_name = target_path
             .file_name()
             .and_then(|file_name| file_name.to_str())

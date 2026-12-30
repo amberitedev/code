@@ -17,7 +17,7 @@ use crate::api::pack::sandboxed_install::{
 };
 use crate::state::instances::adapters::filesystem::server_addon_type;
 use crate::state::{Engine, ProjectType};
-use crate::util::server_files;
+use crate::util::{io::sync_tree, server_files};
 
 /// Holds the worlds still being gathered. Minecraft lists a folder only by the `level.dat` directly
 /// in it, so it does not show these.
@@ -233,7 +233,7 @@ impl NewWorlds {
         // Or a power cut could leave a world with empty files.
         for world in new.values() {
             let path = self.root.join(gathered(world));
-            tokio::task::spawn_blocking(move || sync(&path)).await??;
+            tokio::task::spawn_blocking(move || sync_tree(&path)).await??;
         }
         // Without waiting in between, so a cancel comes before all of them or after. And on this
         // task: another thread would still move one after a cancel, while the undo is deleting it.
@@ -253,30 +253,6 @@ impl NewWorlds {
         let _ = self.folder.remove_empty_dir(&gathering(world));
         Ok(())
     }
-}
-
-/// Waits until everything at `path` is on disk.
-fn sync(path: &Path) -> std::io::Result<()> {
-    let metadata = std::fs::symlink_metadata(path)?;
-    if !metadata.is_dir() {
-        // Windows syncs only a file opened for writing, which a read-only one cannot be.
-        if cfg!(windows) && metadata.permissions().readonly() {
-            return Ok(());
-        }
-        return patient(&path.to_string_lossy(), || {
-            std::fs::File::options()
-                .read(true)
-                .write(cfg!(windows))
-                .open(path)?
-                .sync_all()
-        });
-    }
-    for entry in std::fs::read_dir(path)? {
-        sync(&entry?.path())?;
-    }
-    #[cfg(unix)]
-    std::fs::File::open(path)?.sync_all()?;
-    Ok(())
 }
 
 #[cfg(test)]

@@ -2478,7 +2478,6 @@ name = "engine"
 version = "1.0.0-local"
 dependencies = [
  "anyhow",
- "async-recursion",
  "async-walkdir",
  "bytes",
  "cap-std",
@@ -8359,6 +8358,7 @@ dependencies = [
  "sha1_smol",
  "shared",
  "sqlx",
+ "tempfile",
  "tokio",
  "tracing",
  "uuid 1.28.0",

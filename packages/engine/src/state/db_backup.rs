@@ -2,6 +2,7 @@
 //! database backups.
 
 use crate::ErrorKind;
+use crate::util::io::sync_files;
 use sqlx::sqlite::SqliteConnection;
 use std::path::{Path, PathBuf};
 
@@ -12,11 +13,12 @@ pub async fn copy_db_files(
     db_path: &Path,
     backup_path: &Path,
 ) -> crate::Result<()> {
-    crate::util::io::copy(db_path, backup_path).await?;
+    crate::util::io::copy_whole(db_path, backup_path).await?;
 
     let db_wal_path = wal_path(db_path);
     if db_wal_path.try_exists()? {
-        crate::util::io::copy(&db_wal_path, wal_path(backup_path)).await?;
+        crate::util::io::copy_whole(&db_wal_path, wal_path(backup_path))
+            .await?;
     }
 
     Ok(())
@@ -45,13 +47,20 @@ pub async fn create_sqlite_snapshot(
     conn: &mut SqliteConnection,
     backup_path: &Path,
 ) -> crate::Result<()> {
-    let backup_path = backup_path
+    let path = backup_path
         .to_str()
         .ok_or(ErrorKind::UTFError(backup_path.to_path_buf()))?;
 
-    sqlx::query!("VACUUM INTO ?", backup_path)
+    sqlx::query!("VACUUM INTO ?", path)
         .execute(&mut *conn)
         .await?;
 
+    // Whether SQLite waits depends on its version and settings, and it may leave out the folder.
+    let backup_path = backup_path.to_owned();
+    tokio::task::spawn_blocking(move || {
+        let folder = backup_path.parent().unwrap_or(&backup_path);
+        sync_files(folder, std::slice::from_ref(&backup_path))
+    })
+    .await??;
     Ok(())
 }

@@ -125,24 +125,43 @@ pub(crate) async fn ensure_link(
     {
         return Ok(LinkMode::Symbolic);
     }
-    if tokio::fs::symlink_metadata(target).await.is_ok() {
-        io::remove_file(target).await?;
-    }
+    make_replaceable(target)?;
+    let source = source.to_owned();
+    Ok(io::replace(target, move |new| link(&source, new)).await?)
+}
 
+/// Windows deletes a read-only file, but lets nothing be renamed over one.
+#[expect(
+    clippy::permissions_set_readonly_false,
+    reason = "only on Windows, where it changes no one's rights"
+)]
+fn make_replaceable(target: &Path) -> std::io::Result<()> {
+    let Ok(metadata) = std::fs::symlink_metadata(target) else {
+        return Ok(());
+    };
+    let mut permissions = metadata.permissions();
+    if cfg!(windows) && metadata.is_file() && permissions.readonly() {
+        permissions.set_readonly(false);
+        std::fs::set_permissions(target, permissions)?;
+    }
+    Ok(())
+}
+
+fn link(source: &Path, new: &Path) -> std::io::Result<LinkMode> {
     #[cfg(unix)]
     {
-        tokio::fs::symlink(source, target).await?;
+        std::os::unix::fs::symlink(source, new)?;
         Ok(LinkMode::Symbolic)
     }
     #[cfg(windows)]
     {
-        if tokio::fs::symlink_file(source, target).await.is_ok() {
+        if std::os::windows::fs::symlink_file(source, new).is_ok() {
             return Ok(LinkMode::Symbolic);
         }
-        if tokio::fs::hard_link(source, target).await.is_ok() {
+        if std::fs::hard_link(source, new).is_ok() {
             return Ok(LinkMode::Hard);
         }
-        io::copy(source, target).await?;
+        io::copy_to_disk(source, new)?;
         Ok(LinkMode::Copy)
     }
 }
@@ -191,9 +210,12 @@ pub(crate) async fn detach_link(
             None => None,
         }
     };
-    io::remove_file(target).await?;
-    if let Some(contents) = contents {
-        io::write(target, contents).await?;
+    match contents {
+        Some(contents) => {
+            make_replaceable(target)?;
+            io::write(target, contents).await?;
+        }
+        None => std::fs::remove_file(target)?,
     }
     Ok(())
 }
@@ -322,4 +344,48 @@ pub(crate) async fn sha1_file(path: &Path) -> engine::Result<String> {
 
 pub(crate) fn sha1_bytes(bytes: &[u8]) -> String {
     Sha1::from(bytes).digest().to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn a_link_takes_the_place_of_a_read_only_file_and_of_a_link() {
+        let folder = tempfile::tempdir().unwrap();
+        let [first, second, target] = ["first", "second", "options.txt"]
+            .map(|name| folder.path().join(name));
+        for path in [&first, &second, &target] {
+            std::fs::write(path, path.as_os_str().as_encoded_bytes()).unwrap();
+        }
+        let mut read_only = std::fs::metadata(&target).unwrap().permissions();
+        read_only.set_readonly(true);
+        std::fs::set_permissions(&target, read_only).unwrap();
+
+        for source in [&first, &first, &second] {
+            ensure_link(source, &target).await.unwrap();
+            let seen = std::fs::read(&target).unwrap();
+            assert_eq!(seen, source.as_os_str().as_encoded_bytes());
+        }
+        assert_eq!(std::fs::read_dir(folder.path()).unwrap().count(), 3);
+    }
+
+    /// What `link` makes without the right to make symbolic links, at every sync again.
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn a_hard_link_takes_the_place_of_one_to_the_same_file() {
+        let folder = tempfile::tempdir().unwrap();
+        let [source, target] =
+            ["source", "target"].map(|name| folder.path().join(name));
+        std::fs::write(&source, "history").unwrap();
+
+        for _ in 0..2 {
+            let source = source.clone();
+            io::replace(&target, move |new| std::fs::hard_link(&source, new))
+                .await
+                .unwrap();
+        }
+        assert_eq!(std::fs::read(&target).unwrap(), b"history");
+        assert_eq!(std::fs::read_dir(folder.path()).unwrap().count(), 2);
+    }
 }

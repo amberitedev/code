@@ -29,6 +29,7 @@ use crate::state::instances::adapters::sqlite::content_rows::{
 use crate::state::{CachedEntry, InstanceLink, InstanceMetadata, ModLoader};
 use crate::util::disk_room::{self, LIMITS, NoRoom};
 use crate::util::fetch::{PackHash, fetch_pack_file};
+use crate::util::io;
 use crate::util::pack_hosts;
 use crate::util::server_files;
 use copal_files::{
@@ -689,27 +690,17 @@ pub(super) async fn install_pack(
     Ok(instance_id)
 }
 
-/// Write the pack to `kept` as a new file: the content store's files are read-only, and a copy
-/// (`fs::copy`) would be too, so the next pack could not replace it.
 async fn keep_pack(file: &CreatePackFile, kept: &Path) -> crate::Result<()> {
     if let Some(parent) = kept.parent() {
         tokio::fs::create_dir_all(parent).await?;
     }
-    let source = match file {
-        CreatePackFile::Bytes(bytes) => {
-            return Ok(tokio::fs::write(kept, bytes).await?);
+    match file {
+        CreatePackFile::Bytes(bytes) => io::write(kept, bytes).await?,
+        CreatePackFile::Downloaded(downloaded) => {
+            io::copy_whole(downloaded.path(), kept).await?;
         }
-        CreatePackFile::Downloaded(downloaded) => downloaded.path(),
-        CreatePackFile::Path(path) => path.as_path(),
-    };
-    let (source, kept) = (source.to_owned(), kept.to_owned());
-    tokio::task::spawn_blocking(move || {
-        std::io::copy(
-            &mut std::fs::File::open(source)?,
-            &mut std::fs::File::create(kept)?,
-        )
-    })
-    .await??;
+        CreatePackFile::Path(path) => io::copy_whole(path, kept).await?,
+    }
     Ok(())
 }
 

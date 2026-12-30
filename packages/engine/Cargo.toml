@@ -6,7 +6,6 @@ edition.workspace = true
 
 [dependencies]
 anyhow = { workspace = true }
-async-recursion = { workspace = true }
 async-walkdir = { workspace = true }
 
 bytes = { workspace = true, features = ["serde"] }
