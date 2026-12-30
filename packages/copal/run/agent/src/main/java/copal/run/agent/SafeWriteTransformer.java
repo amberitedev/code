@@ -113,7 +113,8 @@ final class SafeWriteTransformer implements ClassFileTransformer {
                 || takes[0].getSort() != Type.OBJECT
                 || !method.desc.endsWith(")V")
                 || opensAnotherWay(node)
-                || uses(method, 1) != 1) {
+                || uses(method, 1) != 1
+                || !isStraight(method.instructions.getFirst(), next(method.instructions.getFirst(), null, null), 1)) {
             throw new IllegalStateException(method.name + method.desc + " calls " + calls);
         }
         String file = takes[1].getDescriptor();
