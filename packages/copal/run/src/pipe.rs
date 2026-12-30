@@ -5,11 +5,12 @@
 //!
 //! Any program of our user can open them too, so who does still has to [`prove`](crate::prove) itself.
 
-use std::{ffi::c_void, io, ptr};
+use std::{ffi::c_void, io, ptr, time::Duration};
 
 use tokio::{
     io::{AsyncRead, AsyncWrite},
     net::windows::named_pipe::{NamedPipeServer, PipeMode, ServerOptions},
+    time::timeout,
 };
 use windows_sys::Win32::{
     Foundation::{CloseHandle, HANDLE, LocalFree},
@@ -25,6 +26,12 @@ use windows_sys::Win32::{
     System::Threading::{GetCurrentProcess, OpenProcessToken},
 };
 
+/// How long the second half may take. Java opens it right after the first.
+const SECOND_HALF: Duration = Duration::from_secs(5);
+
+/// These two mean every sandbox.
+const ANY_SANDBOX: [&str; 2] = ["S-1-15-2-1", "S-1-15-2-2"];
+
 pub struct Pipe {
     to_them: NamedPipeServer,
     from_them: NamedPipeServer,
@@ -36,14 +43,15 @@ impl Pipe {
     /// cannot make a pipe by such a name itself.
     pub fn listen(name: &str, sandbox: &str) -> io::Result<Self> {
         // It would end up between the permissions below.
-        if !sandbox.starts_with("S-1-15-")
+        if ANY_SANDBOX.contains(&sandbox)
+            || !sandbox.starts_with("S-1-15-")
             || !sandbox[4..]
                 .bytes()
                 .all(|b| b.is_ascii_digit() || b == b'-')
         {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
-                format!("{sandbox} is not the SID of a sandbox"),
+                format!("{sandbox} is not the SID of one sandbox"),
             ));
         }
         // Windows asks for both in a sandbox: its user and its SID. The last part lets a program of
@@ -93,9 +101,12 @@ impl Pipe {
         })
     }
 
-    /// Waits until somebody has opened both. Dropping what this gives ends it for them too.
+    /// Waits until somebody has opened both, for as long as nobody comes. Dropping what this gives ends
+    /// it for them too. It is an error when they open only half of it, such as a scanner that looks what
+    /// is there. Nobody can use this pipe any more then, so listen again.
     pub async fn opened(self) -> io::Result<impl AsyncRead + AsyncWrite> {
-        tokio::try_join!(self.to_them.connect(), self.from_them.connect())?;
+        self.to_them.connect().await?;
+        timeout(SECOND_HALF, self.from_them.connect()).await??;
         Ok(tokio::io::join(self.from_them, self.to_them))
     }
 }
@@ -199,10 +210,21 @@ mod tests {
         assert_eq!(them.await.unwrap(), "welcome");
     }
 
+    #[tokio::test(start_paused = true)]
+    async fn opening_half_of_it_does_not_keep_us_waiting() {
+        let name = format!("copal-run-test-half-{}", std::process::id());
+        let pipe = Pipe::listen(&name, SANDBOX).unwrap();
+        drop(File::open(format!(r"\\.\pipe\{name}-in")).unwrap());
+        let Err(error) = pipe.opened().await else {
+            panic!("nobody opened the other half");
+        };
+        assert_eq!(error.kind(), io::ErrorKind::TimedOut);
+    }
+
     #[tokio::test]
-    async fn only_a_sandbox_gets_a_pipe() {
-        // Everyone, every sandbox by its short name, and more permissions than we meant.
-        for who in ["S-1-1-0", "AC", "S-1-15-3-1)(A;;GA;;;WD"] {
+    async fn only_one_sandbox_gets_a_pipe() {
+        // Everyone, every sandbox, and more permissions than we meant.
+        for who in ["S-1-1-0", "S-1-15-2-1", "S-1-15-3-1)(A;;GA;;;WD"] {
             assert!(Pipe::listen("copal-run-test", who).is_err());
         }
     }
