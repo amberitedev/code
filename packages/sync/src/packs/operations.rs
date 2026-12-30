@@ -38,7 +38,7 @@ async fn source(
         ));
     }
     let item = state
-        .content
+        .modrinth_content
         .list_pack_content(instance_id)
         .await?
         .into_iter()
@@ -204,7 +204,10 @@ pub(crate) async fn seed_from_instance(
 ) -> engine::Result<()> {
     engine::instance::ensure_metadata_content_unlocked(metadata)?;
     let instance_id = &metadata.instance.id;
-    let items = state.content.list_pack_content(instance_id).await?;
+    let items = state
+        .modrinth_content
+        .list_pack_content(instance_id)
+        .await?;
     let mut candidates = Vec::new();
     for item in items {
         if pack_option(item.project_type).ok() != Some(option)

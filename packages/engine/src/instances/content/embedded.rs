@@ -1,4 +1,4 @@
-use super::{Content, ContentError, ProjectTypeError};
+use super::{ContentError, ContentFiles, ProjectTypeError};
 use crate::state::{
     ContentFile, EmbeddedContentMetadata, Instance, ModLoader, ProjectType,
 };
@@ -494,7 +494,7 @@ fn read_entry<R: Read + Seek>(
     (bytes.len() as u64 <= max_bytes).then_some(bytes)
 }
 
-impl Content {
+impl ContentFiles {
     pub(crate) async fn resolve_embedded_content_metadata(
         &self,
         instance: &Instance,

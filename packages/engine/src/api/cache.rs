@@ -4,6 +4,6 @@ use crate::Engine;
 /// it is found out again.
 pub async fn clear_cache(state: &Engine) -> crate::Result<()> {
     state.modrinth.clear_files().await?;
-    state.content.hashes.clear().await?;
+    state.content_files.hashes.clear().await?;
     state.games.versions.clear().await
 }

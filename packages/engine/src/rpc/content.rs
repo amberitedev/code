@@ -32,8 +32,8 @@ use super::shared::{
     cause, die, fail, from_wire, to_engine_project_type, to_wire,
 };
 use super::{EngineRpcs, Handlers, inside_instance, streams, unary};
-use crate::instances::content::no_preferences;
 use crate::instances::content_groups::ContentGroupError;
+use crate::modrinth_content::no_preferences;
 use crate::saved::Freshness;
 use crate::{
     Engine, ErrorKind, disk_errors, error_kinds, instance,

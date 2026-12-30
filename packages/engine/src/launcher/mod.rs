@@ -332,7 +332,7 @@ pub async fn launch_minecraft(
     before_spawn().await?;
 
     state
-        .content
+        .content_files
         .sync_content_files(&instance.id)
         .await
         .context("syncing instance content files")?;

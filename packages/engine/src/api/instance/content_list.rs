@@ -23,9 +23,11 @@ impl InstanceContentSnapshot {
         instance_id: &str,
     ) -> crate::Result<Self> {
         let (content, modpack_content) = tokio::try_join!(
-            state
-                .content
-                .list_content(instance_id, None, Freshness::Any),
+            state.modrinth_content.list_content(
+                instance_id,
+                None,
+                Freshness::Any
+            ),
             super::get_linked_modpack_content(
                 state,
                 instance_id,

@@ -2226,7 +2226,7 @@ async fn place(
     source: ContentSourceKind,
 ) {
     engine
-        .content
+        .content_files
         .add_project_bytes(
             instance_id,
             &format!("a-{id}.jar"),
@@ -2419,7 +2419,7 @@ async fn an_owner_sees_the_mods_an_install_of_their_share_placed() {
     place(&engine, id, "p", "v1", ContentSourceKind::SharedInstance).await;
 
     let listed = engine
-        .content
+        .modrinth_content
         .list_content(id, None, Freshness::Any)
         .await
         .unwrap();
@@ -2441,7 +2441,7 @@ async fn a_push_lists_a_modpacks_own_file_only_once_it_is_removed() {
     };
     own(&engine, id, &link, 1).await;
     engine
-        .content
+        .content_files
         .add_project_bytes(
             id,
             "helper.jar",
@@ -2468,7 +2468,7 @@ async fn a_push_lists_a_modpacks_own_file_only_once_it_is_removed() {
     assert!(changed_files().await.is_empty());
 
     engine
-        .content
+        .content_files
         .remove_project(id, "mods/helper.jar")
         .await
         .unwrap();

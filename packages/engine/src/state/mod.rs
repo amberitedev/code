@@ -4,7 +4,7 @@ use crate::api::metadata::GameVersions;
 use crate::feeds::Feeds;
 use crate::games::{Games, LimitedDownloads};
 use crate::install::recovery::UpdateBackups;
-use crate::instances::content::{Content, FileHashes};
+use crate::instances::content::{ContentFiles, FileHashes};
 use crate::instances::content_groups::ContentGroups;
 use crate::instances::diagnostics::{Diagnostics, NoSecrets, Secrets};
 use crate::instances::files::{Files, Uploads};
@@ -15,6 +15,7 @@ pub use crate::instances::{
     InstanceLaunchOverridesPatch, ServerConfigPatch,
 };
 use crate::instances::{Icons, Instances};
+use crate::modrinth_content::ModrinthContent;
 use crate::util::fetch::{FetchSemaphore, IoSemaphore};
 use copal_sandbox::SandboxEnv;
 use std::path::PathBuf;
@@ -283,7 +284,8 @@ pub struct Engine {
     pub worlds: Worlds,
     pub diagnostics: Diagnostics,
     pub instances: Instances,
-    pub content: Content,
+    pub content_files: Arc<ContentFiles>,
+    pub modrinth_content: ModrinthContent,
     pub(crate) icons: Icons,
 
     pub sessions: Sessions,
@@ -466,20 +468,26 @@ impl Engine {
             processes: Arc::clone(&process_manager),
             hooks: Arc::clone(&hooks),
         };
-        let content = Content {
-            host,
+        let content_files = Arc::new(ContentFiles {
             pool: pool.clone(),
             directories: directories.clone(),
             content_store: Arc::clone(&content_store),
             instance_locks: Arc::clone(&instance_locks),
             process_manager: Arc::clone(&process_manager),
-            hooks: Arc::clone(&hooks),
             feeds: feeds.clone(),
             icons: icons.clone(),
-            modrinth: modrinth.clone(),
             hashes: FileHashes::new(&saved, directories.instances_dir()),
             // What a file says about itself never changes.
             embedded: saved.make("embedded_metadata", |_, _| None),
+        });
+        let modrinth_content = ModrinthContent {
+            files: Arc::clone(&content_files),
+            host,
+            pool: pool.clone(),
+            directories: directories.clone(),
+            content_store: Arc::clone(&content_store),
+            hooks: Arc::clone(&hooks),
+            modrinth: modrinth.clone(),
             sessions: sessions.clone(),
             fetch_semaphore: fetch_semaphore.clone(),
         };
@@ -506,7 +514,8 @@ impl Engine {
                 worlds,
                 diagnostics,
                 instances,
-                content,
+                content_files,
+                modrinth_content,
                 icons,
                 pool,
                 file_watcher,
@@ -745,7 +754,7 @@ pub(crate) mod tests {
 
     async fn content_paths(state: &Engine, id: &str) -> Vec<String> {
         let mut paths: Vec<_> = state
-            .content
+            .content_files
             .sync_content_files(id)
             .await
             .unwrap()

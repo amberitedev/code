@@ -26,7 +26,7 @@ pub async fn update_project(
         .await?;
     ensure_project_not_frozen(instance_id, project_path, state).await?;
     let path = state
-        .content
+        .modrinth_content
         .update_project(instance_id, project_path)
         .await?;
     state
@@ -50,7 +50,7 @@ pub async fn add_project_from_version(
 ) -> crate::Result<String> {
     ensure_instance_content_unlocked(instance_id, state).await?;
     let project_path = state
-        .content
+        .modrinth_content
         .add_project_from_version(
             instance_id,
             version_id,
@@ -99,10 +99,10 @@ pub async fn resolve_project_with_dependencies(
         .ok_or(ErrorKind::InputError("unknown instance".to_string()))?;
     ensure_metadata_content_unlocked(&metadata)?;
     state
-        .content
+        .modrinth_content
         .resolve_install_plan(
             instance_id,
-            crate::instances::content::InstanceInstallProjectRequest {
+            crate::modrinth_content::InstanceInstallProjectRequest {
                 project_id: request.project_id,
                 version_id: request.version_id,
                 content_type: request.content_type,
@@ -120,7 +120,7 @@ pub async fn install_content_plan(
 ) -> crate::Result<()> {
     let result = async {
         let paths = state
-            .content
+            .modrinth_content
             .install_resolved_content_plan(instance_id, plan)
             .await?;
         for path in paths {
@@ -150,7 +150,7 @@ pub async fn switch_project_version_with_dependencies(
         .await?
         .ok_or(ErrorKind::InputError("unknown instance".to_string()))?;
     let path = state
-        .content
+        .modrinth_content
         .switch_project_version_with_dependencies(
             instance_id,
             project_path,
@@ -175,7 +175,7 @@ pub async fn add_project_from_path(
 ) -> crate::Result<String> {
     ensure_instance_content_unlocked(instance_id, state).await?;
     let project_path = state
-        .content
+        .content_files
         .add_project_from_path(instance_id, path, project_type)
         .await?;
     state
@@ -207,7 +207,7 @@ pub async fn toggle_disable_project(
         project.trim_end_matches(".disabled").to_owned()
     } else {
         state
-            .content
+            .content_files
             .toggle_disable_project(instance_id, project, desired_enabled)
             .await?
     };
@@ -228,7 +228,10 @@ pub async fn remove_project(
 ) -> crate::Result<()> {
     ensure_shared_instance_can_modify_project(instance_id, project, state)
         .await?;
-    state.content.remove_project(instance_id, project).await?;
+    state
+        .content_files
+        .remove_project(instance_id, project)
+        .await?;
     state
         .hooks()
         .content_changed(state, instance_id, &[project])
@@ -248,7 +251,7 @@ pub async fn set_project_locked(
     ensure_shared_instance_can_modify_project(instance_id, project, state)
         .await?;
     state
-        .content
+        .content_files
         .set_project_locked(instance_id, project, locked)
         .await?;
     crate::changes::instance(&state.pool, instance_id);
@@ -276,7 +279,7 @@ async fn ensure_shared_instance_can_modify_project(
     }
 
     let source_kind = state
-        .content
+        .content_files
         .content_source_kind_for_project_path(instance_id, project_path)
         .await?;
     if source_kind.is_some_and(ContentSourceKind::is_shared_instance_managed) {
@@ -292,7 +295,7 @@ async fn ensure_project_not_frozen(
     state: &Engine,
 ) -> crate::Result<()> {
     if state
-        .content
+        .content_files
         .is_project_locked(instance_id, project_path)
         .await?
     {

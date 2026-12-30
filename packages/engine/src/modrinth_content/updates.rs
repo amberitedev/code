@@ -1,4 +1,5 @@
-use super::Content;
+use super::ModrinthContent;
+use crate::instances::content::project_type_for_file;
 use crate::modrinth::{FileUpdates, release_channel};
 use crate::saved::Freshness;
 use crate::state::instances::{
@@ -7,8 +8,6 @@ use crate::state::instances::{
 };
 use crate::state::{ProjectType, ReleaseChannel};
 use std::collections::HashMap;
-
-use super::sync::project_type_for_file;
 
 #[derive(Clone, Debug)]
 pub(crate) struct ContentUpdate {
@@ -26,13 +25,13 @@ struct UpdateCandidate {
     current_version_id: String,
 }
 
-impl Content {
+impl ModrinthContent {
     pub(crate) async fn check_content_updates(
         &self,
         instance_id: &str,
         freshness: Freshness,
     ) -> crate::Result<Vec<ContentUpdate>> {
-        self.sync_content_files(instance_id).await?;
+        self.files.sync_content_files(instance_id).await?;
         self.check_content_updates_with(instance_id, freshness, freshness)
             .await
     }
@@ -42,7 +41,7 @@ impl Content {
         instance_id: &str,
     ) -> crate::Result<()> {
         // The watcher skips a server's world, so data packs copied into it are only found here.
-        self.sync_content_files(instance_id).await?;
+        self.files.sync_content_files(instance_id).await?;
         tokio::try_join!(
             self.check_content_updates_with(
                 instance_id,
