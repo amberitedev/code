@@ -499,8 +499,13 @@ async fn plays_through_a_relay(name: &'static str) {
             }
         }
     };
-    let join =
-        || tokio::task::spawn_blocking(move || player::join(port, "Steve"));
+    let join = async || {
+        // It refuses an address that comes back within 4 seconds.
+        if name.starts_with("paper") {
+            let_run(Duration::from_secs(5)).await;
+        }
+        tokio::task::spawn_blocking(move || player::join(port, "Steve")).await
+    };
     let plays = async {
         let asks = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
         asks.connect(public_udp.local_addr().unwrap())
