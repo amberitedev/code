@@ -5,12 +5,13 @@ pub mod connect;
 pub mod diagnosis;
 pub mod firewall;
 pub mod forward;
-pub mod public_ip;
-pub mod router;
 pub mod tls;
 
 /// One rule for public and private addresses, shared with the store and the App.
-pub use ::connect::ip::{is_private, is_public, is_shared_range};
+pub use ::connect::{
+    ip::{is_private, is_shared_range},
+    public_ip,
+};
 
 /// Where every reqwest client in Core starts. reqwest is built without a TLS provider so Core
 /// stays on ring, and it panics without one installed; installing it here rather than only in

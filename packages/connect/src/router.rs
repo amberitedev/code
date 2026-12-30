@@ -2,12 +2,12 @@
 //!
 //! PCP and NAT-PMP are tried first because they are simpler and report clear errors; UPnP is the
 //! most common and is tried last. Every mapping has a finite lease, so one that is never
-//! removed (a crash) still goes away by itself. A [`Mapping`] is plain data that Core keeps across
-//! restarts: a PCP router knows a mapping by the nonce it was made with, so only that nonce renews
+//! removed (a crash) still goes away by itself. A [`Mapping`] is plain data that a host keeps
+//! across restarts: a PCP router knows a mapping by the nonce it was made with, so only that nonce renews
 //! or removes it.
 
 use std::{
-    fmt::{self, Write as _},
+    fmt,
     net::{IpAddr, Ipv4Addr, SocketAddr},
     num::NonZeroU16,
     time::Duration,
@@ -23,11 +23,10 @@ use igd_next::{
     aio::tokio::{Tokio, search_gateway},
 };
 use serde::{Deserialize, Serialize};
+use tokio::time::{error::Elapsed, timeout};
 
-/// How long the router keeps a mapping without hearing from Core again.
+/// How long the router keeps a mapping without being asked again.
 const LEASE_SECONDS: u32 = 3600;
-/// Shown in the router's own list of forwarded ports.
-const DESCRIPTION: &str = "Amberite Core";
 /// PCP and NAT-PMP are UDP: about four seconds of retries before giving up.
 const PMP_TIMEOUT: TimeoutConfig = TimeoutConfig {
     initial_timeout: Duration::from_millis(250),
@@ -35,6 +34,8 @@ const PMP_TIMEOUT: TimeoutConfig = TimeoutConfig {
     max_retry_timeout: None,
 };
 const UPNP_SEARCH_TIMEOUT: Duration = Duration::from_secs(3);
+/// How long the router may take over one UPnP request, which has no limit of its own.
+const UPNP_TIMEOUT: Duration = Duration::from_secs(10);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Protocol {
@@ -61,7 +62,7 @@ pub struct Router {
     upnp: Option<Gateway<Tokio>>,
 }
 
-/// What a forwarded port carries: TCP for the store and Minecraft, UDP for Connect.
+/// What a forwarded port carries.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Transport {
@@ -139,7 +140,12 @@ impl Mapping {
         }
     }
 
-    /// Whether only the router Core found can remove it. A UPnP mapping goes through the
+    /// Whether it is for `port` on this computer.
+    pub fn is_for(&self, port: u16, transport: Transport) -> bool {
+        self.internal == port && self.transport == transport
+    }
+
+    /// Whether only a router that was found can remove it. A UPnP mapping goes through the
     /// router's control endpoint; PCP and NAT-PMP ones carry their gateway.
     pub fn needs_router(&self) -> bool {
         self.via == Via::Upnp
@@ -153,6 +159,18 @@ impl Mapping {
             timeout_config: Some(PMP_TIMEOUT),
         }
     }
+}
+
+/// Why the router does not forward a port.
+#[derive(Debug, thiserror::Error)]
+pub enum MapError {
+    /// Its refusal, or the lack of an answer, by protocol.
+    #[error("{0}")]
+    Refused(String),
+    #[error("the router no longer answers UPnP")]
+    Gone,
+    #[error("port 0 cannot be forwarded")]
+    NoPort,
 }
 
 /// The gateway this machine sends internet traffic through, if it can be found.
@@ -227,31 +245,33 @@ impl Router {
             return Some(IpAddr::V4(ip));
         }
         match &self.upnp {
-            Some(upnp) => upnp.get_external_ip().await.ok(),
+            Some(upnp) => timeout(UPNP_TIMEOUT, upnp.get_external_ip())
+                .await
+                .ok()?
+                .ok(),
             None => None,
         }
     }
 
-    /// Ask for `external` to be forwarded to `internal` on this machine. PCP and NAT-PMP treat
-    /// `external` as a wish and may grant another port; the granted one is in the result.
-    /// The error is the router's refusal in words.
+    /// Ask for `port` to be forwarded to the same one on this machine, as `description` in the
+    /// router's own list. PCP and NAT-PMP treat the outside port as a wish and may grant another;
+    /// the granted one is in the result.
     pub async fn map(
         &self,
-        internal: u16,
-        external: u16,
+        port: u16,
         transport: Transport,
-    ) -> Result<Mapping, String> {
-        let mut refusal = String::new();
-        if let (Some((gateway, protocol)), Some(port)) =
-            (self.pmp, NonZeroU16::new(internal))
-        {
+        description: &str,
+    ) -> Result<Mapping, MapError> {
+        let wish = NonZeroU16::new(port).ok_or(MapError::NoPort)?;
+        let mut refusals = Vec::new();
+        if let Some((gateway, protocol)) = self.pmp {
             match crab_nat::PortMapping::new(
                 gateway.into(),
                 IpAddr::V4(self.local_ip),
                 transport.pmp(),
-                port,
+                wish,
                 PortMappingOptions {
-                    external_port: NonZeroU16::new(external),
+                    external_port: Some(wish),
                     lifetime_seconds: Some(LEASE_SECONDS),
                     timeout_config: Some(PMP_TIMEOUT),
                 },
@@ -260,31 +280,29 @@ impl Router {
             {
                 Ok(mapping) => {
                     return Ok(Mapping::granted(
-                        gateway, internal, transport, &mapping,
+                        gateway, port, transport, &mapping,
                     ));
                 }
-                Err(error) => refusal = format!("{protocol}: {error}"),
+                Err(error) => refusals.push(format!("{protocol}: {error}")),
             }
         }
         if let Some(upnp) = &self.upnp {
-            match self.upnp_add(upnp, internal, external, transport).await {
+            match self
+                .upnp_add(upnp, port, port, transport, description)
+                .await
+            {
                 Ok(()) => {
                     return Ok(Mapping {
-                        internal,
-                        external,
+                        internal: port,
+                        external: port,
                         transport,
                         via: Via::Upnp,
                     });
                 }
-                Err(error) => {
-                    if !refusal.is_empty() {
-                        refusal.push_str("; ");
-                    }
-                    let _ = write!(refusal, "UPnP: {error}");
-                }
+                Err(error) => refusals.push(format!("UPnP: {error}")),
             }
         }
-        Err(refusal)
+        Err(MapError::Refused(refusals.join("; ")))
     }
 
     async fn upnp_add(
@@ -293,24 +311,39 @@ impl Router {
         internal: u16,
         external: u16,
         transport: Transport,
+        description: &str,
     ) -> Result<(), AddPortError> {
         let local = SocketAddr::new(IpAddr::V4(self.local_ip), internal);
         let add = |lease| {
-            upnp.add_port(transport.upnp(), external, local, lease, DESCRIPTION)
+            let asked = upnp.add_port(
+                transport.upnp(),
+                external,
+                local,
+                lease,
+                description,
+            );
+            timeout(UPNP_TIMEOUT, asked)
         };
-        match add(LEASE_SECONDS).await {
-            // Some routers only accept mappings that never expire. Core removes those when their
-            // server stops.
-            Err(AddPortError::OnlyPermanentLeasesSupported) => add(0).await,
+        let late = |late: Elapsed| Err(AddPortError::RequestError(late.into()));
+        match add(LEASE_SECONDS).await.unwrap_or_else(late) {
+            // Some routers only accept mappings that never expire. Those go when nobody wants the
+            // port any more.
+            Err(AddPortError::OnlyPermanentLeasesSupported) => {
+                add(0).await.unwrap_or_else(late)
+            }
             result => result,
         }
     }
 
-    /// Extend a mapping's lease, also one an earlier Core made. Also restores it when the
+    /// Extend a mapping's lease, also one from an earlier run. Also restores it when the
     /// router restarted and forgot it.
-    pub async fn renew(&self, mapping: &mut Mapping) -> Result<(), String> {
-        let internal = NonZeroU16::new(mapping.internal)
-            .ok_or_else(|| "a mapping of port 0".to_owned())?;
+    pub async fn renew(
+        &self,
+        mapping: &mut Mapping,
+        description: &str,
+    ) -> Result<(), MapError> {
+        let internal =
+            NonZeroU16::new(mapping.internal).ok_or(MapError::NoPort)?;
         match mapping.via {
             Via::Pcp {
                 gateway,
@@ -330,7 +363,7 @@ impl Router {
                     mapping.options(),
                 )
                 .await
-                .map_err(|error| format!("PCP: {error}"))?;
+                .map_err(|error| MapError::Refused(format!("PCP: {error}")))?;
                 *mapping = Mapping::granted(
                     gateway,
                     mapping.internal,
@@ -346,7 +379,9 @@ impl Router {
                     mapping.options(),
                 )
                 .await
-                .map_err(|error| format!("NAT-PMP: {error}"))?;
+                .map_err(|error| {
+                    MapError::Refused(format!("NAT-PMP: {error}"))
+                })?;
                 *mapping = Mapping::granted(
                     gateway,
                     mapping.internal,
@@ -361,20 +396,23 @@ impl Router {
                         mapping.internal,
                         mapping.external,
                         mapping.transport,
+                        description,
                     )
                     .await
-                    .map_err(|error| format!("UPnP: {error}"))?,
-                None => return Err("the router no longer answers UPnP".into()),
+                    .map_err(|error| {
+                        MapError::Refused(format!("UPnP: {error}"))
+                    })?,
+                None => return Err(MapError::Gone),
             },
         }
         Ok(())
     }
 
     /// Ask the router to stop forwarding, and whether the mapping is gone or will go by itself.
-    /// A PCP or NAT-PMP mapping ends with its lease once Core stops renewing it, so it counts as
+    /// A PCP or NAT-PMP mapping ends with its lease once nobody renews it, so it counts as
     /// gone whatever the router answers. A UPnP one may never end (some routers take only
     /// permanent ones), so it is gone once the router removes it or says it has no such mapping,
-    /// which takes the router Core found.
+    /// which takes `router`.
     pub async fn remove(router: Option<&Self>, mapping: &Mapping) -> bool {
         let internal = NonZeroU16::new(mapping.internal);
         match mapping.via {
@@ -415,12 +453,15 @@ impl Router {
                     return false;
                 };
                 return matches!(
-                    upnp.remove_port(
-                        mapping.transport.upnp(),
-                        mapping.external
+                    timeout(
+                        UPNP_TIMEOUT,
+                        upnp.remove_port(
+                            mapping.transport.upnp(),
+                            mapping.external
+                        )
                     )
                     .await,
-                    Ok(()) | Err(RemovePortError::NoSuchPortMapping)
+                    Ok(Ok(()) | Err(RemovePortError::NoSuchPortMapping))
                 );
             }
         }
@@ -429,7 +470,19 @@ impl Router {
 }
 
 #[cfg(test)]
-mod tests {
+impl Router {
+    /// A router that speaks only NAT-PMP.
+    pub(crate) fn nat_pmp(gateway: Ipv4Addr) -> Self {
+        Self {
+            local_ip: Ipv4Addr::LOCALHOST,
+            pmp: Some((gateway, Protocol::NatPmp)),
+            upnp: None,
+        }
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
     use std::{
         collections::HashMap,
         sync::{Arc, Mutex},
@@ -441,11 +494,12 @@ mod tests {
 
     /// A NAT-PMP router on this computer. It grants the outside port one above the one asked for,
     /// and records what is mapped: internal port to (outside port, times granted).
-    async fn fake_router() -> Arc<Mutex<HashMap<u16, (u16, u32)>>> {
-        let socket =
-            UdpSocket::bind((Ipv4Addr::LOCALHOST, crab_nat::GATEWAY_PORT))
-                .await
-                .expect("port 5351 is free on this computer");
+    pub(crate) async fn fake_router(
+        at: Ipv4Addr,
+    ) -> Arc<Mutex<HashMap<u16, (u16, u32)>>> {
+        let socket = UdpSocket::bind((at, crab_nat::GATEWAY_PORT))
+            .await
+            .expect("port 5351 is free on this computer");
         let mapped = Arc::new(Mutex::new(HashMap::new()));
         let seen = Arc::clone(&mapped);
         tokio::spawn(async move {
@@ -487,27 +541,23 @@ mod tests {
 
     #[tokio::test]
     async fn a_nat_pmp_router_grants_renews_and_removes_a_mapping() {
-        let mapped = fake_router().await;
-        let router = Router {
-            local_ip: Ipv4Addr::LOCALHOST,
-            pmp: Some((Ipv4Addr::LOCALHOST, Protocol::NatPmp)),
-            upnp: None,
-        };
+        let mapped = fake_router(Ipv4Addr::LOCALHOST).await;
+        let router = Router::nat_pmp(Ipv4Addr::LOCALHOST);
         assert_eq!(router.protocols(), "NAT-PMP");
         assert_eq!(
             router.wan_ip().await,
             Some(IpAddr::V4(Ipv4Addr::new(203, 0, 113, 9)))
         );
 
-        // The router grants a different outside port than the one asked for; Core takes it.
-        let mapping = router.map(25565, 25565, Transport::Tcp).await.unwrap();
+        // The router grants a different outside port than the one asked for, which is taken.
+        let mapping = router.map(25565, Transport::Tcp, "test").await.unwrap();
         assert_eq!((mapping.internal, mapping.external), (25565, 25566));
         assert_eq!(mapped.lock().unwrap().get(&25565), Some(&(25566, 1)));
 
-        // A Core that restarted renews the mapping it saved, without finding the router first.
+        // A host that restarted renews the mapping it saved, without finding the router first.
         let saved = serde_json::to_string(&mapping).unwrap();
         let mut mapping: Mapping = serde_json::from_str(&saved).unwrap();
-        router.renew(&mut mapping).await.unwrap();
+        router.renew(&mut mapping, "test").await.unwrap();
         assert_eq!(mapping.external, 25566);
         assert_eq!(mapped.lock().unwrap().get(&25565), Some(&(25566, 2)));
 

@@ -4,6 +4,10 @@
 
 use std::{path::Path, time::Duration};
 
+use connect::{
+    diagnosis::{Case, RouterFacts},
+    router::Transport,
+};
 use rsfx::rpc::{Failure, RpcContext, RpcServerBuilder};
 use shared::ApiError;
 use shared::disk::label;
@@ -19,11 +23,7 @@ use crate::{
     CoreRpcs,
     access::{link::Link, pairing},
     core_rpcs::{GetDoctor, GetDoctorError},
-    network::{
-        diagnosis::{Case, RouterFacts, diagnose},
-        forward::Checked,
-        router::Transport,
-    },
+    network::{diagnosis::diagnose, forward::Checked},
     servers::server_rows,
 };
 
@@ -224,7 +224,7 @@ fn router(checked: Option<&Checked>) -> DoctorCheck {
                     .to_owned(),
             )
         }
-        RouterFacts::Off(_) => (CheckState::Skip, FORWARDING_OFF.to_owned()),
+        RouterFacts::NotAsked => (CheckState::Skip, FORWARDING_OFF.to_owned()),
         RouterFacts::NoProtocol { .. } => (
             CheckState::Fail,
             format!(
@@ -240,11 +240,11 @@ fn router(checked: Option<&Checked>) -> DoctorCheck {
                 wan_ip.map_or("not given".into(), |ip| ip.to_string()),
             ));
             match diagnosis.case {
-                Case::DoubleNat => (
+                Case::DoubleNat { .. } => (
                     CheckState::Fail,
                     format!("two routers in a row, {cannot}"),
                 ),
-                Case::SharedAddress => (
+                Case::SharedAddress { .. } => (
                     CheckState::Fail,
                     format!(
                         "the internet provider shares one address between customers (CGNAT), {cannot}"
@@ -489,10 +489,10 @@ mod tests {
 
     use super::*;
     use crate::network::{
-        diagnosis::{Facts, Outside},
-        firewall::Firewall,
+        diagnosis::{Facts, Firewall},
         forward::Mapped,
     };
+    use connect::diagnosis::Outside;
 
     fn checked(router: RouterFacts, mappings: Vec<Mapped>) -> Checked {
         Checked {
@@ -504,6 +504,7 @@ mod tests {
                 listening: true,
                 firewall: Firewall::Open,
                 router,
+                off: None,
                 outside: Outside::NotChecked("not tested".into()),
             },
             gateway: Some(Ipv4Addr::new(192, 168, 1, 1)),
@@ -516,7 +517,6 @@ mod tests {
             protocols: "UPnP".into(),
             wan_ip: Some(wan.parse().unwrap()),
             mapping,
-            ports_tried: 1,
         }
     }
 

@@ -19,13 +19,27 @@
 //! The host carries the introduction, which this crate only asks for: a dialer's [`Introducer`]
 //! says where the other side is, and [`Endpoint::follow`] takes a listener's [`Introduction`]s.
 //! [`Connections`] puts a dialer's side together.
+//!
+//! A program that does have ports to open can ask for that with the feature `forwarding`: `forward`
+//! keeps the home router forwarding the ports a host wants, over `router`, `firewall` opens this
+//! computer's own, and `diagnosis` says which known case a port that nobody reaches is in.
 
 mod connections;
+#[cfg(feature = "forwarding")]
+pub mod diagnosis;
 mod dialer;
 mod endpoint;
 mod error;
+#[cfg(feature = "forwarding")]
+pub mod firewall;
+#[cfg(feature = "forwarding")]
+pub mod forward;
 mod introduce;
 pub mod ip;
+#[cfg(feature = "forwarding")]
+pub mod public_ip;
+#[cfg(feature = "forwarding")]
+pub mod router;
 mod socket;
 pub mod stun;
 pub mod tls;
