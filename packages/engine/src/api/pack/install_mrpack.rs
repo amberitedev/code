@@ -252,6 +252,10 @@ impl MrpackZipReader {
         }
         let (temporary, size, hash) = task.await??;
         // Keep publication in this task so cancellation cannot detach a pending rename.
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "the install waits for the disk once, for all of them"
+        )]
         temporary.persist(&destination).map_err(|error| {
             io::IOError::with_path(error.error, &destination)
         })?;
