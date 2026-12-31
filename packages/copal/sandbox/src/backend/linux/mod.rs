@@ -8,7 +8,7 @@ use std::{
     os::fd::{AsRawFd, FromRawFd, OwnedFd},
 };
 
-use crate::backend::unix::cvt;
+use crate::{ForbiddenBy, backend::unix::cvt};
 
 use std::{
     env,
@@ -38,6 +38,47 @@ async fn find_command_(command: &OsStr) -> Result<PathBuf> {
     }
 
     Err(anyhow!("command not found in `PATH`"))
+}
+
+/// Who forbids sandboxes, when Bubblewrap ended with `output` because it was not allowed to do something.
+fn forbidden_by(output: &str) -> Option<ForbiddenBy> {
+    const REFUSALS: [&str; 4] = [
+        "No permissions to create new namespace",
+        // Also when an administrator set the number of namespaces to zero
+        "Creating new namespace failed",
+        "Permission denied",
+        "Operation not permitted",
+    ];
+    let refused = output.lines().any(|line| {
+        line.strip_prefix("bwrap: ").is_some_and(|reason| {
+            // The program, which the sandbox was ready to start
+            !reason.starts_with("execvp ")
+                && REFUSALS.iter().any(|refusal| reason.contains(refusal))
+        })
+    });
+    if !refused {
+        return None;
+    }
+    // A container has the settings of the computer around it, so it comes first
+    let in_container = [
+        "/.dockerenv",
+        "/run/.containerenv",
+        "/run/systemd/container",
+    ]
+    .iter()
+    .any(|path| Path::new(path).exists());
+    if in_container {
+        return Some(ForbiddenBy::Container);
+    }
+    let by_app_armor = std::fs::read_to_string(
+        "/proc/sys/kernel/apparmor_restrict_unprivileged_userns",
+    )
+    .is_ok_and(|value| value.trim() == "1");
+    Some(if by_app_armor {
+        ForbiddenBy::AppArmor
+    } else {
+        ForbiddenBy::System
+    })
 }
 
 pub struct WritableMemoryFile {

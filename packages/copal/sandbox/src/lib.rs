@@ -33,7 +33,7 @@ mod util;
 
 use std::{
     collections::BTreeMap,
-    io::{PipeReader, PipeWriter},
+    io::{PipeReader, PipeWriter, Read},
     path::{Path, PathBuf},
     sync::Arc,
 };
@@ -42,7 +42,7 @@ use anyhow::Result;
 use derive_more::Debug;
 
 pub use backend::SandboxExitStatus;
-pub use error::SandboxError;
+pub use error::{ForbiddenBy, SandboxError};
 pub use local_programs::LocalPrograms;
 pub use path_access::{PathPermission, PathRule};
 pub use rules::{Requests, SandboxRules};
@@ -134,7 +134,7 @@ impl SandboxEnv {
     ///
     /// # Errors
     ///
-    /// The same as [`SandboxEnv::new`].
+    /// [`SandboxError::NoBubblewrap`], and the same as [`SandboxEnv::new`].
     pub async fn without_desktop(bubblewrap: Option<PathBuf>) -> Result<Self> {
         let surroundings = Surroundings::NoDesktop { bubblewrap };
         Self::create(helper::make_default, surroundings).await
@@ -169,6 +169,42 @@ impl SandboxEnv {
     /// exposed in the sandbox.
     pub async fn spawn(&self, command: SandboxCommand) -> Result<SandboxChild> {
         self.imp.spawn(command).await
+    }
+
+    /// Runs `command` to its end, to see whether sandboxes work here. Use a program that ends at once,
+    /// such as `java -version`, with the rules and paths of what you want to start.
+    ///
+    /// # Errors
+    ///
+    /// [`SandboxError::Forbidden`] or [`SandboxError::ProgramFailed`], and everything that
+    /// [`spawn`](Self::spawn) can fail with.
+    pub async fn check(&self, mut command: SandboxCommand) -> Result<()> {
+        // So that Bubblewrap says why in English
+        command
+            .extra_environment
+            .insert("LC_ALL".into(), "C".into());
+        command.stdin = SandboxStdio::Null;
+        command.stdout = SandboxStdio::Null;
+        command.stderr = SandboxStdio::Pipe;
+        command.die_with_parent = true;
+        let mut child = self.spawn(command).await?;
+        let stderr = child.stderr.take();
+        let output = tokio::task::spawn_blocking(move || {
+            let mut output = Vec::new();
+            stderr.map_or(Ok(0), |mut it| it.read_to_end(&mut output))?;
+            std::io::Result::Ok(output)
+        })
+        .await??;
+        let output = String::from_utf8_lossy(&output).trim().to_owned();
+        let status = child.wait().await?;
+        if status.success() {
+            return Ok(());
+        }
+        Err(match self.imp.forbidden_by(&output) {
+            Some(by) => SandboxError::Forbidden { by, output },
+            None => SandboxError::ProgramFailed { status, output },
+        }
+        .into())
     }
 
     /// Whether [`SandboxRules::this_computer`] works yet for sandboxes with this
