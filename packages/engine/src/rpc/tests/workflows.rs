@@ -1343,14 +1343,14 @@ async fn minecraft_at(engine: &Engine, url: String) {
 }
 
 /// Modrinth at `api` has these packs, by version id.
-fn has_packs<const N: usize>(
+fn has_packs<'a>(
     modrinth: &FakeModrinth,
     api: &str,
-    packs: [(&str, Vec<u8>); N],
+    packs: impl IntoIterator<Item = (&'a str, Vec<u8>)>,
 ) {
     use sha1::Digest;
 
-    let versions = packs.map(|(id, bytes)| {
+    let versions = packs.into_iter().map(|(id, bytes)| {
         let mut version = modrinth_version(api, id, "", "2026-01-01T00:00:00Z");
         version["files"][0]["size"] = bytes.len().into();
         version["files"][0]["hashes"] = serde_json::json!({
@@ -1360,7 +1360,8 @@ fn has_packs<const N: usize>(
         modrinth.answer_bytes(&format!("/v2/files/{id}.jar"), 200, bytes);
         version
     });
-    modrinth.answer("/v2/versions", 200, serde_json::json!(versions));
+    let versions = serde_json::Value::Array(versions.collect());
+    modrinth.answer("/v2/versions", 200, versions);
 }
 
 /// The update stops at Minecraft, after it placed the pack's files.
