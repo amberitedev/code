@@ -315,7 +315,7 @@ impl GameLog {
     fn rest(&mut self) -> Vec<Printed> {
         std::mem::take(&mut self.event)
             .lines()
-            .flat_map(plain)
+            .filter_map(plain)
             .collect()
     }
 }
