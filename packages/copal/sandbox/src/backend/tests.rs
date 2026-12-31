@@ -463,7 +463,7 @@ async fn what_it_leaves_behind_stays_until_it_has_ended() {
 }
 
 #[cfg(target_os = "linux")]
-#[ignore = "needs `bwrap` and `xdg-dbus-proxy`"]
+#[cfg_attr(target_os = "linux", ignore = "needs `bwrap` and `xdg-dbus-proxy`")]
 #[tokio::test]
 async fn it_ends_with_its_first_process() {
     let fixture = Fixture::new();
@@ -476,7 +476,10 @@ async fn it_ends_with_its_first_process() {
 }
 
 #[cfg(target_os = "linux")]
-#[ignore = "needs `bwrap`, `xdg-dbus-proxy` and a session bus"]
+#[cfg_attr(
+    target_os = "linux",
+    ignore = "needs `bwrap`, `xdg-dbus-proxy` and a session bus"
+)]
 #[tokio::test]
 async fn it_reaches_the_desktop_when_its_starter_is_gone() {
     let fixture = Fixture::new();

@@ -198,7 +198,7 @@ fn spawn(
     let label = label_sid(&command)?;
     let label_text = label.to_text()?;
     // No folder is given to it. It tells this run from another one with the same label.
-    let run = Sid::of_capability(format!("sandbox.run.{}", Uuid::new_v4()))?;
+    let run = Sid::of_capability(format!("sandbox.run.{}", Uuid::now_v7()))?;
     let acl_ledger = AppliedAclLedger::open(&identity_text)
         .context("opening AppContainer ACL ledger")?;
 
@@ -664,13 +664,9 @@ pub(crate) fn resume(
     api: Option<SocketAddr>,
 ) -> Result<(SandboxHandle, Helpers)> {
     let SavedAppContainer {
-        process,
-        name,
-        label,
-        relay,
-        ..
+        name, label, relay, ..
     } = &saved.windows;
-    let running = process.open()?.context("the sandbox has ended")?;
+    let running = saved.windows.open()?.context("the sandbox has ended")?;
     let handle = WindowsSandboxHandle::of(saved);
     let relay = match (relay, &saved.api, api) {
         (Some(relay), Some(known), Some(api)) => {
@@ -777,7 +773,6 @@ impl SavedAppContainer {
         }
     }
 
-    #[cfg(test)]
     pub(super) fn open(&self) -> Result<Option<OwnedHandle>> {
         self.process.open()
     }
