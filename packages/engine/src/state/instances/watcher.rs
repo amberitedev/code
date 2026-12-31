@@ -8,6 +8,7 @@ use crate::state::{
 use dashmap::{DashMap, mapref::entry::Entry};
 use futures::StreamExt;
 use rsfx::FiberMap;
+use rsfx::fiber_map::Options;
 use rsfx::file_system::{WatchEvent, WatchOptions, WatchStream, watch_with};
 use rsfx::sql_sqlite::SqliteClient;
 use shared::Side;
@@ -464,11 +465,8 @@ pub(crate) async fn watch_instances_init(
     };
 
     for instance in instances {
-        // One made since the list was read is watched already, and one removed since is not to be.
-        if watcher.watching.has(&instance.id) {
-            continue;
-        }
         watch_instance_folder(&instance, watcher, dirs).await;
+        // It may have been removed since the list was read.
         let row = instance_rows::get_instance_by_id(&instance.id, pool).await;
         if matches!(row, Ok(None)) {
             unwatch_instance_folder(&instance, watcher).await;
@@ -476,7 +474,8 @@ pub(crate) async fn watch_instances_init(
     }
 }
 
-/// Every change from when this returns is told.
+/// Every change from when this returns is told. An instance that is watched already stays so: a new
+/// watch in its place would lose what that one gathered.
 pub(crate) async fn watch_instance_folder(
     instance: &Instance,
     watcher: &FileWatcher,
@@ -487,7 +486,11 @@ pub(crate) async fn watch_instance_folder(
     let side = instance.kind.side();
     let mut watching = Watching::start(folder.clone(), side).await;
     let tell = watcher.changes.clone();
-    watcher.watching.run(id.clone(), async move {
+    let once = Options {
+        only_if_missing: true,
+        ..Options::default()
+    };
+    let watch = async move {
         loop {
             let mut changes = Changes::new(id.clone(), side, folder.clone());
             let (source, told) = watching.next().await;
@@ -508,7 +511,8 @@ pub(crate) async fn watch_instance_folder(
                 return Ok(());
             }
         }
-    });
+    };
+    watcher.watching.run_with(instance.id.clone(), watch, once);
 }
 
 /// The folders whose files are content. A server's datapacks are inside its world, which is not
@@ -710,6 +714,22 @@ mod tests {
         // A player has no plugins.
         std::fs::create_dir(real.join("Survival/plugins")).unwrap();
         told(&mut changes, "client", |it| it.names.contains("plugins")).await;
+    }
+
+    /// As one made while the engine starts, which watches all there are.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn an_instance_watched_twice_loses_no_change() {
+        let tmp = tempfile::tempdir().unwrap();
+        let profiles = tmp.path().join("profiles");
+        std::fs::create_dir_all(profiles.join("Survival")).unwrap();
+        let dirs = folders(&tmp.path().join("app"), &profiles).await;
+        let (watcher, mut changes) = init_watcher();
+        let client = InstanceKind::Client(ClientConfig {});
+        let client = instance(client, "client", "Survival");
+        watch_instance_folder(&client, &watcher, &dirs).await;
+        write(&profiles.join("Survival/mods/a.jar"));
+        watch_instance_folder(&client, &watcher, &dirs).await;
+        told(&mut changes, "client", |it| it.content).await;
     }
 
     /// As an update does that moves files in as one step, and a restore.
