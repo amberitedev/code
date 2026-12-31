@@ -1,4 +1,7 @@
 use crate::ErrorKind;
+use crate::api::instance::{
+    AppliedFiles, all_applied_files, restore_applied_files,
+};
 use crate::api::pack::sandboxed_install::kept_pack;
 use crate::state::content_store::{
     ContentStore, file_path_on_disk, is_content_path,
@@ -46,6 +49,10 @@ struct SharedInstanceUpdateRollback {
     /// beside them.
     #[serde(default)]
     addon_folders: Vec<String>,
+    /// Without the ones of the version it is put back to, the next update takes every config for
+    /// new and writes over the player's.
+    #[serde(default)]
+    applied_share: Option<AppliedFiles>,
 }
 
 /// Waits until everything at `paths`, and their names up to `root`, are on disk.
@@ -274,6 +281,11 @@ pub(crate) async fn prepare_instance_update_backup(
                             copied_files,
                             scoped_paths,
                             addon_folders,
+                            applied_share: all_applied_files(
+                                &metadata.instance.id,
+                                &state.pool,
+                            )
+                            .await?,
                         };
                         // That file says the backup is whole, also after a power cut.
                         on_disk(
@@ -856,6 +868,8 @@ pub(crate) async fn restore_instance_update(
             &snapshot.copied_files,
         )
         .await?;
+    let applied = snapshot.applied_share.as_ref();
+    restore_applied_files(instance_id, applied, &state.pool).await?;
     restore_instance_metadata(metadata, &state.pool).await?;
 
     Ok(())
@@ -1324,6 +1338,37 @@ mod tests {
             let read = std::fs::read_to_string(&renamed).unwrap();
             assert_eq!(read, "uploaded since", "{name}");
             std::fs::remove_file(renamed).unwrap();
+        }
+    }
+
+    #[tokio::test]
+    async fn a_restore_puts_back_which_share_files_were_applied() {
+        crate::install_crypto_provider();
+        let dir = tempfile::tempdir().unwrap();
+        let engine = engine(dir.path().to_path_buf()).await;
+        let id = "local:shared";
+        let metadata = stored_mod(&engine, id).await;
+        for before in [None, Some((1, Vec::new()))] {
+            restore_applied_files(id, before.as_ref(), &engine.pool)
+                .await
+                .unwrap();
+            let scope = Some(vec!["mods".into()]);
+            let backup = prepare_instance_update_backup(
+                "run", &metadata, scope, &engine,
+            )
+            .await
+            .unwrap();
+            crate::api::instance::set_applied_files(id, 2, &[], &engine.pool)
+                .await
+                .unwrap();
+            restore_instance_update(&backup, &metadata, &engine)
+                .await
+                .unwrap();
+            let restored = all_applied_files(id, &engine.pool).await.unwrap();
+            assert_eq!(
+                restored.map(|(version, _)| version),
+                before.map(|(version, _)| version)
+            );
         }
     }
 
