@@ -22,6 +22,8 @@ pub mod ping;
 #[cfg(windows)]
 mod pipe;
 mod process;
+#[cfg(windows)]
+mod relay;
 mod remote;
 mod server;
 

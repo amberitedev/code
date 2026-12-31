@@ -10,6 +10,17 @@ use std::{
 };
 
 use rsfx::clock;
+#[cfg(windows)]
+use {
+    std::{
+        convert::Infallible,
+        net::{IpAddr, SocketAddrV4},
+    },
+    tokio::{
+        io::{AsyncRead, AsyncWrite},
+        net::UdpSocket,
+    },
+};
 
 use crate::{
     End, Events, Output, RemoteError, State, Stats,
@@ -21,7 +32,11 @@ use crate::{
     remote::{Remote, most},
 };
 #[cfg(windows)]
-use crate::{dial::over_pipe, pipe::is_one_sandbox};
+use crate::{
+    dial::over_pipe,
+    pipe::is_one_sandbox,
+    relay::{Here, Place, Relay, made_up},
+};
 
 /// In the run folder, with what Java reads from us. It may not change that.
 const AGENT_FOLDER: &str = "agent";
@@ -381,6 +396,15 @@ pub struct Server {
     /// as only that says whether the name counts.
     pauses_as: tokio::sync::Mutex<String>,
     child: Option<Mutex<Child>>,
+    #[cfg(windows)]
+    here: Here,
+}
+
+/// What it takes to reach a server.
+struct Settings {
+    token: String,
+    #[cfg(windows)]
+    sandbox: Option<String>,
 }
 
 impl Server {
@@ -391,6 +415,8 @@ impl Server {
             remote: tokio::sync::Mutex::default(),
             pauses_as: tokio::sync::Mutex::default(),
             child: None,
+            #[cfg(windows)]
+            here: Here::default(),
         }
     }
 
@@ -539,6 +565,59 @@ impl Server {
         blocking(move || process.kill()).await
     }
 
+    /// Brings a player who connected to your program to a server in a [`sandbox`](Start::sandbox),
+    /// which nobody on the same computer can connect to, except from another sandbox. Turn off the
+    /// delay of a TCP connection first. It goes on until one of them ends it, or until you drop this.
+    /// [`RemoteError::Full`] when there are too many already, in all or from one address.
+    ///
+    /// `minecraft` is a 127.x.y.z where Minecraft listens. When it listens on every address, and your
+    /// program on 127.0.0.1 with the same port, that is 127.0.0.2: 127.0.0.1 would lead back to you.
+    ///
+    /// The server sees a made-up 127.x.y.z for each `real` address, and never that one itself.
+    /// `/ban-ip` works with it, also after a restart, for as long as `key` is the same. Keep it with
+    /// the server but where the server cannot read it, or it could find out the real addresses.
+    #[cfg(windows)]
+    pub async fn bring_in(
+        &self,
+        player: impl AsyncRead + AsyncWrite,
+        real: IpAddr,
+        minecraft: SocketAddrV4,
+        key: &[u8],
+    ) -> Result<(), RemoteError> {
+        let from = made_up(key, real);
+        let _place = Place::take(&self.here, from).ok_or(RemoteError::Full)?;
+        self.relay(minecraft).await?.tcp(player, from).await
+    }
+
+    /// The same as [`bring_in`](Self::bring_in) for UDP, such as of a voice mod, and for everybody who
+    /// sends something to `public`. With the same `key`, somebody has the same address in both. It goes
+    /// on until you drop this or the connection with the server ends.
+    #[cfg(windows)]
+    pub async fn relay_udp(
+        &self,
+        public: &UdpSocket,
+        minecraft: SocketAddrV4,
+        key: &[u8],
+    ) -> Result<Infallible, RemoteError> {
+        self.relay(minecraft).await?.udp(public, key).await
+    }
+
+    #[cfg(windows)]
+    async fn relay(
+        &self,
+        minecraft: SocketAddrV4,
+    ) -> Result<Relay, RemoteError> {
+        let settings = self.settings().await?;
+        Ok(Relay {
+            remote: self.remote().await?,
+            sandbox: settings.sandbox.ok_or_else(|| {
+                io::Error::other("the server is not in a sandbox")
+            })?,
+            token: settings.token,
+            minecraft,
+        })
+    }
+
     async fn remote(&self) -> Result<Arc<Remote>, RemoteError> {
         let mut remote = self.remote.lock().await;
         if let Some(open) = remote.as_ref().filter(|remote| remote.is_open()) {
@@ -550,7 +629,7 @@ impl Server {
     }
 
     /// [`RemoteError::Unreachable`] until Java has loaded, which takes about a second.
-    async fn connect(&self) -> Result<Remote, RemoteError> {
+    async fn settings(&self) -> Result<Settings, RemoteError> {
         let run_folder = self.run_folder.clone();
         let process = self.process.clone();
         let settings = blocking(move || {
@@ -569,11 +648,22 @@ impl Server {
         let settings = settings.await?.ok_or(RemoteError::Unreachable)?;
         let setting =
             |name| settings.lines().find_map(|line| line.strip_prefix(name));
-        let token = setting("token=").ok_or(RemoteError::Unreachable)?;
+        Ok(Settings {
+            token: setting("token=")
+                .ok_or(RemoteError::Unreachable)?
+                .to_owned(),
+            #[cfg(windows)]
+            sandbox: setting("sandbox=").map(str::to_owned),
+        })
+    }
+
+    async fn connect(&self) -> Result<Remote, RemoteError> {
+        let settings = self.settings().await?;
+        let token = &settings.token;
         let agent_folder = self.run_folder.join(AGENT_FOLDER);
         let connects = async {
             #[cfg(windows)]
-            if let Some(sandbox) = setting("sandbox=") {
+            if let Some(sandbox) = &settings.sandbox {
                 let stream = over_pipe(&agent_folder, sandbox, token).await?;
                 return Ok(Remote::over(stream));
             }
@@ -587,7 +677,7 @@ impl Server {
 }
 
 /// Nothing that could panic halfway happens while one of these is locked.
-fn held<T>(lock: &Mutex<T>) -> MutexGuard<'_, T> {
+pub fn held<T>(lock: &Mutex<T>) -> MutexGuard<'_, T> {
     lock.lock().unwrap_or_else(|error| error.into_inner())
 }
 

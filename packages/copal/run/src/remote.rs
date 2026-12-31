@@ -1,6 +1,8 @@
 //! The connection to a server: questions with answers, and events. `Connection.java` is the other
 //! end.
 
+#[cfg(windows)]
+use std::net::{Ipv4Addr, SocketAddrV4};
 use std::{
     collections::HashMap,
     io,
@@ -22,6 +24,10 @@ const STOP: u8 = 4;
 const RUN: u8 = 5;
 const PAUSE_SAVING: u8 = 6;
 const RESUME_SAVING: u8 = 7;
+#[cfg(windows)]
+const OPEN_TCP: u8 = 8;
+#[cfg(windows)]
+const OPEN_UDP: u8 = 9;
 
 /// The kinds of answers.
 const ANSWER: u8 = 1;
@@ -58,6 +64,9 @@ pub enum RemoteError {
     /// The connection broke before the answer, as it does when the server ends.
     #[error("the server is gone")]
     Disconnected,
+    /// Everybody is in who can be, or that one address has too many connections.
+    #[error("there are too many players")]
+    Full,
     /// We could not ask it to connect to us.
     #[error(transparent)]
     Io(#[from] io::Error),
@@ -204,6 +213,13 @@ struct Question {
 /// `Err` with the reason when the server refused.
 type Answer = oneshot::Sender<Result<String, String>>;
 
+#[cfg(windows)]
+#[derive(Clone, Copy)]
+pub enum Through {
+    Tcp,
+    Udp,
+}
+
 /// Any number of questions at once. One that was dropped, or took too long, is still answered, and
 /// that answer is thrown away. Dropping this closes the connection.
 pub struct Remote {
@@ -276,6 +292,33 @@ impl Remote {
     pub async fn stop(&self) -> Result<()> {
         self.ask(STOP, "", SOON).await?;
         Ok(())
+    }
+
+    /// Has the server connect one of its own addresses to our pipe, as if somebody came from there.
+    #[cfg(windows)]
+    pub async fn open(
+        &self,
+        through: Through,
+        pipe: &str,
+        from: Ipv4Addr,
+        to: SocketAddrV4,
+    ) -> Result<()> {
+        let kind = match through {
+            Through::Tcp => OPEN_TCP,
+            Through::Udp => OPEN_UDP,
+        };
+        self.ask(
+            kind,
+            &format!("{pipe} {from} {} {}", to.ip(), to.port()),
+            SOON,
+        )
+        .await?;
+        Ok(())
+    }
+
+    #[cfg(windows)]
+    pub async fn gone(&self) {
+        self.questions.closed().await;
     }
 
     async fn ask(
