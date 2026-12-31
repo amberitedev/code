@@ -858,6 +858,19 @@ mod tests {
             let tried = matches!(started, Err(ServerError::Eula));
             assert_eq!(tried, !stopped);
         }
+
+        // A version that waited for the stop goes first, and its update starts the server.
+        sqlx::query(
+            "INSERT INTO follows (server_id, instance_id, instance_name, shared_instance_id, pending) \
+             VALUES (?, 'instance', 'Pack', 'share', 1)",
+        )
+        .bind(&server)
+        .execute(&servers.db)
+        .await
+        .unwrap();
+        servers.restarting().insert(server.clone());
+        servers.start_once_stopped(&server).await.unwrap();
+        assert!(servers.starts_after(&server).await.unwrap());
     }
 
     #[tokio::test]

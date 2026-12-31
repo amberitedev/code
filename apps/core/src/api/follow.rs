@@ -167,6 +167,8 @@ async fn take_up(state: &Arc<CoreState>) {
             .bind(&id)
             .execute(&state.db)
             .await;
+        } else {
+            tokio::spawn(start_again(Arc::clone(state), id));
         }
     }
     let updated: Vec<String> = sqlx::query_scalar(
@@ -231,8 +233,31 @@ pub(super) async fn apply_pending(state: Arc<CoreState>, id: String) {
         return;
     };
     state.servers.list_changed();
+    // Read here too: an install that fails keeps the server off, also when it only could not reach
+    // the backend.
+    let read = engine::instance::followed_shared_instance_version(
+        &state.engine,
+        &id,
+        &share_id,
+    )
+    .await;
+    if let Err(error) = read {
+        tracing::warn!(server = %id, %error, "the server's new version waits for its next stop");
+        let _ = sqlx::query(
+            "UPDATE follows SET state = 'pending', pending = 1 WHERE server_id = ?",
+        )
+        .bind(&id)
+        .execute(&state.db)
+        .await;
+        state.servers.list_changed();
+        drop(hold);
+        start_again(state, id).await;
+        return;
+    }
     if let Err(error) = apply(&state, hold, share_id).await {
         failed(&state, &id, &error.description).await;
+        // No file changed yet, so it goes on with the version it has.
+        start_again(state, id).await;
     }
 }
 

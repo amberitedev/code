@@ -15,7 +15,7 @@ use super::{
 };
 use crate::core_rpcs::{AcceptEula, GetEula, SetPower, WatchServers};
 
-rsfx::import!({ PowerAction, Server, ServerPower } from "@amberite/contracts/core");
+rsfx::import!({ LinkedPackState, PowerAction, Server, ServerPower } from "@amberite/contracts/core");
 
 /// `core-cli list`: every server, in three groups. With `online`, only the ones that are on.
 pub async fn list(ui: &Ui, client: &Client, online: bool) -> Result<Done> {
@@ -707,14 +707,6 @@ pub async fn stop(
 ) -> Result<Done> {
     ui.begin();
     let servers = all(client).await?;
-    let many = every || names.len() > 1;
-    let answer = |stopped: &[Server], kept: &[Server]| {
-        if many {
-            Done::ok(&stopped)
-        } else {
-            Done::ok(&stopped.first().or(kept.first()))
-        }
-    };
     let asked = match names {
         [_, ..] => picks(&servers, names)?,
         [] if every => servers,
@@ -723,7 +715,7 @@ pub async fn stop(
             running.retain(|server| is_up(&server.power));
             if running.is_empty() {
                 ui.outro("No server is running.");
-                return Ok(answer(&[], &[]));
+                return Ok(Done::ok(&None::<Server>));
             }
             vec![choose(
                 ui,
@@ -736,6 +728,7 @@ pub async fn stop(
     let (chosen, down): (Vec<Server>, Vec<Server>) =
         asked.into_iter().partition(|server| is_up(&server.power));
     let mut off = Vec::new();
+    let mut exit = 0;
     for server in &down {
         let name = super::safe(&server.name);
         // Core only takes this for one that was to start again, after an update or a crash.
@@ -747,10 +740,21 @@ pub async fn stop(
                 }
             }
             // The ones that run still have to stop.
-            Err(error) if every => off.push(format!("{name}: {error}")),
+            Err(error) if every => {
+                off.push(format!("{name}: {error}"));
+                exit = 1;
+            }
             Err(error) => return Err(error),
         }
     }
+    let answer = |stopped: &[Server], kept: &[Server]| {
+        let done = if every || names.len() > 1 {
+            Done::ok(&stopped)
+        } else {
+            Done::ok(&stopped.first().or(kept.first()))
+        };
+        Done { exit, ..done }
+    };
     if chosen.is_empty() {
         if off.is_empty() {
             off.push("No server is running.".to_owned());
@@ -1065,6 +1069,15 @@ pub async fn restart(
         if server.power == ServerPower::Running {
             spinner
                 .done(format!("Restarted {name} in {}", took(began.elapsed())));
+        } else if server.linked_instance.as_ref().is_some_and(|linked| {
+            matches!(
+                linked.state,
+                LinkedPackState::Pending | LinkedPackState::Applying
+            )
+        }) {
+            spinner.done(format!(
+                "{name} stopped to take a new version, and starts again after it"
+            ));
         } else {
             failed = true;
             spinner.failed(format!(

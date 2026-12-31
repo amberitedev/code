@@ -528,8 +528,8 @@ impl Servers {
         }
     }
 
-    /// Runs a command the owner gives. Whom they ban or make an operator with it, Core no longer
-    /// takes back.
+    /// Runs a command the owner gives. For the player it names, that decides: Core no longer takes back
+    /// what the game does to them too late.
     pub async fn owner_command(
         &self,
         id: &str,
@@ -537,8 +537,12 @@ impl Servers {
     ) -> Result<String, ServerError> {
         let mut words = command.trim_start_matches('/').split_whitespace();
         let on = match words.next() {
-            Some("ban" | "minecraft:ban") => Some(List::Bans),
-            Some("op" | "minecraft:op") => Some(List::Ops),
+            Some("ban" | "minecraft:ban" | "pardon" | "minecraft:pardon") => {
+                Some(List::Bans)
+            }
+            Some("op" | "minecraft:op" | "deop" | "minecraft:deop") => {
+                Some(List::Ops)
+            }
             _ => None,
         };
         let name = words.next().unwrap_or_default();
@@ -1868,6 +1872,13 @@ mod tests {
         servers.owner_command(&id, "/ban vandal").await.unwrap();
         game.goes_on();
         servers.check_players(&id).await;
+        assert_eq!(names(&files, List::Bans), ["Griefer", "vandal"]);
+        // A pardon in the console settles a late ban too.
+        let game = Freezes::start(&servers, &id).await;
+        servers.ban(&id, &friend, None).await.unwrap_err();
+        servers.owner_command(&id, "/pardon friend").await.unwrap();
+        assert!(servers.unconfirmed(&id).await.unwrap().is_empty());
+        game.goes_on();
         assert_eq!(names(&files, List::Bans), ["Griefer", "vandal"]);
 
         let game = Freezes::start(&servers, &id).await;
