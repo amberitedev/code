@@ -103,7 +103,7 @@ impl Core {
         let core = self.clone();
         let sent = tokio::spawn(async move {
             let answer =
-                core.servers.command(&id, &command, None).await.map_err(
+                core.servers.owner_command(&id, &command).await.map_err(
                     |error| match error {
                         ServerError::Minecraft(RemoteError::Refused(
                             message,

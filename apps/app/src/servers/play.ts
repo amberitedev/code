@@ -24,7 +24,8 @@ import { drawShareIcon } from '../sharing/components/JoinShare.ts'
 import { ensureShared } from './players.ts'
 import { isUp, joinAddress } from './servers.ts'
 
-const START_TIMEOUT = '3 minutes'
+/** Big modpacks load for minutes. */
+const START_TIMEOUT = '15 minutes'
 
 /** Where a click on Play server led. */
 export const PlayOutcome = Schema.TaggedUnion({

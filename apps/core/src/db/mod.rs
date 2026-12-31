@@ -109,6 +109,7 @@ mod tests {
                 "servers_to_remove",
                 "sessions",
                 "shared_players",
+                "unconfirmed",
                 "used_tickets",
                 "users",
             ]

@@ -22,7 +22,7 @@ use super::{
     properties,
 };
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum List {
     Whitelist,
     Bans,

@@ -17,7 +17,7 @@ use tokio::time::MissedTickBehavior;
 use tracing::{info, warn};
 
 use super::{
-    Lifecycle, Phase, ServerError, Servers, java, player_files::Entry,
+    Again, Lifecycle, Phase, ServerError, Servers, java, player_files::Entry,
     players::Account, restarts,
 };
 use crate::{
@@ -55,6 +55,8 @@ pub struct Insight {
     pub frozen: bool,
     /// The world has loaded and the server takes commands.
     pub ready: bool,
+    /// Nobody can join yet. Not said of a server an earlier Core started until it says so itself.
+    pub loading: bool,
 }
 
 /// What Core knows about a running server, for the run `run`.
@@ -109,6 +111,7 @@ impl Insight {
             players_checked: true,
             frozen,
             ready: self.ready,
+            loading: self.loading,
         };
         changes
     }
@@ -131,20 +134,28 @@ impl Servers {
         earlier: bool,
     ) {
         let java = Arc::new(java);
-        let run = self.watch(id, Some(Arc::clone(&java)));
+        let run = self.watch(id, Some(Arc::clone(&java)), !earlier);
         if let Some(me) = self.me.upgrade() {
             tokio::spawn(me.follow(id.to_owned(), run, run_id, java, earlier));
         }
     }
 
-    pub(super) fn watch(&self, id: &str, java: Option<Arc<Server>>) -> u64 {
+    pub(super) fn watch(
+        &self,
+        id: &str,
+        java: Option<Arc<Server>>,
+        loading: bool,
+    ) -> u64 {
         let run = RUNS.fetch_add(1, Ordering::Relaxed);
         self.watched().insert(
             id.into(),
             Watched {
                 run,
                 java,
-                insight: Insight::default(),
+                insight: Insight {
+                    loading,
+                    ..Insight::default()
+                },
                 whitelist: None,
                 leaving: Vec::new(),
             },
@@ -156,7 +167,9 @@ impl Servers {
     /// Run `run_id` ended and is recorded: let go of the server and start it again after a crash,
     /// unless it was to stop. `generation` is its owner-action count from when it still ran.
     async fn ended(&self, id: &str, run_id: &str, generation: u64) {
-        if self.let_go(id) != Some(Phase::Stopping) {
+        let phase = self.let_go(id);
+        self.check_players(id).await;
+        if phase != Some(Phase::Stopping) {
             self.after_crash(id, run_id, generation).await;
         }
     }
@@ -442,7 +455,7 @@ impl Servers {
         info!(server = %id, "starting again after a crash");
         // `start` takes the retry under the lock it starts with, so a stop that came first
         // wins.
-        Some(self.start_inner(id, Some(run)).await)
+        Some(self.start_inner(id, Some(Again::Crashed(run))).await)
     }
 
     async fn crash_restart_on(&self, id: &str) -> bool {
@@ -493,11 +506,9 @@ impl Servers {
             }
             generation = actions;
             // A version that takes no commands says so when it gets one.
-            ready = ready
-                || matches!(
-                    java.state().await,
-                    Ok(State::Ready | State::Misfit(_))
-                );
+            let state = if ready { None } else { java.state().await.ok() };
+            ready =
+                ready || matches!(state, Some(State::Ready | State::Misfit(_)));
             let stats = java.stats().await;
             if stats.is_ok() {
                 answered_at = Some(Instant::now());
@@ -512,6 +523,8 @@ impl Servers {
                 };
                 let was = this.insight.clone();
                 this.insight.ready = ready;
+                this.insight.loading = !ready
+                    && (this.insight.loading || state == Some(State::Starting));
                 let changes = this.insight.update(stats, silent);
                 if this.insight != was {
                     self.list_changed();
@@ -550,30 +563,52 @@ impl Servers {
     }
 }
 
+/// Stands in for Minecraft in tests.
+#[cfg(test)]
+pub(super) trait Minecraft: Send + Sync {
+    fn told(&self, line: &str) -> Result<String, RemoteError>;
+}
+
+/// The one of each server that has one.
+#[cfg(test)]
+pub(super) static PRETENDED: std::sync::Mutex<
+    std::collections::BTreeMap<String, Arc<dyn Minecraft>>,
+> = std::sync::Mutex::new(std::collections::BTreeMap::new());
+
 #[cfg(test)]
 impl Servers {
     /// Pretend a new run of the server started, as far as Core's own records go. It has no Java,
     /// so nothing ends it but [`pretend_ended`](Self::pretend_ended).
     pub(crate) fn pretend_running(&self, id: &str) {
         self.live().insert(id.into(), Phase::Running);
-        self.watch(id, None);
+        self.watch(id, None, false);
         if let Some(watched) = self.watched().get_mut(id) {
             watched.insight.ready = true;
         }
     }
 
+    pub(crate) fn pretend_stopping(&self, id: &str) {
+        self.live().insert(id.into(), Phase::Stopping);
+    }
+
     pub(crate) fn pretend_ended(&self, id: &str) {
+        PRETENDED.lock().unwrap().remove(id);
         self.live().remove(id);
         self.watched().remove(id);
         let _ = self.events.send(Lifecycle::Ended(id.into()));
     }
 
-    pub(super) fn pretend_frozen(&self, id: &str) {
+    pub(super) fn pretend_frozen(&self, id: &str, frozen: bool) {
         if let Some(watched) = self.watched().get_mut(id) {
-            watched.insight.frozen = true;
+            watched.insight.frozen = frozen;
             // Nobody follows this run, so nobody finds it well again.
             watched.run = u64::MAX;
         }
+    }
+
+    /// Has `game` answer the commands of a pretended run.
+    pub(super) fn pretend_game(&self, id: &str, game: Arc<dyn Minecraft>) {
+        PRETENDED.lock().unwrap().insert(id.to_owned(), game);
     }
 
     pub(super) fn pretend_online(&self, id: &str, name: &str) {
@@ -823,6 +858,57 @@ mod tests {
             let tried = matches!(started, Err(ServerError::Eula));
             assert_eq!(tried, !stopped);
         }
+    }
+
+    #[tokio::test]
+    async fn a_stop_or_a_kill_during_an_update_leaves_the_server_off() {
+        let (_dir, servers) = servers().await;
+        let server = servers.create("A").await.unwrap().id;
+        sqlx::query(
+            "INSERT INTO follows (server_id, instance_id, instance_name, shared_instance_id) \
+             VALUES (?, 'instance', 'Pack', 'share')",
+        )
+        .bind(&server)
+        .execute(&servers.db)
+        .await
+        .unwrap();
+        for action in ["none", "stop", "kill", "settings"] {
+            sqlx::query("UPDATE follows SET start_after = 1")
+                .execute(&servers.db)
+                .await
+                .unwrap();
+            // Core's own stop, which finds no Java.
+            servers.stop_for_update(&server).await.unwrap_err();
+            let update = servers.hold_for_core(&server).unwrap();
+            match action {
+                "stop" => servers.stop(&server).await.unwrap(),
+                "kill" => servers.kill(&server).await.unwrap(),
+                // Turning crash restarts off is an owner's action too, and no stop.
+                "settings" => drop(servers.owner_acted(&server)),
+                _ => {}
+            }
+            drop(update);
+            let started = servers.start_after_update(&server).await;
+            // The EULA stops a start, so that one tried.
+            let tried = matches!(started, Err(ServerError::Eula));
+            assert_eq!(
+                tried,
+                ["none", "settings"].contains(&action),
+                "{action}"
+            );
+        }
+
+        // One that still runs does not stop in the middle of its backup.
+        sqlx::query("UPDATE follows SET start_after = 1")
+            .execute(&servers.db)
+            .await
+            .unwrap();
+        servers.pretend_running(&server);
+        let _copying = servers.copying(&server);
+        assert!(matches!(
+            servers.stop(&server).await,
+            Err(ServerError::BackingUp)
+        ));
     }
 
     #[tokio::test]

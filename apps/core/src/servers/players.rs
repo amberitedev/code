@@ -9,9 +9,13 @@
 //!   looks there whether it did. It cannot read them again, so it does not know what someone else
 //!   writes there until its next start.
 //!
-//! What someone asks for in the App happens or fails, and then the files are as they were. What
-//! sharing asks for has to happen, so Core tries until it did ([`Servers::share_players`]). And Core
-//! keeps looking whether a running game has read the whitelist ([`Servers::check_players`]).
+//! What someone asks for in the App happens or fails, and then the files are as they were. A game that
+//! hung may still ban someone or make them an operator after that. So Core remembers what it told the
+//! game until it knows whether that happened, and takes it back ([`Servers::take_back`]). Nobody is
+//! made an operator again or banned again: a `deop` or `pardon` that comes late is what was asked for.
+//!
+//! What sharing asks for has to happen, so Core tries until it did ([`Servers::share_players`]). And
+//! Core keeps looking whether a running game has read the whitelist ([`Servers::check_players`]).
 //!
 //! The whitelist follows who the server is shared with: `shared_players` holds them as Core last
 //! heard, so each goes on the list once and one taken off by hand stays off. Someone with an account
@@ -24,6 +28,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+use copal_run::RemoteError;
 use serde::Deserialize;
 use serde_json::{Map, Value};
 
@@ -168,6 +173,7 @@ impl Servers {
     ) -> Result<(), ServerError> {
         let _lists = self.lists.lock().await;
         let files = self.player_files(id).await?;
+        self.take_back_from_files(id, &files).await?;
         if files.by_id() {
             return self.find_ids(id, &files).await;
         }
@@ -474,11 +480,168 @@ impl Servers {
         };
         let checked = async {
             let files = self.player_files(id).await?;
-            self.follow_whitelist(id, &files).await
+            // One that fails does not keep the other from being done.
+            let taken_back = self.take_back(id, &files).await;
+            self.follow_whitelist(id, &files).await?;
+            taken_back
         };
         if let Err(error) = checked.await {
-            tracing::debug!(server = %id, %error, "the game has not read its whitelist yet");
+            tracing::debug!(server = %id, %error, "the game does not have its lists as they are to be yet");
         }
+    }
+
+    /// The lists of a server, to change them. Fails while the game may still do what it was to do
+    /// before.
+    async fn files_to_change(
+        &self,
+        id: &str,
+    ) -> Result<PlayerFiles, ServerError> {
+        let files = self.player_files(id).await?;
+        self.take_back(id, &files).await?;
+        Ok(files)
+    }
+
+    /// Takes back every ban and operator Core said did not happen: in the game, or in its files once
+    /// it has ended.
+    async fn take_back(
+        &self,
+        id: &str,
+        files: &PlayerFiles,
+    ) -> Result<(), ServerError> {
+        let unconfirmed = self.unconfirmed(id).await?;
+        if unconfirmed.is_empty() {
+            return Ok(());
+        }
+        match self.game(id) {
+            Game::Loading => Err(ServerError::Starting),
+            // It may do it in its last moments.
+            Game::Off if self.phase(id) == Some(Phase::Stopping) => {
+                Err(ServerError::Unconfirmed)
+            }
+            Game::Off => self.take_back_from_files(id, files).await,
+            Game::On => {
+                for (list, account) in unconfirmed {
+                    self.take_back_from_game(id, files, list, &account).await?;
+                }
+                Ok(())
+            }
+        }
+    }
+
+    /// Runs a command the owner gives. Whom they ban or make an operator with it, Core no longer
+    /// takes back.
+    pub async fn owner_command(
+        &self,
+        id: &str,
+        command: &str,
+    ) -> Result<String, ServerError> {
+        let mut words = command.trim_start_matches('/').split_whitespace();
+        let on = match words.next() {
+            Some("ban" | "minecraft:ban") => Some(List::Bans),
+            Some("op" | "minecraft:op") => Some(List::Ops),
+            _ => None,
+        };
+        let name = words.next().unwrap_or_default();
+        let mut decided = self.unconfirmed(id).await?;
+        decided.retain(|(list, account)| {
+            Some(*list) == on && account.name.eq_ignore_ascii_case(name)
+        });
+        if decided.is_empty() {
+            return self.command(id, command, None).await;
+        }
+        // Core may be taking it back right now, and would undo this too.
+        let _lists = self.lists.lock().await;
+        let answer = match self.command(id, command, Some(ANSWERS_WITHIN)).await
+        {
+            // A frozen game does it once it goes on.
+            Err(ServerError::Minecraft(RemoteError::TimedOut)) => String::new(),
+            answer => answer?,
+        };
+        for (list, account) in &decided {
+            self.settled(id, *list, account).await?;
+        }
+        Ok(answer)
+    }
+
+    async fn take_back_from_game(
+        &self,
+        id: &str,
+        files: &PlayerFiles,
+        list: List,
+        account: &Account,
+    ) -> Result<(), ServerError> {
+        let command = match list {
+            List::Ops => "deop",
+            List::Bans | List::Whitelist => "pardon",
+        };
+        // It does what it is told in order: with this answered, nothing comes any more.
+        if let Some(command) = about(command, &account.name, "")
+            && self.tell_running(id, &command).await?.is_none()
+        {
+            return Err(ServerError::Unconfirmed);
+        }
+        if files.read(list)?.iter().any(|entry| {
+            files.is(entry, account) || entry.is_called(&account.name)
+        }) {
+            return Err(ServerError::Unconfirmed);
+        }
+        self.settled(id, list, account).await
+    }
+
+    /// [`Servers::take_back`] when no game runs.
+    async fn take_back_from_files(
+        &self,
+        id: &str,
+        files: &PlayerFiles,
+    ) -> Result<(), ServerError> {
+        for (list, account) in self.unconfirmed(id).await? {
+            let mut entries = files.read(list)?;
+            entries.retain(|entry| {
+                !files.is(entry, &account) && !entry.is_called(&account.name)
+            });
+            files.write(list, &entries)?;
+            self.settled(id, list, &account).await?;
+        }
+        Ok(())
+    }
+
+    /// Whom the game was told to put on a list without Core knowing whether it did.
+    async fn unconfirmed(
+        &self,
+        id: &str,
+    ) -> sqlx::Result<Vec<(List, Account)>> {
+        let rows: Vec<(String, String, String)> = sqlx::query_as(
+            "SELECT file, minecraft_id, name FROM unconfirmed WHERE server_id = ?",
+        )
+        .bind(id)
+        .fetch_all(&self.db)
+        .await?;
+        Ok(rows
+            .into_iter()
+            .filter_map(|(file, id, name)| {
+                let list =
+                    List::ALL.into_iter().find(|list| list.json() == file)?;
+                Some((list, Account { id, name }))
+            })
+            .collect())
+    }
+
+    /// Whether the game put `account` on `list` is known.
+    async fn settled(
+        &self,
+        id: &str,
+        list: List,
+        account: &Account,
+    ) -> Result<(), ServerError> {
+        sqlx::query(
+            "DELETE FROM unconfirmed WHERE server_id = ? AND file = ? AND minecraft_id = ?",
+        )
+        .bind(id)
+        .bind(list.json())
+        .bind(&account.id)
+        .execute(&self.db)
+        .await?;
+        Ok(())
     }
 
     /// Everyone online who is not on the whitelist. Core sends them away, since Minecraft before 1.13
@@ -531,7 +694,7 @@ impl Servers {
         account: &str,
     ) -> Result<Option<String>, ServerError> {
         let _lists = self.lists.lock().await;
-        let files = self.player_files(id).await?;
+        let files = self.files_to_change(id).await?;
         let mut entries = files.read(List::Whitelist)?;
         entries.extend(files.read(List::Ops)?);
         let Some(entry) =
@@ -644,7 +807,7 @@ impl Servers {
         on: bool,
     ) -> Result<Option<String>, ServerError> {
         let _lists = self.lists.lock().await;
-        let files = self.player_files(id).await?;
+        let files = self.files_to_change(id).await?;
         let mut operators = files.read(List::Ops)?;
         let whitelist = files.read(List::Whitelist)?;
         let Some(account) = whitelist
@@ -703,7 +866,7 @@ impl Servers {
         reason: Option<&str>,
     ) -> Result<(), ServerError> {
         let _lists = self.lists.lock().await;
-        let files = self.player_files(id).await?;
+        let files = self.files_to_change(id).await?;
         // A line break would run a second console command.
         let reason = reason
             .map(|reason| reason.replace(char::is_control, " "))
@@ -753,7 +916,7 @@ impl Servers {
         account: &str,
     ) -> Result<Option<String>, ServerError> {
         let _lists = self.lists.lock().await;
-        let files = self.player_files(id).await?;
+        let files = self.files_to_change(id).await?;
         let mut bans = files.read(List::Bans)?;
         let Some(at) = bans.iter().position(|entry| entry.has_id(account))
         else {
@@ -841,7 +1004,7 @@ impl Servers {
     ) -> Result<(), ServerError> {
         let _lists = self.lists.lock().await;
         let mut known = self.known_players(id).await?;
-        let files = self.player_files(id).await?;
+        let files = self.files_to_change(id).await?;
         let on_it = files.read(List::Whitelist)?;
         let bans = files.read(List::Bans)?;
         let is_in = |list: &[Entry], account: &Account| {
@@ -1047,10 +1210,31 @@ impl Servers {
         let Some(command) = about(change.command, &name, change.rest) else {
             return Err(ServerError::Unconfirmed);
         };
+        let account = Account {
+            id: account.id.clone(),
+            name,
+        };
+        let is_new = added
+            && !before.iter().any(|entry| {
+                files.is(entry, &account) || entry.is_called(&account.name)
+            });
+        if is_new {
+            // First, so a Core that stops meanwhile still knows.
+            sqlx::query(
+                "INSERT OR REPLACE INTO unconfirmed VALUES (?, ?, ?, ?)",
+            )
+            .bind(id)
+            .bind(list.json())
+            .bind(&account.id)
+            .bind(&account.name)
+            .execute(&self.db)
+            .await?;
+        }
         let told = self.tell_running(id, &command).await;
         if let Ok(None) = told {
             // It stopped meanwhile.
-            return Ok(files.write(*list, after)?);
+            files.write(*list, after)?;
+            return self.settled(id, *list, &account).await;
         }
         // Minecraft answers once it has saved. A plugin may do that later.
         let deadline = Instant::now() + SAVED_WITHIN;
@@ -1060,23 +1244,16 @@ impl Servers {
                 if files.by_name() {
                     files.write(*list, after)?;
                 }
-                return Ok(());
+                return self.settled(id, *list, &account).await;
             }
             rsfx::clock::sleep(LOOK_AGAIN).await;
         }
         if let Ok(Some(answer)) = told {
             tracing::warn!(server = %id, command, answer, "the game did not do it");
         }
-        // Takes another account off again, or one that comes late, as from a game that hung.
-        let lift = match list {
-            List::Ops => "deop",
-            List::Bans | List::Whitelist => "pardon",
-        };
-        if added
-            && !before.iter().any(|entry| entry.is_called(&name))
-            && let Some(lift) = about(lift, &name, "")
-        {
-            self.tell_running(id, &lift).await?;
+        // It may have put another account on the list. What cannot be taken back now is later.
+        if is_new {
+            self.take_back_from_game(id, files, *list, &account).await?;
         }
         Err(ServerError::Unconfirmed)
     }
@@ -1223,8 +1400,10 @@ async fn profile(path: &str) -> Result<Option<Account>, LookupFailed> {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::atomic::Ordering;
+
     use super::*;
-    use crate::{daemon::paths::Paths, db};
+    use crate::{daemon::paths::Paths, db, servers::watch::Minecraft};
 
     fn account(name: &str) -> Account {
         Account {
@@ -1546,7 +1725,7 @@ mod tests {
         ] {
             assert!(matches!(failed, Err(ServerError::Unconfirmed)));
         }
-        servers.pretend_frozen(&id);
+        servers.pretend_frozen(&id, true);
         for failed in [
             servers.ban(&id, &friend.account, None).await,
             servers.disallow(&id, &operator.account.id).await.map(drop),
@@ -1567,6 +1746,141 @@ mod tests {
         servers.pretend_ended(&id);
         servers.share_with(&id, &[]).await.unwrap();
         assert!(allowed(&servers, &id).await.is_empty());
+    }
+
+    /// A game that freezes on the first command, and does it once it goes on.
+    struct Freezes {
+        servers: std::sync::Weak<Servers>,
+        id: String,
+        files: PlayerFiles,
+        waits: std::sync::Mutex<Option<String>>,
+        frozen: std::sync::atomic::AtomicBool,
+    }
+
+    impl Freezes {
+        async fn start(
+            servers: &std::sync::Arc<Servers>,
+            id: &str,
+        ) -> std::sync::Arc<Self> {
+            let game = std::sync::Arc::new(Self {
+                servers: std::sync::Arc::downgrade(servers),
+                id: id.to_owned(),
+                files: servers.player_files(id).await.unwrap(),
+                waits: std::sync::Mutex::default(),
+                frozen: true.into(),
+            });
+            servers.pretend_running(id);
+            servers.pretend_game(id, game.clone());
+            game
+        }
+
+        fn is_frozen(&self, frozen: bool) {
+            self.frozen.store(frozen, Ordering::Relaxed);
+            self.servers
+                .upgrade()
+                .unwrap()
+                .pretend_frozen(&self.id, frozen);
+        }
+
+        fn goes_on(&self) {
+            self.is_frozen(false);
+            let waits = self.waits.lock().unwrap().take();
+            self.does(&waits.unwrap());
+        }
+
+        fn does(&self, line: &str) {
+            let mut words = line.trim_start_matches('/').splitn(3, ' ');
+            let (command, name) = (words.next().unwrap(), words.next());
+            let (list, adds) = match command {
+                "ban" => (List::Bans, true),
+                "pardon" => (List::Bans, false),
+                "op" => (List::Ops, true),
+                "deop" => (List::Ops, false),
+                _ => return,
+            };
+            let name = name.unwrap();
+            let mut entries = self.files.read(list).unwrap();
+            entries.retain(|entry| !entry.is_called(name));
+            if adds {
+                let mut entry = Entry::new(&Account {
+                    id: offline_id(name),
+                    name: name.to_owned(),
+                });
+                if let Some(reason) = words.next() {
+                    entry.rest.insert("reason".into(), reason.into());
+                }
+                entries.push(entry);
+            }
+            self.files.write(list, &entries).unwrap();
+        }
+    }
+
+    impl Minecraft for Freezes {
+        fn told(&self, line: &str) -> Result<String, RemoteError> {
+            if self.frozen.load(Ordering::Relaxed) {
+                *self.waits.lock().unwrap() = Some(line.to_owned());
+                self.is_frozen(true);
+                return Err(RemoteError::TimedOut);
+            }
+            self.does(line);
+            Ok(String::new())
+        }
+    }
+
+    /// Everyone on `list`, by name.
+    fn names(files: &PlayerFiles, list: List) -> Vec<String> {
+        let entries = files.read(list).unwrap().into_iter();
+        entries.map(|entry| entry.name).collect()
+    }
+
+    #[tokio::test]
+    async fn what_the_game_did_too_late_is_taken_back() {
+        let (_dir, servers, id) = server().await;
+        // Takes names, so none is looked up at Mojang.
+        let setting = ("online-mode".to_owned(), Some("false".to_owned()));
+        let dir = servers.paths().server(&id);
+        properties::patch(&dir, &BTreeMap::from([setting])).unwrap();
+        let [griefer, friend] = ["Griefer", "Friend"].map(|name| Account {
+            id: offline_id(name),
+            name: name.into(),
+        });
+        servers.allow(&id, &friend).await.unwrap();
+        let files = servers.player_files(&id).await.unwrap();
+
+        let game = Freezes::start(&servers, &id).await;
+        let banned = servers.ban(&id, &griefer, None).await;
+        assert!(matches!(banned, Err(ServerError::Unconfirmed)));
+        game.goes_on();
+        assert_eq!(names(&files, List::Bans), ["Griefer"]);
+        servers.check_players(&id).await;
+        assert!(names(&files, List::Bans).is_empty());
+        // The next one is not taken back.
+        servers.ban(&id, &griefer, None).await.unwrap();
+        servers.check_players(&id).await;
+        assert_eq!(names(&files, List::Bans), ["Griefer"]);
+        // Nor is one that the owner tried again in the console.
+        let vandal = Account {
+            id: offline_id("Vandal"),
+            name: "Vandal".into(),
+        };
+        let game = Freezes::start(&servers, &id).await;
+        servers.ban(&id, &vandal, None).await.unwrap_err();
+        servers.owner_command(&id, "/ban vandal").await.unwrap();
+        game.goes_on();
+        servers.check_players(&id).await;
+        assert_eq!(names(&files, List::Bans), ["Griefer", "vandal"]);
+
+        let game = Freezes::start(&servers, &id).await;
+        let made = servers.set_operator(&id, &friend.id, true).await;
+        assert!(matches!(made, Err(ServerError::Unconfirmed)));
+        game.goes_on();
+        assert_eq!(names(&files, List::Ops), ["Friend"]);
+        // It ended before Core could tell it.
+        servers.pretend_ended(&id);
+        servers.settle_players(&id).await.unwrap();
+        assert!(names(&files, List::Ops).is_empty());
+        servers.set_operator(&id, &friend.id, true).await.unwrap();
+        assert_eq!(names(&files, List::Ops), ["Friend"]);
     }
 
     #[tokio::test]

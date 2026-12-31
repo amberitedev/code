@@ -88,6 +88,18 @@ CREATE TABLE shared_players (
     PRIMARY KEY (server_id, minecraft_id)
 );
 
+-- Bans and operators a running game was told of and has not confirmed. Whoever asked heard that it did
+-- not happen, so Core takes them back once the game answers again or has ended.
+CREATE TABLE unconfirmed (
+    server_id TEXT NOT NULL REFERENCES servers (id) ON DELETE CASCADE,
+    -- The list they may come on.
+    file TEXT NOT NULL CHECK (file IN ('banned-players.json', 'ops.json')),
+    minecraft_id TEXT NOT NULL,
+    -- What the game was told they are called.
+    name TEXT NOT NULL,
+    PRIMARY KEY (server_id, file, minecraft_id)
+);
+
 -- Every time a server ran. copal-run knows in `runs/<server>/minecraft/` whether the last one still
 -- does; this is the history.
 CREATE TABLE runs (

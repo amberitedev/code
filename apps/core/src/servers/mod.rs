@@ -145,6 +145,15 @@ impl<T> Drop for Tracked<'_, T> {
     }
 }
 
+/// Why Core starts a server by itself.
+#[derive(Debug, Clone, Copy)]
+enum Again<'a> {
+    /// This run crashed, and [`Servers::retries`] still has it.
+    Crashed(&'a str),
+    /// Its update is over, and `follows` says that it starts again.
+    Updated,
+}
+
 /// Every server's lifecycle. One per Core.
 pub struct Servers {
     paths: Paths,
@@ -177,6 +186,8 @@ pub struct Servers {
     retries: Mutex<HashMap<String, (String, u64)>>,
     /// How many owner actions each server has seen. Only taken while `live` is held.
     owner_actions: Mutex<HashMap<String, u64>>,
+    /// How often the owner stopped or killed each server.
+    owner_stops: Mutex<HashMap<String, u64>>,
     /// Sent on every change to `live`, `retries` and `copying`. See [`Servers::changes`].
     changed: notify::Sender<()>,
     usage: Mutex<usage::Usage>,
@@ -253,6 +264,7 @@ impl Servers {
             gave_up: Mutex::default(),
             retries: Mutex::default(),
             owner_actions: Mutex::default(),
+            owner_stops: Mutex::default(),
             changed: notify::channel(()).0,
             usage: Mutex::default(),
             recorder,
@@ -387,7 +399,7 @@ impl Servers {
                 Err(error) => {
                     warn!(server = %id, %error, "could not tell whether the server runs");
                     self.live().insert(id.clone(), Phase::Running);
-                    self.watch(&id, None);
+                    self.watch(&id, None, false);
                     if let Some(me) = self.me.upgrade() {
                         tokio::spawn(me.look_again(id));
                     }
@@ -482,20 +494,68 @@ impl Servers {
         self.start_inner(id, None).await
     }
 
-    /// [`start`](Self::start), or with `crashed`, the crash restart queued for that run, which
-    /// does nothing when it was cancelled meanwhile.
+    /// Start a server again that was stopped for an update, unless a stop or a kill came since.
+    pub async fn start_after_update(
+        &self,
+        id: &str,
+    ) -> Result<(), ServerError> {
+        self.start_inner(id, Some(Again::Updated)).await
+    }
+
+    async fn starts_after(&self, id: &str) -> sqlx::Result<bool> {
+        sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM follows WHERE server_id = ? AND start_after)",
+        )
+        .bind(id)
+        .fetch_one(&self.db)
+        .await
+    }
+
+    pub(crate) fn owner_stops(&self, id: &str) -> u64 {
+        let stops = self.owner_stops.lock().expect("not poisoned");
+        stops.get(id).copied().unwrap_or(0)
+    }
+
+    /// Counted before `start_after` is cleared, so what sets that sees one of the two.
+    fn owner_stopped(&self, id: &str) {
+        let mut stops = self.owner_stops.lock().expect("not poisoned");
+        *stops.entry(id.into()).or_default() += 1;
+    }
+
+    /// Whether the server was to start again after its update, which it no longer is.
+    pub(crate) async fn take_start_after(
+        &self,
+        id: &str,
+    ) -> sqlx::Result<bool> {
+        let taken = sqlx::query(
+            "UPDATE follows SET start_after = 0 WHERE server_id = ? AND start_after",
+        )
+        .bind(id)
+        .execute(&self.db)
+        .await?;
+        Ok(taken.rows_affected() > 0)
+    }
+
+    /// [`start`](Self::start), or with `again`, one by Core itself, which does nothing when it was
+    /// cancelled meanwhile.
     async fn start_inner(
         &self,
         id: &str,
-        crashed: Option<&str>,
+        again: Option<Again<'_>>,
     ) -> Result<(), ServerError> {
         let server = loop {
+            let updated = matches!(again, Some(Again::Updated));
+            // Read first: a stop clears the row and then counts, so one of the two shows it.
+            let generation = self.generation(id);
+            if updated && !self.starts_after(id).await? {
+                return Ok(());
+            }
             // A server a backup copies starts once the copy is done, as does one whose install ended
-            // during a backup. A crash restart also waits for what Core holds the server stopped
-            // for, which refuses other starts.
+            // during a backup. One by Core also waits for what Core holds the server stopped for,
+            // which refuses other starts.
             self.until(|servers| {
                 if servers.phase(id) == Some(Phase::Installing) {
-                    crashed.is_none()
+                    again.is_none()
                 } else {
                     !servers.is_copying(id)
                 }
@@ -505,7 +565,7 @@ impl Servers {
                 .await?
                 .ok_or_else(|| ServerError::NotFound(id.into()))?;
             if self.engine_installing(id) {
-                if crashed.is_some() {
+                if again.is_some() {
                     // An update came first: wait for how it ends. One that an earlier Core began
                     // does not hold the server.
                     engine::install::idle(&self.engine, id).await;
@@ -515,26 +575,35 @@ impl Servers {
                         continue;
                     }
                     self.take_retry(id);
+                    if updated {
+                        self.take_start_after(id).await?;
+                    }
                 }
                 return Err(ServerError::Installing);
             }
             let mut live = self.live();
             let installing = live.get(id) == Some(&Phase::Installing);
-            if installing && crashed.is_some()
+            if installing && again.is_some()
                 || !installing && self.is_copying(id)
             {
                 continue;
             }
-            match crashed {
+            // Under the lock owner actions take, so one that came first wins.
+            match again {
                 None => {
                     self.owner_acted_locked(id);
                 }
-                // Taken under the lock owner actions take, so one that came first wins.
-                Some(run) => {
+                Some(Again::Crashed(run)) => {
                     let retry = self.take_retry(id);
                     if retry != Some((run.to_owned(), self.generation(id))) {
                         return Ok(());
                     }
+                }
+                Some(Again::Updated) => {
+                    if self.generation(id) != generation {
+                        continue;
+                    }
+                    self.take_retry(id);
                 }
             }
             if installing {
@@ -553,6 +622,11 @@ impl Servers {
             self.killed.lock().expect("not poisoned").remove(id);
             break server;
         };
+        // Not before, so a Core that stops while the start waits still knows of it. An update pushed
+        // in this very moment is applied once the server stops, but does not start it again.
+        if let Err(error) = self.take_start_after(id).await {
+            warn!(server = %id, %error, "could not record that the server starts");
+        }
         let run_id = uuid::Uuid::new_v4().to_string();
         match self.launch(&server, &run_id).await {
             Ok(java) => {
@@ -560,7 +634,7 @@ impl Servers {
                 self.set_phase(id, Phase::Running);
                 info!(server = %id, "started");
                 // The caller records an owner's start; a crash restart has no caller.
-                if crashed.is_some() {
+                if matches!(again, Some(Again::Crashed(_))) {
                     self.recorder.note(
                         ActionUser::CrashRestart {},
                         Some(id),
@@ -741,16 +815,33 @@ impl Servers {
     }
 
     /// Ask the server to stop. It stops when Java exits, however long that takes. A server
-    /// waiting to start again after a crash or for a restart stays stopped. Refused while a backup
-    /// copies it.
+    /// waiting to start again after a crash, an update or for a restart stays stopped. Refused
+    /// while a backup copies it.
     pub async fn stop(&self, id: &str) -> Result<(), ServerError> {
+        self.owner_stopped(id);
         self.restarting().remove(id);
-        self.stop_inner(id).await
+        let update = self.take_start_after(id).await;
+        let stopped = self.stop_inner(id, matches!(update, Ok(true))).await;
+        // It stops anyway, but would start again after the update.
+        update?;
+        stopped
     }
 
-    async fn stop_inner(&self, id: &str) -> Result<(), ServerError> {
-        let cancelled = self.owner_acted(id);
-        if !cancelled && self.is_copying(id) {
+    /// [`stop`](Self::stop) for an update, after which it may start again.
+    pub async fn stop_for_update(&self, id: &str) -> Result<(), ServerError> {
+        self.restarting().remove(id);
+        self.stop_inner(id, false).await
+    }
+
+    /// `cancelled` when this kept a server that is off from starting again.
+    async fn stop_inner(
+        &self,
+        id: &str,
+        cancelled: bool,
+    ) -> Result<(), ServerError> {
+        let cancelled = self.owner_acted(id) || cancelled;
+        let is_off = matches!(self.phase(id), None | Some(Phase::Installing));
+        if !(cancelled && is_off) && self.is_copying(id) {
             return Err(ServerError::BackingUp);
         }
         let java = match self.minecraft(id) {
@@ -794,11 +885,23 @@ impl Servers {
         self.restarting.lock().expect("not poisoned")
     }
 
-    /// Kill the server's Java now. A server waiting to start again after a crash or for a restart
-    /// stays stopped.
+    /// Kill the server's Java now. A server waiting to start again after a crash, an update or for
+    /// a restart stays stopped.
     pub async fn kill(&self, id: &str) -> Result<(), ServerError> {
+        self.owner_stopped(id);
         self.restarting().remove(id);
-        let cancelled = self.owner_acted(id);
+        let update = self.take_start_after(id).await;
+        let cancelled = self.owner_acted(id) || matches!(update, Ok(true));
+        let killed = self.kill_inner(id, cancelled).await;
+        update?;
+        killed
+    }
+
+    async fn kill_inner(
+        &self,
+        id: &str,
+        cancelled: bool,
+    ) -> Result<(), ServerError> {
         // Recorded first: the end of the run is recorded by it the moment Java is gone.
         self.killed.lock().expect("not poisoned").insert(id.into());
         let killed = async {
@@ -829,6 +932,13 @@ impl Servers {
         line: &str,
         within: Option<Duration>,
     ) -> Result<String, ServerError> {
+        #[cfg(test)]
+        {
+            let game = watch::PRETENDED.lock().unwrap().get(id).cloned();
+            if let Some(game) = game {
+                return Ok(game.told(line)?);
+            }
+        }
         let java = self.minecraft(id)?;
         let answer = match within {
             Some(within) => java.run_within(line, within).await,
@@ -863,18 +973,18 @@ impl Servers {
     }
 
     fn unsettled(&self) -> bool {
-        !self.retries().is_empty()
-            || self
-                .live()
-                .values()
-                .any(|phase| matches!(phase, Phase::Starting | Phase::Stopping))
+        // `live` first, as everywhere: the first lock is held until the end of this.
+        self.live()
+            .values()
+            .any(|phase| matches!(phase, Phase::Starting | Phase::Stopping))
+            || !self.retries().is_empty()
     }
 
     /// Stop the server, wait until it has, and start it again.
     /// A stop or a kill while it waits cancels the start.
     pub async fn restart(&self, id: &str) -> Result<(), ServerError> {
         self.restarting().insert(id.into());
-        if let Err(error) = self.stop_inner(id).await {
+        if let Err(error) = self.stop_inner(id, false).await {
             self.restarting().remove(id);
             return Err(error);
         }

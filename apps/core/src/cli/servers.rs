@@ -3,13 +3,13 @@
 
 use std::time::Duration;
 
-use color_eyre::eyre::{Result, bail, eyre};
+use color_eyre::eyre::{Report, Result, bail, eyre};
 use futures::StreamExt;
 use serde::Serialize;
 
 use super::{
     Client, Done,
-    call::refused,
+    call::{Refused, refused},
     draw,
     ui::{self, Mark, Tone, Ui},
 };
@@ -707,12 +707,6 @@ pub async fn stop(
 ) -> Result<Done> {
     ui.begin();
     let servers = all(client).await?;
-    let running = |servers: Vec<Server>| -> Vec<Server> {
-        servers
-            .into_iter()
-            .filter(|server| is_up(&server.power))
-            .collect()
-    };
     let many = every || names.len() > 1;
     let answer = |stopped: &[Server], kept: &[Server]| {
         if many {
@@ -721,44 +715,52 @@ pub async fn stop(
             Done::ok(&stopped.first().or(kept.first()))
         }
     };
-    let chosen = match names {
-        [_, ..] => {
-            let (up, down): (Vec<Server>, Vec<Server>) =
-                picks(&servers, names)?
-                    .into_iter()
-                    .partition(|server| is_up(&server.power));
-            let stopped = |server: &Server| {
-                format!("{} is already stopped.", super::safe(&server.name))
-            };
-            if up.is_empty() {
-                ui.outro(
-                    down.iter().map(stopped).collect::<Vec<_>>().join("\n"),
-                );
-                return Ok(answer(&[], &down));
-            }
-            for server in &down {
-                ui.say(Mark::Info, stopped(server));
-            }
-            up
-        }
+    let asked = match names {
+        [_, ..] => picks(&servers, names)?,
+        [] if every => servers,
         [] => {
-            let running = running(servers);
+            let mut running = servers;
+            running.retain(|server| is_up(&server.power));
             if running.is_empty() {
                 ui.outro("No server is running.");
                 return Ok(answer(&[], &[]));
             }
-            if every {
-                running
-            } else {
-                vec![choose(
-                    ui,
-                    "Which server do you want to stop?",
-                    running,
-                    "stop",
-                )?]
-            }
+            vec![choose(
+                ui,
+                "Which server do you want to stop?",
+                running,
+                "stop",
+            )?]
         }
     };
+    let (chosen, down): (Vec<Server>, Vec<Server>) =
+        asked.into_iter().partition(|server| is_up(&server.power));
+    let mut off = Vec::new();
+    for server in &down {
+        let name = super::safe(&server.name);
+        // Core only takes this for one that was to start again, after an update or a crash.
+        match power(client, server, PowerAction::Stop).await {
+            Ok(()) => off.push(format!("{name} is off, and now stays off.")),
+            Err(error) if is_busy(&error) => {
+                if !every {
+                    off.push(format!("{name} is already stopped."));
+                }
+            }
+            // The ones that run still have to stop.
+            Err(error) if every => off.push(format!("{name}: {error}")),
+            Err(error) => return Err(error),
+        }
+    }
+    if chosen.is_empty() {
+        if off.is_empty() {
+            off.push("No server is running.".to_owned());
+        }
+        ui.outro(off.join("\n"));
+        return Ok(answer(&[], &down));
+    }
+    for line in off {
+        ui.say(Mark::Info, line);
+    }
     let (action, doing) = if kill {
         (PowerAction::Kill, "Ending")
     } else {
@@ -979,7 +981,7 @@ pub async fn restart(
     let servers = all(client).await?;
     let on: Vec<Server> = servers
         .iter()
-        .filter(|server| server.power == ServerPower::Running)
+        .filter(|server| can_restart(&server.power))
         .cloned()
         .collect();
     let chosen = match names {
@@ -1015,7 +1017,7 @@ pub async fn restart(
                 }
             }
         };
-        if server.power != ServerPower::Running {
+        if !can_restart(&server.power) {
             ui.say(
                 Mark::Info,
                 format!(
@@ -1232,6 +1234,18 @@ pub fn is_up(state: &ServerPower) -> bool {
         state,
         ServerPower::Starting | ServerPower::Running | ServerPower::Stopping
     )
+}
+
+/// One that loads its world finishes that first.
+fn can_restart(state: &ServerPower) -> bool {
+    matches!(state, ServerPower::Starting | ServerPower::Running)
+}
+
+/// Whether Core refused because of what the server is doing, such as nothing.
+fn is_busy(error: &Report) -> bool {
+    error
+        .downcast_ref::<Refused>()
+        .is_some_and(|refused| refused.tag == "ServerBusy")
 }
 
 async fn power(

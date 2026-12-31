@@ -19,6 +19,7 @@ import { Command, Component, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
 import { PublishServer } from '../../sharing/components/PublishModal.ts'
+import { isUp } from '../servers.ts'
 
 const messages = defineMessages({
 	header: {
@@ -116,7 +117,7 @@ export const ConfigPushPrompt = Html.component({
 						serverId: server.serverId,
 						filePaths: [path],
 						removedPaths: [],
-						restart: server.power === 'running',
+						restart: isUp(server.power),
 					}).pipe(
 						Command.match({
 							onSuccess: () => Message.Pushed(),
@@ -147,7 +148,7 @@ export const ConfigPushPrompt = Html.component({
 			const pushing = h.isRunning(PublishServer)
 			const others =
 				AsyncResult.isSuccess(h.queries.preview) && (h.queries.preview.value?.diffs.length ?? 0) > 0
-			const running = server.power === 'running'
+			const running = isUp(server.power)
 			const later = Message.ClickedLater({ path })
 			return NewModal(h, {
 				key: 'config-push',
