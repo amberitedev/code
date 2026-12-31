@@ -16,8 +16,7 @@ use sharing::rules::{FolderEntry, SCAN_HEAD_SIZE, ShareFolder};
 use sharing::shares::{Age, ReadShare};
 use std::io::Read;
 use std::path::Path;
-use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
 
 rsfx::import!({ MAX_SHARE_BYTES } from "@amberite/contracts/limits");
 rsfx::import!({ Share, ShareIcon } from "@amberite/contracts/backend");
@@ -1114,8 +1113,10 @@ fn locate_config(
         };
         let copies = Arc::clone(&copies);
         Box::pin(async move {
-            match copies.copy(content).await {
-                Ok(copy) => Ok(Some(copy)),
+            let opened =
+                tokio::task::spawn_blocking(move || content.open()).await?;
+            match opened {
+                Ok(file) => copies.copy(file).await.map(Some),
                 // Gone, or a link or folder in its place.
                 Err(error)
                     if matches!(
@@ -1136,7 +1137,8 @@ fn locate_config(
 /// or server can change them meanwhile, or put a link to someone's private file in their place.
 struct Copies {
     folder: tempfile::TempDir,
-    bytes: AtomicU64,
+    /// How many bytes they are. Held during a copy, so two at once stay within the limit too.
+    bytes: Mutex<u64>,
 }
 
 impl Copies {
@@ -1144,24 +1146,22 @@ impl Copies {
         tokio::fs::create_dir_all(scratch).await?;
         Ok(Self {
             folder: tempfile::tempdir_in(scratch)?,
-            bytes: AtomicU64::new(0),
+            bytes: Mutex::new(0),
         })
     }
 
-    /// Where the copy of `content` is. It stops just past what a share can hold, which the push
+    /// Where the copy of `file` is. It stops just past what a share can hold, which the push
     /// then refuses, so a huge file does not fill the disk first.
     async fn copy(
         self: Arc<Self>,
-        content: ReadableContent,
+        file: std::fs::File,
     ) -> std::io::Result<std::path::PathBuf> {
         tokio::task::spawn_blocking(move || {
-            let file = content.open()?;
-            let left = (MAX_SHARE_BYTES as u64 + 1)
-                .saturating_sub(self.bytes.load(Ordering::Relaxed));
+            let mut bytes =
+                self.bytes.lock().unwrap_or_else(PoisonError::into_inner);
+            let left = (MAX_SHARE_BYTES as u64 + 1).saturating_sub(*bytes);
             let mut copy = tempfile::NamedTempFile::new_in(&self.folder)?;
-            let copied =
-                std::io::copy(&mut file.take(left), copy.as_file_mut())?;
-            self.bytes.fetch_add(copied, Ordering::Relaxed);
+            *bytes += std::io::copy(&mut file.take(left), copy.as_file_mut())?;
             let (_, path) = copy.keep()?;
             Ok(path)
         })
@@ -1491,7 +1491,11 @@ async fn external_file_source(
     };
     Ok(match content {
         ReadableContent::Stored(file) => PushSource::Stored(file),
-        local => PushSource::Copy(Arc::clone(copies).copy(local).await?),
+        local => {
+            let file =
+                tokio::task::spawn_blocking(move || local.open()).await??;
+            PushSource::Copy(Arc::clone(copies).copy(file).await?)
+        }
     })
 }
 

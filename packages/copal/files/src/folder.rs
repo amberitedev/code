@@ -98,6 +98,10 @@ pub fn fold_case(path: &str) -> String {
         .collect()
 }
 
+/// How deep [`Folder::list`] goes. No program nests real files this deep, but one can nest folders
+/// without end, for whoever walks them to run out of stack or time.
+const MAX_DEPTH: usize = 256;
+
 /// A folder, opened so no path can leave it or pass through a link.
 pub struct Folder {
     dir: Dir,
@@ -274,22 +278,31 @@ impl Folder {
     }
 
     /// What is in the folder at `path`, or in the folder itself for `None`: each name with what it
-    /// is, a link as a link. Names that are not Unicode are left out.
+    /// is, a link as a link. Names that are not Unicode are left out. An
+    /// error past 256 folders deep.
     pub fn list(
         &self,
         path: Option<&str>,
     ) -> io::Result<Vec<(String, cap_std::fs::Metadata)>> {
+        if path.is_some_and(|path| path.split('/').count() > MAX_DEPTH) {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "there are too many folders inside each other",
+            ));
+        }
         let mut found = Vec::new();
-        for entry in self.open_dir(path)?.entries()? {
+        let dir = self.open_dir(path)?;
+        for entry in dir.entries()? {
             let entry = entry?;
             let Ok(name) = entry.file_name().into_string() else {
                 continue;
             };
-            match entry.metadata() {
+            match dir.symlink_metadata(&name) {
                 Ok(metadata) => found.push((name, metadata)),
                 // Deleted since.
                 Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-                Err(error) => return Err(error),
+                // Windows has an old size here while a program writes the file, so it comes second.
+                Err(_) => found.push((name, entry.metadata()?)),
             }
         }
         Ok(found)
@@ -556,6 +569,21 @@ mod tests {
         for code in [32, 33] {
             assert!(is_held_elsewhere(&io::Error::from_raw_os_error(code)));
         }
+    }
+
+    #[test]
+    fn a_list_has_the_size_of_an_open_file_and_refuses_endless_folders() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = Folder::open(dir.path()).unwrap();
+        let mut log = std::fs::File::create(dir.path().join("log")).unwrap();
+        io::Write::write_all(&mut log, b"line").unwrap();
+        let found = folder.list(None).unwrap();
+        assert_eq!((found[0].0.as_str(), found[0].1.len()), ("log", 4));
+
+        let deep = vec!["a"; MAX_DEPTH + 1].join("/");
+        folder.create_dir_all(&deep).unwrap();
+        assert!(folder.list(deep.rsplit_once('/').map(|(at, _)| at)).is_ok());
+        assert!(folder.list(Some(&deep)).is_err());
     }
 
     #[test]

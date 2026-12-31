@@ -338,7 +338,8 @@ fn selected_files(
     root: &Path,
     selection: &ExportSelection,
 ) -> crate::Result<Vec<SelectedFile>> {
-    let folder = open_instance_folder(root)?;
+    let folder = open_instance_folder(root)
+        .map_err(|error| IOError::with_path(error, root))?;
     let mut selected = Vec::new();
     let mut directories = vec![None];
     while let Some(directory) = directories.pop() {
@@ -371,7 +372,11 @@ fn exportable_entries(
     directory: Option<&SafeRelativeUtf8UnixPathBuf>,
 ) -> crate::Result<Vec<(SafeRelativeUtf8UnixPathBuf, Metadata)>> {
     let mut entries = Vec::new();
-    for (name, metadata) in folder.list(directory.map(|path| path.as_str()))? {
+    let directory_path = directory.map(|path| path.as_str());
+    let found = folder.list(directory_path).map_err(|error| {
+        IOError::with_path(error, directory_path.unwrap_or_default())
+    })?;
+    for (name, metadata) in found {
         let path = SafeRelativeUtf8UnixPathBuf::try_from(match directory {
             Some(directory) => format!("{directory}/{name}"),
             None => name,

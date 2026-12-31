@@ -99,15 +99,18 @@ enum Redaction {
 /// followed: the export would hold what the link leads to.
 struct Source {
     folder: Folder,
-    root: PathBuf,
+    root: Arc<Path>,
 }
 
 impl Source {
     /// `None` when there is no folder at `root`.
-    fn open(root: &Path) -> crate::Result<Option<Arc<Self>>> {
+    fn open(root: &Path) -> crate::Result<Option<Self>> {
         let opened = dunce::canonicalize(root).and_then(|root| {
             let folder = Folder::open(&root)?;
-            Ok(Arc::new(Self { folder, root }))
+            Ok(Self {
+                folder,
+                root: root.into(),
+            })
         });
         match opened {
             Ok(source) => Ok(Some(source)),
@@ -124,7 +127,8 @@ impl Source {
 }
 
 struct ExportFile {
-    source: Arc<Source>,
+    /// Opened again for each file: on Windows nobody can delete a folder that is open.
+    root: Arc<Path>,
     path: String,
     name: String,
     length: u64,
@@ -495,7 +499,7 @@ struct Collector<'a> {
 impl Collector<'_> {
     fn add_instance_logs(
         &mut self,
-        source: &Arc<Source>,
+        source: &Source,
         prefix: &str,
     ) -> crate::Result<()> {
         for name in ["logs", "crash-reports"] {
@@ -523,7 +527,7 @@ impl Collector<'_> {
     /// Adds the file at `path`, or the files in the folder there, if there is one.
     fn add(
         &mut self,
-        source: &Arc<Source>,
+        source: &Source,
         path: &str,
         archive_name: &str,
         redaction: Redaction,
@@ -546,14 +550,14 @@ impl Collector<'_> {
     /// Adds the files in the folder at `path`, or in `source` itself for `None`.
     fn add_folder(
         &mut self,
-        source: &Arc<Source>,
+        source: &Source,
         path: Option<&str>,
         archive_name: &str,
         redaction: Redaction,
     ) -> crate::Result<()> {
         let entries = match source.folder.list(path) {
             Ok(entries) => entries,
-            // Deleted, or a link or file in its place, since it was found.
+            // Too deep, or since it was found deleted or replaced by a link or file.
             Err(error) if is_gone(&error) => return Ok(()),
             Err(error) => {
                 return Err(source
@@ -574,7 +578,7 @@ impl Collector<'_> {
 
     fn add_entry(
         &mut self,
-        source: &Arc<Source>,
+        source: &Source,
         path: String,
         metadata: &Metadata,
         archive_name: &str,
@@ -604,7 +608,7 @@ impl Collector<'_> {
             .strip_suffix(".gz")
             .filter(|_| redaction != Redaction::None);
         self.files.push(ExportFile {
-            source: Arc::clone(source),
+            root: Arc::clone(&source.root),
             path,
             name: gzip_name.unwrap_or(archive_name).to_string(),
             length,
@@ -686,8 +690,11 @@ async fn write_archive(
             if cancel.is_cancelled() {
                 return Ok(false);
             }
-            let failed = |error| file.source.error(error, &file.path);
-            let opened = match file.source.folder.open_file(&file.path) {
+            let path = file.root.join(&file.path);
+            let failed = |error| IOError::with_path(error, &path);
+            let opened = match Folder::open(&file.root)
+                .and_then(|folder| folder.open_file(&file.path))
+            {
                 Err(error) if is_gone(&error) => None,
                 opened => opened.map_err(failed)?,
             };
@@ -740,7 +747,7 @@ async fn write_archive(
                         Err(error) if file.gzip => {
                             tracing::warn!(
                                 "Failed to decompress {} for debug info export, keeping the part read before the error: {error}",
-                                file.source.root.join(&file.path).display()
+                                path.display()
                             );
                             break;
                         }
