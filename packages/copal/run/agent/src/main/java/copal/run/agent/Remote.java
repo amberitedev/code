@@ -2,6 +2,7 @@ package copal.run.agent;
 
 import java.io.File;
 import java.io.IOException;
+import java.lang.reflect.Method;
 import java.nio.file.Files;
 import java.util.Properties;
 
@@ -75,7 +76,29 @@ final class Remote {
         }
         // Asked twice, or it stops by itself. Exiting would get in the way of the last save.
         if (!stops && !Minecraft.stopping()) {
-            System.exit(0);
+            end("exit", 0);
+        }
+    }
+
+    /**
+     * `exit` or `halt`, both of which Forge for 1.7 to 1.12 only lets Minecraft and itself do. What we
+     * call then is what Java does after asking.
+     */
+    private static void end(String how, int status) {
+        try {
+            if (how.equals("exit")) {
+                System.exit(status);
+            }
+            Runtime.getRuntime().halt(status);
+        } catch (SecurityException refused) {
+            try {
+                Method end = Class.forName("java.lang.Shutdown").getDeclaredMethod(how, int.class);
+                end.setAccessible(true);
+                end.invoke(null, status);
+            } catch (ReflectiveOperationException impossible) {
+                refused.addSuppressed(impossible);
+                throw refused;
+            }
         }
     }
 
@@ -105,7 +128,7 @@ final class Remote {
             thread("copal-run stop", Remote::stop);
             Thread.sleep(forceMillis);
             System.err.println("[copal-run] The server did not stop, ending it");
-            Runtime.getRuntime().halt(1);
+            end("halt", 1);
         } catch (InterruptedException impossible) {
             Thread.currentThread().interrupt();
         }
