@@ -472,10 +472,9 @@ async fn plays_through_a_relay(name: &'static str) {
     let test = Test::new(name);
     // Minecraft answers over UDP too then.
     let properties = test.folder.join("server.properties");
-    let mut settings = fs::read_to_string(&properties).unwrap();
-    settings
-        .push_str(&format!("enable-query=true\nquery.port={}\n", test.port));
-    fs::write(&properties, settings).unwrap();
+    let settings = fs::read_to_string(&properties).unwrap();
+    let query = format!("enable-query=true\nquery.port={}\n", test.port);
+    fs::write(&properties, settings + &query).unwrap();
     let start = test.launch(Duration::ZERO).sandbox("S-1-15-3-1");
     let server = start.start().await.unwrap();
     test.wait(&server, "take a connection", async |server| {
