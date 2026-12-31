@@ -88,6 +88,13 @@ pub(crate) async fn clear_shared_instance(
         .await?;
         content_rows::delete_content_set_sync_state(&content_set_id, &mut *tx)
             .await?;
+        // The next share it is linked to can be at the same version number.
+        sqlx::query(
+            "DELETE FROM shared_instance_applied_files WHERE instance_id = ?",
+        )
+        .bind(instance_id)
+        .execute(&mut *tx)
+        .await?;
         Ok::<_, RecordError>(())
     })
     .await?;

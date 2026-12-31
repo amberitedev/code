@@ -105,6 +105,9 @@ pub(crate) async fn finalize_shared_instance_attachment(
         .filter(|attachment| attachment.role == SharedInstanceRole::Owner)
     {
         let latest = owner.latest_version == Some(data.version);
+        if latest {
+            keep_applied_files(instance_id, data, state).await?;
+        }
         return Ok(crate::state::set_shared_instance_sync_status(
             instance_id,
             if latest {
@@ -162,6 +165,14 @@ pub(crate) async fn finalize_shared_instance_attachment(
         &state.pool,
     )
     .await?;
+    keep_applied_files(instance_id, data, state).await
+}
+
+async fn keep_applied_files(
+    instance_id: &str,
+    data: &SharedInstanceInstallData,
+    state: &Engine,
+) -> crate::Result<()> {
     crate::api::instance::set_applied_files(
         instance_id,
         data.version,
@@ -1903,6 +1914,52 @@ mod tests {
             assert_eq!(server.read(path).as_deref(), Some("own"), "{path}");
         }
         assert_eq!(server.read("config/ops.json").as_deref(), Some("sent"));
+    }
+
+    /// Or their next update writes over the configs they edited on this computer.
+    #[tokio::test]
+    async fn an_owners_update_keeps_which_files_it_applied() {
+        let owner = Member::new(false).await;
+        let pool = &owner.engine.pool;
+        crate::state::attach_shared_instance(
+            MEMBER,
+            SharedInstanceAttachmentInput {
+                id: "share".into(),
+                role: SharedInstanceRole::Owner,
+                restored_from_remote: false,
+                manager_id: None,
+                server_manager_name: None,
+                server_manager_icon_url: None,
+                linked_user_id: None,
+                status: ContentSetSyncStatus::UpdateAvailable,
+                applied_version: Some(1),
+                applied_backtrack_version: None,
+                latest_version: Some(2),
+            },
+            pool,
+        )
+        .await
+        .unwrap();
+        let data = serde_json::from_value(serde_json::json!({
+            "shared_instance_id": "share", "manager_id": null,
+            "name": "Friends", "version": 2, "modrinth_ids": [],
+            "modpack": null, "game_version": "1.21.1", "loader": "vanilla",
+            "loader_version": null,
+        }));
+        finalize_shared_instance_attachment(
+            MEMBER,
+            &data.unwrap(),
+            &owner.engine,
+        )
+        .await
+        .unwrap();
+        let files = || crate::api::instance::all_applied_files(MEMBER, pool);
+        assert_eq!(files().await.unwrap().map(|(version, _)| version), Some(2));
+
+        crate::state::clear_shared_instance(MEMBER, pool)
+            .await
+            .unwrap();
+        assert!(files().await.unwrap().is_none(), "for its next share");
     }
 
     /// A data pack goes in the server's world, and the first one makes the folder. A server gets a

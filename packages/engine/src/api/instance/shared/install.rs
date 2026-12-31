@@ -313,7 +313,7 @@ async fn get_shared_instance_update_preview_inner(
     let diffs = if newer {
         let configs = remote_config_update(
             Some(&metadata.instance.id),
-            attachment.applied_version,
+            Some(&attachment),
             version,
             state,
         )
@@ -457,7 +457,7 @@ pub(crate) async fn shared_instance_update_data(
     let version = latest_version(&read)?.clone();
     let configs = remote_config_update(
         Some(&metadata.instance.id),
-        attachment.applied_version,
+        Some(&attachment),
         &version,
         state,
     )

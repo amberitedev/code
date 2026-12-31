@@ -774,6 +774,8 @@ async fn a_version_confirmed_after_its_push_failed_is_the_owners() {
     let unchanged = publish().await;
     assert!(unchanged.contains("Nothing changed"), "{unchanged}");
     assert_eq!(shared(&engine).await.unwrap().applied_version, Some(2));
+    let files = crate::api::instance::all_applied_files("mine", &engine.pool);
+    assert_eq!(files.await.unwrap().map(|(version, _)| version), Some(2));
 
     let changed = crate::state::EditInstance {
         content_set_patch: Some(crate::state::AppliedContentSetPatch {

@@ -250,7 +250,7 @@ pub async fn get_shared_instance_publish_preview(
             if set_shared_instance_publish_status(
                 instance_id,
                 &attachment,
-                version.version,
+                version,
                 !diffs.is_empty(),
                 state,
             )
@@ -617,15 +617,27 @@ pub(super) fn shared_instance_name(name: String) -> String {
     }
 }
 
+/// Keeps the files of `version`, which the owner's instance has, for an update to one their other
+/// computer makes.
+async fn keep_applied(
+    instance_id: &str,
+    version: &SharedVersion,
+    state: &Engine,
+) -> crate::Result<()> {
+    let files = &version.manifest.external_files;
+    set_applied_files(instance_id, version.version, files, &state.pool).await
+}
+
 /// Records whether the owner's copy is ahead of the latest version. False when that is already
 /// what is recorded, so nothing was written.
 pub(super) async fn set_shared_instance_publish_status(
     instance_id: &str,
     attachment: &SharedInstanceAttachment,
-    latest_version: i32,
+    latest: &SharedVersion,
     has_changes: bool,
     state: &Engine,
 ) -> crate::Result<bool> {
+    let latest_version = latest.version;
     let (status, applied_version) = if has_changes {
         (ContentSetSyncStatus::Stale, attachment.applied_version)
     } else {
@@ -636,6 +648,9 @@ pub(super) async fn set_shared_instance_publish_status(
         && attachment.latest_version == Some(latest_version)
     {
         return Ok(false);
+    }
+    if !has_changes {
+        keep_applied(instance_id, latest, state).await?;
     }
     crate::state::set_shared_instance_sync_status(
         instance_id,
@@ -731,7 +746,7 @@ async fn publish_shared_instance_reported(
         latest =
             latest_to_change(instance_id, &mut attachment, Age::Current, state)
                 .await?;
-        let made = latest.as_ref().map(|latest| latest.version);
+        let made = latest.clone();
         result = publish_current_content(
             instance_id,
             &attachment.id,
@@ -750,7 +765,8 @@ async fn publish_shared_instance_reported(
                 matches!(kind, crate::ErrorKind::PoolPushUnchanged)
             })
         {
-            result = Ok(made);
+            keep_applied(instance_id, &made, state).await?;
+            result = Ok(made.version);
         }
     }
 
@@ -1000,6 +1016,8 @@ pub(super) async fn publish_current_content(
             super::history::record_push(shared_instance_id, &pushed, state)
                 .await;
             let version = pushed.version;
+            let files = &pushed.manifest.external_files;
+            set_applied_files(instance_id, version, files, &state.pool).await?;
             hold_pushed(
                 shared_instance_id,
                 &name,
@@ -1597,6 +1615,7 @@ async fn ensure_owner_up_to_date(
     {
         attachment.applied_version = Some(latest_version);
         attachment.latest_version = Some(latest_version);
+        keep_applied(instance_id, latest, state).await?;
         crate::state::set_shared_instance_sync_status(
             instance_id,
             attachment.status,
