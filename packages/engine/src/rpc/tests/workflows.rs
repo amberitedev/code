@@ -1396,7 +1396,7 @@ async fn a_shares_new_pack_leaves_the_configs_the_share_has_its_own_of() {
     }))
     .unwrap();
 
-    let ids = ["local:own-player", "local:own-server"];
+    let ids = ["local:own-player", "own-server"];
     add_instance(&engine, ids[0], "player").await;
     add_server(&engine, ids[1], "server", 25565).await;
     for (id, folder) in ids.into_iter().zip(["player", "server"]) {
