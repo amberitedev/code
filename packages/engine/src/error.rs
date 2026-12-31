@@ -221,9 +221,6 @@ pub enum ErrorKind {
     #[error("zip error: {0}")]
     ZipError(#[from] ZipError),
 
-    #[error("file watching error: {0}")]
-    NotifyError(#[from] notify::Error),
-
     #[error("error stripping prefix: {0}")]
     StripPrefixError(#[from] std::path::StripPrefixError),
 
