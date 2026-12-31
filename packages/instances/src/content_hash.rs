@@ -13,16 +13,16 @@ pub struct FileHashes {
 }
 
 #[derive(Default)]
-pub(crate) struct ContentHasher {
+pub struct ContentHasher {
     sha512: Sha512,
 }
 
 impl ContentHasher {
-    pub(crate) fn update(&mut self, bytes: &[u8]) {
+    pub fn update(&mut self, bytes: &[u8]) {
         self.sha512.update(bytes);
     }
 
-    pub(crate) fn finish(self, size: u64) -> FileHashes {
+    pub fn finish(self, size: u64) -> FileHashes {
         FileHashes {
             sha512: encode_hex(self.sha512.finalize().as_slice()),
             size,
@@ -30,7 +30,7 @@ impl ContentHasher {
     }
 }
 
-pub(crate) async fn temporary_file(
+pub async fn temporary_file(
     directory: Option<&Path>,
 ) -> std::io::Result<(File, tempfile::TempPath)> {
     let directory = directory.map(Path::to_path_buf);
@@ -50,7 +50,7 @@ pub async fn hash_file(path: &Path) -> std::io::Result<FileHashes> {
     hash_file_with_progress(path, &|_| {}).await
 }
 
-pub(crate) async fn hash_file_with_progress(
+pub async fn hash_file_with_progress(
     path: &Path,
     on_read: &(dyn Fn(u64) + Send + Sync),
 ) -> std::io::Result<FileHashes> {
@@ -58,7 +58,7 @@ pub(crate) async fn hash_file_with_progress(
     copy_and_hash(file, &mut tokio::io::sink(), on_read).await
 }
 
-pub(crate) async fn copy_and_hash(
+pub async fn copy_and_hash(
     input: impl AsyncRead + Unpin,
     output: &mut (impl AsyncWrite + Unpin),
     on_read: &(dyn Fn(u64) + Send + Sync),

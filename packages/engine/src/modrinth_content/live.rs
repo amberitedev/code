@@ -1,10 +1,9 @@
 use super::ModrinthContent;
 use super::list;
 use crate::saved::Freshness;
-use crate::state::{ContentSourceKind as Source, ProjectType as Kind};
 
 rsfx::import!({
-    ContentRow, ContentSourceKind, EmbeddedMetadata, ProjectType
+    ContentRow, EmbeddedMetadata
 } from "@amberite/contracts/engine");
 
 impl ModrinthContent {
@@ -77,30 +76,5 @@ impl ModrinthContent {
             .collect::<Vec<_>>();
         self.hooks.decorate_content(instance_id, &mut rows).await?;
         Ok(rows)
-    }
-}
-
-impl From<Kind> for ProjectType {
-    fn from(kind: Kind) -> Self {
-        match kind {
-            Kind::Mod => Self::Mod,
-            Kind::DataPack => Self::Datapack,
-            Kind::ResourcePack => Self::Resourcepack,
-            Kind::ShaderPack => Self::Shaderpack,
-            Kind::Plugin => Self::Plugin,
-        }
-    }
-}
-
-impl From<Source> for ContentSourceKind {
-    fn from(kind: Source) -> Self {
-        match kind {
-            Source::Local => Self::Local,
-            Source::ModrinthModpack => Self::ModrinthModpack,
-            Source::ServerProject => Self::ServerProject,
-            Source::ModrinthHosting => Self::ModrinthHosting,
-            Source::ImportedModpack => Self::ImportedModpack,
-            Source::SharedInstance => Self::SharedInstance,
-        }
     }
 }

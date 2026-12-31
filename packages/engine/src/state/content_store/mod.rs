@@ -12,8 +12,7 @@ pub(crate) use adapters::filesystem::{
 };
 pub use adapters::sqlite::retained_owners;
 pub(crate) use adapters::sqlite::{
-    instance_storage, remove_file_storage, set_file_storage, set_setting,
-    setting,
+    instance_storage, set_file_storage, set_setting, setting,
 };
 pub(crate) use commands::PendingFileChange;
 pub use domain::{

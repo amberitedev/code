@@ -1,4 +1,4 @@
-use crate::state::instances::RecordError;
+use crate::RecordError;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -97,7 +97,7 @@ pub struct SharedInstanceAttachment {
 }
 
 #[derive(Clone, Debug)]
-pub(crate) struct SharedInstanceAttachmentInput {
+pub struct SharedInstanceAttachmentInput {
     pub id: String,
     pub role: SharedInstanceRole,
     pub manager_id: Option<String>,

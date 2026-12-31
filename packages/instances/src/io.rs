@@ -67,8 +67,8 @@ pub fn open_instance_folder(root: &Path) -> std::io::Result<Folder> {
 }
 
 /// Called before each change to the disk: the test that stops every workflow there ends the process.
-pub(crate) fn before_change() {
-    #[cfg(test)]
+pub fn before_change() {
+    #[cfg(feature = "crash-test")]
     copal_files::crash_test::step();
 }
 
@@ -511,7 +511,7 @@ fn sync_tree(path: &Path) -> std::io::Result<()> {
 ///   drive's cache. Issue that once after every path is flushed.
 /// - Windows: `sync_all` (`FlushFileBuffers`) on files. Directories can't be
 ///   flushed there and are skipped.
-pub(crate) fn flush_path(path: &Path) -> std::io::Result<()> {
+pub fn flush_path(path: &Path) -> std::io::Result<()> {
     #[cfg(unix)]
     {
         let file = std::fs::File::open(path)?;

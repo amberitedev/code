@@ -36,19 +36,6 @@ pub(crate) async fn set_file_storage(
     Ok(())
 }
 
-pub(crate) async fn remove_file_storage(
-    tx: &mut Transaction<Sqlite>,
-    file_id: &str,
-) -> sqlx::Result<()> {
-    sqlx::query!(
-        "DELETE FROM store_instance_files WHERE file_id = ?",
-        file_id
-    )
-    .execute(&mut *tx)
-    .await?;
-    Ok(())
-}
-
 /// What the copies in instances take.
 pub(in crate::state::content_store) async fn copied_bytes(
     pool: &SqliteClient,

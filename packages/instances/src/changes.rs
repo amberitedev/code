@@ -2,9 +2,6 @@
 //! Reactivity [`keys`]: a write invalidates the keys of what it changed, and each list that
 //! watches one reads itself again. A write that skips these reaches no watcher.
 
-mod shares;
-
-pub use self::shares::{ShareChange, share, shared, shares, shares_untold};
 use rsfx::PubSub;
 use rsfx::sql_sqlite::SqliteClient;
 
@@ -90,7 +87,7 @@ pub fn play(pool: &SqliteClient) {
 }
 
 /// Something in an instance's folder changed on disk.
-pub(crate) fn files(pool: &SqliteClient, instance_id: &str) {
+pub fn files(pool: &SqliteClient, instance_id: &str) {
     pool.reactivity().invalidate([keys::files(instance_id)]);
 }
 
@@ -101,7 +98,7 @@ pub struct ChangedPaths {
 }
 
 /// Files in an instance changed, as paths relative to its folder. Whoever reads `told` hears them.
-pub(crate) fn paths(
+pub fn paths(
     pool: &SqliteClient,
     told: &PubSub<ChangedPaths>,
     instance_id: &str,

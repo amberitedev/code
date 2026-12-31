@@ -1,0 +1,21 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT kind = 'server' AS \"server!: bool\" FROM instances WHERE id = ?",
+  "describe": {
+    "columns": [
+      {
+        "name": "server!: bool",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "8f560853f71a434cef2159cc13b13d80cc8b81927f77b63af56b30e3c2c14e4e"
+}

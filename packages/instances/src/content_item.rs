@@ -1,5 +1,5 @@
 use super::ContentSourceKind;
-use crate::state::ProjectType;
+use crate::ProjectType;
 use serde::{Deserialize, Serialize};
 
 rsfx::import!({ Environment, Project, Version } from "@amberite/contracts/modrinth");

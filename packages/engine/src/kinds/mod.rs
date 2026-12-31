@@ -74,15 +74,6 @@ pub(crate) async fn of_instance(
     Ok(instance.map(|instance| (&instance.kind).into()))
 }
 
-impl From<&crate::state::InstanceKind> for InstanceKind {
-    fn from(kind: &crate::state::InstanceKind) -> Self {
-        match kind {
-            crate::state::InstanceKind::Client(_) => Self::Client {},
-            crate::state::InstanceKind::Server(_) => Self::Server {},
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

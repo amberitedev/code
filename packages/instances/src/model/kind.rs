@@ -1,4 +1,4 @@
-use crate::state::instances::RecordError;
+use crate::RecordError;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use shared::Side;
@@ -29,7 +29,7 @@ impl InstanceKind {
     }
 
     /// The kind stored as `kind`, with the instance's row of `instance_servers` as JSON.
-    pub(crate) fn from_stored(
+    pub fn from_stored(
         kind: &str,
         server: Option<&str>,
     ) -> Result<Self, RecordError> {

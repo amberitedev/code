@@ -2483,7 +2483,6 @@ dependencies = [
  "async-walkdir",
  "bytes",
  "cap-std",
- "chardetng",
  "chrono",
  "connect",
  "copal-files",
@@ -2507,12 +2506,11 @@ dependencies = [
  "hickory-resolver",
  "httpdate",
  "image",
- "itertools 0.15.0",
+ "instances",
  "json5",
  "nix 0.30.1",
  "parking_lot",
  "paste",
- "pathdiff",
  "phf 0.14.0",
  "png 0.18.1",
  "quartz_nbt",
@@ -4108,6 +4106,31 @@ dependencies = [
 [[package]]
 name = "instances"
 version = "0.0.0"
+dependencies = [
+ "bytes",
+ "chardetng",
+ "chrono",
+ "copal-files",
+ "dunce",
+ "encoding_rs",
+ "futures",
+ "itertools 0.15.0",
+ "pathdiff",
+ "rsfx",
+ "rustix",
+ "serde",
+ "serde_json",
+ "serde_with",
+ "sha1_smol",
+ "sha2 0.11.1",
+ "shared",
+ "sqlx",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-util",
+ "uuid 1.28.0",
+]
 
 [[package]]
 name = "interpolate_name"

@@ -1,4 +1,4 @@
-use crate::state::{ModLoader, ReleaseChannel};
+use crate::{ModLoader, ReleaseChannel};
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Debug, Deserialize, Serialize)]

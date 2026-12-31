@@ -1,4 +1,4 @@
-use crate::state::instances::RecordError;
+use crate::RecordError;
 use serde::{Deserialize, Serialize};
 
 use super::unknown_value;

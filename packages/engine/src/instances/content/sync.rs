@@ -319,7 +319,7 @@ impl ContentFiles {
         .pool
         .with_transaction(async |tx| {
             for file_id in &unbound {
-                crate::state::content_store::remove_file_storage(
+                sqlite::content_rows::remove_file_storage(
                     &mut *tx, file_id,
                 )
                 .await?;
@@ -457,7 +457,7 @@ impl ContentFiles {
                     file.size == candidate.size
                         && file.enabled == candidate.enabled
                         && project_type_for_file(file)
-                            == filesystem::project_type_from_relative_path(
+                            == ::instances::addon_files::project_type_from_relative_path(
                                 &candidate.relative_path,
                             )
                 })
@@ -632,7 +632,9 @@ impl ContentFiles {
 pub(crate) fn project_type_for_file(
     file: &InstanceFile,
 ) -> Option<ProjectType> {
-    filesystem::project_type_from_relative_path(&file.relative_path)
+    ::instances::addon_files::project_type_from_relative_path(
+        &file.relative_path,
+    )
 }
 
 impl ContentFiles {
@@ -740,7 +742,7 @@ impl ContentFiles {
                             if !file.missing
             && !on_disk.contains(file.relative_path.as_str())
             && !tracked.contains(&file.relative_path)
-            && crate::state::instances::adapters::filesystem::server_addon_type(
+            && ::instances::addon_files::server_addon_type(
                 &file.relative_path,
             )
             .is_some()

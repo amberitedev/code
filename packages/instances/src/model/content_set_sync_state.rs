@@ -1,4 +1,4 @@
-use crate::state::instances::RecordError;
+use crate::RecordError;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
