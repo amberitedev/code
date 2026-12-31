@@ -1,0 +1,41 @@
+name: proof
+# Throwaway: Minecraft 1.16 to 1.18.2 sometimes hangs while it starts. Never merged.
+on:
+  push:
+    branches: [proof/copal-run-forge]
+permissions:
+  contents: read
+jobs:
+  start:
+    name: ${{ matrix.test }} ${{ matrix.server }}
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        include:
+          - { server: paper-1.16.5, test: stuck }
+          - { server: paper-1.16.5, test: hang }
+          - { server: vanilla-1.18.2, test: hang }
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with: { submodules: true, persist-credentials: false }
+      - uses: actions/setup-java@b843ebf9b913146b38da2eaa7aeddf76074ae1ad # v6.1.0
+        with:
+          distribution: zulu
+          java-version: |
+            8
+            17
+            21
+      - run: (cd packages/copal/run/agent && rm copal-run-agent.jar && JAVA_HOME=$JAVA_HOME_21_X64 sh ./gradlew --no-daemon -q shadowJar && sha256sum copal-run-agent.jar)
+      - if: matrix.test == 'stuck'
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with: { name: agent-start, path: packages/copal/run/agent/copal-run-agent.jar }
+      - run: |
+          packages/copal/run/tests/get.sh "$RUNNER_TEMP/servers" ${{ matrix.server }}
+          cd "$RUNNER_TEMP/servers/${{ matrix.server }}"; echo eula=true > eula.txt
+          printf 'server-ip=127.0.0.1\nonline-mode=false\nlevel-type=flat\n' > server.properties
+          mapfile -t a < launch.txt; timeout 60 "${a[@]}" < /dev/null | tail -3 || true
+          for w in 0 1 2; do cp -r . ../w$w; echo "server-port=$((25800 + w))" >> ../w$w/server.properties; sed -i "s|/${{ matrix.server }}/|/w$w/|g" ../w$w/launch.txt; done; cat ../w0/launch.txt
+      - run: SERVERS="$RUNNER_TEMP/servers" HANG="$PWD/hang.jar" MINUTES=15 cargo test -q -p copal-run --locked --test ${{ matrix.test }} -- --nocapture
