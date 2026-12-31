@@ -15,7 +15,7 @@ use rsfx::schema::JsonCodec;
 use sqlx::SqlitePool;
 use tracing::{info, warn};
 
-use super::{Insight, Phase, Servers};
+use super::{Insight, Phase, ServerError, Servers};
 
 rsfx::import!({
     Action, ActionUser, RestartSchedule as Schedule, Restarts, TimeOfDay, Weekday
@@ -265,11 +265,12 @@ async fn wait_until(
 }
 
 /// Warn the players at each warning still ahead of `at`, then restart the server. Stops,
-/// without a restart, as soon as the countdown no longer holds.
+/// without a restart, as soon as the countdown no longer holds. When a backup is in the way, the
+/// last warning comes again after it.
 async fn countdown(
     servers: &Servers,
     id: &str,
-    at: i64,
+    mut at: i64,
     why: Why,
     bound: &Bound,
 ) {
@@ -277,29 +278,45 @@ async fn countdown(
         Why::Schedule => &WARNINGS,
         Why::Smart => &SMART_WARNINGS,
     };
-    for &left in warnings {
-        if at - left < now() {
-            continue;
+    loop {
+        for &left in warnings {
+            if at - left < now() {
+                continue;
+            }
+            if !wait_until(servers, id, why, bound, at - left).await {
+                return;
+            }
+            let _ = servers
+                .command(id, &warning(left), Some(WARNED_WITHIN))
+                .await;
         }
-        if !wait_until(servers, id, why, bound, at - left).await {
+        if !wait_until(servers, id, why, bound, at).await
+            || restart(servers, id, why, bound.run).await
+        {
             return;
         }
-        let _ = servers
-            .command(id, &warning(left), Some(WARNED_WITHIN))
-            .await;
+        at = now() + warnings.last().copied().unwrap_or_default();
     }
-    if !wait_until(servers, id, why, bound, at).await {
-        return;
-    }
+}
+
+/// Restart the server's `run`. `false` when a backup was copying the server: nothing happened,
+/// and the backup is done now.
+async fn restart(servers: &Servers, id: &str, why: Why, run: u64) -> bool {
     info!(server = %id, ?why, "restarting");
-    match servers.restart_run(id, bound.run).await {
+    match servers.restart_run(id, run).await {
         Ok(()) => servers.recorder.note(
             ActionUser::Schedule {},
             Some(id),
             Action::ServerRestarted {},
         ),
+        Err(ServerError::BackingUp) => {
+            info!(server = %id, "restarting once the backup is done");
+            servers.until(|servers| !servers.is_copying(id)).await;
+            return false;
+        }
         Err(error) => warn!(server = %id, %error, ?why, "a restart failed"),
     }
+    true
 }
 
 #[cfg(test)]
@@ -539,6 +556,24 @@ mod tests {
         let current = servers.run_of(&id).unwrap();
         assert!(servers.restart_run(&id, current).await.is_err());
         assert_eq!(servers.phase(&id), Some(Phase::Running));
+    }
+
+    #[tokio::test]
+    async fn a_restart_during_a_backup_comes_after_it() {
+        let (_dir, servers, id) = running().await;
+        let run = servers.run_of(&id).unwrap();
+        let copying = servers.copying(&id);
+        let mut asked =
+            std::pin::pin!(restart(&servers, &id, Why::Schedule, run));
+        assert!(
+            tokio::time::timeout(Duration::from_millis(100), &mut asked)
+                .await
+                .is_err(),
+            "waits for the backup"
+        );
+        drop(copying);
+        assert!(!asked.await, "to be asked again");
+        assert!(restart(&servers, &id, Why::Schedule, run).await);
     }
 
     #[test]
