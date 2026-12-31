@@ -37,6 +37,7 @@ pub mod instances;
 mod kinds;
 mod launcher;
 pub mod modrinth;
+pub mod modrinth_content;
 pub mod rpc;
 mod saved;
 
@@ -45,11 +46,11 @@ pub mod state;
 mod workflows;
 
 pub use api::*;
-pub use changes::keys;
+pub use changes::{ChangedPaths, keys};
 pub use error::*;
 pub use feeds::{
-    ChangedPaths, Feeds, LoadingBar, LoadingBarType, LogEvent, LogPayload,
-    emit_loading, emit_warning, init_loading,
+    Feeds, LoadingBar, LoadingBarType, LogEvent, LogPayload, emit_loading,
+    emit_warning, init_loading,
 };
 pub use instances::diagnostics::{SavedMinecraftAccount, SavedSecrets};
 pub use launcher::read_game_version_metadata_from_jar;

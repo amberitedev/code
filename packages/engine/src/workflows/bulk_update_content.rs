@@ -12,7 +12,7 @@ use crate::install::{
     ContentUpdateSelection, InstallPhaseDetails as Details,
     InstallPhaseId as Phase, InstallProgressReporter,
 };
-use crate::instances::content::BulkUpdatePlan;
+use crate::modrinth_content::BulkUpdatePlan;
 use crate::state::{InstanceInstallStage, InstanceMetadata};
 use crate::{Engine, ErrorKind};
 
@@ -57,7 +57,7 @@ impl Kind for BulkUpdateContent {
             .await?;
         backup::guard(&engine, &workflow, &metadata).await?;
         let owner = workflow.execution_id().to_owned();
-        let take = take_backup(&engine, &owner, &metadata);
+        let take = take_backup(&engine, &owner, &metadata, &self);
         workflow.activity("backup", steps.step(take)).await?;
         let update =
             update(&engine, &owner, &metadata, &self, plan, steps.progress());
@@ -107,7 +107,8 @@ async fn plan(
         })
         .collect::<Vec<_>>();
     let plan =
-        Box::pin(engine.content.plan_bulk_update(id, &selections)).await?;
+        Box::pin(engine.modrinth_content.plan_bulk_update(id, &selections))
+            .await?;
     Ok((metadata, plan))
 }
 
@@ -115,12 +116,16 @@ async fn take_backup(
     engine: &Engine,
     owner: &str,
     metadata: &InstanceMetadata,
+    payload: &BulkUpdateContent,
 ) -> crate::Result<()> {
     engine
         .installs
         .run(async {
             lock_instance(&metadata.instance.id, engine).await?;
-            backup::take(engine, owner, metadata, content_folders()).await
+            let updated =
+                payload.updates.iter().map(|update| &update.project_path);
+            let scope = content_folders().into_iter().chain(updated.cloned());
+            backup::take(engine, owner, metadata, scope.collect()).await
         })
         .await
 }
@@ -143,7 +148,10 @@ async fn update(
                 return step.run().await;
             }
             let reporter = InstallProgressReporter::run(progress);
-            engine.content.apply_bulk_update(id, plan, reporter).await?;
+            engine
+                .modrinth_content
+                .apply_bulk_update(id, plan, reporter)
+                .await?;
             let paths = payload
                 .updates
                 .iter()

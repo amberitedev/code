@@ -27,7 +27,7 @@ import { Command } from 'effect/ui'
 
 import { engines, onEngine } from '../content/engineCall.ts'
 import { outlivePage } from '../outlivePage.ts'
-import { joinAddress } from '../servers/servers.ts'
+import { playAddress } from '../servers/servers.ts'
 import { GroupMembership } from './library.ts'
 import { ServerUpdate, ServerUpdates } from './serverUpdates.ts'
 
@@ -217,7 +217,7 @@ export class JoinHostedServer extends Command.Service<JoinHostedServer>()(
 				if (Option.isNone(instance)) return null
 				yield* play(desktop, {
 					instanceId: instance.value.id,
-					quickPlay: joining(joinAddress(server)),
+					quickPlay: joining(playAddress(server)),
 				})
 				return instance.value.id
 			})

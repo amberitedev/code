@@ -34,14 +34,15 @@ pub enum ContentError {
     Link,
     #[error("invalid content filename")]
     BadName,
+    #[error("content bytes do not match the expected hash")]
+    WrongHash,
+    #[error(transparent)]
+    ProjectType(#[from] ProjectTypeError),
     /// What was found out about the files before was not read or saved.
     #[error(transparent)]
     Saved(#[from] PersistenceError),
     #[error(transparent)]
     Store(#[from] StoreError),
-    /// The list of running games failed.
-    #[error(transparent)]
-    Host(#[from] anyhow::Error),
 }
 
 impl From<SqlError> for ContentError {
@@ -64,7 +65,7 @@ impl From<std::io::Error> for ContentError {
 
 /// Why a file was not told apart as a mod or a kind of pack.
 #[derive(Debug, thiserror::Error)]
-pub(crate) enum ProjectTypeError {
+pub enum ProjectTypeError {
     #[error(transparent)]
     Io(#[from] std::io::Error),
     #[error("unable to infer project type for input file")]

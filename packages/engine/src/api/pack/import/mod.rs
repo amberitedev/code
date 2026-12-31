@@ -18,8 +18,8 @@ use crate::{
         InstallProgressReporter, new_worlds::NewWorlds,
     },
     util::{
-        fetch::{self, IoSemaphore},
-        io,
+        fetch,
+        io::{self, IoSemaphore},
     },
 };
 
@@ -454,7 +454,7 @@ async fn copy_dotminecraft_with_reporter_inner(
                 "stop the source instance before duplicating it".to_string(),
             ));
         }
-        let files = state.content.sync_content_files(&source.id).await?;
+        let files = state.content_files.sync_content_files(&source.id).await?;
         let entries = if let Some(content_set) = &source.applied_content_set_id
         {
             crate::state::instances::adapters::sqlite::content_rows::get_content_entries(content_set, &state.pool).await?
@@ -488,7 +488,7 @@ async fn copy_dotminecraft_with_reporter_inner(
                 entry.file_id.as_deref() == Some(file.id.as_str())
             });
             state
-                .content
+                .content_files
                 .install_stored_file(
                     instance_id,
                     InstallContent {
@@ -516,12 +516,12 @@ async fn copy_dotminecraft_with_reporter_inner(
                 )
                 .await?;
             if state
-                .content
+                .content_files
                 .is_project_locked(&source.id, &file.relative_path)
                 .await?
             {
                 state
-                    .content
+                    .content_files
                     .set_project_locked(instance_id, &file.relative_path, true)
                     .await?;
             }
@@ -558,7 +558,7 @@ async fn copy_dotminecraft_with_reporter_inner(
                         "invalid imported content path".to_string(),
                     ))?;
             state
-                .content
+                .content_files
                 .install_stored_file(
                     instance_id,
                     InstallContent {

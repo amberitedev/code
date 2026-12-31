@@ -54,7 +54,7 @@ import { Html, HtmlSubscription } from 'effect/ui/html'
 
 import { InstanceIcon } from '../../components/InstanceIcon.ts'
 import { AppRoute } from '../../routes.ts'
-import { isUp, joinAddress } from '../../servers/servers.ts'
+import { isUp, playAddress } from '../../servers/servers.ts'
 import { PageLoadingBar } from '../../shell/page-layout.ts'
 import { CheckShare } from '../../sharing/checkShare.ts'
 import { ShareFailed, shareFailedNotification } from '../../sharing/share-errors.ts'
@@ -799,7 +799,7 @@ const playedServer = (
 		)
 	if (hosted)
 		return {
-			address: joinAddress(hosted.server),
+			address: playAddress(hosted.server),
 			region: null,
 			running: hosted.online ? isUp(hosted.server.power) : null,
 		}

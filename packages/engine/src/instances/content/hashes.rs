@@ -11,7 +11,7 @@ use rsfx::persistence::{
 };
 use rsfx::{Exit, Never};
 
-use crate::util::fetch::sha1_file_async;
+use crate::util::content_hash::sha1_file_async;
 
 const KEEP_FOR: Duration = Duration::from_secs(37 * 24 * 60 * 60);
 const HASHED_AT_ONCE: usize = 64;

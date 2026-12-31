@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest'
 
+import { onCore } from './testInstance.ts'
 import {
+	addressToShare,
 	nameMatches,
 	oncePerAddress,
 	sameServerKey,
@@ -42,6 +44,22 @@ describe('a server by its address', () => {
 		)
 		expect(shown.map(({ name }) => name)).toEqual(['Project', 'Other'])
 	})
+})
+
+it("gives other players the server's own address, not where this computer joins", () => {
+	const servers = [
+		onCore('mine', {
+			net: {
+				ip: '5.6.7.8',
+				port: 40000,
+				outside: null,
+				gamePort: 25570,
+				onThisComputer: true,
+			},
+		}),
+	]
+	expect(addressToShare('127.0.0.1:25570', servers)).toBe('5.6.7.8:40000')
+	expect(addressToShare('127.0.0.1:25565', servers)).toBe('127.0.0.1:25565')
 })
 
 describe("a name with Minecraft's color codes", () => {

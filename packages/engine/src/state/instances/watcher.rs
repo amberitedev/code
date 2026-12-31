@@ -2,9 +2,7 @@ use crate::Engine;
 use crate::api::instance::CONFIG_DIRECTORY;
 use crate::changes;
 use crate::feeds::{Feeds, emit_warning};
-use crate::state::{
-    DirectoryInfo, Instance, InstanceInstallStage, ProjectType,
-};
+use crate::state::{Instance, InstanceInstallStage, ProjectType};
 use dashmap::{DashMap, mapref::entry::Entry};
 use futures::StreamExt;
 use rsfx::FiberMap;
@@ -324,7 +322,7 @@ impl Changes {
             changes::worlds(pool, id);
         }
         if self.screenshots {
-            changes::screenshots(engine);
+            changes::screenshots(pool);
         }
         if self.content {
             // Which says that the content changed, once it is in the database.
@@ -336,7 +334,7 @@ impl Changes {
             changes::files(pool, id);
         } else {
             let names = self.names.into_iter().collect();
-            changes::paths(pool, &engine.feeds, id, names);
+            changes::paths(pool, engine.feeds.paths(), id, names);
         }
     }
 }
@@ -374,7 +372,7 @@ fn queue_content_sync(instance_id: String, state: Arc<Engine>) {
                 {
                     *queued = false;
                 }
-                state.content.sync_content_files(&instance_id).await?;
+                state.content_files.sync_content_files(&instance_id).await?;
                 Ok(true)
             }
             .await;
@@ -457,7 +455,7 @@ pub(crate) fn watch_instance_events(
 
 pub(crate) async fn watch_instances_init(
     watcher: &FileWatcher,
-    dirs: &DirectoryInfo,
+    instances_dir: &Path,
     pool: &SqliteClient,
 ) {
     let Ok(instances) = instance_rows::list_instances(pool).await else {
@@ -465,7 +463,7 @@ pub(crate) async fn watch_instances_init(
     };
 
     for instance in instances {
-        watch_instance_folder(&instance, watcher, dirs).await;
+        watch_instance_folder(&instance, watcher, instances_dir).await;
         // It may have been removed since the list was read.
         let row = instance_rows::get_instance_by_id(&instance.id, pool).await;
         if matches!(row, Ok(None)) {
@@ -479,9 +477,9 @@ pub(crate) async fn watch_instances_init(
 pub(crate) async fn watch_instance_folder(
     instance: &Instance,
     watcher: &FileWatcher,
-    dirs: &DirectoryInfo,
+    instances_dir: &Path,
 ) {
-    let folder = dirs.instances_dir().join(&instance.path);
+    let folder = instances_dir.join(&instance.path);
     let id = instance.id.clone();
     let side = instance.kind.side();
     let mut watching = Watching::start(folder.clone(), side).await;
@@ -637,7 +635,7 @@ mod tests {
         watch_instance_folder(
             &instance(client, "a", "Survival"),
             &engine.file_watcher,
-            &engine.directories,
+            &engine.directories.instances_dir(),
         )
         .await;
         assert_eq!(std::fs::read_dir(&root).unwrap().count(), 0);
@@ -680,13 +678,6 @@ mod tests {
             .unwrap_or_else(|_| panic!("{id} was not told"));
     }
 
-    async fn folders(config: &Path, instances: &Path) -> DirectoryInfo {
-        let (config, instances) = (config.to_owned(), instances.to_owned());
-        DirectoryInfo::init(config, instances, None, None)
-            .await
-            .unwrap()
-    }
-
     /// A platform can name a change by the real path of a folder watched through a link, as
     /// FSEvents does for a linked data folder.
     #[tokio::test(flavor = "multi_thread")]
@@ -698,14 +689,13 @@ mod tests {
             std::fs::create_dir_all(real.join(folder)).unwrap();
         }
         link_dir(&real, &linked);
-        let dirs = folders(&tmp.path().join("app"), &linked).await;
         let (watcher, mut changes) = init_watcher();
         let client = InstanceKind::Client(ClientConfig {});
         let client = instance(client, "client", "Survival");
         let server = InstanceKind::Server(ServerConfig::new(25565));
         let server = instance(server, "server", "srv");
-        watch_instance_folder(&client, &watcher, &dirs).await;
-        watch_instance_folder(&server, &watcher, &dirs).await;
+        watch_instance_folder(&client, &watcher, &linked).await;
+        watch_instance_folder(&server, &watcher, &linked).await;
 
         write(&real.join("srv/plugins/a.jar"));
         told(&mut changes, "server", |it| it.content).await;
@@ -722,13 +712,12 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let profiles = tmp.path().join("profiles");
         std::fs::create_dir_all(profiles.join("Survival")).unwrap();
-        let dirs = folders(&tmp.path().join("app"), &profiles).await;
         let (watcher, mut changes) = init_watcher();
         let client = InstanceKind::Client(ClientConfig {});
         let client = instance(client, "client", "Survival");
-        watch_instance_folder(&client, &watcher, &dirs).await;
+        watch_instance_folder(&client, &watcher, &profiles).await;
         write(&profiles.join("Survival/mods/a.jar"));
-        watch_instance_folder(&client, &watcher, &dirs).await;
+        watch_instance_folder(&client, &watcher, &profiles).await;
         told(&mut changes, "client", |it| it.content).await;
     }
 
@@ -838,7 +827,7 @@ mod tests {
         watch_instance_folder(
             &instance(client, "a", "Survival"),
             &engine.file_watcher,
-            &engine.directories,
+            &engine.directories.instances_dir(),
         )
         .await;
 

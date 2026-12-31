@@ -127,9 +127,7 @@ pub async fn launch_minecraft(
     let instance = &context.instance;
     let content_set = &context.applied_content_set;
 
-    if instance.install_stage == InstanceInstallStage::PackInstalling
-        || instance.install_stage == InstanceInstallStage::MinecraftInstalling
-    {
+    if instance.install_stage.is_installing() {
         bail!(ErrorKind::LauncherError(
             "instance is still installing".to_string()
         ));
@@ -332,7 +330,7 @@ pub async fn launch_minecraft(
     before_spawn().await?;
 
     state
-        .content
+        .content_files
         .sync_content_files(&instance.id)
         .await
         .context("syncing instance content files")?;

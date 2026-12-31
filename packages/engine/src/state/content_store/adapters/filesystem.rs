@@ -146,7 +146,8 @@ pub(crate) async fn validate_parent_directories(
         if let Some(metadata) = symlink_metadata_if_exists(&current).await?
             && !metadata.is_dir()
         {
-            return Err(PathError::NotAFolder);
+            let name = component.as_os_str().to_string_lossy();
+            return Err(PathError::NotAFolder(name.into_owned()));
         }
     }
     Ok(())

@@ -4,7 +4,7 @@ use crate::state::SyncedOptions;
 use anyhow::bail;
 use engine::ErrorKind;
 use engine::state::InstanceMetadata;
-use engine::util::{fetch, io};
+use engine::util::{content_hash, io};
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
@@ -62,13 +62,13 @@ pub(super) async fn snapshot_instance(
         .filter(|f| f.enabled && f.relative_path.starts_with("mods/"))
         .collect();
     let stamps = scanned.iter().map(|f| f.stamp.clone()).collect();
-    let mut hashes = state.content.hashes.get(stamps).await?;
+    let mut hashes = state.content_files.hashes.get(stamps).await?;
     let mut mods = Vec::new();
     for file in scanned {
         let path = instance_dir.join(&file.relative_path);
         let hash = match hashes.remove(&file.stamp) {
             Some(hash) => hash,
-            None => fetch::sha1_file_async(&path).await?.1,
+            None => content_hash::sha1_file_async(&path).await?.1,
         };
         mods.push(ArchiveSource { hash, path });
     }

@@ -32,11 +32,11 @@ use super::shared::{
     cause, die, fail, from_wire, to_engine_project_type, to_wire,
 };
 use super::{EngineRpcs, Handlers, inside_instance, streams, unary};
-use crate::instances::content::no_preferences;
 use crate::instances::content_groups::ContentGroupError;
+use crate::modrinth_content::no_preferences;
 use crate::saved::Freshness;
 use crate::{
-    Engine, ErrorKind, disk_errors, error_kinds, instance,
+    Engine, ErrorKind, content_problem, disk_errors, error_kinds, instance,
     state::{self, ContentItem, ContentProblem, InstanceLink},
 };
 
@@ -324,7 +324,7 @@ impl Handlers {
             Freshness::Any,
         )
         .await
-        .map_err(|error| match ContentProblem::of(&error) {
+        .map_err(|error| match content_problem(&error) {
             Some(ContentProblem::ProjectMissing) => fail(ProjectNotFound {}),
             _ => offline(&error).unwrap_or_else(|| other(&error)),
         })?;
@@ -404,7 +404,7 @@ impl Handlers {
         )
         .await
         .map_err(|error| {
-            let known = ContentProblem::of(&error);
+            let known = content_problem(&error);
             locked(known)
                 .or_else(|| match known {
                     Some(ContentProblem::VersionMissing) => {
@@ -443,7 +443,7 @@ impl Handlers {
         )
         .await
         .map_err(|error| {
-            locked(ContentProblem::of(&error))
+            locked(content_problem(&error))
                 .or_else(|| resolve_failure(&error))
                 .or_else(|| offline(&error))
                 .unwrap_or_else(|| other(&error))
@@ -648,7 +648,7 @@ impl Handlers {
                 {
                     return fail(EarlierInstallFailed { instance_id });
                 }
-                match ContentProblem::of(&error) {
+                match content_problem(&error) {
                     Some(ContentProblem::NoPack) => {
                         fail(FollowsNoPack { instance_id })
                     }
@@ -787,7 +787,7 @@ fn update_failure(
     error: &crate::Error,
     path: &str,
 ) -> Failure<UpdateProjectError> {
-    let known = ContentProblem::of(error);
+    let known = content_problem(error);
     let path = path.to_owned();
     busy(error, &path)
         .or_else(|| locked(known))
@@ -808,7 +808,7 @@ fn switch_failure(
     error: &crate::Error,
     path: &str,
 ) -> Failure<SwitchProjectVersionError> {
-    let known = ContentProblem::of(error);
+    let known = content_problem(error);
     let path = path.to_owned();
     busy(error, &path)
         .or_else(|| locked(known))
@@ -828,7 +828,7 @@ fn toggle_failure(
     error: &crate::Error,
     path: &str,
 ) -> Failure<ToggleProjectError> {
-    let known = ContentProblem::of(error);
+    let known = content_problem(error);
     let path = path.to_owned();
     busy(error, &path)
         .or_else(|| locked(known))
@@ -847,7 +847,7 @@ fn set_locked_failure(
     error: &crate::Error,
     path: &str,
 ) -> Failure<SetProjectLockedError> {
-    let known = ContentProblem::of(error);
+    let known = content_problem(error);
     let path = path.to_owned();
     locked(known)
         .or_else(|| match known? {
@@ -864,7 +864,7 @@ fn remove_failure(
     error: &crate::Error,
     path: &str,
 ) -> Failure<RemoveProjectError> {
-    let known = ContentProblem::of(error);
+    let known = content_problem(error);
     let path = path.to_owned();
     busy(error, &path)
         .or_else(|| locked(known))
@@ -890,7 +890,7 @@ fn addon_failure<
     instance_id: &str,
     path: String,
 ) -> Failure<E> {
-    match ContentProblem::of(error) {
+    match content_problem(error) {
         Some(ContentProblem::BadPath) => fail(InvalidPath { path }),
         Some(ContentProblem::NotAnAddon) => fail(NotAnAddon { path }),
         Some(ContentProblem::NotFound) => fail(ContentNotFound { path }),
@@ -1059,15 +1059,13 @@ mod tests {
     fn a_held_file_is_file_busy() {
         let path = "mods/a.jar";
         let held = || std::io::Error::from(std::io::ErrorKind::ResourceBusy);
-        let from_host = || crate::Error::from(IOError::with_path(held(), path));
         for error in [
             crate::Error::from(crate::ErrorKind::from(IOError::with_path(
                 held(),
                 path,
             ))),
             ContentError::from(held()).into(),
-            ContentError::from(from_host()).into(),
-            ContentError::from(from_host().context("moving")).into(),
+            ContentError::from(IOError::with_path(held(), path)).into(),
             ContentError::from(StoreError::from(held())).into(),
         ] {
             let error = error.context("toggling mods/a.jar");

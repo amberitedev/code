@@ -1,10 +1,12 @@
 //! Functions for fetching information from the Internet
-use super::io::{self, IOError};
+use super::io::{self, IOError, IoSemaphore};
 use crate::feeds::LoadingBarId;
 use crate::feeds::emit_loading;
 use crate::state::Sessions;
-use crate::state::content_store::ContentStore;
-use crate::util::content_hash::{ContentHasher, temporary_file};
+use crate::state::content_store::{ContentStore, GetFileResult, StoreError};
+use crate::util::content_hash::{
+    ContentHasher, sha1_async, sha1_file_async, temporary_file,
+};
 use crate::{ErrorKind, LabrinthError};
 use anyhow::{Context, bail};
 use bytes::Bytes;
@@ -24,7 +26,7 @@ use std::pin::Pin;
 use std::sync::{Arc, LazyLock};
 use std::time::{Duration, Instant, SystemTime};
 use tokio::sync::Semaphore;
-use tokio::{fs::File, io::AsyncReadExt, io::AsyncWriteExt};
+use tokio::{fs::File, io::AsyncWriteExt};
 use tracing::{debug, info, warn};
 
 pub const DOWNLOAD_META_HEADER: &str = "modrinth-download-meta";
@@ -53,8 +55,6 @@ impl DownloadMeta {
     }
 }
 
-#[derive(Debug)]
-pub struct IoSemaphore(pub Semaphore);
 #[derive(Debug, Clone)]
 pub struct FetchSemaphore(pub Arc<Semaphore>);
 
@@ -581,6 +581,46 @@ async fn read_file_response(
     })
 }
 
+/// The file at `mirrors`, from the store or else downloaded into it.
+pub async fn download_to_store(
+    store: &ContentStore,
+    mirrors: &[&str],
+    sha512: Option<&str>,
+    size: Option<u64>,
+    download_meta: Option<&DownloadMeta>,
+    semaphore: &FetchSemaphore,
+    sessions: &Sessions,
+    progress: Option<&mut FetchProgressFn<'_>>,
+) -> crate::Result<GetFileResult> {
+    let sha512 = sha512.ok_or(StoreError::NoHash)?;
+    store
+        .get_or_download(sha512, async {
+            let download = fetch_file_mirrors_in(
+                mirrors,
+                None,
+                download_meta,
+                None,
+                semaphore,
+                sessions,
+                progress,
+                Some(&store.staging()),
+            )
+            .await?;
+            if let Some(expected_size) = size
+                && expected_size != download.size
+            {
+                tracing::warn!(
+                    expected_size,
+                    actual_size = download.size,
+                    %sha512,
+                    "Downloaded content differs from the declared size"
+                );
+            }
+            download.into_temporary()
+        })
+        .await
+}
+
 pub async fn fetch_content_file(
     state: &crate::Engine,
     mirrors: &[&str],
@@ -589,18 +629,17 @@ pub async fn fetch_content_file(
     download_meta: Option<&DownloadMeta>,
     progress: Option<&mut FetchProgressFn<'_>>,
 ) -> crate::Result<DownloadedFile> {
-    let acquired = state
-        .content_store
-        .get_or_download_file(
-            mirrors,
-            sha512,
-            size,
-            download_meta,
-            &state.fetch_semaphore,
-            &state.sessions,
-            progress,
-        )
-        .await?;
+    let acquired = download_to_store(
+        &state.content_store,
+        mirrors,
+        sha512,
+        size,
+        download_meta,
+        &state.fetch_semaphore,
+        &state.sessions,
+        progress,
+    )
+    .await?;
     Ok(DownloadedFile::from_stored_file(
         acquired.stored_file,
         acquired.reused,
@@ -615,9 +654,7 @@ async fn read_memory_response(
 ) -> crate::Result<Bytes> {
     let total_size = response.content_length();
     if ((loading_bar.is_none() && progress.is_none()) || total_size.is_none())
-        && crate::install::control::CURRENT_INSTALL
-            .try_with(|_| ())
-            .is_err()
+        && !crate::install::control::is_install()
     {
         return response.bytes().await.with_context(|| {
             format!("failed to read response body from {url}")
@@ -898,9 +935,7 @@ async fn fetch_advanced_with_target(
         || url.starts_with(env!("MODRINTH_API_URL_V3"));
     let fence_key = if is_api_url { uri_path } else { None };
     let wait_for_local_rate_limit = is_api_url
-        && (crate::install::control::CURRENT_INSTALL
-            .try_with(|_| ())
-            .is_ok()
+        && (crate::install::control::is_install()
             || WAIT_FOR_LOCAL_API_RATE_LIMIT.try_with(|_| ()).is_ok());
     let mut rate_limit_deadline = None;
 
@@ -1179,56 +1214,6 @@ pub async fn copy(
         dest.display()
     );
     Ok(())
-}
-
-pub async fn sha1_async(bytes: Bytes) -> std::io::Result<String> {
-    let hash = tokio::task::spawn_blocking(move || {
-        sha1_smol::Sha1::from(bytes).hexdigest()
-    })
-    .await?;
-
-    Ok(hash)
-}
-
-pub async fn sha1_file_async(
-    path: impl AsRef<Path>,
-) -> crate::Result<(u64, String)> {
-    sha1_file_async_with_progress(path, |_, _| Ok(())).await
-}
-
-pub async fn sha1_file_async_with_progress(
-    path: impl AsRef<Path>,
-    mut progress: impl FnMut(u64, u64) -> crate::Result<()>,
-) -> crate::Result<(u64, String)> {
-    let path = path.as_ref();
-    // Local files can be multi-gigabyte .mrpacks, so hash them without materializing bytes.
-    let mut file = File::open(path)
-        .await
-        .map_err(|e| IOError::with_path(e, path))?;
-    let total = file
-        .metadata()
-        .await
-        .map_err(|e| IOError::with_path(e, path))?
-        .len();
-    let mut hasher = sha1_smol::Sha1::new();
-    let mut size = 0;
-    let mut buffer = vec![0; 262144];
-
-    loop {
-        let bytes_read = file
-            .read(&mut buffer)
-            .await
-            .map_err(|e| IOError::with_path(e, path))?;
-        if bytes_read == 0 {
-            break;
-        }
-
-        hasher.update(&buffer[..bytes_read]);
-        size += bytes_read as u64;
-        progress(size, total)?;
-    }
-
-    Ok((size, hasher.digest().to_string()))
 }
 
 /// The client a server downloads pack content with: only allowed hosts, public

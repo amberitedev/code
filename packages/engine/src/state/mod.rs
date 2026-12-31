@@ -4,7 +4,7 @@ use crate::api::metadata::GameVersions;
 use crate::feeds::Feeds;
 use crate::games::{Games, LimitedDownloads};
 use crate::install::recovery::UpdateBackups;
-use crate::instances::content::{Content, FileHashes};
+use crate::instances::content::{ContentFiles, FileHashes};
 use crate::instances::content_groups::ContentGroups;
 use crate::instances::diagnostics::{Diagnostics, NoSecrets, Secrets};
 use crate::instances::files::{Files, Uploads};
@@ -15,11 +15,13 @@ pub use crate::instances::{
     InstanceLaunchOverridesPatch, ServerConfigPatch,
 };
 use crate::instances::{Icons, Instances};
-use crate::util::fetch::{FetchSemaphore, IoSemaphore};
+use crate::modrinth_content::ModrinthContent;
+use crate::util::fetch::FetchSemaphore;
+use crate::util::io::IoSemaphore;
 use copal_sandbox::SandboxEnv;
 use std::path::PathBuf;
 use std::sync::Arc;
-use tokio::sync::Semaphore;
+use tokio::sync::{Mutex, Semaphore};
 
 use crate::self_hosted::accounts::AccountEndpoints;
 use crate::state::instances::watcher::FileWatcher;
@@ -58,6 +60,12 @@ pub(crate) mod runtime_cache;
 
 mod installs;
 pub(crate) use self::installs::Installs;
+
+mod storage;
+pub use self::storage::{Storage, StoreUsage};
+
+mod instance_host;
+use self::instance_host::EngineHost;
 
 mod instance_locks;
 pub(crate) use self::instance_locks::InstanceLocks;
@@ -253,6 +261,7 @@ pub struct Engine {
     /// Information on the location of files used in the launcher
     pub directories: DirectoryInfo,
     pub content_store: Arc<content_store::ContentStore>,
+    pub storage: Storage,
 
     /// Semaphore used to limit concurrent network requests and avoid errors
     pub fetch_semaphore: FetchSemaphore,
@@ -283,7 +292,8 @@ pub struct Engine {
     pub worlds: Worlds,
     pub diagnostics: Diagnostics,
     pub instances: Instances,
-    pub content: Content,
+    pub content_files: Arc<ContentFiles>,
+    pub modrinth_content: ModrinthContent,
     pub(crate) icons: Icons,
 
     pub sessions: Sessions,
@@ -370,9 +380,10 @@ impl Engine {
         let api_semaphore =
             FetchSemaphore(Arc::new(Semaphore::new(max_concurrent_downloads)));
 
+        let folders = directories.instance_folders();
         let content_store = Arc::new(
             content_store::ContentStore::new(
-                &directories,
+                &folders,
                 pool.clone(),
                 store_lock,
             )
@@ -421,11 +432,11 @@ impl Engine {
         };
         let installs = Arc::new(Installs::default());
         let workflows = crate::workflows::Workflows::new(&pool).await?;
-        let uploads = Uploads::new(&directories);
+        let uploads = Uploads::new(folders.staging.clone());
         let instance_locks = Arc::new(InstanceLocks::default());
         let files = Files::new(
             pool.clone(),
-            directories.clone(),
+            folders.clone(),
             &content_store,
             Arc::clone(&instance_locks),
             UpdateBackups {
@@ -453,33 +464,50 @@ impl Engine {
             feeds.clone(),
             worlds.clone(),
         ));
+        let storage = Storage {
+            pool: pool.clone(),
+            directories: directories.clone(),
+            store: Arc::clone(&content_store),
+            modrinth: modrinth.clone(),
+            running: Arc::clone(&process_manager) as _,
+            workflows: workflows.engine.clone(),
+            cleaning: Mutex::new(()),
+        };
         let icons = Icons::new(
             directories.caches_dir().join("icons"),
             Arc::clone(&io_semaphore),
         );
         let instances = Instances {
             pool: pool.clone(),
-            directories: directories.clone(),
+            folders: folders.clone(),
             store: Arc::clone(&content_store),
             locks: Arc::clone(&instance_locks),
-            watcher: Arc::clone(&file_watcher),
-            processes: Arc::clone(&process_manager),
-            hooks: Arc::clone(&hooks),
+            running: Arc::clone(&process_manager) as _,
+            host: Arc::new(EngineHost {
+                watcher: Arc::clone(&file_watcher),
+                instances_dir: directories.instances_dir(),
+                hooks: Arc::clone(&hooks),
+            }),
         };
-        let content = Content {
-            host,
+        let content_files = Arc::new(ContentFiles {
             pool: pool.clone(),
-            directories: directories.clone(),
+            folders,
             content_store: Arc::clone(&content_store),
             instance_locks: Arc::clone(&instance_locks),
-            process_manager: Arc::clone(&process_manager),
-            hooks: Arc::clone(&hooks),
-            feeds: feeds.clone(),
+            running: Arc::clone(&process_manager) as _,
+            changed_paths: feeds.paths().clone(),
             icons: icons.clone(),
-            modrinth: modrinth.clone(),
             hashes: FileHashes::new(&saved, directories.instances_dir()),
             // What a file says about itself never changes.
             embedded: saved.make("embedded_metadata", |_, _| None),
+        });
+        let modrinth_content = ModrinthContent {
+            files: Arc::clone(&content_files),
+            host,
+            pool: pool.clone(),
+            content_store: Arc::clone(&content_store),
+            hooks: Arc::clone(&hooks),
+            modrinth: modrinth.clone(),
             sessions: sessions.clone(),
             fetch_semaphore: fetch_semaphore.clone(),
         };
@@ -489,6 +517,7 @@ impl Engine {
                 host,
                 directories,
                 content_store,
+                storage,
                 fetch_semaphore,
                 io_semaphore,
                 api_semaphore,
@@ -506,7 +535,8 @@ impl Engine {
                 worlds,
                 diagnostics,
                 instances,
-                content,
+                content_files,
+                modrinth_content,
                 icons,
                 pool,
                 file_watcher,
@@ -552,9 +582,7 @@ impl Engine {
                 let Some(state) = maintained.upgrade() else {
                     return;
                 };
-                if let Err(error) =
-                    state.content_store.cleanup(&state, false).await
-                {
+                if let Err(error) = state.storage.cleanup(false).await {
                     tracing::debug!(
                         "Shared content cache cleanup deferred: {error}"
                     );
@@ -569,7 +597,7 @@ impl Engine {
             };
             instances::watcher::watch_instances_init(
                 &state.file_watcher,
-                &state.directories,
+                &state.directories.instances_dir(),
                 &state.pool,
             )
             .await;
@@ -745,7 +773,7 @@ pub(crate) mod tests {
 
     async fn content_paths(state: &Engine, id: &str) -> Vec<String> {
         let mut paths: Vec<_> = state
-            .content
+            .content_files
             .sync_content_files(id)
             .await
             .unwrap()
@@ -826,7 +854,7 @@ pub(crate) mod tests {
         crate::workflows::Workflows::start(&state).await;
         assert!(crate::instance::list(&state).await.unwrap().is_empty());
         refresh_all_instances(&state).await.unwrap();
-        state.content_store.cleanup(&state, false).await.unwrap();
+        state.storage.cleanup(false).await.unwrap();
 
         assert_eq!(files(&instances), before);
     }

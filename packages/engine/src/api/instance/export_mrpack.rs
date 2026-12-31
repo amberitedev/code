@@ -374,7 +374,7 @@ fn exportable_entries(
     let mut entries = Vec::new();
     let directory_path = directory.map(|path| path.as_str());
     let found = folder.list(directory_path).map_err(|error| {
-        IOError::with_path(error, directory_path.unwrap_or_default())
+        IOError::with_path(error, directory_path.unwrap_or("."))
     })?;
     for (name, metadata) in found {
         let path = SafeRelativeUtf8UnixPathBuf::try_from(match directory {
@@ -480,7 +480,7 @@ pub async fn get_pack_export_candidates(
     state: &Engine,
     instance_id: &str,
 ) -> crate::Result<Vec<PackExportCandidate>> {
-    state.content.sync_content_files(instance_id).await?;
+    state.content_files.sync_content_files(instance_id).await?;
     get_pack_export_candidates_for_parent(state, instance_id, None).await
 }
 

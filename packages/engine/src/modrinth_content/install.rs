@@ -1,41 +1,27 @@
-use super::Content;
+use super::ModrinthContent;
 use crate::ErrorKind;
+use crate::instances::content::{
+    ContentOrigin, InstallContent, resolve_content_scope,
+};
 use crate::modrinth::{Modrinth, published, release_channel};
 use crate::saved::Freshness;
 use crate::state::instances::{
-    ContentRequirement, ContentSourceKind, Instance, InstanceFile, RecordError,
+    ContentSourceKind,
     adapters::sqlite::{content_rows, instance_rows},
 };
-use crate::state::{DirectoryInfo, ModLoader, ProjectType, ReleaseChannel};
+use crate::state::{ModLoader, ProjectType, ReleaseChannel};
 use crate::util::fetch::{self, DownloadMeta, DownloadReason};
-use crate::util::io;
 use anyhow::bail;
-use bytes::Bytes;
-use rsfx::sql_sqlite::SqliteClient;
 use shared::Side;
 use shared::content::install::{
     self as resolver, ContentMetadataProvider, ResolveContentRequest,
     ResolveError, resolve_content,
 };
-use std::path::{Path, PathBuf};
-
-use super::change::{ContentOrigin, InstallContent};
 
 rsfx::import!({
     ContentType, ResolutionPreferences, ResolveContentPlan, ResolvedContent
 } from "@amberite/contracts/engine");
 rsfx::import!({ Dependency, DependencyType, Version } from "@amberite/contracts/modrinth");
-
-pub(crate) struct ContentScope {
-    pub instance: Instance,
-    pub content_set_id: String,
-}
-
-pub(crate) struct InstalledContentFile {
-    pub relative_path: String,
-    pub project_id: Option<String>,
-    pub enabled: bool,
-}
 
 pub struct DownloadedProjectVersion {
     pub file_name: String,
@@ -168,7 +154,7 @@ fn target_preferences(
     }
 }
 
-impl Content {
+impl ModrinthContent {
     pub async fn resolve_install_plan(
         &self,
         instance_id: &str,
@@ -303,12 +289,13 @@ impl Content {
         }
 
         if new_path != project_path {
-            self.rename_project_companion_file(
-                instance_id,
-                project_path,
-                &new_path,
-            )
-            .await?;
+            self.files
+                .rename_project_companion_file(
+                    instance_id,
+                    project_path,
+                    &new_path,
+                )
+                .await?;
         }
 
         Ok(new_path)
@@ -331,31 +318,7 @@ impl Content {
     }
 }
 
-pub(crate) async fn resolve_content_scope(
-    instance_id: &str,
-    content_set_id: Option<&str>,
-    pool: &SqliteClient,
-) -> crate::Result<ContentScope> {
-    let instance = instance_rows::get_instance_by_id(instance_id, pool)
-        .await?
-        .ok_or(ErrorKind::InputError("unknown instance".to_string()))?;
-    let content_set_id = match content_set_id {
-        Some(id) => id.to_string(),
-        None => instance.applied_content_set_id.clone().ok_or(
-            ErrorKind::InputError(format!(
-                "instance {} has no applied content set",
-                instance.id
-            )),
-        )?,
-    };
-
-    Ok(ContentScope {
-        instance,
-        content_set_id,
-    })
-}
-
-impl Content {
+impl ModrinthContent {
     pub(crate) async fn add_project_from_version(
         &self,
         instance_id: &str,
@@ -406,8 +369,7 @@ impl Content {
         dependent_on_version_id: Option<String>,
         progress: Option<&mut fetch::FetchProgressFn<'_>>,
     ) -> crate::Result<DownloadedProjectVersion> {
-        let scope =
-            resolve_content_scope(instance_id, None, &self.pool).await?;
+        let scope = resolve_content_scope(instance_id, &self.pool).await?;
         let content_set =
             content_rows::get_content_set(&scope.content_set_id, &self.pool)
                 .await?
@@ -506,16 +468,18 @@ impl Content {
             _ => None,
         };
         let new_path = self
+            .files
             .install_stored_file(
                 instance_id,
                 InstallContent {
                     requested_path: &format!(
                         "{}/{}",
-                        self.content_folder(
-                            instance_id,
-                            downloaded.project_type
-                        )
-                        .await?,
+                        self.files
+                            .content_folder(
+                                instance_id,
+                                downloaded.project_type
+                            )
+                            .await?,
                         downloaded.file_name
                     ),
                     stored_file: &stored_file,
@@ -549,301 +513,4 @@ impl Content {
         }
         Ok(new_path)
     }
-
-    pub(crate) async fn add_project_from_path(
-        &self,
-        instance_id: &str,
-        path: &Path,
-        project_type: Option<ProjectType>,
-    ) -> crate::Result<String> {
-        let file_name = path.file_name().and_then(|name| name.to_str()).ok_or(
-            ErrorKind::InputError("invalid project filename".to_string()),
-        )?;
-        if !shared::safe_path::is_safe_file_name(file_name) {
-            bail!(ErrorKind::InputError(
-                "invalid project filename".to_string()
-            ));
-        }
-        let project_type = match project_type {
-            Some(project_type) => project_type,
-            None => super::embedded::infer_project_type_path(path).await?,
-        };
-        let stored_file = self.content_store.import_file(path).await?;
-        Ok(self
-            .install_stored_file(
-                instance_id,
-                InstallContent {
-                    requested_path: &format!(
-                        "{}/{}",
-                        self.content_folder(instance_id, project_type).await?,
-                        file_name
-                    ),
-                    stored_file: &stored_file,
-                    project_type,
-                    source_kind: ContentSourceKind::Local,
-                    origin: None,
-                    enabled_override: None,
-                    previous_path: None,
-                },
-            )
-            .await?)
-    }
-
-    pub(crate) async fn add_project_bytes(
-        &self,
-        instance_id: &str,
-        file_name: &str,
-        bytes: Bytes,
-        hash: Option<&str>,
-        project_type: Option<ProjectType>,
-        source_kind: ContentSourceKind,
-        project_id: Option<&str>,
-        version_id: Option<&str>,
-    ) -> crate::Result<String> {
-        if !shared::safe_path::is_safe_file_name(file_name) {
-            bail!(ErrorKind::InputError(
-                "invalid project filename".to_string()
-            ));
-        }
-        let project_type = match project_type {
-            Some(project_type) => project_type,
-            None => super::embedded::infer_project_type_bytes(&bytes)?,
-        };
-        if let Some(expected) = hash {
-            crate::state::content_store::validate_digest(expected, 40)?;
-            if sha1_smol::Sha1::from(&bytes[..]).hexdigest() != expected {
-                bail!(ErrorKind::InputError(
-                    "content bytes do not match the expected hash".to_string(),
-                ));
-            }
-        }
-        let stored_file = self.content_store.store_bytes(bytes).await?;
-        Ok(self
-            .install_stored_file(
-                instance_id,
-                InstallContent {
-                    requested_path: &format!(
-                        "{}/{}",
-                        self.content_folder(instance_id, project_type).await?,
-                        file_name
-                    ),
-                    stored_file: &stored_file,
-                    project_type,
-                    source_kind,
-                    origin: project_id.zip(version_id).map(
-                        |(project_id, version_id)| ContentOrigin {
-                            project_id,
-                            version_id,
-                        },
-                    ),
-                    enabled_override: None,
-                    previous_path: None,
-                },
-            )
-            .await?)
-    }
-
-    /// The folder content of `project_type` goes in. A server keeps datapacks in its world, which
-    /// `server.properties` names.
-    async fn content_folder(
-        &self,
-        instance_id: &str,
-        project_type: ProjectType,
-    ) -> crate::Result<String> {
-        if project_type != ProjectType::DataPack {
-            return Ok(project_type.get_folder().to_owned());
-        }
-        let instance =
-            instance_rows::get_instance_by_id(instance_id, &self.pool)
-                .await?
-                .ok_or_else(|| {
-                    ErrorKind::InputError("unknown instance".to_string())
-                })?;
-        if instance.kind.is_client() {
-            return Ok(project_type.get_folder().to_owned());
-        }
-        let dir = self.directories.instances_dir().join(&instance.path);
-        let level = tokio::task::spawn_blocking(move || {
-            crate::util::server_files::level_name_at(&dir)
-        })
-        .await?;
-        Ok(format!("{level}/datapacks"))
-    }
-
-    pub async fn content_source_kind_for_project_path(
-        &self,
-        instance_id: &str,
-        project_path: &str,
-    ) -> crate::Result<Option<ContentSourceKind>> {
-        let scope =
-            resolve_content_scope(instance_id, None, &self.pool).await?;
-        let Some(file) = content_rows::get_instance_file_by_relative_path(
-            &scope.instance.id,
-            project_path,
-            &self.pool,
-        )
-        .await?
-        else {
-            return Ok(None);
-        };
-        let entries = content_rows::get_content_entries(
-            &scope.content_set_id,
-            &self.pool,
-        )
-        .await?;
-
-        Ok(entries.into_iter().find_map(|entry| {
-            (entry.file_id.as_deref() == Some(file.id.as_str()))
-                .then_some(entry.source_kind)
-        }))
-    }
-
-    pub(crate) async fn is_project_locked(
-        &self,
-        instance_id: &str,
-        project_path: &str,
-    ) -> crate::Result<bool> {
-        let scope =
-            resolve_content_scope(instance_id, None, &self.pool).await?;
-        Ok(content_rows::is_instance_file_locked(
-            &scope.instance.id,
-            project_path,
-            &self.pool,
-        )
-        .await?)
-    }
-
-    pub(crate) async fn set_project_locked(
-        &self,
-        instance_id: &str,
-        project_path: &str,
-        locked: bool,
-    ) -> crate::Result<()> {
-        self.instance_locks
-            .content(instance_id, async {
-                let scope =
-                    resolve_content_scope(instance_id, None, &self.pool)
-                        .await?;
-                let found = content_rows::set_instance_file_locked(
-                    &scope.instance.id,
-                    project_path,
-                    locked,
-                    &self.pool,
-                )
-                .await?;
-                if !found {
-                    bail!(crate::state::ContentProblem::NotFound);
-                }
-                Ok(())
-            })
-            .await
-    }
-
-    pub(crate) async fn rename_project_companion_file(
-        &self,
-        instance_id: &str,
-        old_project_path: &str,
-        new_project_path: &str,
-    ) -> crate::Result<()> {
-        let project_type =
-            ProjectType::get_from_parent_folder(new_project_path);
-        if project_type == Some(ProjectType::ShaderPack) {
-            let scope =
-                resolve_content_scope(instance_id, None, &self.pool).await?;
-            let base = instance_full_path(&self.directories, &scope.instance);
-
-            let old_txt_path = base.join(format!(
-                "{}.txt",
-                old_project_path.trim_end_matches(".disabled")
-            ));
-            let new_txt_path = base.join(format!(
-                "{}.txt",
-                new_project_path.trim_end_matches(".disabled")
-            ));
-
-            if old_txt_path.exists() {
-                if new_txt_path.exists()
-                    && io::canonicalize(&old_txt_path)?
-                        == io::canonicalize(&new_txt_path)?
-                {
-                    return Ok(());
-                }
-
-                // On this task: another thread would still move it after a cancel, while the undo
-                // puts it back.
-                std::fs::rename(&old_txt_path, &new_txt_path).map_err(
-                    |error| io::IOError::with_path(error, &old_txt_path),
-                )?;
-            }
-        }
-
-        Ok(())
-    }
-
-    pub(crate) async fn list_project_files(
-        &self,
-        instance_id: &str,
-    ) -> crate::Result<Vec<InstalledContentFile>> {
-        let scope =
-            resolve_content_scope(instance_id, None, &self.pool).await?;
-        let entries = content_rows::get_content_entries(
-            &scope.content_set_id,
-            &self.pool,
-        )
-        .await?;
-        let files =
-            content_rows::get_instance_files(&scope.instance.id, &self.pool)
-                .await?
-                .into_iter()
-                .map(|file| (file.id.clone(), file))
-                .collect::<std::collections::HashMap<_, _>>();
-
-        Ok(entries
-            .into_iter()
-            .filter_map(|entry| {
-                let file = files.get(entry.file_id.as_ref()?)?;
-                Some(InstalledContentFile {
-                    relative_path: file.relative_path.clone(),
-                    project_id: entry.project_id,
-                    enabled: entry.enabled && file.enabled,
-                })
-            })
-            .collect())
-    }
-}
-
-pub(crate) fn instance_full_path(
-    directories: &DirectoryInfo,
-    instance: &Instance,
-) -> PathBuf {
-    directories.instances_dir().join(&instance.path)
-}
-
-pub(super) async fn upsert_entry_for_file(
-    scope: &ContentScope,
-    file: &InstanceFile,
-    project_type: ProjectType,
-    project_id: Option<&str>,
-    version_id: Option<&str>,
-    source_kind: ContentSourceKind,
-    tx: &mut rsfx::sql::Transaction<sqlx::Sqlite>,
-) -> Result<(), RecordError> {
-    content_rows::upsert_content_entry_from_parts(
-        content_rows::UpsertContentEntry {
-            instance_id: &scope.instance.id,
-            content_set_id: &scope.content_set_id,
-            file_id: Some(&file.id),
-            project_type,
-            project_id,
-            version_id,
-            source_kind,
-            server_requirement: ContentRequirement::Required,
-            client_requirement: ContentRequirement::Required,
-            enabled: file.enabled,
-        },
-        tx,
-    )
-    .await?;
-
-    Ok(())
 }

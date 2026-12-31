@@ -23,7 +23,13 @@ use copal_run::{
     End, Event, Events, Output, RemoteError, Server, Start, StartError, State,
     ping::Ping,
 };
+#[cfg(windows)]
+use futures::{StreamExt, stream::FuturesUnordered};
 use rsfx::clock;
+#[cfg(windows)]
+use std::net::SocketAddrV4;
+#[cfg(windows)]
+use tokio::net::UdpSocket;
 use tokio::{sync::Mutex, task::LocalSet};
 use waiting::until;
 
@@ -54,6 +60,12 @@ macro_rules! servers {
             #[tokio::test]
             async fn connects_over_pipes() {
                 super::run($folder, &ONE_AT_A_TIME, super::connects_over_pipes).await;
+            }
+
+            #[cfg(windows)]
+            #[tokio::test]
+            async fn plays_through_a_relay() {
+                super::run($folder, &ONE_AT_A_TIME, super::plays_through_a_relay).await;
             }
 
             #[cfg(target_os = "linux")]
@@ -456,6 +468,103 @@ async fn connects_over_pipes(name: &'static str) {
     test.wait(&found, "stop", async |server| !server.is_running().unwrap())
         .await;
     assert_eq!(test.ended().await, End::Stopped);
+}
+
+/// The server only knows the address we made up, and a ban on it counts.
+#[cfg(windows)]
+async fn plays_through_a_relay(name: &'static str) {
+    let test = Test::new(name);
+    // Minecraft answers over UDP too then.
+    let properties = test.folder.join("server.properties");
+    let settings = fs::read_to_string(&properties).unwrap();
+    let query = format!("enable-query=true\nquery.port={}\n", test.port);
+    fs::write(&properties, settings + &query).unwrap();
+    let start = test.launch(Duration::ZERO).sandbox("S-1-15-3-1");
+    let server = start.start().await.unwrap();
+    test.wait(&server, "take a connection", async |server| {
+        server.state().await.is_ok()
+    })
+    .await;
+    test.wait_until_ready(&server).await;
+    let public = tokio::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0));
+    let public = public.await.unwrap();
+    let public_udp = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+    let port = public.local_addr().unwrap().port();
+    let real = Ipv4Addr::new(203, 0, 113, 5).into();
+    let minecraft = SocketAddrV4::new(Ipv4Addr::LOCALHOST, test.port);
+    let brings_in = async {
+        let mut players = FuturesUnordered::new();
+        loop {
+            tokio::select! {
+                player = public.accept() => {
+                    let player = player.unwrap().0;
+                    player.set_nodelay(true).unwrap();
+                    players.push(server.bring_in(player, real, minecraft, b"key"));
+                }
+                Some(_) = players.next(), if !players.is_empty() => {}
+            }
+        }
+    };
+    let join = async || {
+        // It refuses an address that comes back within 4 seconds.
+        if name.starts_with("paper") {
+            let_run(Duration::from_secs(5)).await;
+        }
+        tokio::task::spawn_blocking(move || player::join(port, "Steve")).await
+    };
+    let plays = async {
+        let asks = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+        asks.connect(public_udp.local_addr().unwrap())
+            .await
+            .unwrap();
+        // Asks for a number to use in the next question.
+        asks.send(b"\xfe\xfd\x09\0\0\0\x01").await.unwrap();
+        let mut answer = [0; 100];
+        let answered = asks.recv(&mut answer);
+        clock::timeout(Duration::from_secs(10), answered)
+            .await
+            .unwrap_or_else(|_| panic!("{name} did not answer over UDP"))
+            .unwrap();
+        assert_eq!(&answer[..5], b"\x09\0\0\0\x01");
+
+        let _player = join().await.unwrap();
+        // Paper writes it a moment after the player is in.
+        test.wait(&server, "tell who came in", async |server| {
+            let output = fs::read_to_string(server.output()).unwrap();
+            output.contains("Steve[/")
+        })
+        .await;
+        let output = fs::read_to_string(server.output()).unwrap();
+        let came = output.split("Steve[/").nth(1).unwrap();
+        let address = came.split(':').next().unwrap();
+        assert!(address.starts_with("127."), "{name}: {address}");
+        assert!(!address.starts_with("127.0."), "{name}: {address}");
+        assert!(!output.contains("203.0.113.5"), "{name}");
+
+        server.run(&format!("ban-ip {address}")).await.unwrap();
+        test.wait(&server, "throw out who is banned", async |server| {
+            server.stats().await.unwrap().players.is_empty()
+        })
+        .await;
+        let again = join().await;
+        server.run(&format!("pardon-ip {address}")).await.unwrap();
+        assert!(again.is_err(), "{name} let in who is banned");
+        let _player = join().await.unwrap();
+        server.stop().await.unwrap();
+        test.wait(&server, "stop", async |server| {
+            !server.is_running().unwrap()
+        })
+        .await;
+    };
+    let plays = async {
+        tokio::select! {
+            () = plays => {}
+            () = brings_in => unreachable!(),
+        }
+    };
+    let relays_udp = server.relay_udp(&public_udp, minecraft, b"key");
+    let ((), udp) = tokio::join!(plays, relays_udp);
+    assert!(matches!(udp, Err(RemoteError::Disconnected)), "{udp:?}");
 }
 
 /// What a power cut does to a file that is being written, without the power cut.

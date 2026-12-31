@@ -22,7 +22,7 @@ import { causeMessage } from '../causeMessage.ts'
 import { ActionFailed } from '../playing/commands.ts'
 import { drawShareIcon } from '../sharing/components/JoinShare.ts'
 import { ensureShared } from './players.ts'
-import { isUp, joinAddress } from './servers.ts'
+import { isUp, playAddress } from './servers.ts'
 
 /** Big modpacks load for minutes. */
 const START_TIMEOUT = '15 minutes'
@@ -139,7 +139,7 @@ export class PlayServer extends Command.Service<PlayServer>()('servers/PlayServe
 					)
 					if (Option.getOrNull(update)?.updateAvailable === true)
 						return PlayOutcome.cases.NeedsUpdate.make({ instanceId })
-					const address = joinAddress(up)
+					const address = playAddress(up)
 					if (address === null)
 						return yield* new ActionFailed({
 							reason: 'This server does not have a connection address yet.',

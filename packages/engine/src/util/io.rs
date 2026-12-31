@@ -8,7 +8,11 @@ use std::{
     path::{Path, PathBuf},
 };
 use tempfile::{NamedTempFile, TempPath};
-use tokio::{io::AsyncWriteExt, task::spawn_blocking};
+use tokio::{io::AsyncWriteExt, sync::Semaphore, task::spawn_blocking};
+
+/// How many files are written at once.
+#[derive(Debug)]
+pub struct IoSemaphore(pub Semaphore);
 
 #[derive(Debug, thiserror::Error)]
 pub enum IOError {

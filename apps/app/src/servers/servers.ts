@@ -14,12 +14,19 @@ export const isOff = (power: ServerPower): boolean => !isUp(power) && power !== 
 /** Where Minecraft joins when an address names no port. */
 const DEFAULT_PORT = 25565
 
-/** Where players join: the address the Core found players can reach, else its own. */
+/** Where players join: the address the Core found players can reach, else its own. See `playAddress`. */
 export const joinAddress = ({ net }: Pick<Server, 'net'>): string | null => {
 	const { ip, port } = net.outside ?? net
 	if (ip === null) return null
 	return port === DEFAULT_PORT ? ip : `${ip}:${port}`
 }
+
+/**
+ * Where this computer joins. On the Core's own computer that is not where the other players do: few
+ * routers let a computer reach itself at its address on the internet.
+ */
+export const playAddress = ({ net }: Pick<Server, 'net'>): string | null =>
+	net.onThisComputer ? `127.0.0.1:${net.gamePort}` : joinAddress({ net })
 
 /** "Fabric 1.21.1", or null while nothing is installed. */
 export const runs = (server: Server): string | null => {

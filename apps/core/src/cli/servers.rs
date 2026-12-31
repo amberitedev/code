@@ -606,7 +606,14 @@ pub async fn address(
         }
         None => choose(ui, "Which server?", servers, "address")?,
     };
-    let at = join_addresses(&server, crate::network::public_ip::local_ipv4());
+    let mut at =
+        join_addresses(&server, crate::network::public_ip::local_ipv4());
+    if server.net.on_this_computer
+        && !at.iter().any(|(_, place)| *place == Place::ThisComputer)
+    {
+        let here = format!("localhost:{}", server.net.game_port);
+        at.insert(0, (here, Place::ThisComputer));
+    }
     let json: Vec<Address> = at
         .iter()
         .map(|(address, place)| Address {
@@ -1344,7 +1351,8 @@ pub mod tests {
             "serverId": id, "name": name, "ownerId": null, "installing": false,
             "needsSetup": true, "loader": null, "loaderVersion": null, "gameVersion": null,
             "upstream": null, "icon": null,
-            "net": {"ip": null, "port": 25565, "outside": null, "gamePort": 25565},
+            "net": {"ip": null, "port": 25565, "outside": null, "gamePort": 25565,
+                "onThisComputer": false},
             "power": "stopped", "runningSince": null, "linkedInstance": null,
             "uploadedModpack": null, "sharedInstanceId": null, "reachability": null,
             "players": null, "memoryMb": 2048, "memoryUsedMb": null, "cpuPercent": null,

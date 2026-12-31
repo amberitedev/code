@@ -278,8 +278,8 @@ impl Folder {
     }
 
     /// What is in the folder at `path`, or in the folder itself for `None`: each name with what it
-    /// is, a link as a link. Names that are not Unicode are left out. An
-    /// error past 256 folders deep.
+    /// is, a link as a link. Names that are not Unicode are left out. A
+    /// folder deeper than `MAX_DEPTH` is refused.
     pub fn list(
         &self,
         path: Option<&str>,

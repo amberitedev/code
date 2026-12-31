@@ -1,7 +1,7 @@
-use super::Content;
-use super::sync::project_type_for_file;
+use super::ModrinthContent;
 use super::updates::file_updates;
 use crate::ErrorKind;
+use crate::instances::content::project_type_for_file;
 use crate::modrinth::{
     FileUpdates, ModrinthFile, environment, release_channel, team_owner,
 };
@@ -73,7 +73,7 @@ pub(crate) async fn list_content_sets(
     )
 }
 
-impl Content {
+impl ModrinthContent {
     pub(crate) async fn get_content_projects(
         &self,
         instance_id: &str,
@@ -210,7 +210,7 @@ fn instance_matches_targets(
     })
 }
 
-impl Content {
+impl ModrinthContent {
     pub(crate) async fn list_content(
         &self,
         instance_id: &str,
@@ -478,7 +478,7 @@ impl LinkedModpackSelection {
     }
 }
 
-impl Content {
+impl ModrinthContent {
     async fn linked_modpack_selection(
         &self,
         resolved: &ResolvedContentScope,
@@ -744,7 +744,7 @@ async fn resolve_content_scope_with_instance(
     })
 }
 
-impl Content {
+impl ModrinthContent {
     async fn content_projects_for_scope(
         &self,
         resolved: &ResolvedContentScope,
@@ -778,7 +778,9 @@ impl Content {
                 .await?
             }
             ContentReadMode::Reconcile => {
-                self.sync_instance_content_files(&resolved.instance).await?
+                self.files
+                    .sync_instance_content_files(&resolved.instance)
+                    .await?
             }
         };
         if packs_only {
@@ -975,7 +977,7 @@ fn excluded_before_lookup(
     }
 }
 
-impl Content {
+impl ModrinthContent {
     async fn get_installed_update_channels(
         &self,
         file_info_by_hash: &HashMap<String, ModrinthFile>,
@@ -1038,6 +1040,7 @@ impl Content {
             .resolve_metadata(&project_ids, &version_ids, freshness)
             .await;
         let embedded_metadata = self
+            .files
             .resolve_embedded_content_metadata(instance, loader, files)
             .await?;
         let modification_times =
@@ -1111,8 +1114,7 @@ impl Content {
         instance: &Instance,
         files: &[(String, ContentFile)],
     ) -> crate::Result<Vec<Option<String>>> {
-        let instance_path =
-            self.directories.instances_dir().join(&instance.path);
+        let instance_path = self.files.folders.instances.join(&instance.path);
         let paths = files
             .iter()
             .map(|(_, file)| instance_path.join(&file.on_disk_path))
@@ -1141,7 +1143,7 @@ pub(super) struct Sides {
     skipped: HashSet<String>,
 }
 
-impl Content {
+impl ModrinthContent {
     pub(super) async fn server_sides(
         &self,
         instance: &Instance,
@@ -1203,7 +1205,7 @@ struct ResolvedMetadata {
     organizations: Vec<Organization>,
 }
 
-impl Content {
+impl ModrinthContent {
     /// What Modrinth says about the projects and versions, as far as it can be reached.
     async fn resolve_metadata(
         &self,
@@ -1397,7 +1399,7 @@ fn linked_modpack_source_kind(
     }
 }
 
-impl Content {
+impl ModrinthContent {
     /// The newest version of the modpack's project after `installed_version`. Listing asks Modrinth
     /// only when told to; otherwise it answers with what was found last.
     async fn linked_modpack_update(
@@ -1496,7 +1498,7 @@ impl ModpackIdentifiers {
     }
 }
 
-impl Content {
+impl ModrinthContent {
     async fn get_modpack_identifiers(
         &self,
         version_id: &str,

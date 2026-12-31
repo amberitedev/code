@@ -242,6 +242,17 @@ pub(super) async fn apply_pending(state: Arc<CoreState>, id: String) {
     )
     .await;
     if let Err(error) = read {
+        let gone = matches!(
+            engine::error_code(&error),
+            "shared_instance_deleted" | "shared_instance_access_revoked"
+        );
+        if gone {
+            // No later stop would read it either.
+            failed(&state, &id, &format!("{error:#}")).await;
+            drop(hold);
+            start_again(state, id).await;
+            return;
+        }
         tracing::warn!(server = %id, %error, "the server's new version waits for its next stop");
         let _ = sqlx::query(
             "UPDATE follows SET state = 'pending', pending = 1 WHERE server_id = ?",

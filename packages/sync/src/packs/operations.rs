@@ -13,6 +13,7 @@ use engine::state::content_store::{PathError, StoreError};
 use engine::state::{
     ContentItem, ContentSourceKind, InstanceMetadata, ProjectType, SyncedOption,
 };
+use engine::util::io::IOError;
 use engine::{ErrorKind, InvalidPack};
 use std::io::{Cursor, Read};
 use uuid::Uuid;
@@ -37,7 +38,7 @@ async fn source(
         ));
     }
     let item = state
-        .content
+        .modrinth_content
         .list_pack_content(instance_id)
         .await?
         .into_iter()
@@ -80,7 +81,8 @@ pub(super) async fn pack_from_item(
         source.open()?.read_to_end(&mut bytes)?;
         std::io::Result::Ok(Bytes::from(bytes))
     })
-    .await??;
+    .await?
+    .map_err(|error| IOError::with_path(error, &item.file_path))?;
     let validation_bytes = bytes.clone();
     let project_type = item.project_type;
     tokio::task::spawn_blocking(move || {
@@ -99,7 +101,7 @@ pub(super) async fn pack_from_item(
     } else {
         vec![metadata.applied_content_set.game_version.clone()]
     };
-    let sha1 = engine::util::fetch::sha1_async(bytes.clone()).await?;
+    let sha1 = engine::util::content_hash::sha1_async(bytes.clone()).await?;
     let sha512 = cache_bytes(bytes, state).await?;
     let selected = if item.project_type == ProjectType::ResourcePack {
         match super::selection::selected_in_instance(
@@ -198,6 +200,7 @@ fn is_unreadable(error: &engine::Error) -> bool {
         )
         || error.is::<serde_json::Error>()
         || error.is::<std::io::Error>()
+        || error.is::<IOError>()
 }
 
 pub(crate) async fn seed_from_instance(
@@ -207,7 +210,10 @@ pub(crate) async fn seed_from_instance(
 ) -> engine::Result<()> {
     engine::instance::ensure_metadata_content_unlocked(metadata)?;
     let instance_id = &metadata.instance.id;
-    let items = state.content.list_pack_content(instance_id).await?;
+    let items = state
+        .modrinth_content
+        .list_pack_content(instance_id)
+        .await?;
     let mut candidates = Vec::new();
     for item in items {
         if pack_option(item.project_type).ok() != Some(option)
@@ -440,8 +446,9 @@ mod tests {
     #[test]
     fn a_pack_that_is_gone_is_skipped_and_a_failing_store_is_not() {
         let gone = || std::io::Error::from(std::io::ErrorKind::NotFound);
-        let skipped: [engine::Error; 3] = [
+        let skipped: [engine::Error; 4] = [
             gone().into(),
+            IOError::with_path(gone(), "pack.zip").into(),
             StoreError::Io(gone()).into(),
             StoreError::Path(PathError::Io(gone())).into(),
         ];

@@ -1059,7 +1059,7 @@ mod server_pack_tests {
         ContentSide, get_linked_modpack_content, repair_content,
         set_content_side, toggle_disable_project,
     };
-    use crate::instances::content::DownloadedProjectVersion;
+    use crate::modrinth_content::DownloadedProjectVersion;
     use crate::saved::Freshness;
     use crate::state::instances::ContentSourceKind;
     use crate::state::instances::adapters::sqlite::content_rows;
@@ -1675,7 +1675,7 @@ mod server_pack_tests {
         std::fs::write(&next, fabric_jar("server")).unwrap();
         let stored = state.content_store.store_file(&next).await.unwrap();
         let path = state
-            .content
+            .modrinth_content
             .add_downloaded_project_version_with_enabled(
                 ID,
                 DownloadedProjectVersion {

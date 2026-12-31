@@ -227,7 +227,7 @@ impl MrpackZipReader {
         &mut self,
         index: usize,
         path: &Path,
-        semaphore: &crate::util::fetch::IoSemaphore,
+        semaphore: &crate::util::io::IoSemaphore,
         mut progress: Option<&mut ExtractProgressFn<'_>>,
     ) -> crate::Result<(u64, String)> {
         let _permit = semaphore.0.acquire().await?;
@@ -829,7 +829,7 @@ async fn install_zipped_mrpack_files_with_reporter_inner(
                     let stored_file =
                         file.store_file(&state.content_store).await?;
                     state
-                        .content
+                        .content_files
                         .install_stored_file(
                             &content_context.instance_id,
                             InstallContent {
@@ -1060,7 +1060,11 @@ async fn install_zipped_mrpack_files_with_reporter_inner(
             state
                 .installs
                 .write_db(async {
-                    state.content.hashes.set(&stamp, hash.clone()).await?;
+                    state
+                        .content_files
+                        .hashes
+                        .set(&stamp, hash.clone())
+                        .await?;
 
                     if managed
                         && let Some(project_type) =
@@ -1071,7 +1075,7 @@ async fn install_zipped_mrpack_files_with_reporter_inner(
                         let stored_file =
                             state.content_store.store_file(&path).await?;
                         state
-                            .content
+                            .content_files
                             .install_stored_file(
                                 &instance_id,
                                 InstallContent {
@@ -1311,7 +1315,7 @@ pub async fn remove_all_related_files(
         .collect::<Vec<_>>();
 
     for file in state
-        .content
+        .content_files
         .list_project_files(&metadata.instance.id)
         .await?
     {
@@ -1319,7 +1323,7 @@ pub async fn remove_all_related_files(
             && to_remove.contains(project_id)
         {
             state
-                .content
+                .content_files
                 .remove_project(&metadata.instance.id, &file.relative_path)
                 .await?;
         }
@@ -1332,7 +1336,7 @@ pub async fn remove_all_related_files(
             file.path.as_str(),
         ) {
             state
-                .content
+                .content_files
                 .remove_project(&instance_id, file.path.as_str())
                 .await?;
             continue;
@@ -1368,7 +1372,7 @@ pub async fn remove_all_related_files(
             relative_override_file_path.as_str(),
         ) {
             state
-                .content
+                .content_files
                 .remove_project(
                     &instance_id,
                     relative_override_file_path.as_str(),
@@ -1483,7 +1487,7 @@ mod zip_reader_tests {
             let destination = directory.path().join("output.jar");
             std::fs::write(&destination, b"previous contents").unwrap();
             let semaphore =
-                crate::util::fetch::IoSemaphore(tokio::sync::Semaphore::new(1));
+                crate::util::io::IoSemaphore(tokio::sync::Semaphore::new(1));
             assert_eq!(
                 reader
                     .extract_entry(0, &destination, &semaphore, None)
@@ -1512,7 +1516,7 @@ mod zip_reader_tests {
         let destination = directory.path().join("output.jar");
         std::fs::write(&destination, b"previous contents").unwrap();
         let semaphore =
-            crate::util::fetch::IoSemaphore(tokio::sync::Semaphore::new(1));
+            crate::util::io::IoSemaphore(tokio::sync::Semaphore::new(1));
         assert!(
             reader
                 .extract_entry(0, &destination, &semaphore, None)
@@ -1531,7 +1535,7 @@ mod zip_reader_tests {
         let destination = directory.path().join("output.jar");
         std::fs::write(&destination, b"previous contents").unwrap();
         let semaphore =
-            crate::util::fetch::IoSemaphore(tokio::sync::Semaphore::new(1));
+            crate::util::io::IoSemaphore(tokio::sync::Semaphore::new(1));
         let mut progress: Box<ExtractProgressFn<'_>> = Box::new(|_| {
             Box::pin(async { bail!("progress reporting stopped") })
         });

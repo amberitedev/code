@@ -408,12 +408,12 @@ pub(super) async fn collect_publish_snapshot(
         .instances_dir()
         .join(&metadata.instance.path);
     state
-        .content
+        .modrinth_content
         .read_linked_modpack(&metadata.instance.id)
         .await?;
     let (items, shared_files) = if CONFIG_SYNC_ENABLED {
         tokio::try_join!(
-            state.content.list_content(
+            state.modrinth_content.list_content(
                 &metadata.instance.id,
                 None,
                 Freshness::Any
@@ -426,7 +426,7 @@ pub(super) async fn collect_publish_snapshot(
     } else {
         (
             state
-                .content
+                .modrinth_content
                 .list_content(&metadata.instance.id, None, Freshness::Any)
                 .await?,
             Vec::new(),
@@ -438,7 +438,7 @@ pub(super) async fn collect_publish_snapshot(
     if modpack_id.is_some()
         || matches!(metadata.link, InstanceLink::SharedInstance { .. })
     {
-        let managed = state.content.list_linked_modpack_content(
+        let managed = state.modrinth_content.list_linked_modpack_content(
             &metadata.instance.id,
             None,
             Freshness::Any,
@@ -1150,8 +1150,8 @@ impl Copies {
         })
     }
 
-    /// Where the copy of `file` is. It stops just past what a share can hold, which the push
-    /// then refuses, so a huge file does not fill the disk first.
+    /// Where the copy of `file` is. Once the copies are more than a share can hold it fails, so a
+    /// huge file does not fill the disk before the push refuses it.
     async fn copy(
         self: Arc<Self>,
         file: std::fs::File,
@@ -1162,6 +1162,12 @@ impl Copies {
             let left = (MAX_SHARE_BYTES as u64 + 1).saturating_sub(*bytes);
             let mut copy = tempfile::NamedTempFile::new_in(&self.folder)?;
             *bytes += std::io::copy(&mut file.take(left), copy.as_file_mut())?;
+            if *bytes > MAX_SHARE_BYTES as u64 {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::FileTooLarge,
+                    push::PushError::TooLarge,
+                ));
+            }
             let (_, path) = copy.keep()?;
             Ok(path)
         })
@@ -1334,6 +1340,11 @@ fn push_error(error: push::PushError) -> crate::Error {
         PushError::Store(StoreError::EgressSpent) => {
             crate::ErrorKind::PoolEgressSpent.into()
         }
+        PushError::Io(error)
+            if error.kind() == std::io::ErrorKind::FileTooLarge =>
+        {
+            push_error(PushError::TooLarge)
+        }
         PushError::Io(error) => error.into(),
         PushError::Backend(error) => backend_error(error),
         error => anyhow::Error::new(error),
@@ -1494,7 +1505,10 @@ async fn external_file_source(
         local => {
             let file =
                 tokio::task::spawn_blocking(move || local.open()).await??;
-            PushSource::Copy(Arc::clone(copies).copy(file).await?)
+            let copy = Arc::clone(copies).copy(file).await;
+            PushSource::Copy(
+                copy.map_err(|error| push_error(push::PushError::Io(error)))?,
+            )
         }
     })
 }

@@ -27,6 +27,8 @@ final class Connection {
     private static final int RUN = 5;
     private static final int PAUSE_SAVING = 6;
     private static final int RESUME_SAVING = 7;
+    private static final int OPEN_TCP = 8;
+    private static final int OPEN_UDP = 9;
 
     private static final int ANSWER = 1;
     private static final int REFUSED = 2;
@@ -44,6 +46,7 @@ final class Connection {
     private final OutputStream out;
     private final Closeable ends;
     private final Remote remote;
+    private final byte[] token;
     private final BlockingQueue<Runnable> commands = new LinkedBlockingQueue<>();
 
     /** Guards everything below. */
@@ -57,11 +60,12 @@ final class Connection {
     private boolean ended;
 
     /** Closing {@code ends} ends the connection, and with it the reading. */
-    Connection(DataInputStream in, OutputStream out, Closeable ends, Remote remote) {
+    Connection(DataInputStream in, OutputStream out, Closeable ends, Remote remote, byte[] token) {
         this.in = in;
         this.out = out;
         this.ends = ends;
         this.remote = remote;
+        this.token = token;
     }
 
     /** Returns when the program is gone. */
@@ -144,10 +148,27 @@ final class Connection {
             case RESUME_SAVING:
                 commands.add(() -> answer(number, whenReady(() -> Saving.resume(text))));
                 break;
+            case OPEN_TCP:
+                open(number, () -> Relay.tcp(text, token));
+                break;
+            case OPEN_UDP:
+                open(number, () -> Relay.udp(text, token));
+                break;
             default:
                 answer(number, () -> {
                     throw new IllegalArgumentException("Unknown question " + kind);
                 });
+        }
+    }
+
+    /** On its own thread. When there can be no more of those, only this player cannot come in. */
+    private void open(int number, Question opens) {
+        try {
+            Remote.thread("copal-run player", () -> answer(number, opens));
+        } catch (OutOfMemoryError tooMany) {
+            answer(number, () -> {
+                throw tooMany;
+            });
         }
     }
 

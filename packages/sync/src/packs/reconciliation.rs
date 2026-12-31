@@ -8,6 +8,7 @@ use crate::state::SyncedOptions;
 use anyhow::bail;
 use engine::ErrorKind;
 use engine::instances::content;
+use engine::modrinth_content;
 use engine::state::content_store::{StoredFileHandle, file_path_on_disk};
 use engine::state::{
     ContentItem, ContentItemVersion, ContentSourceKind, InstanceMetadata,
@@ -144,7 +145,7 @@ async fn owns_file(
     }
     let Some(file) = engine::state::instances::adapters::sqlite::content_rows::get_instance_file_by_relative_path(&metadata.instance.id, &placement.path, state.pool()).await? else { return Ok(false); };
     let kind = state
-        .content
+        .content_files
         .content_source_kind_for_project_path(
             &metadata.instance.id,
             &placement.path,
@@ -179,7 +180,7 @@ async fn toggle_pack(
     state: &SyncedOptions,
 ) -> engine::Result<String> {
     Ok(state
-        .content
+        .content_files
         .toggle_disable_project(
             &metadata.instance.id,
             &item.file_path,
@@ -193,7 +194,7 @@ struct PreparedPack {
     compatible: bool,
     version: Option<Version>,
     stored_file: Option<StoredFileHandle>,
-    dependencies: Vec<content::DownloadedProjectVersion>,
+    dependencies: Vec<modrinth_content::DownloadedProjectVersion>,
     conflict: bool,
     deferred: bool,
     owned_previous: bool,
@@ -325,14 +326,14 @@ async fn prepare_pack(
         && !version.dependencies.is_empty()
     {
         let plan = state
-            .content
+            .modrinth_content
             .resolve_install_plan(
                 &metadata.instance.id,
-                content::InstanceInstallProjectRequest {
+                modrinth_content::InstanceInstallProjectRequest {
                     project_id: project.id.clone(),
                     version_id: Some(version.id.clone()),
                     content_type: pack.item.project_type.into(),
-                    selected: content::no_preferences(),
+                    selected: modrinth_content::no_preferences(),
                 },
             )
             .await?;
@@ -345,7 +346,7 @@ async fn prepare_pack(
         for dependency in plan.dependencies {
             prepared.dependencies.push(
                 state
-                    .content
+                    .modrinth_content
                     .download_project_version(
                         &metadata.instance.id,
                         &dependency.version_id,
@@ -480,7 +481,7 @@ async fn apply_pack(
             && prepared.owned_previous
         {
             state
-                .content
+                .content_files
                 .remove_project(instance_id, &previous.path)
                 .await?;
             items.retain(|item| item.file_path != previous.path);
@@ -565,7 +566,7 @@ async fn apply_pack(
     }
     for dependency in prepared.dependencies {
         let dependency_path = state
-            .content
+            .modrinth_content
             .add_downloaded_project_version(
                 instance_id,
                 dependency,
@@ -580,11 +581,11 @@ async fn apply_pack(
         }
     }
     let size = stored_file.size();
-    let sha1 = engine::util::fetch::sha1_file_async(stored_file.path())
+    let sha1 = engine::util::content_hash::sha1_file_async(stored_file.path())
         .await?
         .1;
     let path = state
-        .content
+        .content_files
         .install_stored_file(
             instance_id,
             content::InstallContent {
@@ -608,7 +609,7 @@ async fn apply_pack(
         && prepared.owned_previous
     {
         state
-            .content
+            .content_files
             .remove_project(instance_id, &previous.path)
             .await?;
         items.retain(|item| item.file_path != previous.path);
@@ -706,7 +707,7 @@ async fn apply_instance_inner(
         preparation
             .run(library, async {
                 let items = state
-                    .content
+                    .modrinth_content
                     .list_pack_content(&metadata.instance.id)
                     .await?;
                 let ids = items
@@ -878,7 +879,9 @@ async fn apply_instance_inner(
             items = preparation
                 .run(
                     library,
-                    state.content.list_pack_content(&metadata.instance.id),
+                    state
+                        .modrinth_content
+                        .list_pack_content(&metadata.instance.id),
                 )
                 .await?;
         }
@@ -909,7 +912,7 @@ async fn apply_instance_inner(
                 .await?
         {
             state
-                .content
+                .content_files
                 .remove_project(&metadata.instance.id, &placement.path)
                 .await?;
             engine::changes::content(state.pool(), &metadata.instance.id);
@@ -1017,7 +1020,10 @@ async fn capture_after_change(
     }
     let items = preparation
         .run(&library, async {
-            let items = state.content.list_pack_content(instance_id).await?;
+            let items = state
+                .modrinth_content
+                .list_pack_content(instance_id)
+                .await?;
             super::selection_compatibility::warm(&metadata, &items, state)
                 .await?;
             Ok(items)

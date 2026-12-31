@@ -1,11 +1,11 @@
-use super::{Content, ContentError};
+use super::{ContentError, ContentFiles};
 use crate::state::content_store::{
     FileContent, InstanceFileStatus, InstanceFileStorage, content_file_path,
     file_path_on_disk,
 };
 use crate::state::instances::adapters::{filesystem, sqlite};
 use crate::state::instances::{Instance, InstanceFile, RecordError};
-use crate::state::{InstanceInstallStage, ModLoader, ProjectType};
+use crate::state::{ModLoader, ProjectType};
 use crate::util::server_files;
 use chrono::Utc;
 use copal_files::Folder;
@@ -15,7 +15,7 @@ use uuid::Uuid;
 
 use super::change::{ContentChange, ContentChangeResult, InstanceContent};
 
-impl Content {
+impl ContentFiles {
     pub(crate) async fn sync_content_files(
         &self,
         instance_id: &str,
@@ -40,11 +40,7 @@ impl Content {
             self,
             |instance_content| async move {
                 let instance = instance_content.instance();
-                if matches!(
-                    instance.install_stage,
-                    InstanceInstallStage::MinecraftInstalling
-                        | InstanceInstallStage::PackInstalling
-                ) {
+                if instance.install_stage.is_installing() {
                     let files = sqlite::content_rows::get_instance_files(
                         &instance.id,
                         &self.pool,
@@ -53,7 +49,7 @@ impl Content {
                     return Ok(ControlFlow::Break(files));
                 }
                 let snapshot = filesystem::scan_content_files(
-                    &self.directories.instances_dir(),
+                    &self.folders.instances,
                     &instance.path,
                 )?
                 .into_iter()
@@ -119,11 +115,7 @@ impl Content {
 
         InstanceContent::with(&instance.id, self, |instance_content| async move {
     let instance = instance_content.instance();
-    if matches!(
-        instance.install_stage,
-        InstanceInstallStage::MinecraftInstalling
-            | InstanceInstallStage::PackInstalling
-    ) {
+    if instance.install_stage.is_installing() {
         return Ok(sqlite::content_rows::get_instance_files(
             &instance.id,
             &self.pool,
@@ -131,7 +123,7 @@ impl Content {
         .await?);
     }
     let running =
-        self.process_manager.is_running(&instance.id).await?;
+        self.running.is_running(&instance.id).await;
     let renamed =
         !running && self.reconcile_instance_renames(instance).await?;
     let mut existing =
@@ -146,7 +138,7 @@ impl Content {
     .map(|binding| (binding.file_id.clone(), binding))
     .collect::<HashMap<_, _>>();
     let scanned = filesystem::scan_content_files(
-        &self.directories.instances_dir(),
+        &self.folders.instances,
         &instance.path,
     )?;
     let normalized = self.normalize_legacy_content_files(
@@ -364,7 +356,7 @@ impl Content {
         .await?;
     if changed {
         crate::state::mark_shared_instance_stale(&instance.id, &self.pool).await?;
-        crate::changes::paths(&self.pool, &self.feeds,
+        crate::changes::paths(&self.pool, &self.changed_paths,
             &instance.id,
             changed_paths,
         );
@@ -437,7 +429,7 @@ impl Content {
             return Ok(false);
         }
         let scanned = filesystem::scan_content_files(
-            &self.directories.instances_dir(),
+            &self.folders.instances,
             &instance.path,
         )?;
         let mut renames = Vec::new();
@@ -558,7 +550,7 @@ fn is_content_unchanged(
         && candidate.missing == previous.missing
 }
 
-impl Content {
+impl ContentFiles {
     pub(super) async fn normalize_legacy_content_files(
         &self,
         instance: &Instance,
@@ -588,11 +580,8 @@ impl Content {
                 continue;
             }
             let opposite = file_path_on_disk(canonical, !scanned.enabled);
-            let opposite = self
-                .directories
-                .instances_dir()
-                .join(&instance.path)
-                .join(opposite);
+            let opposite =
+                self.folders.instances.join(&instance.path).join(opposite);
             match tokio::fs::symlink_metadata(opposite).await {
                 Ok(_) => continue,
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
@@ -646,7 +635,7 @@ pub(crate) fn project_type_for_file(
     filesystem::project_type_from_relative_path(&file.relative_path)
 }
 
-impl Content {
+impl ContentFiles {
     /// A server's addon files on disk, registered so the content routes find them. The rows a pack
     /// install keeps (configs, client-only files, sides) are its own, and are left alone.
     async fn sync_server_content_files(
@@ -661,7 +650,7 @@ impl Content {
                 )
                 .await?
                 .map_or(ModLoader::Vanilla, |set| set.loader);
-                let dir = self.directories.instances_dir().join(&instance.path);
+                let dir = self.folders.instances.join(&instance.path);
                 let existing = sqlite::content_rows::get_instance_files(
                     &instance.id,
                     &self.pool,
@@ -774,7 +763,7 @@ impl Content {
         if !changed_paths.is_empty() {
             crate::changes::paths(
                 &self.pool,
-                &self.feeds,
+                &self.changed_paths,
                 &instance.id,
                 changed_paths,
             );

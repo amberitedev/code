@@ -55,7 +55,7 @@ export const onCore = (name: string, fields: Partial<Server> = {}): ServerOnCore
 		serverId: name,
 		name,
 		ownerId: 'me',
-		net: { ip: null, port: 25565, outside: null, gamePort: 25565 },
+		net: { ip: null, port: 25565, outside: null, gamePort: 25565, onThisComputer: false },
 		installing: false,
 		needsSetup: false,
 		loader: 'fabric',
