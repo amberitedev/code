@@ -502,7 +502,6 @@ pub fn error_code(error: &Error) -> &'static str {
         record_error_code(error)
     } else if error.chain().any(|cause| file_error(cause).is_some())
         || matches!(error.downcast_ref(), Some(IconError::Files(_)))
-        || matches!(error.downcast_ref(), Some(ProjectTypeError::Io(_)))
     {
         "filesystem_error"
     } else if let Some(error) = servers {
@@ -541,6 +540,9 @@ fn file_error<'a>(
     error: &'a (dyn std::error::Error + 'static),
 ) -> Option<&'a std::io::Error> {
     if let Some(FilesError::Io(io)) = error.downcast_ref() {
+        return Some(io);
+    }
+    if let Some(ProjectTypeError::Io(io)) = error.downcast_ref() {
         return Some(io);
     }
     let path = match (
@@ -701,10 +703,14 @@ mod tests {
     }
 
     #[test]
-    fn a_java_folder_that_cannot_be_written_is_a_permission_error() {
-        let denied = std::io::Error::from(std::io::ErrorKind::PermissionDenied);
-        let error =
-            Error::new(copal_run::JavaError::Io(denied)).context("Java 21");
-        assert_eq!(error_code(&error), "permission_denied");
+    fn a_denied_file_is_found_inside_our_own_errors() {
+        let denied =
+            || std::io::Error::from(std::io::ErrorKind::PermissionDenied);
+        for error in [
+            Error::new(copal_run::JavaError::Io(denied())).context("Java 21"),
+            Error::new(ProjectTypeError::Io(denied())),
+        ] {
+            assert_eq!(error_code(&error), "permission_denied", "{error:?}");
+        }
     }
 }
