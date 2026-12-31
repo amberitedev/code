@@ -927,6 +927,21 @@ async fn install_shared_instance_base(
     worlds: &NewWorlds,
 ) -> crate::Result<()> {
     if let Some(modpack) = data.modpack.clone() {
+        // The share has its own of these and the update does not write them, so the pack's would
+        // stay over the player's.
+        let written: HashSet<_> = data
+            .external_files
+            .iter()
+            .map(|file| &file.file_name)
+            .collect();
+        let shared = data.applied_files.iter();
+        worlds.keep(
+            shared
+                .filter(|file| file.file_type == CONFIG_FILE_TYPE)
+                .map(|file| &file.file_name)
+                .filter(|path| !written.contains(path))
+                .map(String::as_str),
+        );
         state
             .instances
             .edit(

@@ -917,7 +917,7 @@ async fn install_zipped_mrpack_files_with_reporter_inner(
                     "Skipping modpack override with an unsupported path: {filename}"
                 );
             }
-            let world_is_there = filename
+            let goes_nowhere = filename
                 .strip_prefix("overrides/")
                 .or_else(|| filename.strip_prefix("client-overrides/"))
                 .is_some_and(|path| worlds.goes(path) == Goes::Nowhere);
@@ -925,7 +925,7 @@ async fn install_zipped_mrpack_files_with_reporter_inner(
                 && !shadowed_sync_override
                 && !ignored_servers
                 && !unsupported_path
-                && !world_is_there)
+                && !goes_nowhere)
                 .then(|| (index, file.clone()))
         })
         .collect::<Vec<_>>();

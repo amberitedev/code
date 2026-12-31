@@ -334,12 +334,14 @@ async fn get_shared_instance_update_preview_inner(
     };
 
     // A newer version with nothing a player runs, such as one that only changed server-only
-    // mods, is not offered. The member takes it with the next update that matters to them.
+    // mods, is not offered. The member takes it with the next update that matters to them. An owner
+    // gets it, as they cannot push before they have it.
     Ok(Some(SharedInstanceUpdatePreview {
         shared_instance_id: attachment.id,
         current_version: attachment.applied_version,
         latest_version: version.version,
-        update_available: !diffs.is_empty(),
+        update_available: !diffs.is_empty()
+            || (newer && !attachment.role.is_member()),
         diffs,
     }))
 }

@@ -789,6 +789,24 @@ async fn a_version_confirmed_after_its_push_failed_is_the_owners() {
     assert!(behind.contains("a newer version"), "{behind}");
 }
 
+/// They cannot push before they have it, so it is offered with nothing to show too.
+#[tokio::test]
+async fn an_owner_is_offered_every_version_from_their_other_computer() {
+    let dir = tempfile::tempdir().unwrap();
+    let fake = FakeBackend::default();
+    fake.share::<GetShare>(2, "1.21.1", "fabric");
+    let (engine, _) = host(dir.path(), Some(&reads(&fake).await), true).await;
+    attach(&engine, SharedInstanceRole::Owner).await;
+    let preview = crate::api::instance::get_shared_instance_update_preview(
+        &engine, "mine",
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert!(preview.diffs.is_empty());
+    assert!(preview.update_available);
+}
+
 /// The bug this guards: a push whose answer was lost left the owner behind the version it made.
 #[tokio::test]
 async fn a_version_whose_answer_was_lost_is_the_owners() {

@@ -50,8 +50,8 @@ struct SharedInstanceUpdateRollback {
     /// beside them.
     #[serde(default)]
     addon_folders: Vec<String>,
-    /// Without the ones of the version it is put back to, the next update takes every config for
-    /// new and writes over the player's.
+    /// Without the ones of the version it is put back to, the next update takes every config for the
+    /// player's own and leaves out what changed in the share.
     #[serde(default)]
     applied_share: Option<AppliedFiles>,
     /// The files the player locked, by id.
