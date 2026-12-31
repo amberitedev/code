@@ -17,7 +17,7 @@ use super::{
 };
 use crate::{
     CoreRpcs,
-    access::{Caller, Peer, activity},
+    access::{Caller, Peer, activity, local::Local},
     core_rpcs::{
         CreateServer, CreateServerError, CreateServerSuccess, DeleteServer,
         DeleteServerError, EditServer, EditServerError, InstallLoader,
@@ -67,6 +67,7 @@ impl Core {
     + Send
     + use<> {
         let core = self.clone();
+        let local = call.client().get::<Local>().is_some();
         let peer = call.client().get::<Peer>().copied();
         let caller = {
             let core = self.clone();
@@ -75,7 +76,7 @@ impl Core {
         checked(
             async move {
                 caller.await?;
-                Ok(on_this_computer(peer).await)
+                Ok(local || on_this_computer(peer).await)
             },
             move |here| {
                 let sql = core.engine.pool().clone();

@@ -241,6 +241,8 @@ async fn an_app_on_this_computer_is_told_so() {
         let client: Client = rpc_socket(&router, Some(&token)).await.unwrap();
         servers(&client).await[0].net.on_this_computer
     };
+    let cli = core.local().await;
+    assert!(servers(&cli).await[0].net.on_this_computer);
     let own = connect::public_ip::local_ipv4().expect("a network");
     assert!(from(own.into()).await);
     assert!(!from("192.0.2.7".parse().unwrap()).await);
