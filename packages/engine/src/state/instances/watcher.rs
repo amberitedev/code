@@ -167,12 +167,11 @@ impl Watching {
                 changes.note_all(&self.folder);
             }
             Source::Own => {
-                match (self.watched_name(&path), kind) {
-                    (Some(name), Kind::Created) => self.open_inside(name).await,
-                    (Some(name), Kind::Removed) => {
-                        self.inside.remove(name);
-                    }
-                    _ => {}
+                // Also when it went: macOS tells last of the removal of one that was made again.
+                if kind != Kind::Updated
+                    && let Some(name) = self.watched_name(&path)
+                {
+                    self.open_inside(name).await;
                 }
                 changes.note(&path, kind);
             }
@@ -405,7 +404,32 @@ fn queue_content_sync(instance_id: String, state: Arc<Engine>) {
     });
 }
 
+/// A Mac program may have 256 files open unless it asks for more, and notify watches a twelfth as
+/// many folders: those of about three instances.
+#[cfg(unix)]
+fn allow_many_watches() {
+    use rustix::process::{Resource, Rlimit, getrlimit, setrlimit};
+
+    // The most that macOS documents for `setrlimit`.
+    const OPEN_MAX: u64 = 10240;
+    let limit = getrlimit(Resource::Nofile);
+    let wanted = limit.maximum.map_or(OPEN_MAX, |most| most.min(OPEN_MAX));
+    let is_low = limit.current.is_some_and(|current| current < wanted);
+    if !cfg!(target_os = "macos") || !is_low {
+        return;
+    }
+    let raised = Rlimit {
+        current: Some(wanted),
+        ..limit
+    };
+    if let Err(error) = setrlimit(Resource::Nofile, raised) {
+        tracing::warn!("Only a few instances can be watched: {error}");
+    }
+}
+
 pub(crate) fn init_watcher() -> (FileWatcher, Receiver<Changes>) {
+    #[cfg(unix)]
+    allow_many_watches();
     let (changes, told) = channel(1);
     let watcher = FileWatcher {
         watching: FiberMap::new(),
