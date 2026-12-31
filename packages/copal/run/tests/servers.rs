@@ -50,6 +50,12 @@ macro_rules! servers {
                 super::run($folder, &ONE_AT_A_TIME, super::stops_when_nobody_is_connected).await;
             }
 
+            #[cfg(windows)]
+            #[tokio::test]
+            async fn connects_over_pipes() {
+                super::run($folder, &ONE_AT_A_TIME, super::connects_over_pipes).await;
+            }
+
             #[cfg(target_os = "linux")]
             #[tokio::test]
             async fn a_cut_write_leaves_the_old_data() {
@@ -424,6 +430,32 @@ fn chunks(world: &Path) -> usize {
             .count()
     });
     held.sum()
+}
+
+/// Our own user may use the pipes of a sandbox too, so this needs none.
+#[cfg(windows)]
+async fn connects_over_pipes(name: &'static str) {
+    let test = Test::new(name);
+    let start = test.launch(Duration::ZERO).sandbox("S-1-15-3-1");
+    let server = start.start().await.unwrap();
+    test.wait(&server, "take a connection", async |server| {
+        server.state().await.is_ok()
+    })
+    .await;
+    let mut events = server.events().await.unwrap();
+    test.hear(&mut events, Event::State(State::Ready)).await;
+    assert!(server.run("list").await.unwrap().contains("There are 0"));
+
+    // Another program at the same time, which only has the run folder.
+    let found = Server::find(&test.run_folder()).await.unwrap().unwrap();
+    assert!(!found.run("help").await.unwrap().is_empty());
+    drop(server);
+    // The connection we dropped ends, and the other one goes on.
+    while events.next().await.is_some() {}
+    found.stop().await.unwrap();
+    test.wait(&found, "stop", async |server| !server.is_running().unwrap())
+        .await;
+    assert_eq!(test.ended().await, End::Stopped);
 }
 
 /// What a power cut does to a file that is being written, without the power cut.

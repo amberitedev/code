@@ -20,6 +20,8 @@ use crate::{
     process::{CannotTell, Process},
     remote::{Remote, most},
 };
+#[cfg(windows)]
+use crate::{dial::over_pipe, pipe::is_one_sandbox};
 
 /// What the agent has to know. With the token in it, and not in Java's arguments, which every program
 /// can see and which crash reports have in them.
@@ -90,6 +92,8 @@ pub struct Start {
     idle_stop: Duration,
     force_stop: Duration,
     output_limit: u64,
+    #[cfg(windows)]
+    sandbox: Option<String>,
 }
 
 impl Start {
@@ -108,6 +112,8 @@ impl Start {
             idle_stop: Duration::from_mins(10),
             force_stop: Duration::from_mins(5),
             output_limit: 16 * 1024 * 1024,
+            #[cfg(windows)]
+            sandbox: None,
         }
     }
 
@@ -155,6 +161,16 @@ impl Start {
     /// itself and by Paper since 26.4.
     pub fn output_limit(mut self, bytes: u64) -> Self {
         self.output_limit = bytes;
+        self
+    }
+
+    /// For a server that you start in a Windows sandbox, with [`start_with`](Self::start_with).
+    /// `sid` is what only this sandbox has: that of its AppContainer, or of a capability when more
+    /// programs share that. The server then connects to you over pipes that only it and your own user
+    /// can open, as a sandbox cannot reach 127.0.0.1 unless an administrator allows it.
+    #[cfg(windows)]
+    pub fn sandbox(mut self, sid: impl Into<String>) -> Self {
+        self.sandbox = Some(sid.into());
         self
     }
 
@@ -249,6 +265,11 @@ impl Start {
             most(self.output_limit.into()),
             self.game,
         );
+        #[cfg(windows)]
+        if let Some(sandbox) = &self.sandbox {
+            is_one_sandbox(sandbox)?;
+            let _ = writeln!(settings, "sandbox={sandbox}");
+        }
         write_private(&run_folder.join(SETTINGS), &settings)?;
 
         let mut option = OsString::from("-javaagent:");
@@ -505,7 +526,7 @@ impl Server {
     async fn connect(&self) -> Result<Remote, RemoteError> {
         let run_folder = self.run_folder.clone();
         let process = self.process.clone();
-        let token = blocking(move || {
+        let settings = blocking(move || {
             if !run_folder.join(LOADED).exists() {
                 return Ok(None);
             }
@@ -514,21 +535,25 @@ impl Server {
             if !process.is_running().map_err(io::Error::other)? {
                 return Ok(None);
             }
-            let token =
-                |line: &str| line.strip_prefix("token=").map(str::to_owned);
-            io::Result::Ok(
-                settings
-                    .as_deref()
-                    .and_then(|settings| settings.lines().find_map(token)),
-            )
+            io::Result::Ok(settings)
         });
-        let token = token.await?.ok_or(RemoteError::Unreachable)?;
-        let invitation = Invitation::leave(&self.run_folder).await?;
-        let answered = invitation.answered(&token);
-        let stream = clock::timeout(CONNECTS_WITHIN, answered)
+        let settings = settings.await?.ok_or(RemoteError::Unreachable)?;
+        let setting =
+            |name| settings.lines().find_map(|line| line.strip_prefix(name));
+        let token = setting("token=").ok_or(RemoteError::Unreachable)?;
+        let connects = async {
+            #[cfg(windows)]
+            if let Some(sandbox) = setting("sandbox=") {
+                let stream =
+                    over_pipe(&self.run_folder, sandbox, token).await?;
+                return Ok(Remote::over(stream));
+            }
+            let invitation = Invitation::leave(&self.run_folder).await?;
+            io::Result::Ok(Remote::over(invitation.answered(token).await?))
+        };
+        Ok(clock::timeout(CONNECTS_WITHIN, connects)
             .await
-            .map_err(|_| RemoteError::Unreachable)??;
-        Ok(Remote::over(stream))
+            .map_err(|_| RemoteError::Unreachable)??)
     }
 }
 

@@ -1,9 +1,9 @@
 package copal.run.agent;
 
+import java.io.Closeable;
 import java.io.DataInputStream;
 import java.io.IOException;
 import java.io.OutputStream;
-import java.net.Socket;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayDeque;
@@ -40,8 +40,9 @@ final class Connection {
 
     private static final Runnable END = () -> {};
 
-    private final Socket socket;
     private final DataInputStream in;
+    private final OutputStream out;
+    private final Closeable ends;
     private final Remote remote;
     private final BlockingQueue<Runnable> commands = new LinkedBlockingQueue<>();
 
@@ -55,9 +56,11 @@ final class Connection {
     private boolean busy;
     private boolean ended;
 
-    Connection(Socket socket, DataInputStream in, Remote remote) {
-        this.socket = socket;
+    /** Closing {@code ends} ends the connection, and with it the reading. */
+    Connection(DataInputStream in, OutputStream out, Closeable ends, Remote remote) {
         this.in = in;
+        this.out = out;
+        this.ends = ends;
         this.remote = remote;
     }
 
@@ -78,6 +81,8 @@ final class Connection {
             Events.forget(this);
             remote.count(-1);
             end();
+            // Whoever connects next may have asked for the opposite by the time these would run.
+            commands.clear();
             commands.add(END);
         }
     }
@@ -210,10 +215,13 @@ final class Connection {
 
     /** The only one that writes, and that closes the connection. */
     private void send() {
-        try (Socket open = socket;
-                OutputStream out = open.getOutputStream()) {
-            for (byte[] next = next(); next != null; next = next()) {
-                out.write(next);
+        try {
+            try {
+                for (byte[] next = next(); next != null; next = next()) {
+                    out.write(next);
+                }
+            } finally {
+                ends.close();
             }
         } catch (IOException | InterruptedException gone) {
             // Closing it ends serve() too.

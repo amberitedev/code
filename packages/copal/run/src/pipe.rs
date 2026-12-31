@@ -27,7 +27,7 @@ use windows_sys::Win32::{
 };
 
 /// How long the second half may take. Java opens it right after the first.
-const SECOND_HALF: Duration = Duration::from_secs(5);
+const SECOND_HALF: Duration = Duration::from_secs(1);
 
 /// These two mean every sandbox.
 const ANY_SANDBOX: [&str; 2] = ["S-1-15-2-1", "S-1-15-2-2"];
@@ -43,21 +43,12 @@ impl Pipe {
     /// cannot make a pipe by such a name itself.
     pub fn listen(name: &str, sandbox: &str) -> io::Result<Self> {
         // It would end up between the permissions below.
-        if ANY_SANDBOX.contains(&sandbox)
-            || !sandbox.starts_with("S-1-15-")
-            || !sandbox[4..]
-                .bytes()
-                .all(|b| b.is_ascii_digit() || b == b'-')
-        {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                format!("{sandbox} is not the SID of one sandbox"),
-            ));
-        }
-        // Windows asks for both in a sandbox: its user and its SID. The last part lets a program of
-        // low integrity write, which everything in a sandbox is.
+        is_one_sandbox(sandbox)?;
+        // Windows asks for both in a sandbox: its user and its SID. `OW` is the owner, who could
+        // change all this otherwise, and every sandbox runs as our user. The last part lets a program
+        // of low integrity write, which everything in a sandbox is.
         let allowed = format!(
-            "D:P(A;;GRGW;;;{sandbox})(A;;GRGW;;;{})S:(ML;;NW;;;LW)",
+            "D:P(A;;GRGW;;;{sandbox})(A;;GRGW;;;{})(A;;RC;;;OW)S:(ML;;NW;;;LW)",
             our_user()?
         );
         let mut security = SECURITY_ATTRIBUTES {
@@ -114,6 +105,19 @@ impl Pipe {
         }
         Ok(tokio::io::join(self.from_them, self.to_them))
     }
+}
+
+pub fn is_one_sandbox(sid: &str) -> io::Result<()> {
+    if ANY_SANDBOX.contains(&sid)
+        || !sid.starts_with("S-1-15-")
+        || !sid[4..].bytes().all(|b| b.is_ascii_digit() || b == b'-')
+    {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            format!("{sid} is not the SID of one sandbox"),
+        ));
+    }
+    Ok(())
 }
 
 /// Windows allocated it for us.

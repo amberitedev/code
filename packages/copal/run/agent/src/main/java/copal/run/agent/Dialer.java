@@ -3,6 +3,7 @@ package copal.run.agent;
 import java.io.DataInputStream;
 import java.io.File;
 import java.io.IOException;
+import java.io.OutputStream;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.Proxy;
@@ -16,8 +17,8 @@ import java.util.Set;
 
 /**
  * Connects to every program that asks for it with a note in the run folder: an empty file named
- * {@code dial-<port>-<random>}. We connect to them because nobody can connect to a program in a
- * Windows sandbox. {@code src/dial.rs} is the other end.
+ * {@code dial-<port>-<random>}, or {@code dial-pipe-<random>} for a {@link Pipe}. We connect to them
+ * because nobody can connect to a program in a Windows sandbox. {@code src/dial.rs} is the other end.
  */
 final class Dialer {
     private static final String NOTE = "dial-";
@@ -70,24 +71,14 @@ final class Dialer {
     }
 
     private void answer(String note) {
-        int port;
-        try {
-            port = Integer.parseInt(note.split("-")[1]);
-        } catch (RuntimeException notOurs) {
-            return;
-        }
+        String[] where = note.split("-");
         for (int attempt = 0; attempt < ATTEMPTS && new File(folder, note).exists(); attempt++) {
-            // Not through a proxy that somebody set for all of Java.
-            try (Socket socket = new Socket(Proxy.NO_PROXY)) {
-                InetAddress here = InetAddress.getByAddress(new byte[] {127, 0, 0, 1});
-                socket.connect(new InetSocketAddress(here, port), CONNECT_MILLIS);
-                socket.setTcpNoDelay(true);
-                socket.setSoTimeout(PROVE_MILLIS);
-                DataInputStream in = new DataInputStream(socket.getInputStream());
-                byte[] address = ByteBuffer.allocate(2).putShort((short) port).array();
-                Proof.prove(in, socket.getOutputStream(), address, token);
-                socket.setSoTimeout(0);
-                new Connection(socket, in, remote).serve();
+            try {
+                if (where[1].equals("pipe")) {
+                    overPipe("copal-run-" + where[2]);
+                } else {
+                    overTcp(Integer.parseInt(where[1]));
+                }
                 return;
             } catch (IOException | GeneralSecurityException | RuntimeException notThem) {
                 try {
@@ -96,6 +87,30 @@ final class Dialer {
                     return;
                 }
             }
+        }
+    }
+
+    private void overTcp(int port) throws IOException, GeneralSecurityException {
+        // Not through a proxy that somebody set for all of Java.
+        try (Socket socket = new Socket(Proxy.NO_PROXY)) {
+            InetAddress here = InetAddress.getByAddress(new byte[] {127, 0, 0, 1});
+            socket.connect(new InetSocketAddress(here, port), CONNECT_MILLIS);
+            socket.setTcpNoDelay(true);
+            socket.setSoTimeout(PROVE_MILLIS);
+            DataInputStream in = new DataInputStream(socket.getInputStream());
+            OutputStream out = socket.getOutputStream();
+            Proof.prove(in, out, ByteBuffer.allocate(2).putShort((short) port).array(), token);
+            socket.setSoTimeout(0);
+            new Connection(in, out, socket, remote).serve();
+        }
+    }
+
+    /** A program of our own user could be behind it and say nothing. That costs one thread, until it ends. */
+    private void overPipe(String name) throws IOException, GeneralSecurityException {
+        try (Pipe pipe = new Pipe(name)) {
+            DataInputStream in = new DataInputStream(pipe.in);
+            Proof.prove(in, pipe.out, name.getBytes(StandardCharsets.UTF_8), token);
+            new Connection(in, pipe.out, pipe.out, remote).serve();
         }
     }
 }
