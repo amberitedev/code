@@ -232,9 +232,6 @@ pub const LIST: &str = "core:servers";
 /// How long Java may take to load before it can be asked to stop.
 const REACHABLE_WITHIN: Duration = Duration::from_secs(20);
 
-/// What copal-run calls the file with everything a server prints, in its run folder.
-const OUTPUT: &str = "output.log";
-
 /// How many console lines a crash keeps.
 const CRASH_LINES: usize = 50;
 
@@ -712,7 +709,7 @@ impl Servers {
             return Err(ServerError::AlreadyRunning);
         }
         // What an earlier run printed must not be mistaken for why this one fails.
-        if_present(std::fs::remove_file(run_folder.join(OUTPUT)))?;
+        if_present(std::fs::remove_file(Output::file(&run_folder)))?;
         server_rows::start_run(&self.db, id, run_id, now()).await?;
         match java::start(launch, &run_folder, run_as).await {
             Ok(java) => Ok(java),
@@ -1266,7 +1263,7 @@ async fn last_lines(paths: &Paths, id: &str) -> Vec<String> {
 
 /// When a server last printed something, in unix seconds.
 fn last_printed(paths: &Paths, id: &str) -> Option<i64> {
-    let output = paths.minecraft(id).join(OUTPUT);
+    let output = Output::file(&paths.minecraft(id));
     let printed = std::fs::symlink_metadata(output).ok()?.modified().ok()?;
     let since = printed.duration_since(UNIX_EPOCH).ok()?;
     i64::try_from(since.as_secs()).ok()
@@ -1550,9 +1547,9 @@ mod tests {
     #[tokio::test]
     async fn a_run_that_ended_without_core_is_recorded_when_it_starts() {
         let (_dir, paths, db) = left_running().await;
-        std::fs::create_dir_all(paths.minecraft("a")).unwrap();
-        std::fs::write(paths.minecraft("a").join(OUTPUT), "booting\nboom\n")
-            .unwrap();
+        let output = Output::file(&paths.minecraft("a"));
+        std::fs::create_dir_all(output.parent().unwrap()).unwrap();
+        std::fs::write(output, "booting\nboom\n").unwrap();
 
         let servers = Servers::open_for_test(paths, db.clone()).await;
         assert_eq!(servers.phase("a"), None);

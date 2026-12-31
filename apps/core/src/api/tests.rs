@@ -576,8 +576,8 @@ async fn console_lines_stream_from_the_last_ones() {
     let core = core().await;
     let owner = core.client(&core.sign_in("owner").await).await;
     let run_folder = core.state.servers.paths().minecraft(&core.server);
-    let log = run_folder.join("output.log");
-    std::fs::create_dir_all(&run_folder).unwrap();
+    let log = copal_run::Output::file(&run_folder);
+    std::fs::create_dir_all(log.parent().unwrap()).unwrap();
     std::fs::write(&log, "[Server thread/INFO]: Done\n").unwrap();
     let mut console = owner.stream(WatchConsole {
         server_id: core.server.clone(),

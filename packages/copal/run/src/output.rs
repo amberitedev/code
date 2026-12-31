@@ -13,6 +13,8 @@ use tokio::{
 
 use crate::files::{blocking, found, open_plain};
 
+/// The only folder in a run folder where Java writes.
+pub const JAVA_FOLDER: &str = "java";
 pub const OUTPUT: &str = "output.log";
 /// What `OUTPUT` held before it started over.
 pub const EARLIER: &str = "output.earlier.log";
@@ -38,11 +40,16 @@ pub struct Output {
 }
 
 impl Output {
+    /// The file with everything the server in `run_folder` prints.
+    pub fn file(run_folder: &Path) -> PathBuf {
+        run_folder.join(JAVA_FOLDER).join(OUTPUT)
+    }
+
     /// Starts `lines` lines before the end of what the server in `run_folder` printed so far.
     pub async fn last(run_folder: &Path, lines: usize) -> io::Result<Self> {
         let mut output = Self {
-            current: run_folder.join(OUTPUT),
-            earlier: run_folder.join(EARLIER),
+            current: Self::file(run_folder),
+            earlier: run_folder.join(JAVA_FOLDER).join(EARLIER),
             in_earlier: false,
             offset: 0,
             mark: Vec::new(),
@@ -197,12 +204,13 @@ mod tests {
 
     #[tokio::test]
     async fn follows_a_file_that_starts_over_without_losing_a_line() {
-        let folder = std::env::temp_dir()
+        let run_folder = std::env::temp_dir()
             .join(format!("copal-run-output-{}", std::process::id()));
+        let folder = run_folder.join(JAVA_FOLDER);
         fs::create_dir_all(&folder).unwrap();
         print(&folder, "one\ntwo\r\nthree\nhal");
 
-        let mut output = Output::last(&folder, 2).await.unwrap();
+        let mut output = Output::last(&run_folder, 2).await.unwrap();
         assert_eq!(output.read().await.unwrap(), ["two", "three"]);
         assert!(output.read().await.unwrap().is_empty());
         print(&folder, "f\nunread\n");
@@ -210,9 +218,9 @@ mod tests {
         // Longer than the place we stopped at, so its length does not give it away.
         fs::write(folder.join(OUTPUT), "a new file, longer than the old one\n")
             .unwrap();
-        let mut last = Output::last(&folder, 3).await.unwrap();
+        let mut last = Output::last(&run_folder, 3).await.unwrap();
         assert_eq!(last.read().await.unwrap(), ["half", "unread"]);
-        let mut all = Output::last(&folder, usize::MAX).await.unwrap();
+        let mut all = Output::last(&run_folder, usize::MAX).await.unwrap();
         let earlier = ["one", "two", "three", "half", "unread"];
         assert_eq!(all.read().await.unwrap(), earlier);
         assert_eq!(
@@ -231,7 +239,7 @@ mod tests {
         {
             fs::write(folder.join(EARLIER), earlier).unwrap();
             fs::write(folder.join(OUTPUT), current).unwrap();
-            let mut last = Output::last(&folder, 2).await.unwrap();
+            let mut last = Output::last(&run_folder, 2).await.unwrap();
             assert_eq!(last.read().await.unwrap(), ["three", "four"]);
         }
 
@@ -240,10 +248,10 @@ mod tests {
         fs::write(folder.join(OUTPUT), "another run\n").unwrap();
         assert_eq!(output.read().await.unwrap(), ["another run"]);
 
-        let mut all = Output::last(&folder, usize::MAX).await.unwrap();
+        let mut all = Output::last(&run_folder, usize::MAX).await.unwrap();
         assert_eq!(all.read().await.unwrap(), ["another run"]);
         assert!(
-            Output::last(&folder, 0)
+            Output::last(&run_folder, 0)
                 .await
                 .unwrap()
                 .read()
@@ -256,6 +264,6 @@ mod tests {
         all.offset = 1000;
         all.mark.clear();
         assert_eq!(all.read().await.unwrap(), ["another run"]);
-        fs::remove_dir_all(&folder).unwrap();
+        fs::remove_dir_all(&run_folder).unwrap();
     }
 }

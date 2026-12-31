@@ -29,7 +29,7 @@ use crate::pipe::Pipe;
 /// What the name of a note starts with.
 pub const NOTE: &str = "dial-";
 
-/// Asks the server in a run folder to connect. Dropping it takes the note away.
+/// Asks the server that reads `agent_folder` to connect. Dropping it takes the note away.
 pub struct Invitation {
     listener: TcpListener,
     port: u16,
@@ -41,8 +41,8 @@ struct Note(PathBuf);
 impl Note {
     /// All of it is in the name, so the server never reads half of it, nor needs to be allowed to
     /// read a file of ours.
-    async fn leave(run_folder: &Path, says: &str) -> io::Result<Self> {
-        let note = run_folder.join(format!("{NOTE}{says}"));
+    async fn leave(agent_folder: &Path, says: &str) -> io::Result<Self> {
+        let note = agent_folder.join(format!("{NOTE}{says}"));
         // Made in there, so that it is also taken away when nobody waits for it any more.
         blocking(move || create_new(&note).map(|_| Self(note))).await
     }
@@ -55,7 +55,7 @@ impl Drop for Note {
 }
 
 impl Invitation {
-    pub async fn leave(run_folder: &Path) -> io::Result<Self> {
+    pub async fn leave(agent_folder: &Path) -> io::Result<Self> {
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await?;
         let port = listener.local_addr()?.port();
         // Nobody can know the name before it is there.
@@ -64,7 +64,7 @@ impl Invitation {
         Ok(Self {
             listener,
             port,
-            _note: Note::leave(run_folder, &says).await?,
+            _note: Note::leave(agent_folder, &says).await?,
         })
     }
 
@@ -110,7 +110,7 @@ const PROVES_WITHIN: Duration = Duration::from_secs(2);
 /// is for one, so when another program of our user opens it first, the server gets a new one.
 #[cfg(windows)]
 pub async fn over_pipe(
-    run_folder: &Path,
+    agent_folder: &Path,
     sandbox: &str,
     token: &str,
 ) -> io::Result<impl AsyncRead + AsyncWrite + use<>> {
@@ -118,7 +118,8 @@ pub async fn over_pipe(
         let random = format!("{:032x}", u128::from_le_bytes(random()?));
         let name = format!("copal-run-{random}");
         let pipe = Pipe::listen(&name, sandbox)?;
-        let _note = Note::leave(run_folder, &format!("pipe-{random}")).await?;
+        let _note =
+            Note::leave(agent_folder, &format!("pipe-{random}")).await?;
         let Ok(mut stream) = pipe.opened().await else {
             continue;
         };

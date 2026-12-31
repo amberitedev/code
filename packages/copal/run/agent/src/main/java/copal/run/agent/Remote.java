@@ -20,15 +20,15 @@ final class Remote {
         forceMillis = Long.parseLong(settings.getProperty("force-stop-millis"));
     }
 
-    static void start(File folder, Properties settings) throws IOException {
+    static void start(File folder, File writes, Properties settings) throws IOException {
         Remote remote = new Remote(settings);
-        Events.start(Output.file(folder));
+        Events.start(Output.file(writes));
         Dialer.start(folder, settings.getProperty("token"), remote);
         if (remote.idleMillis > 0) {
             thread("copal-run idle stop", remote::stopWhenIdle);
         }
         // Says that we look for notes from now on.
-        Files.write(new File(folder, "loaded").toPath(), new byte[0]);
+        Files.write(new File(writes, "loaded").toPath(), new byte[0]);
     }
 
     /** Daemon threads, so they never keep Java alive after Minecraft has ended. */

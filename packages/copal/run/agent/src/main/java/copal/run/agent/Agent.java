@@ -16,7 +16,10 @@ public final class Agent {
     public static void premain(String told, Instrumentation instrumentation) {
         int comma = told.indexOf(',');
         String start = told.substring(0, comma);
-        File folder = new File(told.substring(comma + 1));
+        File runFolder = new File(told.substring(comma + 1));
+        // A sandbox may close the rest of it to us.
+        File folder = new File(runFolder, "agent");
+        File writes = new File(runFolder, "java");
         File recorded = new File(folder, RECORDED + start);
         if (!isRecorded(recorded)) {
             System.err.println("[copal-run] Nobody wrote down that this Java runs, so it ends");
@@ -37,7 +40,7 @@ public final class Agent {
                 System.err.println("[copal-run] Another server runs in this folder already, so this one ends");
                 Runtime.getRuntime().halt(1);
             }
-            End.watch(folder, recorded);
+            End.watch(writes, recorded);
             if (game) {
                 Minecraft.isGame();
             } else {
@@ -49,8 +52,8 @@ public final class Agent {
                 instrumentation.addTransformer(new SafeWriteTransformer());
                 Remote.thread("copal-run restart script", Minecraft::forgetRestartScript);
             }
-            Output.keepSmall(folder, Long.parseLong(settings.getProperty("output-limit")));
-            Remote.start(folder, settings);
+            Output.keepSmall(writes, Long.parseLong(settings.getProperty("output-limit")));
+            Remote.start(folder, writes, settings);
         } catch (Throwable error) {
             System.err.println("[copal-run] Not connected to this server: " + error);
         }
