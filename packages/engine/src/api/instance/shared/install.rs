@@ -313,7 +313,7 @@ async fn get_shared_instance_update_preview_inner(
     let diffs = if newer {
         let configs = remote_config_update(
             Some(&metadata.instance.id),
-            attachment.applied_version,
+            Some(&attachment),
             version,
             state,
         )
@@ -334,12 +334,18 @@ async fn get_shared_instance_update_preview_inner(
     };
 
     // A newer version with nothing a player runs, such as one that only changed server-only
-    // mods, is not offered. The member takes it with the next update that matters to them.
+    // mods, is not offered. The member takes it with the next update that matters to them. An owner
+    // gets every one they did not push here, as they cannot push before they have it.
+    let update_available = if attachment.role.is_member() {
+        !diffs.is_empty()
+    } else {
+        newer && !made_here(instance_id, version, state).await?
+    };
     Ok(Some(SharedInstanceUpdatePreview {
         shared_instance_id: attachment.id,
         current_version: attachment.applied_version,
         latest_version: version.version,
-        update_available: !diffs.is_empty(),
+        update_available,
         diffs,
     }))
 }
@@ -457,7 +463,7 @@ pub(crate) async fn shared_instance_update_data(
     let version = latest_version(&read)?.clone();
     let configs = remote_config_update(
         Some(&metadata.instance.id),
-        attachment.applied_version,
+        Some(&attachment),
         &version,
         state,
     )
