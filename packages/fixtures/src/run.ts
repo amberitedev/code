@@ -97,9 +97,9 @@ export async function apply<T>(runner: Runner, build: () => Promise<T>): Promise
 		throw new FixtureError({ message: 'The fixture never called stack(), so nothing was applied.' })
 	for (const label of [...state.dirty]) await restartIfPatched(label)
 	// Everything a helper started has finished by now, so no download is half written.
-	const kept =
-		made.apps.reduce((sum, app) => sum + keepGameFiles(runner.primary, 'app', app.dir), 0) +
-		made.cores.reduce((sum, core) => sum + keepGameFiles(runner.primary, 'core', core.dir), 0)
+	let kept = 0
+	for (const app of made.apps) kept += await keepGameFiles(runner.primary, 'app', app.dir)
+	for (const core of made.cores) kept += await keepGameFiles(runner.primary, 'core', core.dir)
 	if (kept > 0) console.log(`[fixture] kept ${kept} downloaded game files for other checkouts`)
 	return built
 }

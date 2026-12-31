@@ -88,12 +88,13 @@ export async function stack<const A extends string = never, const U extends stri
 		NodePath.join(runner.data, 'stack.json'),
 		`${JSON.stringify({ apps: apps.map((name) => ({ name })), cores: cores.length, id }, null, '\t')}\n`,
 	)
-	await step('start the backend and link the game files', async () => {
+	await step('start the backend and copy the game files', async () => {
 		await runner.startStack()
 		// Beside the start, since a new checkout has thousands of them. The programs read them only
 		// once asked to install something.
-		apps.forEach((_, index) => fillGameFiles(runner.primary, 'app', appDir(index + 1)))
-		cores.forEach((_, index) => fillGameFiles(runner.primary, 'core', coreDir(index + 1)))
+		for (const index of apps.keys()) await fillGameFiles(runner.primary, 'app', appDir(index + 1))
+		for (const index of cores.keys())
+			await fillGameFiles(runner.primary, 'core', coreDir(index + 1))
 		// The status this checkout reads arrives beside the answer, so wait to see the new stack.
 		await until('the dev runner starts the stack', () => runtime().stackId === id, {
 			timeoutMs: 60_000,

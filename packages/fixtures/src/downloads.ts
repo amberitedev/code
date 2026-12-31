@@ -1,12 +1,17 @@
-// Game files (Minecraft, Java, loaders, server jars) are downloaded once per machine. Every App
-// and Core keeps its own `meta` folder; a cache in the primary checkout's `target/dev-shared`
-// fills a new one with hard links, so nothing is copied and no two programs ever write the same
-// folder.
+// Minecraft, Java, loaders and server jars are downloaded once per machine, into a cache in the
+// primary checkout's `target/dev-shared`. Each App and Core gets copies, free on ReFS and APFS and
+// about 4 GB for an App elsewhere. No hard links: the permissions the sandbox gives a file on
+// Windows would be those of every link to it.
 
+import * as NodeCrypto from 'node:crypto'
 import * as NodeFS from 'node:fs'
+import * as NodeFSP from 'node:fs/promises'
 import * as NodePath from 'node:path'
 
 type Kind = 'app' | 'core'
+
+/** Twice as fast as one at a time, for the thousands of small files of a new App. */
+const COPIES_AT_ONCE = 16
 
 /** Per-install state the engine keeps in `meta`, which no other install should see. */
 const NOT_SHARED = new Set(['install_job_backups'])
@@ -41,53 +46,56 @@ function count(folder: string, path = ''): number {
 	return files
 }
 
-/**
- * Gives every file under `from` that `to` lacks a second name there. Returns how many it linked.
- * A file is never overwritten, so a program's own copy always wins.
- */
-function linkMissing(from: string, to: string, path = ''): number {
-	if (!NodeFS.existsSync(from)) return 0
-	let linked = 0
-	for (const entry of NodeFS.readdirSync(from, { withFileTypes: true })) {
+/** Every shared file under `from` that `to` lacks, as where it is and where its copy goes. */
+function missing(from: string, to: string, path = ''): Array<readonly [string, string]> {
+	if (!NodeFS.existsSync(from)) return []
+	return NodeFS.readdirSync(from, { withFileTypes: true }).flatMap((entry) => {
 		const inner = path ? `${path}/${entry.name}` : entry.name
-		if (!shared(inner)) continue
+		if (!shared(inner)) return []
 		const source = NodePath.join(from, entry.name)
 		const target = NodePath.join(to, entry.name)
-		if (entry.isDirectory()) {
-			linked += linkMissing(source, target, inner)
-		} else if (entry.isFile() && path && !NodeFS.existsSync(target)) {
-			NodeFS.mkdirSync(to, { recursive: true })
-			try {
-				NodeFS.linkSync(source, target)
-			} catch {
-				// Another drive, or a file system without hard links. Never over a file another
-				// checkout put there in the meantime.
-				try {
-					NodeFS.copyFileSync(source, target, NodeFS.constants.COPYFILE_EXCL)
-				} catch (error) {
-					if ((error as NodeJS.ErrnoException).code === 'EEXIST') continue
-					throw error
-				}
-			}
-			linked += 1
-		}
-	}
-	return linked
+		if (entry.isDirectory()) return missing(source, target, inner)
+		return entry.isFile() && path && !NodeFS.existsSync(target) ? [[source, target] as const] : []
+	})
 }
 
 /**
- * Links what `to` lacks from `from`, unless `from` holds as many files as when this last ran:
+ * Copies what `to` lacks from `from`, unless `from` holds as many files as when this last ran:
  * files are only ever added, so an equal count means there is nothing new. `record` keeps the
- * count.
+ * count. A file is never overwritten, so a program's own copy always wins. Returns how many it
+ * copied.
  */
-function sync(from: string, to: string, record: string): number {
+async function sync(from: string, to: string, record: string): Promise<number> {
 	const files = count(from)
 	if (files === 0) return 0
 	if (NodeFS.existsSync(record) && NodeFS.readFileSync(record, 'utf8') === String(files)) return 0
-	const linked = linkMissing(from, to)
+	const left = missing(from, to)
+	let copied = 0
+	const copy = async () => {
+		for (let next = left.pop(); next; next = left.pop()) {
+			const [source, target] = next
+			await NodeFSP.mkdir(NodePath.dirname(target), { recursive: true })
+			// Copied beside it, as another checkout may read the folder now or put the same file there.
+			const part = NodePath.join(NodePath.dirname(target), `.${NodeCrypto.randomUUID()}`)
+			try {
+				await NodeFSP.copyFile(source, part, NodeFS.constants.COPYFILE_FICLONE)
+				if (NodeFS.existsSync(target)) {
+					await NodeFSP.rm(part, { force: true })
+					continue
+				}
+				await NodeFSP.rename(part, target)
+				copied += 1
+			} catch (error) {
+				await NodeFSP.rm(part, { force: true }).catch(() => {})
+				// Windows replaces no file that is being read, which is then the same one.
+				if (!NodeFS.existsSync(target)) throw error
+			}
+		}
+	}
+	await Promise.all(Array.from({ length: COPIES_AT_ONCE }, copy))
 	NodeFS.mkdirSync(NodePath.dirname(record), { recursive: true })
 	NodeFS.writeFileSync(record, String(files))
-	return linked
+	return copied
 }
 
 /** Removes the version profiles a program's engine merged, so the current code merges them again. */
@@ -100,13 +108,13 @@ export function forgetMergedProfiles(programDir: string): void {
 }
 
 /** Fills a program's game files from what any checkout downloaded before. */
-export function fillGameFiles(primary: string, kind: Kind, programDir: string): number {
+export function fillGameFiles(primary: string, kind: Kind, programDir: string): Promise<number> {
 	const meta = NodePath.join(programDir, 'meta')
 	return sync(cache(primary, kind), meta, NodePath.join(meta, '.filled'))
 }
 
 /** Keeps what a program downloaded for the next one. Call it only once the program is idle. */
-export function keepGameFiles(primary: string, kind: Kind, programDir: string): number {
+export function keepGameFiles(primary: string, kind: Kind, programDir: string): Promise<number> {
 	const meta = NodePath.join(programDir, 'meta')
 	return sync(meta, cache(primary, kind), NodePath.join(meta, '.kept'))
 }
