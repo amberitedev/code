@@ -221,7 +221,7 @@ pub async fn serve(stop: impl Future<Output = ()>) -> Result<Exit> {
         storage: Arc::clone(&storage),
         consoles: Arc::default(),
     });
-    tokio::spawn(api::follow::apply_on_stop(Arc::clone(&state)));
+    let updates = api::follow::apply_on_stop(Arc::clone(&state));
     let rpc = api::rpcs(&state)?;
     let router = api::router(Arc::clone(&state), &rpc)?;
     let address = SocketAddr::new(config.bind, config.port);
@@ -237,7 +237,7 @@ pub async fn serve(stop: impl Future<Output = ()>) -> Result<Exit> {
                 let connect = Arc::clone(&connect);
                 async move { connect.follow(introduced).await }
             });
-            tokio::spawn(access::sync::run(Arc::new(access::sync::Sync {
+            let sync = Arc::new(access::sync::Sync {
                 db,
                 http,
                 backend_url,
@@ -251,7 +251,10 @@ pub async fn serve(stop: impl Future<Output = ()>) -> Result<Exit> {
                 network,
                 introductions,
                 sessions: state.engine.sessions.clone(),
-            })));
+            });
+            // The updates that waited for this start read from the backend at once.
+            sync.key().await;
+            tokio::spawn(access::sync::run(sync));
             tokio::spawn(
                 async move { state.access.keys.refresh_daily().await },
             );
@@ -260,6 +263,7 @@ pub async fn serve(stop: impl Future<Output = ()>) -> Result<Exit> {
             "no backend is set (ACCOUNT_API_URL), so this Core cannot pair and only core-cli can use it"
         ),
     }
+    tokio::spawn(updates);
 
     let listener = listen(address)
         .wrap_err_with(|| format!("could not listen on {address}"))?;

@@ -1050,6 +1050,8 @@ impl Servers {
         if updates.rows_affected() == 0 {
             return self.start(id).await;
         }
+        // The update may have given up just before it was told to start the server.
+        let _ = self.events.send(Lifecycle::Ended(id.into()));
         Ok(())
     }
 

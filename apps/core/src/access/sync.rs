@@ -297,7 +297,7 @@ impl Sync {
     }
 
     /// The backend key, which the engine is given too.
-    async fn key(&self) -> Option<String> {
+    pub async fn key(&self) -> Option<String> {
         let key: Option<String> =
             sqlx::query_scalar("SELECT backend_key FROM core WHERE id = 1")
                 .fetch_optional(&self.db)

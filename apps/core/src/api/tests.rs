@@ -1407,6 +1407,20 @@ async fn retry_update(core: &Core) {
         .unwrap();
 }
 
+#[tokio::test]
+async fn a_version_that_cannot_be_read_waits_for_the_next_stop() {
+    let core = core_with_backend(None).await;
+    left_applying(&core).await;
+    sqlx::query("UPDATE follows SET state = 'pending', pending = 1")
+        .execute(&core.state.db)
+        .await
+        .unwrap();
+    let state = Arc::clone(&core.state);
+    super::follow::apply_pending(state, core.server.clone()).await;
+    assert_eq!(core.count("SELECT pending FROM follows").await, 1);
+    assert!(core.state.servers.hold(&core.server).is_ok());
+}
+
 /// Marks a version as applying to the server, as a Core that stopped mid-update left it.
 async fn left_applying(core: &Core) {
     sqlx::query(
