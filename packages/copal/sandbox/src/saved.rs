@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::{
+    SandboxHandle,
     api::{SandboxApiChild, SandboxApiService, SavedApiChild},
     backend::{self, pathset::ReadWritePathSet},
     path_access::PathRules,
@@ -61,7 +62,7 @@ impl SavedSandbox {
         let (handle, helpers) =
             backend::resume(self, api.as_ref().map(|api| api.get_address()))?;
         if let Some(api) = &api {
-            api.set_sandbox_handle(handle);
+            api.set_sandbox_handle(SandboxHandle { imp: handle });
         }
         Ok(ResumedSandbox {
             _helpers: helpers,
