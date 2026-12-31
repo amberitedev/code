@@ -1,14 +1,16 @@
 use std::path::PathBuf;
 
+use serde::{Deserialize, Serialize};
+
 #[cfg(windows)]
 use crate::path_access::normalize_path;
 
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
 pub struct PathSet {
     paths: Vec<PathBuf>,
 }
 
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
 pub struct ReadWritePathSet {
     readable: PathSet,
     writable: PathSet,

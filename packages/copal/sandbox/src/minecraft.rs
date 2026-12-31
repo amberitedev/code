@@ -84,6 +84,9 @@ pub struct MinecraftCommand {
     pub main_class_args: Vec<SandboxArg>,
     /// Additional environment variables set for the sandboxed process.
     pub extra_environment: BTreeMap<SandboxArg, SandboxArg>,
+    /// Whether the game ends when this program does, without saving its world. If not, and always on
+    /// macOS, keep [`SandboxChild::saved`].
+    pub die_with_parent: bool,
     /// Default io behaviour for stdin.
     pub stdin: SandboxStdio,
     /// Default io behaviour for stdout.
@@ -116,6 +119,7 @@ impl Default for MinecraftCommand {
             main_class: SandboxArg::default(),
             main_class_args: Vec::new(),
             extra_environment: BTreeMap::new(),
+            die_with_parent: true,
             stdin: SandboxStdio::Null,
             stdout: SandboxStdio::Inherit,
             stderr: SandboxStdio::Inherit,
@@ -388,6 +392,9 @@ pub async fn setup_minecraft_command(
             move |child| {
                 sandbox_api_child
                     .set_sandbox_handle(child.get_sandbox_handle());
+                if let Some(saved) = &mut child.saved {
+                    saved.api = sandbox_api_child.save();
+                }
             }
         }));
 
@@ -417,7 +424,7 @@ pub async fn setup_minecraft_command(
         extra_environment,
         local_programs,
         is_jvm: true,
-        die_with_parent: true,
+        die_with_parent: minecraft.die_with_parent,
         stdin: minecraft.stdin,
         stdout: minecraft.stdout,
         stderr: minecraft.stderr,

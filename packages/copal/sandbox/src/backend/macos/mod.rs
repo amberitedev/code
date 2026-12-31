@@ -12,7 +12,7 @@ use derive_more::Debug;
 
 use crate::{
     ExposedPath, LocalPrograms, SandboxCommand, SandboxExitStatus,
-    SandboxRules,
+    SandboxRules, SavedSandbox,
     backend::{
         Backend, SandboxChild, SandboxChildOp, SandboxEnv, SandboxHandleOp,
         pathset::ReadWritePathSet,
@@ -163,19 +163,23 @@ fn spawn(
     )
     .context("spawning child")?;
 
+    let leftovers = vec![temp_dir.keep()];
+    let saved = SavedSandbox {
+        path_set,
+        path_rules,
+        leftovers: leftovers.clone(),
+        api: None,
+    };
     let mut child = crate::SandboxChild {
         stdin: pipes.stdin,
         stdout: pipes.stdout,
         stderr: pipes.stderr,
         on_finish: command.on_finish,
-        handle: SandboxHandle::Macos(MacosSandboxHandle {
-            path_set: Arc::new(path_set),
-            path_rules: Arc::new(path_rules),
-        }),
-        imp: SandboxChild::Macos(MacosChild {
-            child,
-            _temp_dir: temp_dir,
-        }),
+        leftovers,
+        handle: resume(&saved),
+        // Nothing on macOS ends it with this program, whatever `die_with_parent` says.
+        saved: Some(saved),
+        imp: SandboxChild::Macos(MacosChild { child }),
     };
 
     for on_start in command.on_start {
@@ -185,10 +189,17 @@ fn spawn(
     Ok(child)
 }
 
+/// Nothing of it runs in the program that started it.
+pub fn resume(saved: &SavedSandbox) -> SandboxHandle {
+    SandboxHandle::Macos(MacosSandboxHandle {
+        path_set: Arc::new(saved.path_set.clone()),
+        path_rules: Arc::new(saved.path_rules.clone()),
+    })
+}
+
 #[derive(Debug)]
 pub struct MacosChild {
     child: UnixChild,
-    _temp_dir: tempfile::TempDir,
 }
 
 #[async_trait]

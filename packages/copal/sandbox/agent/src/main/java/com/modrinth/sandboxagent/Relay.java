@@ -32,10 +32,13 @@ final class Relay {
     /** As many as the launcher takes. Another sandbox can connect too, and make a thread for each. */
     private final Semaphore connections = new Semaphore(16);
     private final byte[] token;
-    private String name;
+    /** Another run of the launcher listens here again, as it does not know which one is next. */
+    private final String first;
+    private String next;
 
-    private Relay(String name, String token) {
-        this.name = name;
+    private Relay(String first, String token) {
+        this.first = first;
+        this.next = first;
         this.token = token.getBytes(StandardCharsets.UTF_8);
     }
 
@@ -98,7 +101,7 @@ final class Relay {
     private synchronized Pipe open() throws IOException, GeneralSecurityException {
         for (int attempt = 1; ; attempt++) {
             try {
-                return openNext();
+                return open(attempt % 2 == 1 ? next : first);
             } catch (IOException e) {
                 // Another program can have opened it first. Then the launcher makes it again
                 if (attempt == ATTEMPTS) {
@@ -113,15 +116,15 @@ final class Relay {
         }
     }
 
-    private Pipe openNext() throws IOException, GeneralSecurityException {
+    private Pipe open(String name) throws IOException, GeneralSecurityException {
         Pipe pipe = new Pipe(name);
         try {
             DataInputStream in = new DataInputStream(pipe.in);
             Proof.prove(in, pipe.out, name.getBytes(StandardCharsets.UTF_8), token);
             // Every name is as long as the first one
-            byte[] next = new byte[name.length()];
-            in.readFully(next);
-            name = new String(next, StandardCharsets.UTF_8);
+            byte[] told = new byte[first.length()];
+            in.readFully(told);
+            next = new String(told, StandardCharsets.UTF_8);
             return pipe;
         } catch (IOException | GeneralSecurityException | RuntimeException e) {
             pipe.close();

@@ -74,6 +74,8 @@ async fn spawn(mut command: SandboxCommand) -> Result<crate::SandboxChild> {
         stdout: stdout_reader,
         stderr: stderr_reader,
         on_finish: command.on_finish,
+        leftovers: Vec::new(),
+        saved: None,
         handle: SandboxHandle::Noop(NoopSandboxHandle),
         imp: super::SandboxChild::Noop(StdChild { child }),
     };

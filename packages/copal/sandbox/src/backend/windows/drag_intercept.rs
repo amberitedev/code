@@ -7,7 +7,10 @@
 
 use std::{
     ffi::OsString,
-    os::windows::ffi::{OsStrExt, OsStringExt},
+    os::windows::{
+        ffi::{OsStrExt, OsStringExt},
+        io::{AsRawHandle, OwnedHandle},
+    },
     path::PathBuf,
     sync::{
         Arc,
@@ -56,8 +59,8 @@ use windows::{
                 MODIFIERKEYS_FLAGS, SECURITY_MANDATORY_MEDIUM_RID,
             },
             Threading::{
-                GetCurrentThread, GetCurrentThreadId, OpenProcess,
-                OpenProcessToken, OpenThreadToken,
+                GetCurrentThread, GetCurrentThreadId, GetProcessId,
+                OpenProcess, OpenProcessToken, OpenThreadToken,
                 PROCESS_QUERY_LIMITED_INFORMATION,
             },
         },
@@ -134,10 +137,12 @@ pub struct DragInterceptHandle {
 
 impl DragInterceptHandle {
     pub fn start(
-        process_id: u32,
+        process: OwnedHandle,
         name: &str,
         sandbox: WindowsSandboxHandle,
     ) -> Result<Self> {
+        let process_id =
+            unsafe { GetProcessId(HANDLE(process.as_raw_handle())) };
         let (ready_sender, ready_receiver) = std::sync::mpsc::sync_channel(1);
 
         let overlay_text =
@@ -157,6 +162,7 @@ impl DragInterceptHandle {
 
                 DragIntercept {
                     process_id,
+                    _process: process,
                     sandbox,
                     overlay_text,
                     tracking: None,
@@ -239,6 +245,8 @@ impl Drop for ThreadTimer {
 
 struct DragIntercept {
     process_id: u32,
+    /// Windows gives `process_id` to no other process while this is open.
+    _process: OwnedHandle,
     sandbox: WindowsSandboxHandle,
     overlay_text: HSTRING,
     tracking: Option<DragTracking>,

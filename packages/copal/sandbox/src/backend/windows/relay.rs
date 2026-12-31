@@ -3,11 +3,17 @@
 //! passes each connection on to us over a pipe that only this sandbox can open. `Relay.java` is the
 //! other end.
 
-use std::{ffi::OsString, io, time::Duration};
+use std::{
+    ffi::OsString,
+    io,
+    net::{Ipv4Addr, SocketAddr},
+    time::Duration,
+};
 
 use anyhow::{Context, Result};
 use copal_run::{Pipe, prove};
 use rand::RngExt;
+use serde::{Deserialize, Serialize};
 use tokio::{
     io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt},
     net::TcpStream,
@@ -22,13 +28,23 @@ const MAX_CONNECTIONS: usize = 16;
 const PROVE_TIMEOUT: Duration = Duration::from_secs(5);
 const LISTEN_AGAIN: Duration = Duration::from_millis(100);
 
+/// What a sandbox knows of its relay from the start, so that another run can be it.
+#[derive(Clone, Deserialize, Serialize)]
+pub struct SavedRelay {
+    /// The first pipe. The agent comes back to it when it finds nobody at the next one.
+    name: String,
+    token: String,
+}
+
 /// Runs for as long as what it returns is kept. The options are for Java.
 pub(super) fn start(
     label: &str,
     programs: &LocalPrograms,
-) -> Result<(JoinSet<()>, Vec<OsString>)> {
-    let name = random_name();
-    let token = random();
+) -> Result<(JoinSet<()>, SavedRelay, Vec<OsString>)> {
+    let saved = SavedRelay {
+        name: random_name(),
+        token: random(),
+    };
     let addresses = programs
         .programs
         .iter()
@@ -36,21 +52,44 @@ pub(super) fn start(
         .collect::<Vec<_>>()
         .join(",");
     let options = [
-        format!("-Dmodrinth.sandboxagent.relay.pipe={name}"),
-        format!("-Dmodrinth.sandboxagent.relay.token={token}"),
+        format!("-Dmodrinth.sandboxagent.relay.pipe={}", saved.name),
+        format!("-Dmodrinth.sandboxagent.relay.token={}", saved.token),
         format!("-Dmodrinth.sandboxagent.relay.addresses={addresses}"),
     ];
 
-    let first =
-        Pipe::listen(&name, label).context("making a pipe for the sandbox")?;
+    let first = Pipe::listen(&saved.name, label)
+        .context("making a pipe for the sandbox")?;
     let relay = Relay {
-        token,
+        token: saved.token.clone(),
         label: label.to_owned(),
         programs: programs.programs.clone(),
     };
     let mut task = JoinSet::new();
-    task.spawn(relay.run(first, name));
-    Ok((task, options.map(Into::into).into()))
+    task.spawn(relay.run(first, saved.name.clone()));
+    Ok((task, saved, options.map(Into::into).into()))
+}
+
+/// Brings a sandbox that an earlier run started to one program, which it knows as `port`.
+pub(super) fn resume(
+    saved: SavedRelay,
+    label: &str,
+    port: u16,
+    program: SocketAddr,
+) -> JoinSet<()> {
+    let relay = Relay {
+        token: saved.token,
+        label: label.to_owned(),
+        programs: vec![LocalProgram {
+            real: program,
+            inside: (Ipv4Addr::LOCALHOST, port).into(),
+        }],
+    };
+    let mut task = JoinSet::new();
+    task.spawn(async move {
+        let first = relay.listen_again(&saved.name).await;
+        relay.run(first, saved.name).await;
+    });
+    task
 }
 
 fn random() -> String {

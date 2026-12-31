@@ -64,8 +64,8 @@ mod sid;
 #[cfg(all(test, feature = "os-sandbox"))]
 pub(super) mod tests;
 
-pub(crate) use appcontainer::AppContainerChild;
 pub use appcontainer::WindowsSandboxHandle;
+pub(crate) use appcontainer::{AppContainerChild, Helpers, SavedAppContainer};
 
 pub(crate) struct ProcThreadAttribute {
     pub(crate) attribute: usize,
@@ -483,8 +483,7 @@ impl SandboxChildOp for WindowsChild {
             return Ok(exit_status);
         }
 
-        let process_handle =
-            to_owned_handle(duplicate_handle(self.process_handle, false)?)?;
+        let process_handle = self.process()?;
         let code = tokio::task::spawn_blocking(move || unsafe {
             let process_handle = HANDLE(process_handle.as_raw_handle());
             let wait = windows::Win32::System::Threading::WaitForSingleObject(
@@ -539,6 +538,10 @@ impl WindowsChild {
         };
         self.exit_status = Some(exit_status);
         exit_status
+    }
+
+    fn process(&self) -> Result<OwnedHandle> {
+        to_owned_handle(duplicate_handle(self.process_handle, false)?)
     }
 
     fn process_identity(&self) -> Result<acl::ProcessIdentity> {

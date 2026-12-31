@@ -1,5 +1,7 @@
 use std::{collections::BTreeSet, path::PathBuf};
 
+use serde::{Deserialize, Serialize};
+
 use crate::{PathRule, util::SandboxArg};
 
 /// Everything a sandboxed program may do, besides reaching the paths that its command gives it.
@@ -44,7 +46,7 @@ pub struct SandboxRules {
 }
 
 /// What a sandboxed program can ask the launcher to do outside of the sandbox. Nothing by default.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
 pub struct Requests {
     /// What the links that it may open start with, such as `https://`. A `file:///` link also has to
     /// be to something that isn't blocked, and never runs a program.

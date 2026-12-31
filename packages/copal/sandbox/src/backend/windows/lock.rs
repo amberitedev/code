@@ -6,23 +6,35 @@
 //! it makes later. Not for named objects: the folder Windows keeps those in gives them to the whole
 //! identity.
 
-use anyhow::{Context, Result};
+use std::os::windows::io::{AsRawHandle, OwnedHandle};
+
+use anyhow::{Context, Result, bail};
 use windows::{
     Win32::{
-        Foundation::{CloseHandle, FALSE, HANDLE, HLOCAL, LocalFree},
+        Foundation::{
+            CloseHandle, FALSE, HANDLE, HLOCAL, LocalFree, WAIT_TIMEOUT,
+        },
         Security::{
             ACL,
             Authorization::{
                 ConvertStringSecurityDescriptorToSecurityDescriptorW,
                 SDDL_REVISION_1,
             },
-            DACL_SECURITY_INFORMATION, GetSecurityDescriptorDacl,
-            PSECURITY_DESCRIPTOR, SECURITY_ATTRIBUTES, SetKernelObjectSecurity,
-            SetTokenInformation, TOKEN_ADJUST_DEFAULT, TOKEN_DEFAULT_DACL,
-            TokenDefaultDacl,
+            DACL_SECURITY_INFORMATION, EqualSid, GetSecurityDescriptorDacl,
+            GetTokenInformation, PSECURITY_DESCRIPTOR, SECURITY_ATTRIBUTES,
+            SID_AND_ATTRIBUTES, SetKernelObjectSecurity, SetTokenInformation,
+            TOKEN_ADJUST_DEFAULT, TOKEN_DEFAULT_DACL, TOKEN_GROUPS,
+            TOKEN_QUERY, TokenCapabilities, TokenDefaultDacl,
         },
         Storage::FileSystem::WRITE_DAC,
-        System::Threading::OpenProcessToken,
+        System::{
+            ProcessStatus::EnumProcesses,
+            Threading::{
+                OpenProcess, OpenProcessToken,
+                PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE,
+                PROCESS_TERMINATE, TerminateProcess, WaitForSingleObject,
+            },
+        },
     },
     core::{BOOL, PCWSTR},
 };
@@ -120,5 +132,102 @@ impl ProcessLock {
 impl Drop for ProcessLock {
     fn drop(&mut self) {
         unsafe { LocalFree(Some(HLOCAL(self.descriptor.0))) };
+    }
+}
+
+/// Ends every process that has a capability.
+pub(super) fn end_all(capability: &Sid) -> Result<()> {
+    // One can start another while we look.
+    for _ in 0..10 {
+        let mut ended = false;
+        let mut stuck = None;
+        for process in processes()? {
+            // A sandbox can close itself to us on purpose. Then it goes on, with its own folders only.
+            let Some(process) = open(process) else {
+                continue;
+            };
+            let handle = HANDLE(process.as_raw_handle());
+            if has_capability(handle, capability).unwrap_or(false) {
+                // Fails for one that ends by itself right now.
+                let result = unsafe { TerminateProcess(handle, 1) };
+                if unsafe { WaitForSingleObject(handle, 5000) } == WAIT_TIMEOUT
+                {
+                    stuck = Some(result);
+                }
+                ended = true;
+            }
+        }
+        if let Some(result) = stuck {
+            result?;
+            bail!("a process does not end");
+        }
+        if !ended {
+            return Ok(());
+        }
+    }
+    bail!("it keeps starting programs")
+}
+
+fn processes() -> Result<Vec<u32>> {
+    let mut ids = vec![0_u32; 1024];
+    loop {
+        let size = size_of_val(ids.as_slice()) as u32;
+        let mut used = 0;
+        unsafe { EnumProcesses(ids.as_mut_ptr(), size, &mut used) }
+            .context("listing processes")?;
+        if used < size {
+            ids.truncate(used as usize / size_of::<u32>());
+            return Ok(ids);
+        }
+        ids.resize(ids.len() * 2, 0);
+    }
+}
+
+/// `None` for one that has ended, and one that we may not end.
+fn open(process: u32) -> Option<OwnedHandle> {
+    let process = unsafe {
+        OpenProcess(
+            PROCESS_QUERY_LIMITED_INFORMATION
+                | PROCESS_TERMINATE
+                | PROCESS_SYNCHRONIZE,
+            false,
+            process,
+        )
+    }
+    .ok()?;
+    let process = super::to_owned_handle(process).ok()?;
+    let handle = HANDLE(process.as_raw_handle());
+    (unsafe { WaitForSingleObject(handle, 0) } == WAIT_TIMEOUT)
+        .then_some(process)
+}
+
+fn has_capability(process: HANDLE, wanted: &Sid) -> Result<bool> {
+    let mut token = HANDLE::default();
+    unsafe { OpenProcessToken(process, TOKEN_QUERY, &mut token) }?;
+    scopeguard::defer! {
+        _ = unsafe { CloseHandle(token) };
+    }
+    let mut length = 0;
+    // Fails with the length it needs.
+    _ = unsafe {
+        GetTokenInformation(token, TokenCapabilities, None, 0, &mut length)
+    };
+    let mut buffer = vec![0_u64; (length as usize).div_ceil(size_of::<u64>())];
+    unsafe {
+        GetTokenInformation(
+            token,
+            TokenCapabilities,
+            Some(buffer.as_mut_ptr().cast()),
+            length,
+            &mut length,
+        )?;
+        let groups = buffer.as_ptr().cast::<TOKEN_GROUPS>();
+        let capabilities = std::slice::from_raw_parts(
+            (&raw const (*groups).Groups).cast::<SID_AND_ATTRIBUTES>(),
+            (*groups).GroupCount as usize,
+        );
+        Ok(capabilities.iter().any(|capability| {
+            EqualSid(capability.Sid, wanted.as_psid()).is_ok()
+        }))
     }
 }
