@@ -7,6 +7,7 @@ use std::{
     ffi::OsString,
     io,
     net::{Ipv4Addr, SocketAddr},
+    sync::Arc,
     time::Duration,
 };
 
@@ -20,12 +21,13 @@ use tokio::{
     task::JoinSet,
 };
 
+use super::localhost::ThisComputer;
 use crate::{LocalPrograms, local_programs::LocalProgram};
 
 /// More than a game needs, and few enough to leave the others some of what this program can open.
 const MAX_CONNECTIONS: usize = 16;
 /// The agent keeps trying for longer than another program can hold a pipe with this.
-const PROVE_TIMEOUT: Duration = Duration::from_secs(5);
+pub(super) const PROVE_TIMEOUT: Duration = Duration::from_secs(5);
 const LISTEN_AGAIN: Duration = Duration::from_millis(100);
 
 /// What a sandbox knows of its relay from the start, so that another run can be it.
@@ -62,7 +64,7 @@ pub(super) fn start(
     let relay = Relay {
         token: saved.token.clone(),
         label: label.to_owned(),
-        programs: programs.programs.clone(),
+        target: Target::Programs(programs.programs.clone()),
     };
     let mut task = JoinSet::new();
     task.spawn(relay.run(first, saved.name.clone()));
@@ -79,10 +81,10 @@ pub(super) fn resume(
     let relay = Relay {
         token: saved.token,
         label: label.to_owned(),
-        programs: vec![LocalProgram {
+        target: Target::Programs(vec![LocalProgram {
             real: program,
             inside: (Ipv4Addr::LOCALHOST, port).into(),
-        }],
+        }]),
     };
     let mut task = JoinSet::new();
     task.spawn(async move {
@@ -92,25 +94,31 @@ pub(super) fn resume(
     task
 }
 
-fn random() -> String {
+pub(super) fn random() -> String {
     format!("{:032x}", rand::rng().random::<u128>())
 }
 
 /// Always as long, which the agent counts on.
-fn random_name() -> String {
+pub(super) fn random_name() -> String {
     format!("copal-sandbox-{}", random())
 }
 
 #[derive(Clone)]
-struct Relay {
-    token: String,
-    label: String,
-    programs: Vec<LocalProgram>,
+pub(super) struct Relay {
+    pub(super) token: String,
+    pub(super) label: String,
+    pub(super) target: Target,
+}
+
+#[derive(Clone)]
+pub(super) enum Target {
+    Programs(Vec<LocalProgram>),
+    ThisComputer(Arc<ThisComputer>),
 }
 
 impl Relay {
     /// Each connection has a pipe of its own.
-    async fn run(self, mut pipe: Pipe, mut name: String) {
+    pub(super) async fn run(self, mut pipe: Pipe, mut name: String) {
         let mut connections = JoinSet::new();
         loop {
             let (sandbox, next) = match self.welcome(pipe, &name).await {
@@ -124,7 +132,9 @@ impl Relay {
             };
             (pipe, name) = next;
             while connections.try_join_next().is_some() {}
-            if connections.len() >= MAX_CONNECTIONS {
+            if connections.len() >= MAX_CONNECTIONS
+                && matches!(self.target, Target::Programs(_))
+            {
                 connections.join_next().await;
             }
             let relay = self.clone();
@@ -173,31 +183,41 @@ impl Relay {
         self,
         mut sandbox: impl AsyncRead + AsyncWrite + Unpin,
     ) -> io::Result<()> {
+        let programs = match self.target {
+            Target::Programs(programs) => programs,
+            Target::ThisComputer(computer) => {
+                return computer.answer(sandbox).await;
+            }
+        };
         let port =
             tokio::time::timeout(PROVE_TIMEOUT, sandbox.read_u16()).await??;
-        let program = self
-            .programs
+        let program = programs
             .iter()
             .find(|program| program.inside.port() == port)
             .ok_or(io::ErrorKind::PermissionDenied)?;
-        let program = TcpStream::connect(program.real).await?;
-        program.set_nodelay(true)?;
+        carry(sandbox, TcpStream::connect(program.real).await?).await
+    }
+}
 
-        let (mut from_program, mut to_program) = program.into_split();
-        let (mut from_sandbox, mut to_sandbox) = tokio::io::split(sandbox);
-        let ask = async {
-            _ = tokio::io::copy(&mut from_sandbox, &mut to_program).await;
-            _ = to_program.shutdown().await;
-        };
-        let answer = async {
-            tokio::io::copy(&mut from_program, &mut to_sandbox).await?;
-            to_sandbox.flush().await
-        };
-        // The sandbox sees the end only once the whole pipe is dropped, so the program decides it.
-        tokio::pin!(answer);
-        tokio::select! {
-            ended = &mut answer => ended,
-            () = ask => answer.await,
-        }
+pub(super) async fn carry(
+    sandbox: impl AsyncRead + AsyncWrite + Unpin,
+    program: TcpStream,
+) -> io::Result<()> {
+    program.set_nodelay(true)?;
+    let (mut from_program, mut to_program) = program.into_split();
+    let (mut from_sandbox, mut to_sandbox) = tokio::io::split(sandbox);
+    let ask = async {
+        _ = tokio::io::copy(&mut from_sandbox, &mut to_program).await;
+        _ = to_program.shutdown().await;
+    };
+    let answer = async {
+        tokio::io::copy(&mut from_program, &mut to_sandbox).await?;
+        to_sandbox.flush().await
+    };
+    // The sandbox sees the end only once the whole pipe is dropped, so the program decides it.
+    tokio::pin!(answer);
+    tokio::select! {
+        ended = &mut answer => ended,
+        () = ask => answer.await,
     }
 }

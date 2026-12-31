@@ -1,9 +1,7 @@
 package com.modrinth.sandboxagent;
 
 import copal.run.agent.Pipe;
-import copal.run.agent.Proof;
 
-import java.io.DataInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -11,7 +9,6 @@ import java.net.BindException;
 import java.net.InetAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
-import java.nio.charset.StandardCharsets;
 import java.security.GeneralSecurityException;
 import java.util.concurrent.Semaphore;
 
@@ -27,24 +24,15 @@ final class Relay {
 
     /** Longer than another program can hold a pipe before the launcher takes it back. */
     private static final int ATTEMPTS = 100;
-    private static final int RETRY_MILLIS = 200;
 
     /** As many as the launcher takes. Another sandbox can connect too, and make a thread for each. */
     private final Semaphore connections = new Semaphore(16);
-    private final byte[] token;
-    /** Another run of the launcher listens here again, as it does not know which one is next. */
-    private final String first;
-    private String next;
-
-    private Relay(String first, String token) {
-        this.first = first;
-        this.next = first;
-        this.token = token.getBytes(StandardCharsets.UTF_8);
-    }
+    private final LauncherPipes pipes =
+            new LauncherPipes(System.getProperty(PIPE), System.getProperty(TOKEN));
 
     /** Listens when it returns. */
     static void start() throws IOException {
-        Relay relay = new Relay(System.getProperty(PIPE), System.getProperty(TOKEN));
+        Relay relay = new Relay();
         for (String address : System.getProperty(ADDRESSES).split(",")) {
             String[] parts = address.split(":");
             try {
@@ -78,18 +66,10 @@ final class Relay {
     }
 
     private void connect(Socket socket) {
-        try (Socket program = socket; Pipe pipe = open()) {
-            program.setTcpNoDelay(true);
+        try (Socket program = socket; Pipe pipe = pipes.open(ATTEMPTS)) {
             int port = program.getLocalPort();
             pipe.out.write(new byte[] {(byte) (port >> 8), (byte) port});
-            thread(() -> {
-                try (OutputStream out = pipe.out) {
-                    copy(program.getInputStream(), out);
-                } catch (IOException ignored) {
-                    // One of both is gone, which ends the other direction too
-                }
-            });
-            copy(pipe.in, program.getOutputStream());
+            passOn(program, pipe);
         } catch (IOException | GeneralSecurityException e) {
             System.err.println("The sandbox could not pass on a connection: " + e);
         } finally {
@@ -97,39 +77,17 @@ final class Relay {
         }
     }
 
-    /** One at a time, because each pipe tells the name of the next one. */
-    private synchronized Pipe open() throws IOException, GeneralSecurityException {
-        for (int attempt = 1; ; attempt++) {
-            try {
-                return open(attempt % 2 == 1 ? next : first);
-            } catch (IOException e) {
-                // Another program can have opened it first. Then the launcher makes it again
-                if (attempt == ATTEMPTS) {
-                    throw e;
-                }
+    /** Until the other end closes the pipe. */
+    static void passOn(Socket program, Pipe pipe) throws IOException {
+        program.setTcpNoDelay(true);
+        thread(() -> {
+            try (OutputStream out = pipe.out) {
+                copy(program.getInputStream(), out);
+            } catch (IOException ignored) {
+                // One of both is gone, which ends the other direction too
             }
-            try {
-                Thread.sleep(RETRY_MILLIS);
-            } catch (InterruptedException stop) {
-                throw new IOException(stop);
-            }
-        }
-    }
-
-    private Pipe open(String name) throws IOException, GeneralSecurityException {
-        Pipe pipe = new Pipe(name);
-        try {
-            DataInputStream in = new DataInputStream(pipe.in);
-            Proof.prove(in, pipe.out, name.getBytes(StandardCharsets.UTF_8), token);
-            // Every name is as long as the first one
-            byte[] told = new byte[first.length()];
-            in.readFully(told);
-            next = new String(told, StandardCharsets.UTF_8);
-            return pipe;
-        } catch (IOException | GeneralSecurityException | RuntimeException e) {
-            pipe.close();
-            throw e;
-        }
+        });
+        copy(pipe.in, program.getOutputStream());
     }
 
     private static void copy(InputStream in, OutputStream out) throws IOException {
@@ -140,7 +98,7 @@ final class Relay {
         }
     }
 
-    private static void thread(Runnable run) {
+    static void thread(Runnable run) {
         Thread thread = new Thread(run, "Sandbox relay");
         thread.setDaemon(true);
         thread.start();
