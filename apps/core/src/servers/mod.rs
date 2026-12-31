@@ -1027,13 +1027,28 @@ impl Servers {
         self.start_once_stopped(id).await
     }
 
-    /// Wait until a stopping server has stopped, then start it, unless a stop or a kill came.
+    /// Wait until a stopping server has stopped, then start it, unless a stop or a kill came. When a
+    /// version waited for that stop, its update starts the server.
     async fn start_once_stopped(&self, id: &str) -> Result<(), ServerError> {
+        let stops = self.owner_stops(id);
         self.until(|servers| servers.phase(id).is_none()).await;
         if !self.restarting().remove(id) {
             return Ok(());
         }
-        self.start(id).await
+        let updates = sqlx::query(
+            "UPDATE follows SET start_after = 1 \
+             WHERE server_id = ? AND (pending OR state = 'applying')",
+        )
+        .bind(id)
+        .execute(&self.db)
+        .await?;
+        if updates.rows_affected() == 0 {
+            return self.start(id).await;
+        }
+        if self.owner_stops(id) != stops {
+            self.take_start_after(id).await?;
+        }
+        Ok(())
     }
 
     /// Create an unconfigured server: its engine instance, then its row.

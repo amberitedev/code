@@ -233,6 +233,8 @@ pub(super) async fn apply_pending(state: Arc<CoreState>, id: String) {
     state.servers.list_changed();
     if let Err(error) = apply(&state, hold, share_id).await {
         failed(&state, &id, &error.description).await;
+        // Nothing changed yet, so it goes on with the version it has.
+        start_again(state, id).await;
     }
 }
 
