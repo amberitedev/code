@@ -1564,6 +1564,34 @@ async fn an_update_changes_nothing_behind_a_link() {
     assert_eq!(read(&since.join("pack.txt")), "theirs");
 }
 
+/// The pack has a folder where the player has a file.
+#[tokio::test]
+async fn an_update_a_file_is_in_the_way_of_is_cancelled() {
+    crate::install_crypto_provider();
+    let dir = tempfile::tempdir().unwrap();
+    let engine = engine(dir.path().to_path_buf()).await;
+    let client = serve(Arc::clone(&engine), Arc::new(Host));
+    let api = FakeModrinth::default().serve().await;
+    minecraft_never_downloads(&engine, &api).await;
+    let over = PackOver::new(&engine, dir.path(), "local:in-the-way").await;
+    let pack = pack_with(&[("notes/pack.txt", "pack")]);
+    std::fs::write(dir.path().join("New.mrpack"), pack).unwrap();
+    std::fs::write(over.instance.join("notes"), "mine").unwrap();
+
+    let started =
+        client.call(InstallPackToExistingInstanceDiscard(over.install.clone()));
+    let execution_id = started.await.unwrap();
+    watch_until(&client, |rows| failed_with(rows, &execution_id).is_some())
+        .await;
+    let cancel = CancelWorkflow {
+        execution_id: execution_id.clone(),
+    };
+    client.call(cancel).await.unwrap();
+    watch_until(&client, gone(&execution_id)).await;
+    over.as_it_was();
+    assert_eq!(over.read("notes").as_deref(), Some("mine"));
+}
+
 /// The upload is the user's, not the install's to undo.
 #[tokio::test]
 async fn files_uploaded_while_a_failed_install_waits_survive_its_cancel() {

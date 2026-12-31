@@ -193,10 +193,11 @@ pub(crate) async fn prepare_instance_update_backup(
                                 if metadata.instance.kind.is_server() {
                                     for file in &files {
                                         let path = &file.relative_path;
-                                        if linked_folder(&instance_path, path)
-                                            .await?
-                                            .is_none()
-                                        {
+                                        if !matches!(
+                                            in_the_way(&instance_path, path)
+                                                .await?,
+                                            Some(InTheWay::Link(_))
+                                        ) {
                                             paths.push(path.clone());
                                         }
                                     }
@@ -803,23 +804,24 @@ pub(crate) async fn restore_instance_update(
     match &snapshot.scoped_paths {
         Some(paths) => {
             // Before anything is touched: a link made since the backup leads to files that are
-            // not the instance's. One that hides nothing of the backup is left alone.
-            let mut linked = std::collections::HashSet::new();
+            // not the instance's. What hides nothing of the backup is left alone.
+            let mut hidden = std::collections::HashSet::new();
             for path in paths.iter().chain(&snapshot.addon_folders) {
-                let Some(folder) = linked_folder(&instance_path, path).await?
+                let Some(InTheWay::Link(folder) | InTheWay::File(folder)) =
+                    in_the_way(&instance_path, path).await?
                 else {
                     continue;
                 };
                 if symlink_metadata(&backup_path.join(path)).await?.is_some() {
                     bail!(PathError::NotAFolder(folder));
                 }
-                linked.insert(path);
+                hidden.insert(path);
             }
             tokio::fs::create_dir_all(&instance_path).await?;
             let instance =
                 open_folder(&crate::util::io::canonicalize(&instance_path)?)
                     .await?;
-            for path in paths.iter().filter(|path| !linked.contains(path)) {
+            for path in paths.iter().filter(|path| !hidden.contains(path)) {
                 let target = instance_path.join(path);
                 restored.push(target.clone());
                 remove_in(&instance, path).await?;
@@ -832,7 +834,7 @@ pub(crate) async fn restore_instance_update(
                 .await?;
             }
             let folders = &snapshot.addon_folders;
-            for folder in folders.iter().filter(|folder| !linked.contains(folder)) {
+            for folder in folders.iter().filter(|folder| !hidden.contains(folder)) {
                 for addon in
                     addon_files(&instance_path, folder).await?.into_iter().flatten()
                 {
@@ -1046,28 +1048,42 @@ async fn addon_files(
     Ok(Some(addons))
 }
 
-/// The first folder on the way to `path` in the instance, or at `path`, that is a link. A link to a
-/// file at `path` itself is none: the App links a player's options.
-async fn linked_folder(
+/// What is where an instance path needs a folder.
+enum InTheWay {
+    Link(String),
+    File(String),
+}
+
+/// The first link or file where a folder on the way to `path` in the instance would be, or a link to
+/// a folder at `path`. A link to a file there is not in the way: the App links a player's options.
+async fn in_the_way(
     instance_path: &Path,
     path: &str,
-) -> crate::Result<Option<String>> {
+) -> crate::Result<Option<InTheWay>> {
     let ends = path.match_indices('/').map(|(end, _)| end);
     for end in ends.chain([path.len()]) {
         let part = instance_path.join(&path[..end]);
+        let is_last = end == path.len();
+        let name = path[..end].to_owned();
         match symlink_metadata(&part).await? {
             Some(metadata) if metadata.is_symlink() => {
-                let is_file = end == path.len()
-                    && tokio::fs::metadata(&part)
-                        .await
-                        .is_ok_and(|target| target.is_file());
-                return Ok((!is_file).then(|| path[..end].to_owned()));
+                let linked = !is_last || links_a_folder(&part, &metadata).await;
+                return Ok(linked.then_some(InTheWay::Link(name)));
             }
             Some(metadata) if metadata.is_dir() => {}
+            Some(_) if !is_last => return Ok(Some(InTheWay::File(name))),
             _ => return Ok(None),
         }
     }
     Ok(None)
+}
+
+/// Windows says so of the link itself, also when what it leads to is gone.
+async fn links_a_folder(link: &Path, metadata: &std::fs::Metadata) -> bool {
+    if cfg!(windows) {
+        return is_folder(metadata);
+    }
+    tokio::fs::metadata(link).await.is_ok_and(|to| to.is_dir())
 }
 
 /// `scoped` without the folders that are links, which an update leaves alone. Refuses an update that
@@ -1078,10 +1094,12 @@ async fn outside_links(
 ) -> crate::Result<Vec<String>> {
     let mut paths = Vec::new();
     for path in scoped {
-        match linked_folder(instance_path, &path).await? {
-            None => paths.push(path),
-            Some(folder) if folder == path => {}
-            Some(folder) => bail!(PathError::NotAFolder(folder)),
+        match in_the_way(instance_path, &path).await? {
+            Some(InTheWay::Link(folder)) if folder == path => {}
+            Some(InTheWay::Link(folder)) => {
+                bail!(PathError::NotAFolder(folder))
+            }
+            Some(InTheWay::File(_)) | None => paths.push(path),
         }
     }
     Ok(paths)
@@ -1120,7 +1138,15 @@ async fn symlink_metadata(
 ) -> crate::Result<Option<std::fs::Metadata>> {
     match tokio::fs::symlink_metadata(path).await {
         Ok(metadata) => Ok(Some(metadata)),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error)
+            if matches!(
+                error.kind(),
+                std::io::ErrorKind::NotFound
+                    | std::io::ErrorKind::NotADirectory
+            ) =>
+        {
+            Ok(None)
+        }
         Err(error) => Err(error.into()),
     }
 }
@@ -1247,8 +1273,7 @@ async fn copy_symlink(source: &Path, target: &Path) -> crate::Result<()> {
 
     #[cfg(windows)]
     {
-        let metadata = tokio::fs::metadata(source).await?;
-        if metadata.is_dir() {
+        if is_folder(&tokio::fs::symlink_metadata(source).await?) {
             tokio::fs::symlink_dir(link_target, target)
                 .await
                 .with_context(|| {
