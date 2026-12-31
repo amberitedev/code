@@ -1,0 +1,76 @@
+name: proof
+# Throwaway: every test of a real server on Windows, with all connections over pipes. Never merged.
+on:
+  push:
+    branches: [proof/copal-run-pipes]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  jar:
+    name: jar ${{ matrix.code }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { code: relay, ref: 20b48894859b777a05f9b15a056e2cf2083044d0 }
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - &checkout
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          ref: ${{ matrix.ref }}
+          submodules: true
+          persist-credentials: false
+      - uses: actions/setup-java@b843ebf9b913146b38da2eaa7aeddf76074ae1ad # v6.1.0
+        with: { distribution: zulu, java-version: 21 }
+      - run: (cd packages/copal/run/agent && rm copal-run-agent.jar && sh ./gradlew --no-daemon -q shadowJar && sha256sum copal-run-agent.jar)
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with: { name: "agent-${{ matrix.code }}", path: packages/copal/run/agent/copal-run-agent.jar }
+  windows:
+    name: windows ${{ matrix.code }}
+    needs: jar
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { code: relay, ref: 20b48894859b777a05f9b15a056e2cf2083044d0, tests: plays_through_a_relay }
+          - { code: shared, ref: 20b48894859b777a05f9b15a056e2cf2083044d0, tests: plays_through_a_relay }
+    runs-on: windows-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - *checkout
+      - uses: actions/setup-java@b843ebf9b913146b38da2eaa7aeddf76074ae1ad # v6.1.0
+        with:
+          distribution: zulu
+          java-version: |
+            8
+            17
+            21
+            25
+      - run: |
+          gh run download ${{ github.run_id }} -n agent-relay -D new
+          cp new/copal-run-agent.jar packages/copal/run/agent/copal-run-agent.jar; sha256sum packages/copal/run/agent/copal-run-agent.jar
+          sed -i -E 's/self\.launch_with\(\[\]\)\.idle_stop\(idle_stop\)\r?$/self.launch_with([]).idle_stop(idle_stop).sandbox("S-1-15-3-1")/' packages/copal/run/tests/servers.rs
+          grep -c 'sandbox("S-1-15-3-1")' packages/copal/run/tests/servers.rs
+          if [ ${{ matrix.code }} = shared ]; then git fetch -q --depth 1 origin ${{ github.sha }}; git show ${{ github.sha }}:shared.py > ../shared.py; python ../shared.py false; git show ${{ github.sha }}:Probe.java > ../Probe.java; "$JAVA_HOME_21_X64/bin/java" ../Probe.java; git diff packages/copal/run/tests | grep '^[+-]'; fi
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - if: matrix.code == 'relay'
+        run: cargo clippy -p copal-run --all-targets --locked -- -D warnings
+      - run: packages/copal/run/tests/get.sh "$RUNNER_TEMP/servers" vanilla-1.8.9 vanilla-1.20.1 paper-1.21.1 vanilla-26.4.1
+      - run: |
+          export COPAL_RUN_SERVERS="$(cygpath -m "$RUNNER_TEMP")/servers"
+          cargo test -p copal-run --locked --test servers --no-run > build.txt 2>&1 || { tail -40 build.txt; exit 1; }
+          filters=(); for s in vanilla_1_8_9 vanilla_1_20_1 paper_1_21_1 vanilla_26_4_1; do for t in ${{ matrix.tests }}; do filters+=("$s::$t"); done; done
+          bad=0
+          for i in 1 2 3; do
+            timeout 900 cargo test -p copal-run --locked --test servers -- --test-threads=2 "${filters[@]}" > "try$i.txt" 2>&1 < /dev/null || bad=1
+            grep -E "^test |test result|panicked|did not|never|Unreachable" "try$i.txt" | cut -c1-300
+          done
+          grep -h "sandbox=" "$RUNNER_TEMP"/servers/*/run/agent/agent.properties
+          exit $bad
