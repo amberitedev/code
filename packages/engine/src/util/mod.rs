@@ -1,6 +1,4 @@
 //! Theseus utility functions
-#[cfg(windows)]
-pub(crate) mod blocking_reader;
 pub mod content_hash;
 pub mod disk_room;
 pub mod fetch;

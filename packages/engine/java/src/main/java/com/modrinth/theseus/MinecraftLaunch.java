@@ -23,7 +23,9 @@ public final class MinecraftLaunch {
                 System.getProperty("modrinth.internal.ipc.token"),
                 new RpcHandlers()
                         .handler("set_system_property", String.class, String.class, System::setProperty)
-                        .handler("launch", () -> waitForLaunch.complete(null)));
+                        .handler("launch", () -> waitForLaunch.complete(null)),
+                // Nobody would ever start the game anymore, so this does not wait for that
+                () -> waitForLaunch.completeExceptionally(new IOException("The launcher closed before the game")));
 
         waitForLaunch.join();
         relaunch(mainClass, gameArgs);

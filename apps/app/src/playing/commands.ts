@@ -225,17 +225,17 @@ export class JoinHostedServer extends Command.Service<JoinHostedServer>()(
 	)
 }
 
-/** Stops the instance's running game. */
+/** Asks the instance's running game to save and close, or with `force` ends it without that. */
 export class StopInstance extends Command.Service<StopInstance>()('playing/StopInstance', {
-	args: { instanceId: Schema.String },
+	args: { instanceId: Schema.String, force: Schema.Boolean },
 	error: ActionFailed,
 }) {
 	static readonly layer = this.toLayer(
 		Effect.map(
 			Engine,
 			(engine) =>
-				({ instanceId }) =>
-					engine.KillInstance({ id: instanceId }).pipe(Effect.mapError(failed)),
+				({ instanceId, force }) =>
+					engine.StopInstance({ id: instanceId, force }).pipe(Effect.mapError(failed)),
 		),
 	)
 }

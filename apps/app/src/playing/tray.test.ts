@@ -10,6 +10,7 @@ const process = (id: string, startTime: string) => ({
 	instancePath: id,
 	instanceName: id,
 	startTime: at(startTime),
+	stop: 'ask' as const,
 })
 
 test('the newest game or crash is primary until the user picks another', () => {

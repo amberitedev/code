@@ -320,6 +320,10 @@ impl Engine {
     /// dropped.
     pub async fn new(config: EngineConfig) -> crate::Result<Arc<Self>> {
         let (state, watcher_events) = Self::open(config).await?;
+        state
+            .process_manager
+            .pick_up(&Arc::downgrade(&state))
+            .await?;
         crate::workflows::Workflows::start(&state).await;
         state.spawn_background(watcher_events);
         Ok(state)

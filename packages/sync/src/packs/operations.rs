@@ -31,7 +31,7 @@ async fn source(
         .and_then(|project_type| pack_option(project_type).ok());
     if sync_files_are_protected(&metadata)
         || (!option.is_some_and(option_can_apply_while_running)
-            && instance_is_running(&metadata, state).await?)
+            && instance_is_running(&metadata, state))
     {
         bail!(ErrorKind::InputError(
             "close the instance before syncing its packs".to_string(),

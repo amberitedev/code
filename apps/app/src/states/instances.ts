@@ -314,6 +314,7 @@ export const playing: World['engine'] = {
 				instancePath: 'survival',
 				instanceName: 'Cozy survival',
 				startTime: DateTime.subtract(DateTime.nowUnsafe(), { seconds: 65 }),
+				stop: 'ask' as const,
 			},
 		]),
 	WatchLiveLog: () => still({ _tag: 'Buffered' as const, output: LOG }),

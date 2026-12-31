@@ -123,7 +123,7 @@ impl ContentFiles {
         .await?);
     }
     let running =
-        self.running.is_running(&instance.id).await;
+        self.running.is_running(&instance.id);
     let renamed =
         !running && self.reconcile_instance_renames(instance).await?;
     let mut existing =

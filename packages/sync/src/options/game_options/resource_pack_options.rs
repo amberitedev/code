@@ -101,7 +101,7 @@ pub(crate) async fn merge_resource_pack_entries(
     if options.entries == original {
         return Ok(ResourcePackOptionsUpdate::Applied(options));
     }
-    if instance_is_running(metadata, state).await? {
+    if instance_is_running(metadata, state) {
         return Ok(ResourcePackOptionsUpdate::Deferred);
     }
     let raw = serde_json::to_string(&options.entries)?;

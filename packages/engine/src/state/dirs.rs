@@ -12,6 +12,7 @@ use tokio::fs;
 pub const CACHES_FOLDER_NAME: &str = "caches";
 pub const INSTANCES_FOLDER_NAME: &str = "profiles";
 pub const INSTANCE_DATA_FOLDER_NAME: &str = "instance-data";
+pub const RUNS_FOLDER_NAME: &str = "runs";
 pub const METADATA_FOLDER_NAME: &str = "meta";
 /// Has to sort after `profiles`. Its files can be hard links in there, and Windows leaves such a file
 /// with the access of the folder that the sandbox was given last.
@@ -36,6 +37,7 @@ pub struct InstanceFolders {
     /// Files on their way into an instance.
     pub staging: PathBuf,
     private: PathBuf,
+    runs: PathBuf,
 }
 
 impl InstanceFolders {
@@ -48,11 +50,12 @@ impl InstanceFolders {
     /// This must not be used by the launcher, since anything in it can be tampered
     /// with by the game.
     pub fn private(&self, instance_id: &str) -> PathBuf {
-        // An ID such as `local:<uuid>` can't be a folder name on Windows, and removing the instance
-        // deletes this folder, so it is never the one above.
-        let name = instance_id
-            .replace(|letter: char| !letter.is_ascii_alphanumeric(), "-");
-        self.private.join(format!("instance-{name}"))
+        self.private.join(folder_name(instance_id))
+    }
+
+    /// Where copal-run keeps what it needs to find the instance's game again, and what it printed.
+    pub fn run(&self, instance_id: &str) -> PathBuf {
+        self.runs.join(folder_name(instance_id))
     }
 }
 
@@ -106,6 +109,7 @@ impl DirectoryInfo {
             synced_options: self.synced_options_dir(),
             staging: self.caches_dir().join("staging"),
             private: self.instance_data_dir(),
+            runs: self.config_dir.join(RUNS_FOLDER_NAME),
         }
     }
 
@@ -244,6 +248,11 @@ impl DirectoryInfo {
         self.instance_folders().private(instance_id)
     }
 
+    /// See [`InstanceFolders::run`].
+    pub fn run_folder(&self, instance_id: &str) -> PathBuf {
+        run_folder(&self.config_dir, instance_id)
+    }
+
     #[inline]
     pub fn synced_options_dir(&self) -> PathBuf {
         self.config_dir.join(SYNCED_OPTIONS_FOLDER_NAME)
@@ -358,4 +367,18 @@ impl DirectoryInfo {
         drop(move_locks);
         Ok(())
     }
+}
+/// See [`DirectoryInfo::run_folder`].
+pub(super) fn run_folder(config_dir: &Path, instance_id: &str) -> PathBuf {
+    config_dir
+        .join(RUNS_FOLDER_NAME)
+        .join(folder_name(instance_id))
+}
+
+/// An ID such as `local:<uuid>` can't be a folder name on Windows, and removing the instance deletes
+/// this folder, so it is never the one above.
+fn folder_name(instance_id: &str) -> String {
+    let name = instance_id
+        .replace(|letter: char| !letter.is_ascii_alphanumeric(), "-");
+    format!("instance-{name}")
 }

@@ -25,7 +25,7 @@ import { Html } from 'effect/ui/html'
 import { InstanceIcon } from '../../components/InstanceIcon.ts'
 import { AppRoute } from '../../routes.ts'
 import { playedProjectOf } from '../commands.ts'
-import { isInstalling, isPlaying, loaderLabel } from '../instance.ts'
+import { isInstalling, loaderLabel } from '../instance.ts'
 import {
 	type JumpItem,
 	jumpRange,
@@ -47,6 +47,7 @@ import {
 	playedAgo,
 	worldCard,
 } from './WorldCard.ts'
+import { stopOf } from '../stop.ts'
 
 const messages = defineMessages({
 	title: { id: 'app.home.jump-back-in.title', defaultMessage: 'Jump in' },
@@ -293,7 +294,9 @@ const instanceCard = (h: Html.H<LibraryMessage>, state: JumpInState, instance: I
 	const { id, name } = instance
 	const key = `jump:${id}`
 	const neverPlayed = instance.lastPlayed === null
-	const playing = isPlaying(state.running, id)
+	const stop = stopOf(state.intl, state.running, id, (force) =>
+		LibraryMessage.ClickedStop({ instanceId: id, force }),
+	)
 	const starting = state.starting.includes(id)
 	const installing = isInstalling(instance)
 	const projectId = playedProjectOf(instance.link)
@@ -345,7 +348,7 @@ const instanceCard = (h: Html.H<LibraryMessage>, state: JumpInState, instance: I
 		),
 		play: playButton(h, intl, {
 			key,
-			stop: playing ? LibraryMessage.ClickedStop({ instanceId: id }) : undefined,
+			stop,
 			play,
 			disabled: starting || instance.launchBlocked || instance.installStage !== 'installed',
 			waiting: starting || installing,
@@ -365,14 +368,16 @@ const worldRow = (
 	const { id } = instance
 	const { world, iconUrl } = recent
 	const { kind } = world
-	const running = isPlaying(state.running, id)
+	const stop = stopOf(state.intl, state.running, id, (force) =>
+		LibraryMessage.ClickedStop({ instanceId: id, force }),
+	)
 	const starting = state.starting.includes(id)
 	const options: ReadonlyArray<ActionMenuOption<LibraryMessage> | false> = [
 		{
 			id: 'play-instance',
 			label: t(messages.playInstance),
 			icon: PlayIcon,
-			disabled: running || starting || instance.installStage !== 'installed',
+			disabled: stop !== undefined || starting || instance.installStage !== 'installed',
 			onPick: LibraryMessage.ClickedPlay({ instanceId: id }),
 		},
 		{
@@ -420,11 +425,10 @@ const worldRow = (
 		play: {
 			instance,
 			gameVersions: state.gameVersions,
-			running,
 			starting,
 			started: state.startedWorlds[id]?.key === world.key,
 			play: LibraryMessage.ClickedPlayWorld({ recent }),
-			stop: LibraryMessage.ClickedStop({ instanceId: id }),
+			stop,
 		},
 		open: t(libraryMessages.openWithName, { name: worldName(world) }),
 		href: AppRoute.InstanceWorlds.href({ params: { id }, search: { highlight: worldId(world) } }),

@@ -325,17 +325,6 @@ fn server_play_project_id(link: &InstanceLink) -> Option<&String> {
     }
 }
 
-pub async fn kill(state: &Engine, instance_id: &str) -> crate::Result<()> {
-    let processes =
-        crate::api::process::get_by_instance_id(state, instance_id).await?;
-
-    for process in processes {
-        state.process_manager.kill(process.uuid).await?;
-    }
-
-    Ok(())
-}
-
 #[tracing::instrument(skip(state))]
 pub async fn try_update_playtime_by_instance_id(
     state: &Engine,
@@ -385,13 +374,17 @@ pub async fn try_update_playtime_by_instance_id(
             }
         }
 
-        fetch::post_json(
-            concat!(env!("MODRINTH_API_BASE_URL"), "analytics/playtime"),
-            serde_json::to_value(hashmap)?,
-            &state.api_semaphore,
-            &state.sessions,
-        )
-        .await
+        if hashmap.is_empty() {
+            Ok(())
+        } else {
+            fetch::post_json(
+                concat!(env!("MODRINTH_API_BASE_URL"), "analytics/playtime"),
+                serde_json::to_value(hashmap)?,
+                &state.api_semaphore,
+                &state.sessions,
+            )
+            .await
+        }
     } else {
         Ok(())
     };

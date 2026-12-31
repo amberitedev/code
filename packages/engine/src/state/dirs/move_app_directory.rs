@@ -35,7 +35,7 @@ mod managed_content;
 use crate::state::content_store::{
     FileHashes, hash_file, normalize, relative_link, remove_instance_file,
 };
-use crate::state::dirs::INSTANCE_DATA_FOLDER_NAME;
+use crate::state::dirs::{INSTANCE_DATA_FOLDER_NAME, RUNS_FOLDER_NAME};
 use crate::state::instances::adapters::sqlite::instance_rows;
 use crate::state::{Instance, InstanceKind, JavaVersion};
 use crate::util::content_hash::{copy_and_hash, hash_file_with_progress};
@@ -82,7 +82,7 @@ const PROTECTED_TARGETS_KEY: &str = "store_directory_move_protected";
 const PRESERVED_CACHE_ENTRIES: [&str; 2] = ["icons", "game-locales"];
 const COPY_PROGRESS_LIMIT: f64 = 0.99;
 
-const MOVED_APP_DIRECTORIES: [&str; 7] = [
+const MOVED_APP_DIRECTORIES: [&str; 8] = [
     "store",
     "profiles",
     "meta",
@@ -90,6 +90,7 @@ const MOVED_APP_DIRECTORIES: [&str; 7] = [
     "icons",
     "synced-options",
     INSTANCE_DATA_FOLDER_NAME,
+    RUNS_FOLDER_NAME,
 ];
 async fn plan_tree(
     from: &Path,
@@ -538,22 +539,18 @@ pub(crate) async fn move_app_directory(
                 .to_string(),
         ));
     }
-    let processes = sqlx::query!("SELECT pid, start_time FROM processes")
+    let games = sqlx::query_scalar!("SELECT instance_id FROM running_games")
         .fetch_all(pool)
         .await?;
-    let start_times = crate::state::running_process_start_times(
-        processes.iter().map(|process| process.pid).collect(),
-    )
-    .await?;
-    if processes.iter().any(|process| {
-        start_times.get(&process.pid).is_some_and(|started_at| {
-            started_at.abs_diff(process.start_time) <= 2
-        })
-    }) {
-        bail!(ErrorKind::InputError(
-            "close Minecraft instances before moving the app directory"
-                .to_string(),
-        ));
+    for instance_id in games {
+        let run_folder = crate::state::dirs::run_folder(&from, &instance_id);
+        // When the system does not say, the game may well run.
+        if !matches!(copal_run::Server::find(&run_folder).await, Ok(None)) {
+            bail!(ErrorKind::InputError(
+                "close Minecraft instances before moving the app directory"
+                    .to_string(),
+            ));
+        }
     }
     let mappings = [&from, &original_from]
         .into_iter()

@@ -71,14 +71,11 @@ pub(crate) fn sync_files_are_protected(metadata: &InstanceMetadata) -> bool {
     metadata.instance.install_stage.is_installing()
 }
 
-pub(crate) async fn instance_is_running(
+pub(crate) fn instance_is_running(
     metadata: &InstanceMetadata,
     state: &SyncedOptions,
-) -> engine::Result<bool> {
-    state
-        .process_manager
-        .is_running(&metadata.instance.id)
-        .await
+) -> bool {
+    state.process_manager.is_running(&metadata.instance.id)
 }
 
 pub(crate) fn option_can_apply_while_running(option: SyncedOption) -> bool {

@@ -5,7 +5,9 @@ use crate::api::instance::InstanceContentSnapshot;
 use crate::state::db_backup::{
     copy_db_files, create_sqlite_snapshot, remove_partial_backup,
 };
-use crate::state::{InstanceKind, InstanceLaunchOverrides};
+use crate::state::{
+    InstanceKind, InstanceLaunchOverrides, JAVA_CRASH, java_crash,
+};
 use crate::util::io::IOError;
 use cap_std::fs::Metadata;
 use copal_files::Folder;
@@ -32,7 +34,7 @@ const PRIVATE_TABLES: [&str; 5] = [
     "instance_launch_overrides",
     "instance_servers",
     "java_versions",
-    "processes",
+    "running_games",
 ];
 
 /// Drops what a debug export must not carry from a snapshot of the host's database: the host's own
@@ -215,6 +217,16 @@ impl Diagnostics {
             &redactor,
         )?;
         let database_dir = database_files.path().to_path_buf();
+        let java_crashes: Vec<_> =
+            sqlx::query!("SELECT id, path FROM instances")
+                .fetch_all(&self.pool)
+                .await?
+                .into_iter()
+                .map(|row| {
+                    let run_folder = directories.run_folder(&row.id);
+                    (row.path, java_crash(&run_folder))
+                })
+                .collect();
 
         write_archive(
             export_path,
@@ -242,6 +254,12 @@ impl Diagnostics {
                         None,
                         "launcher_logs",
                         Redaction::Log,
+                    )?;
+                }
+                for (instance, java_crash) in java_crashes {
+                    collector.add_java_crash(
+                        &java_crash,
+                        &format!("instances/{instance}/{JAVA_CRASH}"),
                     )?;
                 }
                 let instances_dir = directories.instances_dir();
@@ -343,6 +361,8 @@ impl Diagnostics {
             });
         }
         let launcher_logs_dir = directories.launcher_logs_dir();
+        let java_crash =
+            java_crash(&directories.run_folder(&metadata.instance.id));
 
         write_archive(
             export_path,
@@ -352,6 +372,7 @@ impl Diagnostics {
             cancel,
             on_progress,
             move |collector| {
+                collector.add_java_crash(&java_crash, JAVA_CRASH)?;
                 if let Some(source) = Source::open(&instance_dir)? {
                     collector.add_instance_logs(&source, "")?;
                     for name in OPTIONS_FILES {
@@ -520,6 +541,19 @@ impl Collector<'_> {
                     Redaction::Log,
                 )?;
             }
+        }
+        Ok(())
+    }
+
+    fn add_java_crash(
+        &mut self,
+        java_crash: &Path,
+        archive_name: &str,
+    ) -> crate::Result<()> {
+        if let Some(folder) = java_crash.parent()
+            && let Some(source) = Source::open(folder)?
+        {
+            self.add(&source, JAVA_CRASH, archive_name, Redaction::Log)?;
         }
         Ok(())
     }
@@ -871,6 +905,10 @@ mod tests {
         write(mine.join("logs/latest.log"), "Joined 203.0.113.7:25565\n");
         write(mine.join("crash-reports/crash.txt"), "at /home/steve/x\n");
         write(mine.join("hs_err_pid1.log"), "USERNAME=steve\n");
+        write(
+            java_crash(&state.directories.run_folder("mine")),
+            "USERNAME=steve\n",
+        );
         write(mine.join("config/bot.toml"), "token = \"config-secret\"\n");
         write(
             mine.join("config/tables.json"),
@@ -917,6 +955,7 @@ mod tests {
                 "environment.json",
                 "hs_err_pid1.log",
                 "instance.json",
+                "java-crash.log",
                 "logs/latest.log",
             ]
         );
@@ -986,8 +1025,8 @@ mod tests {
             UPDATE instance_servers SET java_path = 'private-server-java';
             INSERT INTO attached_world_data (instance_id, world_type, world_id)
                 VALUES ('mine', 'server', 'private-address');
-            INSERT INTO processes (pid, start_time, name, executable, instance_id, post_exit_command)
-                VALUES (1, 1, 'java', 'private-java', 'mine', 'private-command');
+            INSERT INTO running_games
+                VALUES ('mine', 1, 1, TRUE, TRUE, TRUE, 'private-command', '[["API", "private-variable"]]');
             INSERT INTO java_versions (major_version, full_version, architecture, path)
                 VALUES (21, '21', 'x64', 'private-path');
             "#,

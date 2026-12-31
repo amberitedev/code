@@ -338,7 +338,7 @@ async fn the_instance_list_shows_a_game_s_play_time_once_it_exits() {
 
     engine
         .process_manager
-        .record_exit("mine", uuid::Uuid::new_v4(), None, 90)
+        .record_exit("mine", uuid::Uuid::new_v4(), 90)
         .await;
     list_until(&mut instances, |rows| rows[0].recent_time_played == 90).await;
 }

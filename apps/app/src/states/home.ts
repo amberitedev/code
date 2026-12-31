@@ -168,6 +168,7 @@ export const HOME_STATES: Readonly<Record<string, State>> = {
 						instancePath: 'survival',
 						instanceName: 'Cozy survival',
 						startTime: at('2026-12-24T12:00:00Z'),
+						stop: 'ask' as const,
 					},
 				]),
 		},

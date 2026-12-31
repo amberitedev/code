@@ -20,7 +20,7 @@ impl Instances {
                 self.store
                     .with_files(async {
                         let _store_lease = self.store.lease().await;
-                        if self.running.is_running(instance_id).await {
+                        if self.running.is_running(instance_id) {
                             return Err(InstanceError::Running);
                         }
                         self.store.recover(Some(instance_id)).await?;
@@ -35,7 +35,8 @@ impl Instances {
                                 self.folders.instances.join(&instance.path);
                             let private = self.folders.private(&instance.id);
                             let mut removed = Ok(());
-                            for path in [path, private] {
+                            let run = self.folders.run(&instance.id);
+                            for path in [path, private, run] {
                                 if path.exists() {
                                     removed = removed
                                         .and(io::remove_dir_all(&path).await);
@@ -105,6 +106,8 @@ mod tests {
         std::fs::create_dir_all(&folder).unwrap();
         let private = engine.directories.instance_private_dir("local:a");
         std::fs::create_dir_all(&private).unwrap();
+        let run = engine.directories.run_folder("local:a");
+        std::fs::create_dir_all(&run).unwrap();
         // The sandbox links folders of the person into a game's home, such as Documents.
         let outside = tempfile::tempdir().unwrap();
         let document = outside.path().join("file.txt");
@@ -121,6 +124,7 @@ mod tests {
         removal.await.unwrap().unwrap();
         assert!(!folder.exists());
         assert!(!private.exists());
+        assert!(!run.exists());
         assert_eq!(std::fs::read_to_string(document).unwrap(), "mine");
     }
 

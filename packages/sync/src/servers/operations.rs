@@ -894,7 +894,7 @@ pub(super) async fn effective(
     state: &SyncedOptions,
 ) -> engine::Result<bool> {
     if sync_files_are_protected(metadata)
-        || instance_is_running(metadata, state).await?
+        || instance_is_running(metadata, state)
     {
         return Ok(false);
     }

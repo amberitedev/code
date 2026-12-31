@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE running_games SET counted_until = ? WHERE instance_id = ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "b1899c0e4f6d797c5a163d3d1038cd7d15786be771ca383ff8699fc6f36dfafb"
+}

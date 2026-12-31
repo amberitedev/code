@@ -181,6 +181,7 @@ it.effect('a server an instance is playing shows Stop, which ends that game', ()
 				instancePath: 'survival',
 				instanceName: 'Survival',
 				startTime: DateTime.makeUnsafe(0),
+				stop: 'ask' as const,
 			},
 		],
 	}
@@ -189,7 +190,7 @@ it.effect('a server an instance is playing shows Stop, which ends that game', ()
 			.expect(HtmlLocator.role('button', { name: 'Play' }))
 			.toBeAbsent()
 			.click(HtmlLocator.role('button', { name: 'Stop' }))
-			.expectExact(StopInstance.make({ instanceId: 'survival' }))
+			.expectExact(StopInstance.make({ instanceId: 'survival', force: false }))
 			.resolve(StopInstance, Component.noop),
 	)
 })

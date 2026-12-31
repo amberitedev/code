@@ -44,6 +44,7 @@ import { giveUpLabel, messages } from '../libraryText.ts'
 import { drawnIcon } from './DrawnIcon.ts'
 import { folderOption, iconOptions } from './instanceMenu.ts'
 import { LibraryCard } from './LibraryCard.ts'
+import { type Stop, stopOf } from '../stop.ts'
 
 const SHOWN_ON_HOVER =
 	'opacity-0 transition-opacity group-hover/card:opacity-100 group-has-[:focus-visible]/card:opacity-100'
@@ -283,7 +284,8 @@ const FilledStarIcon: Icon = (h) => StarIcon(h).class('fill-current')
 /** What each action on an instance does. One left out is not offered. */
 interface InstanceActions<M> {
 	readonly play: M
-	readonly stop: M
+	/** Undefined while no game of the instance runs. */
+	readonly stop: Stop<M> | undefined
 	readonly favorite?: { readonly on: boolean; readonly toggle: M } | undefined
 	readonly folder: (use: 'open' | 'copy') => M
 	readonly icon: (change: 'pick' | 'remove') => M
@@ -313,12 +315,10 @@ export const instanceOptions = <M>(
 	intl: VIntl,
 	instance: Instance,
 	{
-		playing,
 		starting,
 		shift,
 		iconMenu,
 	}: {
-		readonly playing: boolean
 		readonly starting: boolean
 		readonly shift: boolean
 		readonly iconMenu: { readonly open: boolean; readonly onOpenChange: (open: boolean) => M }
@@ -329,14 +329,8 @@ export const instanceOptions = <M>(
 	const installing = isInstalling(instance)
 	const { launchBlocked } = instance
 	const options: ReadonlyArray<ActionMenuOption<M> | false | undefined> = [
-		playing
-			? {
-					id: 'stop',
-					label: t(commonMessages.stopButton),
-					icon: StopCircleIcon,
-					danger: true,
-					onPick: on.stop,
-				}
+		on.stop
+			? { ...on.stop, id: 'stop', icon: StopCircleIcon, danger: true }
 			: !launchBlocked && {
 					id: 'play',
 					label: t(commonMessages.playButton),
@@ -353,7 +347,7 @@ export const instanceOptions = <M>(
 		},
 		{
 			...folderOption(intl, shift, on.folder),
-			divided: playing || !launchBlocked || on.favorite !== undefined,
+			divided: on.stop !== undefined || !launchBlocked || on.favorite !== undefined,
 		},
 		{
 			id: 'edit-icon',
@@ -448,7 +442,6 @@ export const instanceMenu = (
 		state.intl,
 		instance,
 		{
-			playing: isPlaying(state.running, id),
 			starting: state.starting.includes(id),
 			shift: state.shift,
 			iconMenu: {
@@ -458,7 +451,9 @@ export const instanceMenu = (
 		},
 		{
 			play,
-			stop: LibraryMessage.ClickedStop({ instanceId: id }),
+			stop: stopOf(state.intl, state.running, id, (force) =>
+				LibraryMessage.ClickedStop({ instanceId: id, force }),
+			),
 			favorite:
 				groupId === null
 					? undefined
@@ -504,23 +499,26 @@ const instanceCard = (
 	const { id, name } = instance
 	const key = pickKey({ groupId, id })
 	const select = selectOf(state, groupId, instance)
-	const playing = isPlaying(state.running, id)
+	const stop = stopOf(state.intl, state.running, id, (force) =>
+		LibraryMessage.ClickedStop({ instanceId: id, force }),
+	)
 	const starting = state.starting.includes(id)
 	const installing = isInstalling(instance)
 	// The engine refuses to repair locked content.
 	const playable = instance.installStage === 'installed' || instance.contentLocked
 	const size = compact ? 'md' : 'lg'
-	const action = playing
+	const action = stop
 		? Tooltip(h, {
 				key: `stop:${key}`,
-				text: t(commonMessages.stopButton),
+				text: stop.label,
 				trigger: IconButton(h, {
-					label: t(commonMessages.stopButton),
+					label: stop.label,
 					type: 'colored',
 					color: 'red',
 					size,
+					disabled: stop.disabled,
 				})
-					.on('click', LibraryMessage.ClickedStop({ instanceId: id }))
+					.on('click', stop.onPick)
 					.children(StopCircleIcon(h).attr('aria-hidden', 'true')),
 			})
 		: select.selecting || installing || starting || (playable && instance.launchBlocked)
@@ -587,7 +585,7 @@ const instanceCard = (
 						instanceIcon(h, compact, `icon:${key}`, instance),
 						by !== undefined && sharedBadge(h, state, by),
 						(installing || starting) &&
-							!playing &&
+							stop === undefined &&
 							waiting(h, compact, t(starting ? messages.loading : messages.installing)),
 					),
 				action,

@@ -119,7 +119,7 @@ pub(crate) async fn set_instance_last_played(
 pub(crate) async fn add_instance_recent_playtime(
     instance_id: &str,
     seconds: u64,
-    pool: &SqliteClient,
+    executor: impl sqlx::SqliteExecutor<'_>,
 ) -> Result<(), RecordError> {
     if seconds == 0 {
         return Ok(());
@@ -149,7 +149,7 @@ pub(crate) async fn add_instance_recent_playtime(
         modified,
         instance_id,
     )
-    .execute(pool)
+    .execute(executor)
     .await?;
 
     Ok(())

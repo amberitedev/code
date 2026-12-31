@@ -1142,20 +1142,7 @@ async fn an_install_of_an_instance_whose_game_is_open_is_refused_before_it_start
     let engine = engine(dir.path().to_path_buf()).await;
     let client = serve(Arc::clone(&engine), Arc::new(Host));
     add_instance(&engine, "local:open", "open").await;
-    // The test's own process stands in for the game.
-    let pid = i64::from(std::process::id());
-    let started = crate::state::running_process_start_times(vec![pid])
-        .await
-        .unwrap()[&pid];
-    sqlx::query(
-        "INSERT INTO processes (pid, start_time, name, executable, instance_id)
-         VALUES (?, ?, 'game', 'java', 'local:open')",
-    )
-    .bind(pid)
-    .bind(started)
-    .execute(&engine.pool)
-    .await
-    .unwrap();
+    engine.process_manager.pretend_running("local:open");
 
     let refused = client
         .call(InstallExistingInstanceDiscard(InstallExistingInstance {

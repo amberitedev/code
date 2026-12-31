@@ -59,7 +59,7 @@ import { PageLoadingBar } from '../../shell/page-layout.ts'
 import { CheckShare } from '../../sharing/checkShare.ts'
 import { ShareFailed, shareFailedNotification } from '../../sharing/share-errors.ts'
 import { instanceHistory, playShareId } from '../../sharing/history.ts'
-import { isInstalling, isListed, isPlaying } from '../instance.ts'
+import { isInstalling, isListed } from '../instance.ts'
 import {
 	ActionFailed,
 	ChangeInstanceIcon,
@@ -98,6 +98,7 @@ import { JumpServer } from '../jumpIn.ts'
 import { InstanceSettingsModal } from './InstanceSettingsModal.ts'
 import { LaunchErrorModal } from './LaunchErrorModal.ts'
 import { MinecraftRequiredModal } from './MinecraftRequiredModal.ts'
+import { type Stop, stopOf } from '../stop.ts'
 
 const messages = defineMessages({
 	contentTab: { id: 'app.instance.tab.content', defaultMessage: 'Content' },
@@ -111,7 +112,6 @@ const messages = defineMessages({
 	moreActions: { id: 'instance.action.more-actions', defaultMessage: 'More actions' },
 	instanceActions: { id: 'app.instance.actions-label', defaultMessage: 'Instance actions' },
 	play: { id: 'app.instance.action.play', defaultMessage: 'Play' },
-	stop: { id: 'app.instance.action.stop', defaultMessage: 'Stop' },
 	edit: { id: 'app.instance.action.edit', defaultMessage: 'Edit' },
 	repair: { id: 'instance.action.repair', defaultMessage: 'Repair' },
 	lockedPlayTooltip: {
@@ -119,7 +119,6 @@ const messages = defineMessages({
 		defaultMessage: 'This instance has been locked',
 	},
 	starting: { id: 'instance.action.starting', defaultMessage: 'Starting...' },
-	stopping: { id: 'instance.action.stopping', defaultMessage: 'Stopping...' },
 	launchInstance: { id: 'instance.action.launch-instance', defaultMessage: 'Launch instance' },
 	serverOfflineTitle: {
 		id: 'app.instance.server.offline.title',
@@ -164,7 +163,7 @@ const Message = UiSchema.TaggedEnum({
 	ClosedOffline: {},
 	CheckedShare: { hasUpdate: Schema.Boolean },
 	FailedCheck: { failed: ShareFailed },
-	ClickedStop: {},
+	ClickedStop: { force: Schema.Boolean },
 	ClickedOpenSettings: {},
 	ToggledMenu: { menu: Schema.NullOr(HeaderMenu) },
 	ToggledIconMenu: { open: Schema.Boolean },
@@ -399,7 +398,8 @@ export const InstanceFrameNoDeps = Html.component({
 			const next = $.evolve({ updating: null })
 			return updated && $.model.updating === 'play' ? next.run(launch($)) : next
 		},
-		ClickedStop: ($) => $.run(StopInstance.make({ instanceId: $.props.instanceId }).pipe(finished)),
+		ClickedStop: ($, { force }) =>
+			$.run(StopInstance.make({ instanceId: $.props.instanceId, force }).pipe(finished)),
 		ClickedOpenSettings: ($) => $.send(InstanceSettings, OpenedInstanceSettings({})),
 		ClosedSettings: ($) => $.send(InstanceSettings, ClosedInstanceSettings()),
 		ClickedRepair: ($) => {
@@ -551,9 +551,12 @@ export const InstanceFrameNoDeps = Html.component({
 		const { intl, settings } = h.reads
 		const instance = findInstance(h.queries.instances, h.props.instanceId)
 		if (instance === undefined) return h.div.class('contents').children(PageLoadingBar(h, true))
-		const playing =
-			AsyncResult.isSuccess(h.queries.processes) &&
-			isPlaying(h.queries.processes.value, instance.id)
+		const stop = stopOf(
+			intl,
+			AsyncResult.getOrElse(h.queries.processes, () => []),
+			instance.id,
+			(force) => Message.ClickedStop({ force }),
+		)
 		const starting =
 			isListed(h.queries.launching, instance.id) ||
 			h.isRunning(PlayInstance) ||
@@ -623,16 +626,8 @@ export const InstanceFrameNoDeps = Html.component({
 				open: model.menu === 'context',
 				onOpenChange: (open) => Message.ToggledMenu({ menu: open ? 'context' : null }),
 				options: [
-					...(playing
-						? [
-								{
-									id: 'stop',
-									label: intl.formatMessage(messages.stop),
-									icon: StopCircleIcon,
-									danger: true,
-									onPick: Message.ClickedStop(),
-								},
-							]
+					...(stop
+						? [{ ...stop, id: 'stop', icon: StopCircleIcon, danger: true }]
 						: instance.contentLocked
 							? []
 							: [
@@ -648,7 +643,7 @@ export const InstanceFrameNoDeps = Html.component({
 						id: 'edit',
 						label: intl.formatMessage(messages.edit),
 						icon: EditIcon,
-						divided: playing || !instance.contentLocked,
+						divided: stop !== undefined || !instance.contentLocked,
 						onPick: Message.ClickedOpenSettings(),
 					},
 					folderOption(intl, model.shift, (use) => Message.UsedFolder({ use })),
@@ -658,7 +653,7 @@ export const InstanceFrameNoDeps = Html.component({
 						.class('p-6 pb-4')
 						.children(
 							header(h, intl, instance, {
-								playing,
+								stop,
 								starting,
 								showPlayTime,
 								model,
@@ -888,14 +883,14 @@ const header = (
 	intl: VIntl,
 	instance: Instance,
 	{
-		playing,
+		stop,
 		starting,
 		showPlayTime,
 		model,
 		server,
 		ping,
 	}: {
-		readonly playing: boolean
+		readonly stop: Stop<Message> | undefined
 		readonly starting: boolean
 		readonly showPlayTime: boolean
 		readonly model: {
@@ -907,19 +902,15 @@ const header = (
 		readonly ping: AsyncResult.AsyncResult<typeof JumpServer.success.Type, unknown>
 	},
 ) => {
-	const stopping = h.isRunning(StopInstance)
 	const brand = { type: 'colored', color: 'brand', size: 'xl' } as const
 	const playNow = (join: boolean) =>
 		Button(h, brand)
 			.on('click', Message.ClickedPlay({ join }))
 			.children(PlayIcon(h), intl.formatMessage(commonMessages.playButton))
-	const playButton = playing
-		? Button(h, { type: 'colored', color: 'red', size: 'xl', disabled: stopping })
-				.on('click', Message.ClickedStop())
-				.children(
-					StopCircleIcon(h),
-					intl.formatMessage(stopping ? messages.stopping : commonMessages.stopButton),
-				)
+	const playButton = stop
+		? Button(h, { type: 'colored', color: 'red', size: 'xl', disabled: stop.disabled })
+				.on('click', stop.onPick)
+				.children(StopCircleIcon(h), stop.label)
 		: isInstalling(instance)
 			? Button(h, { type: 'colored', color: 'brand', size: 'xl', disabled: true }).children(
 					intl.formatMessage(commonMessages.installingLabel),
