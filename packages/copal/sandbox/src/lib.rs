@@ -352,8 +352,8 @@ impl SandboxChild {
     /// What to keep, so that another run of this program can look after it.
     ///
     /// `None` when it ends together with this one: with
-    /// [`die_with_parent`](SandboxCommand::die_with_parent), and always in a Flatpak. Also without a
-    /// real sandbox.
+    /// [`die_with_parent`](SandboxCommand::die_with_parent), except on macOS, and always in a Flatpak.
+    /// Also without a real sandbox.
     pub fn saved(&self) -> Option<&SavedSandbox> {
         self.saved.as_ref()
     }
@@ -397,7 +397,7 @@ impl SandboxChild {
     }
 
     /// Forces the child process to exit. If the child has already exited, `Ok(())`
-    /// is returned.
+    /// is returned. Call [`wait`](Self::wait) after it, which deletes what the sandbox leaves behind.
     ///
     /// This is analogous to [`std::process::Child::kill`].
     pub async fn kill(&mut self) -> Result<()> {

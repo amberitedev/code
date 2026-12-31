@@ -106,7 +106,7 @@ What every sandbox on Windows still shares:
 - Read-only files passed as shared, such as Java and the game's libraries.
 - Folders that are given to several of them, such as the skins every Minecraft instance downloads into.
 
-On Windows a sandbox can't connect to a program outside of it on the same computer, also not by the computer's network address. For the few it needs, such as the launcher itself, put them in `local_programs` and use the address that `LocalPrograms::allow` returns. Our Java agent listens at that address inside of the sandbox, and passes each connection on over a pipe that only this sandbox can open. Another sandbox can connect to that address too if it knows it, so let these programs check who they talk to. So this works only for a program with `is_jvm`, and for as long as the program that started the sandbox runs.
+On Windows a sandbox can't connect to a program outside of it on the same computer, also not by the computer's network address. For the few it needs, such as the launcher itself, put them in `local_programs` and use the address that `LocalPrograms::allow` returns. Our Java agent listens at that address inside of the sandbox, and passes each connection on over a pipe that only this sandbox can open. Another sandbox can connect to that address too if it knows it, so let these programs check who they talk to. So this works only for a program with `is_jvm`, and for as long as the program that started the sandbox runs. The next run of that program can only make its own service work again, with `SavedSandbox::resume`.
 
 An administrator has to allow this, once per `app_container_name`:
 

@@ -538,8 +538,11 @@ async fn a_clean_up_ends_what_the_sandbox_started() {
         unsafe { WaitForSingleObject(HANDLE(started.as_raw_handle()), 0) };
     assert_eq!(still_runs, WAIT_TIMEOUT);
     saved.clean_up();
-    wait_for_the_end_of(&started);
+    let has_ended =
+        unsafe { WaitForSingleObject(HANDLE(started.as_raw_handle()), 0) };
+    assert_eq!(has_ended, WAIT_OBJECT_0);
     assert!(again.child.try_wait().unwrap().is_none());
+    again.finish().await;
 }
 
 #[tokio::test]

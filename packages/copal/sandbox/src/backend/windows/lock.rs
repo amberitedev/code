@@ -140,8 +140,9 @@ pub(super) fn end_all(capability: &Sid) -> Result<()> {
     // One can start another while we look.
     for _ in 0..10 {
         let mut ended = false;
+        let mut stuck = None;
         for process in processes()? {
-            // Ours can always be opened.
+            // A sandbox can close itself to us on purpose. Then it goes on, with its own folders only.
             let Some(process) = open(process) else {
                 continue;
             };
@@ -151,11 +152,14 @@ pub(super) fn end_all(capability: &Sid) -> Result<()> {
                 let result = unsafe { TerminateProcess(handle, 1) };
                 if unsafe { WaitForSingleObject(handle, 5000) } == WAIT_TIMEOUT
                 {
-                    result?;
-                    bail!("a process does not end");
+                    stuck = Some(result);
                 }
                 ended = true;
             }
+        }
+        if let Some(result) = stuck {
+            result?;
+            bail!("a process does not end");
         }
         if !ended {
             return Ok(());

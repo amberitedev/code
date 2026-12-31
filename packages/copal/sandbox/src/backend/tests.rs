@@ -442,7 +442,8 @@ async fn its_process_group_is_the_whole_sandbox() {
 async fn what_it_leaves_behind_stays_until_it_has_ended() {
     let fixture = Fixture::new();
     let mut command = fixture.command("a", &["hold".into()]);
-    command.die_with_parent = false;
+    // On macOS it runs on either way.
+    command.die_with_parent = cfg!(target_os = "macos");
     let mut sandbox = fixture.start(command).await;
     assert_eq!(sandbox.next(), "holding");
     let Running {

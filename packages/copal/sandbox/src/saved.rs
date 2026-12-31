@@ -21,7 +21,8 @@ use crate::{
 /// launcher for what the sandbox may. The real token of the account is not in it.
 ///
 /// On Linux and macOS, another sandbox that reaches this computer can take the port of the launcher's
-/// service while no launcher runs. It then hears from this one what is in here about the service.
+/// service while no launcher runs. It then learns the secret of this one, and can ask the next launcher
+/// for what this one may.
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct SavedSandbox {
     pub(crate) path_set: ReadWritePathSet,
@@ -79,8 +80,8 @@ impl SavedSandbox {
     }
 
     /// Deletes what a sandbox leaves behind. On Windows it also ends what the sandbox started and left
-    /// running, because the next sandbox takes back its folders. Only for one whose first process has
-    /// ended.
+    /// running, because the next sandbox takes back its folders. That can take seconds, and blocks. Only
+    /// for one whose first process has ended.
     pub fn clean_up(&self) {
         #[cfg(windows)]
         self.windows.end_all();
