@@ -550,7 +550,7 @@ function launcherLayer(setup: {
 					}),
 				addApp: (status, hidden) =>
 					Effect.tryPromise({
-						try: async () => {
+						try: async (signal) => {
 							const shape = readStackShape(paths.stack)
 							if (!shape) {
 								throw new DevRunnerError(
@@ -576,6 +576,8 @@ function launcherLayer(setup: {
 							await (
 								await import(fixturesSource(paths, 'downloads.ts'))
 							).fillGameFiles(paths.primary, 'app', dataDir)
+							// A fixture may have written another stack since this was cancelled.
+							signal.throwIfAborted()
 							// Only now: an App that could not be prepared is not kept for later starts.
 							NodeFS.writeFileSync(paths.stack, `${JSON.stringify(next, null, '\t')}\n`)
 							return {

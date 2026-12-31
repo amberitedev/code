@@ -1,7 +1,7 @@
-// Game files (Minecraft, Java, loaders, server jars) are downloaded once per machine. Every App
-// and Core keeps its own `meta` folder; a cache in the primary checkout's `target/dev-shared`
-// fills a new one with copies, which take no extra room on ReFS and APFS. Not with hard links: the
-// permissions the sandbox gives a file on Windows would be those of every link to it.
+// Minecraft, Java, loaders and server jars are downloaded once per machine, into a cache in the
+// primary checkout's `target/dev-shared`. Each App and Core gets copies, free on ReFS and APFS and
+// about 4 GB for an App elsewhere. No hard links: the permissions the sandbox gives a file on
+// Windows would be those of every link to it.
 
 import * as NodeCrypto from 'node:crypto'
 import * as NodeFS from 'node:fs'
@@ -79,10 +79,14 @@ async function sync(from: string, to: string, record: string): Promise<number> {
 			const part = NodePath.join(NodePath.dirname(target), `.${NodeCrypto.randomUUID()}`)
 			try {
 				await NodeFSP.copyFile(source, part, NodeFS.constants.COPYFILE_FICLONE)
+				if (NodeFS.existsSync(target)) {
+					await NodeFSP.rm(part, { force: true })
+					continue
+				}
 				await NodeFSP.rename(part, target)
 				copied += 1
 			} catch (error) {
-				await NodeFSP.rm(part, { force: true })
+				await NodeFSP.rm(part, { force: true }).catch(() => {})
 				// Windows replaces no file that is being read, which is then the same one.
 				if (!NodeFS.existsSync(target)) throw error
 			}
