@@ -273,6 +273,28 @@ impl Folder {
         Ok(dir)
     }
 
+    /// What is in the folder at `path`, or in the folder itself for `None`: each name with what it
+    /// is, a link as a link. Names that are not Unicode are left out.
+    pub fn list(
+        &self,
+        path: Option<&str>,
+    ) -> io::Result<Vec<(String, cap_std::fs::Metadata)>> {
+        let mut found = Vec::new();
+        for entry in self.open_dir(path)?.entries()? {
+            let entry = entry?;
+            let Ok(name) = entry.file_name().into_string() else {
+                continue;
+            };
+            match entry.metadata() {
+                Ok(metadata) => found.push((name, metadata)),
+                // Deleted since.
+                Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+                Err(error) => return Err(error),
+            }
+        }
+        Ok(found)
+    }
+
     /// The folder at `path`, as one of its own.
     pub(crate) fn folder(&self, path: &str) -> io::Result<Self> {
         Ok(Self {

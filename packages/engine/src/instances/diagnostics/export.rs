@@ -7,15 +7,17 @@ use crate::state::db_backup::{
 };
 use crate::state::{InstanceKind, InstanceLaunchOverrides};
 use crate::util::io::IOError;
+use cap_std::fs::Metadata;
+use copal_files::Folder;
 use flate2::read::GzDecoder;
 use serde::Serialize;
 use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode};
 use sqlx::{Connection, SqliteConnection};
 use std::collections::HashSet;
-use std::fs::File;
 use std::future::Future;
 use std::io::{BufRead, BufReader, BufWriter, Read, Write};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tokio_util::sync::CancellationToken;
 use zip::write::SimpleFileOptions;
@@ -93,8 +95,37 @@ enum Redaction {
     Config,
 }
 
+/// A folder the export reads. The game or server writes in an instance's, so no link in it is
+/// followed: the export would hold what the link leads to.
+struct Source {
+    folder: Folder,
+    root: PathBuf,
+}
+
+impl Source {
+    /// `None` when there is no folder at `root`.
+    fn open(root: &Path) -> crate::Result<Option<Arc<Self>>> {
+        let opened = dunce::canonicalize(root).and_then(|root| {
+            let folder = Folder::open(&root)?;
+            Ok(Arc::new(Self { folder, root }))
+        });
+        match opened {
+            Ok(source) => Ok(Some(source)),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                Ok(None)
+            }
+            Err(error) => Err(IOError::with_path(error, root).into()),
+        }
+    }
+
+    fn error(&self, error: std::io::Error, path: &str) -> IOError {
+        IOError::with_path(error, self.root.join(path))
+    }
+}
+
 struct ExportFile {
-    path: PathBuf,
+    source: Arc<Source>,
+    path: String,
     name: String,
     length: u64,
     redaction: Redaction,
@@ -188,25 +219,25 @@ impl Diagnostics {
             Some(database_files),
             cancel,
             on_progress,
-            move |files, excluded_paths, cancel| {
-                if include_database {
-                    collect_files(
-                        files,
-                        &database_dir,
+            move |collector| {
+                if include_database
+                    && let Some(source) = Source::open(&database_dir)?
+                {
+                    collector.add_folder(
+                        &source,
+                        None,
                         "database",
                         Redaction::None,
-                        excluded_paths,
-                        cancel,
                     )?;
                 }
-                if let Some(logs_dir) = directories.launcher_logs_dir() {
-                    collect_files(
-                        files,
-                        &logs_dir,
+                if let Some(logs_dir) = directories.launcher_logs_dir()
+                    && let Some(source) = Source::open(&logs_dir)?
+                {
+                    collector.add_folder(
+                        &source,
+                        None,
                         "launcher_logs",
                         Redaction::Log,
-                        excluded_paths,
-                        cancel,
                     )?;
                 }
                 let instances_dir = directories.instances_dir();
@@ -224,23 +255,22 @@ impl Diagnostics {
                     }
                 };
                 for entry in entries {
-                    if cancel.is_cancelled() {
+                    if collector.cancel.is_cancelled() {
                         return Ok(());
                     }
                     let entry = entry?;
                     if !entry.file_type()?.is_dir() {
                         continue;
                     }
-                    collect_instance_logs(
-                        files,
-                        &entry.path(),
-                        &format!(
-                            "instances/{}/",
-                            entry.file_name().to_string_lossy()
-                        ),
-                        excluded_paths,
-                        cancel,
-                    )?;
+                    if let Some(source) = Source::open(&entry.path())? {
+                        collector.add_instance_logs(
+                            &source,
+                            &format!(
+                                "instances/{}/",
+                                entry.file_name().to_string_lossy()
+                            ),
+                        )?;
+                    }
                 }
                 Ok(())
             },
@@ -317,52 +347,30 @@ impl Diagnostics {
             None,
             cancel,
             on_progress,
-            move |files, excluded_paths, cancel| {
-                collect_instance_logs(
-                    files,
-                    &instance_dir,
-                    "",
-                    excluded_paths,
-                    cancel,
-                )?;
-                for name in OPTIONS_FILES {
-                    collect_files(
-                        files,
-                        &instance_dir.join(name),
-                        name,
-                        Redaction::Log,
-                        excluded_paths,
-                        cancel,
-                    )?;
+            move |collector| {
+                if let Some(source) = Source::open(&instance_dir)? {
+                    collector.add_instance_logs(&source, "")?;
+                    for name in OPTIONS_FILES {
+                        collector.add(&source, name, name, Redaction::Log)?;
+                    }
+                    for name in CONFIG_DIRECTORIES {
+                        collector.add(
+                            &source,
+                            name,
+                            name,
+                            Redaction::Config,
+                        )?;
+                    }
                 }
-                for name in CONFIG_DIRECTORIES {
-                    let mut configs = Vec::new();
-                    collect_files(
-                        &mut configs,
-                        &instance_dir.join(name),
-                        name,
-                        Redaction::Config,
-                        excluded_paths,
-                        cancel,
-                    )?;
-                    files.extend(configs.into_iter().filter(is_config_file));
-                }
-                if let Some(path) = launcher_logs_dir
-                    .as_deref()
-                    .and_then(latest_file)
-                    .transpose()?
+                if let Some(logs_dir) = launcher_logs_dir
+                    && let Some(source) = Source::open(&logs_dir)?
+                    && let Some(name) = latest_file(&source)?
                 {
-                    let name = path
-                        .file_name()
-                        .map(|name| name.to_string_lossy().into_owned())
-                        .unwrap_or_default();
-                    collect_files(
-                        files,
-                        &path,
+                    collector.add(
+                        &source,
+                        &name,
                         &format!("launcher_logs/{name}"),
                         Redaction::Log,
-                        excluded_paths,
-                        cancel,
                     )?;
                 }
                 Ok(())
@@ -449,10 +457,9 @@ fn json_entry(
     })
 }
 
-fn is_config_file(file: &ExportFile) -> bool {
-    file.length <= MAX_CONFIG_FILE_BYTES
-        && file
-            .path
+fn is_config_file(path: &str, length: u64) -> bool {
+    length <= MAX_CONFIG_FILE_BYTES
+        && Path::new(path)
             .extension()
             .and_then(|extension| extension.to_str())
             .is_some_and(|extension| {
@@ -462,74 +469,159 @@ fn is_config_file(file: &ExportFile) -> bool {
             })
 }
 
-fn latest_file(directory: &Path) -> Option<crate::Result<PathBuf>> {
-    let entries = match std::fs::read_dir(directory) {
-        Ok(entries) => entries,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            return None;
-        }
-        Err(error) => {
-            return Some(Err(IOError::with_path(error, directory).into()));
-        }
-    };
-    entries
-        .filter_map(Result::ok)
-        .filter_map(|entry| {
-            let metadata = entry
-                .metadata()
-                .ok()
-                .filter(|metadata| metadata.is_file())?;
-            Some((metadata.modified().ok()?, entry.path()))
+/// The name of the file in `source` that was written last.
+fn latest_file(source: &Source) -> crate::Result<Option<String>> {
+    let entries = source
+        .folder
+        .list(None)
+        .map_err(|error| source.error(error, ""))?;
+    Ok(entries
+        .into_iter()
+        .filter(|(_, metadata)| metadata.is_file())
+        .filter_map(|(name, metadata)| {
+            Some((metadata.modified().ok()?.into_std(), name))
         })
-        .max_by_key(|(modified, _)| *modified)
-        .map(|(_, path)| Ok(path))
+        .max()
+        .map(|(_, name)| name))
 }
 
-fn collect_instance_logs(
-    files: &mut Vec<ExportFile>,
-    instance_dir: &Path,
-    prefix: &str,
-    excluded_paths: &[PathBuf],
-    cancel: &CancellationToken,
-) -> crate::Result<()> {
-    for name in ["logs", "crash-reports"] {
-        collect_files(
-            files,
-            &instance_dir.join(name),
-            &format!("{prefix}{name}"),
-            Redaction::Log,
-            excluded_paths,
-            cancel,
-        )?;
+/// The files an export will hold.
+struct Collector<'a> {
+    files: Vec<ExportFile>,
+    excluded_paths: &'a [PathBuf],
+    cancel: &'a CancellationToken,
+}
+
+impl Collector<'_> {
+    fn add_instance_logs(
+        &mut self,
+        source: &Arc<Source>,
+        prefix: &str,
+    ) -> crate::Result<()> {
+        for name in ["logs", "crash-reports"] {
+            self.add(source, name, &format!("{prefix}{name}"), Redaction::Log)?;
+        }
+        let entries = source
+            .folder
+            .list(None)
+            .map_err(|error| source.error(error, ""))?;
+        for (name, metadata) in entries {
+            if name.starts_with("hs_err_pid") && name.ends_with(".log") {
+                let archive_name = format!("{prefix}{name}");
+                self.add_entry(
+                    source,
+                    name,
+                    &metadata,
+                    &archive_name,
+                    Redaction::Log,
+                )?;
+            }
+        }
+        Ok(())
     }
-    let entries = match std::fs::read_dir(instance_dir) {
-        Ok(entries) => entries,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+
+    /// Adds the file at `path`, or the files in the folder there, if there is one.
+    fn add(
+        &mut self,
+        source: &Arc<Source>,
+        path: &str,
+        archive_name: &str,
+        redaction: Redaction,
+    ) -> crate::Result<()> {
+        match source.folder.metadata(path) {
+            Ok(metadata) => self.add_entry(
+                source,
+                path.to_owned(),
+                &metadata,
+                archive_name,
+                redaction,
+            ),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                Ok(())
+            }
+            Err(error) => Err(source.error(error, path).into()),
+        }
+    }
+
+    /// Adds the files in the folder at `path`, or in `source` itself for `None`.
+    fn add_folder(
+        &mut self,
+        source: &Arc<Source>,
+        path: Option<&str>,
+        archive_name: &str,
+        redaction: Redaction,
+    ) -> crate::Result<()> {
+        let entries = match source.folder.list(path) {
+            Ok(entries) => entries,
+            // Deleted, or a link or file in its place, since it was found.
+            Err(error) if is_gone(&error) => return Ok(()),
+            Err(error) => {
+                return Err(source
+                    .error(error, path.unwrap_or_default())
+                    .into());
+            }
+        };
+        for (name, metadata) in entries {
+            let archive_name = format!("{archive_name}/{name}");
+            let path = match path {
+                Some(path) => format!("{path}/{name}"),
+                None => name,
+            };
+            self.add_entry(source, path, &metadata, &archive_name, redaction)?;
+        }
+        Ok(())
+    }
+
+    fn add_entry(
+        &mut self,
+        source: &Arc<Source>,
+        path: String,
+        metadata: &Metadata,
+        archive_name: &str,
+        redaction: Redaction,
+    ) -> crate::Result<()> {
+        if self.cancel.is_cancelled() {
             return Ok(());
         }
-        Err(error) => {
-            return Err(IOError::with_path(error, instance_dir).into());
+        if metadata.is_dir() {
+            return self.add_folder(
+                source,
+                Some(&path),
+                archive_name,
+                redaction,
+            );
         }
-    };
-    for file in entries {
-        if cancel.is_cancelled() {
+        let length = metadata.len();
+        if !metadata.is_file()
+            || (redaction == Redaction::Config
+                && !is_config_file(&path, length))
+            || std::fs::canonicalize(source.root.join(&path))
+                .is_ok_and(|path| self.excluded_paths.contains(&path))
+        {
             return Ok(());
         }
-        let file = file?;
-        let name = file.file_name();
-        let name = name.to_string_lossy();
-        if name.starts_with("hs_err_pid") && name.ends_with(".log") {
-            collect_files(
-                files,
-                &file.path(),
-                &format!("{prefix}{name}"),
-                Redaction::Log,
-                excluded_paths,
-                cancel,
-            )?;
-        }
+        let gzip_name = archive_name
+            .strip_suffix(".gz")
+            .filter(|_| redaction != Redaction::None);
+        self.files.push(ExportFile {
+            source: Arc::clone(source),
+            path,
+            name: gzip_name.unwrap_or(archive_name).to_string(),
+            length,
+            redaction,
+            gzip: gzip_name.is_some(),
+        });
+        Ok(())
     }
-    Ok(())
+}
+
+/// Whether `error` says that the file or folder is not there anymore, or that a link took its
+/// place.
+fn is_gone(error: &std::io::Error) -> bool {
+    matches!(
+        error.kind(),
+        std::io::ErrorKind::NotFound | std::io::ErrorKind::InvalidInput
+    )
 }
 
 /// Zips what `collect` finds, then `entries`, to a temporary file that becomes `export_path` once
@@ -541,13 +633,7 @@ async fn write_archive(
     source_files: Option<tempfile::TempDir>,
     cancel: CancellationToken,
     on_progress: impl Fn(DebugInfoExportProgress) + Send + Sync + 'static,
-    collect: impl FnOnce(
-        &mut Vec<ExportFile>,
-        &[PathBuf],
-        &CancellationToken,
-    ) -> crate::Result<()>
-    + Send
-    + 'static,
+    collect: impl FnOnce(&mut Collector) -> crate::Result<()> + Send + 'static,
 ) -> crate::Result<bool> {
     let mut buffer = vec![0; 64 * 1024];
 
@@ -562,8 +648,13 @@ async fn write_archive(
             std::fs::canonicalize(&export_path)
                 .unwrap_or_else(|_| export_path.clone()),
         ];
-        let mut files = Vec::new();
-        collect(&mut files, &excluded_paths, &cancel)?;
+        let mut collector = Collector {
+            files: Vec::new(),
+            excluded_paths: &excluded_paths,
+            cancel: &cancel,
+        };
+        collect(&mut collector)?;
+        let mut files = collector.files;
         if cancel.is_cancelled() {
             return Ok(false);
         }
@@ -595,16 +686,15 @@ async fn write_archive(
             if cancel.is_cancelled() {
                 return Ok(false);
             }
-            let input = match File::open(&file.path) {
-                Ok(input) => input,
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                    progress.total_bytes =
-                        progress.total_bytes.map(|total| total - file.length);
-                    continue;
-                }
-                Err(error) => {
-                    return Err(IOError::with_path(error, &file.path).into());
-                }
+            let failed = |error| file.source.error(error, &file.path);
+            let opened = match file.source.folder.open_file(&file.path) {
+                Err(error) if is_gone(&error) => None,
+                opened => opened.map_err(failed)?,
+            };
+            let Some(input) = opened else {
+                progress.total_bytes =
+                    progress.total_bytes.map(|total| total - file.length);
+                continue;
             };
             let mut input = input.take(file.length);
             if file.redaction != Redaction::None {
@@ -615,9 +705,7 @@ async fn write_archive(
                 };
                 if file.redaction == Redaction::Config {
                     let mut contents = Vec::new();
-                    reader.read_to_end(&mut contents).map_err(|error| {
-                        IOError::with_path(error, &file.path)
-                    })?;
+                    reader.read_to_end(&mut contents).map_err(failed)?;
                     progress.processed_bytes += file.length;
                     let Some(contents) = redactor.apply_config(contents) else {
                         tracing::warn!(
@@ -652,14 +740,12 @@ async fn write_archive(
                         Err(error) if file.gzip => {
                             tracing::warn!(
                                 "Failed to decompress {} for debug info export, keeping the part read before the error: {error}",
-                                file.path.display()
+                                file.source.root.join(&file.path).display()
                             );
                             break;
                         }
                         Err(error) => {
-                            return Err(
-                                IOError::with_path(error, &file.path).into()
-                            );
+                            return Err(failed(error).into());
                         }
                     }
                     archive
@@ -685,7 +771,7 @@ async fn write_archive(
                     return Ok(false);
                 }
                 let count = std::io::Read::read(&mut input, &mut buffer)
-                    .map_err(|error| IOError::with_path(error, &file.path))?;
+                    .map_err(failed)?;
                 if count == 0 {
                     break;
                 }
@@ -731,68 +817,13 @@ fn file_options() -> SimpleFileOptions {
         .unix_permissions(0o600)
 }
 
-fn collect_files(
-    files: &mut Vec<ExportFile>,
-    path: &Path,
-    archive_name: &str,
-    redaction: Redaction,
-    excluded_paths: &[PathBuf],
-    cancel: &CancellationToken,
-) -> crate::Result<()> {
-    if cancel.is_cancelled() {
-        return Ok(());
-    }
-    let metadata = match std::fs::symlink_metadata(path) {
-        Ok(metadata) => metadata,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            return Ok(());
-        }
-        Err(error) => return Err(IOError::with_path(error, path).into()),
-    };
-    if metadata.is_dir() {
-        let entries = std::fs::read_dir(path)
-            .map_err(|error| IOError::with_path(error, path))?;
-        for entry in entries {
-            if cancel.is_cancelled() {
-                return Ok(());
-            }
-            let entry = entry?;
-            collect_files(
-                files,
-                &entry.path(),
-                &format!(
-                    "{archive_name}/{}",
-                    entry.file_name().to_string_lossy()
-                ),
-                redaction,
-                excluded_paths,
-                cancel,
-            )?;
-        }
-    } else if metadata.is_file()
-        && !std::fs::canonicalize(path)
-            .is_ok_and(|path| excluded_paths.contains(&path))
-    {
-        let gzip_name = archive_name
-            .strip_suffix(".gz")
-            .filter(|_| redaction != Redaction::None);
-        files.push(ExportFile {
-            path: path.to_path_buf(),
-            name: gzip_name.unwrap_or(archive_name).to_string(),
-            length: metadata.len(),
-            redaction,
-            gzip: gzip_name.is_some(),
-        });
-    }
-    Ok(())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::state::tests::{add_instance, add_server, engine};
+    use crate::state::tests::{add_instance, add_server, engine, link_dir};
     use crate::state::{EditInstance, ServerConfigPatch};
     use std::collections::BTreeMap;
+    use std::fs::File;
 
     fn read_zip(path: &Path) -> BTreeMap<String, String> {
         let mut archive =
@@ -848,6 +879,9 @@ mod tests {
         write(mine.join("mods/my-mod.jar"), "jar");
         write(mine.join("saves/World/level.dat"), "world");
         write(instances.join("other/logs/latest.log"), "other\n");
+        let elsewhere = dir.path().join("elsewhere");
+        write(elsewhere.join("private.txt"), "mine\n");
+        link_dir(&elsewhere, &mine.join("config").join("linked"));
 
         let path = dir.path().join("export.zip");
         let saved = state

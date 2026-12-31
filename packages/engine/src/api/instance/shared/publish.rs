@@ -5,11 +5,19 @@ use super::report::{PublishReport, PublishReportFile};
 use super::types::*;
 use super::*;
 use crate::self_hosted::pool;
+use crate::state::content_store::{ReadableContent, StoredFileHandle};
+use crate::util::io::open_instance_folder;
+use copal_files::Folder;
 use futures::{StreamExt, TryStreamExt};
 use sha2::{Digest, Sha256};
 use sharing::diff::modpack_external_files;
 use sharing::push;
+use sharing::rules::{FolderEntry, SCAN_HEAD_SIZE, ShareFolder};
 use sharing::shares::{Age, ReadShare};
+use std::io::Read;
+use std::path::Path;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 rsfx::import!({ MAX_SHARE_BYTES } from "@amberite/contracts/limits");
 rsfx::import!({ Share, ShareIcon } from "@amberite/contracts/backend");
@@ -913,13 +921,7 @@ pub(super) async fn publish_current_content(
     let snapshot = collect_publish_snapshot(&metadata, state).await?;
     report.step("Collected instance content");
     let shared_files = if CONFIG_SYNC_ENABLED {
-        shared_file_candidates(
-            &metadata.instance.path,
-            &snapshot.shared_files,
-            file_paths,
-            state,
-        )
-        .await?
+        shared_file_candidates(&snapshot.shared_files, file_paths)?
     } else {
         Vec::new()
     };
@@ -934,10 +936,16 @@ pub(super) async fn publish_current_content(
         "Creating shared instance version"
     );
     report.modrinth_ids = snapshot.version_ids.clone();
-    // Held until the push ends, so each path keeps pointing at the file's bytes.
-    let sources =
-        external_file_sources(&metadata.instance.path, &external_files, state)
-            .await?;
+    // Both held until the push ends, so each path keeps pointing at the file's bytes.
+    let scratch = state.directories.caches_dir().join("pool");
+    let copies = Arc::new(Copies::new(&scratch).await?);
+    let sources = external_file_sources(
+        &metadata.instance.path,
+        &external_files,
+        &copies,
+        state,
+    )
+    .await?;
     let files = external_files
         .into_iter()
         .zip(&sources)
@@ -966,6 +974,7 @@ pub(super) async fn publish_current_content(
             .directories
             .instances_dir()
             .join(&metadata.instance.path),
+        &copies,
     );
     let backend = push_backend(&state.sessions)?;
     let result = push::push(
@@ -985,7 +994,7 @@ pub(super) async fn publish_current_content(
             removed: removed_paths,
             locate: &locate,
         },
-        &state.directories.caches_dir().join("pool"),
+        &scratch,
         &remember_pushed_version(instance_id, &content, state),
         &mut |event| {
             if let push::PushEvent::Created(version) = event {
@@ -1087,7 +1096,8 @@ async fn hold_pushed(
 /// Where the push finds a config the latest version shares: the instance's copy, while it has
 /// one.
 fn locate_config(
-    instance_path: std::path::PathBuf,
+    root: std::path::PathBuf,
+    copies: &Arc<Copies>,
 ) -> impl Fn(
     String,
 ) -> futures::future::BoxFuture<
@@ -1096,14 +1106,96 @@ fn locate_config(
 > + Send
 + Sync
 + use<> {
-    move |file_name: String| {
-        let path = instance_path.join(file_name);
+    let copies = Arc::clone(copies);
+    move |path: String| {
+        let content = ReadableContent::Local {
+            root: root.clone(),
+            path,
+        };
+        let copies = Arc::clone(&copies);
         Box::pin(async move {
-            Ok(tokio::fs::symlink_metadata(&path)
-                .await
-                .is_ok_and(|metadata| metadata.is_file())
-                .then_some(path))
+            match copies.copy(content).await {
+                Ok(copy) => Ok(Some(copy)),
+                // Gone, or a link or folder in its place.
+                Err(error)
+                    if matches!(
+                        error.kind(),
+                        std::io::ErrorKind::NotFound
+                            | std::io::ErrorKind::InvalidInput
+                    ) =>
+                {
+                    Ok(None)
+                }
+                Err(error) => Err(error),
+            }
         })
+    }
+}
+
+/// Copies of the instance's own files for one push, which reads each file more than once. The game
+/// or server can change them meanwhile, or put a link to someone's private file in their place.
+struct Copies {
+    folder: tempfile::TempDir,
+    bytes: AtomicU64,
+}
+
+impl Copies {
+    async fn new(scratch: &Path) -> std::io::Result<Self> {
+        tokio::fs::create_dir_all(scratch).await?;
+        Ok(Self {
+            folder: tempfile::tempdir_in(scratch)?,
+            bytes: AtomicU64::new(0),
+        })
+    }
+
+    /// Where the copy of `content` is. It stops just past what a share can hold, which the push
+    /// then refuses, so a huge file does not fill the disk first.
+    async fn copy(
+        self: Arc<Self>,
+        content: ReadableContent,
+    ) -> std::io::Result<std::path::PathBuf> {
+        tokio::task::spawn_blocking(move || {
+            let file = content.open()?;
+            let left = (MAX_SHARE_BYTES as u64 + 1)
+                .saturating_sub(self.bytes.load(Ordering::Relaxed));
+            let mut copy = tempfile::NamedTempFile::new_in(&self.folder)?;
+            let copied =
+                std::io::copy(&mut file.take(left), copy.as_file_mut())?;
+            self.bytes.fetch_add(copied, Ordering::Relaxed);
+            let (_, path) = copy.keep()?;
+            Ok(path)
+        })
+        .await?
+    }
+}
+
+/// An instance's folder as [`sharing::rules::list_shareable`] reads it.
+struct OpenFolder(Folder);
+
+impl ShareFolder for OpenFolder {
+    fn entries(&self, path: &str) -> std::io::Result<Vec<FolderEntry>> {
+        let found = self.0.list((!path.is_empty()).then_some(path))?;
+        Ok(found
+            .into_iter()
+            .filter_map(|(name, metadata)| {
+                if metadata.is_dir() {
+                    Some(FolderEntry::Dir(name))
+                } else if metadata.is_file() {
+                    let size = metadata.len();
+                    Some(FolderEntry::File { name, size })
+                } else {
+                    None
+                }
+            })
+            .collect())
+    }
+
+    fn head(&self, path: &str) -> Vec<u8> {
+        let mut head = Vec::with_capacity(SCAN_HEAD_SIZE);
+        if let Ok(Some(file)) = self.0.open_file(path) {
+            let _ = file.take(SCAN_HEAD_SIZE as u64).read_to_end(&mut head);
+        }
+        head
     }
 }
 
@@ -1263,7 +1355,7 @@ pub(super) async fn collect_shareable_files(
     let listed = tokio::task::spawn_blocking(move || {
         sharing::rules::list_shareable(
             share_scope(side),
-            &sharing::rules::DiskFolder(&instance_path),
+            &OpenFolder(open_instance_folder(&instance_path)?),
             &BTreeSet::default(),
             limit,
         )
@@ -1284,11 +1376,9 @@ pub(super) async fn collect_shareable_files(
 
 /// Each selected file is uploaded on its own under its instance-relative
 /// path, matching how linked servers publish files.
-async fn shared_file_candidates(
-    instance_path: &str,
+fn shared_file_candidates(
     local_files: &[SharedInstancePublishFile],
     selected_paths: &[String],
-    state: &Engine,
 ) -> crate::Result<Vec<ExternalFileCandidate>> {
     let local_files = local_files
         .iter()
@@ -1312,18 +1402,14 @@ async fn shared_file_candidates(
         }
     }
 
-    let instance_path = state.directories.instances_dir().join(instance_path);
-    let mut candidates = Vec::with_capacity(selected_paths.len());
-    for path in selected_paths {
-        let source = instance_path.join(path);
-        candidates.push(ExternalFileCandidate {
+    Ok(selected_paths
+        .into_iter()
+        .map(|path| ExternalFileCandidate {
             file_name: path.to_string(),
             file_type: CONFIG_FILE_TYPE.to_string(),
-            source: ExternalFileSource::SharedFile(source),
-        });
-    }
-
-    Ok(candidates)
+            source: ExternalFileSource::SharedFile(path.to_string()),
+        })
+        .collect())
 }
 
 pub(super) fn shared_modpack_id(link: &InstanceLink) -> Option<String> {
@@ -1350,15 +1436,33 @@ pub(super) fn ensure_shareable_link(link: &InstanceLink) -> crate::Result<()> {
     Ok(())
 }
 
+/// Where a push reads a file.
+enum PushSource {
+    Stored(StoredFileHandle),
+    Copy(std::path::PathBuf),
+}
+
+impl PushSource {
+    fn path(&self) -> &Path {
+        match self {
+            Self::Stored(file) => file.path(),
+            Self::Copy(path) => path,
+        }
+    }
+}
+
 /// Where each candidate's bytes are, held for as long as the caller reads them.
 async fn external_file_sources(
     instance_path: &str,
     candidates: &[ExternalFileCandidate],
+    copies: &Arc<Copies>,
     state: &Engine,
-) -> crate::Result<Vec<crate::state::content_store::ReadableContent>> {
+) -> crate::Result<Vec<PushSource>> {
     let sources = candidates
         .iter()
-        .map(|candidate| external_file_source(instance_path, candidate, state))
+        .map(|candidate| {
+            external_file_source(instance_path, candidate, copies, state)
+        })
         .collect::<Vec<_>>();
     futures::stream::iter(sources)
         .buffered(4)
@@ -1369,9 +1473,10 @@ async fn external_file_sources(
 async fn external_file_source(
     instance_path: &str,
     candidate: &ExternalFileCandidate,
+    copies: &Arc<Copies>,
     state: &Engine,
-) -> crate::Result<crate::state::content_store::ReadableContent> {
-    Ok(match &candidate.source {
+) -> crate::Result<PushSource> {
+    let content = match &candidate.source {
         ExternalFileSource::InstanceFile(file_path) => {
             let instance = crate::state::instances::adapters::sqlite::instance_rows::get_instance_by_path(instance_path, &state.pool).await?
 				.ok_or(crate::ErrorKind::InputError("unknown instance".to_string()))?;
@@ -1379,9 +1484,14 @@ async fn external_file_source(
 				.ok_or(crate::ErrorKind::InputError("shared content file is not registered".to_string()))?;
             state.content_store.read_path(&file, instance_path).await?
         }
-        ExternalFileSource::SharedFile(path) => {
-            crate::state::content_store::ReadableContent::Local(path.clone())
-        }
+        ExternalFileSource::SharedFile(path) => ReadableContent::Local {
+            root: state.directories.instances_dir().join(instance_path),
+            path: path.clone(),
+        },
+    };
+    Ok(match content {
+        ReadableContent::Stored(file) => PushSource::Stored(file),
+        local => PushSource::Copy(Arc::clone(copies).copy(local).await?),
     })
 }
 
@@ -1694,6 +1804,10 @@ mod tests {
         ] {
             std::fs::write(root.join(path), "x").unwrap();
         }
+        crate::state::tests::link_dir(
+            &root.join("world"),
+            &root.join("config").join("linked"),
+        );
         let listed = async |side| {
             collect_shareable_files(root, side)
                 .await
