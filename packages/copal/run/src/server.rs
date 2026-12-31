@@ -12,7 +12,10 @@ use std::{
 use rsfx::clock;
 #[cfg(windows)]
 use {
-    std::{convert::Infallible, net::IpAddr},
+    std::{
+        convert::Infallible,
+        net::{IpAddr, SocketAddrV4},
+    },
     tokio::{
         io::{AsyncRead, AsyncWrite},
         net::UdpSocket,
@@ -562,11 +565,13 @@ impl Server {
         blocking(move || process.kill()).await
     }
 
-    /// Brings a player who connected to your program to `port` of a server in a
-    /// [`sandbox`](Start::sandbox), where only another sandbox can connect to. Have Minecraft listen on
-    /// 127.0.0.1 there, and turn off the delay of a TCP connection first. It goes on until one of them
-    /// ends it, or until you drop this. [`RemoteError::Full`] when there are too many already, in all or
-    /// from one address.
+    /// Brings a player who connected to your program to a server in a [`sandbox`](Start::sandbox),
+    /// where only another sandbox can connect to. Turn off the delay of a TCP connection first. It goes
+    /// on until one of them ends it, or until you drop this. [`RemoteError::Full`] when there are too
+    /// many already, in all or from one address.
+    ///
+    /// `minecraft` is a 127.x.y.z where Minecraft listens. When it listens on every address, and your
+    /// program on 127.0.0.1 with the same port, that is 127.0.0.2: 127.0.0.1 would lead back to you.
     ///
     /// The server sees a made-up 127.x.y.z for each `real` address, and never that one itself.
     /// `/ban-ip` works with it, also after a restart, for as long as `key` is the same. Keep it with
@@ -576,12 +581,12 @@ impl Server {
         &self,
         player: impl AsyncRead + AsyncWrite,
         real: IpAddr,
-        port: u16,
+        minecraft: SocketAddrV4,
         key: &[u8],
     ) -> Result<(), RemoteError> {
         let from = made_up(key, real);
         let _place = Place::take(&self.here, from).ok_or(RemoteError::Full)?;
-        self.relay(port).await?.tcp(player, from).await
+        self.relay(minecraft).await?.tcp(player, from).await
     }
 
     /// The same as [`bring_in`](Self::bring_in) for UDP, such as of a voice mod, and for everybody who
@@ -591,14 +596,17 @@ impl Server {
     pub async fn relay_udp(
         &self,
         public: &UdpSocket,
-        port: u16,
+        minecraft: SocketAddrV4,
         key: &[u8],
     ) -> Result<Infallible, RemoteError> {
-        self.relay(port).await?.udp(public, key).await
+        self.relay(minecraft).await?.udp(public, key).await
     }
 
     #[cfg(windows)]
-    async fn relay(&self, port: u16) -> Result<Relay, RemoteError> {
+    async fn relay(
+        &self,
+        minecraft: SocketAddrV4,
+    ) -> Result<Relay, RemoteError> {
         let settings = self.settings().await?;
         Ok(Relay {
             remote: self.remote().await?,
@@ -606,7 +614,7 @@ impl Server {
                 io::Error::other("the server is not in a sandbox")
             })?,
             token: settings.token,
-            port,
+            minecraft,
         })
     }
 

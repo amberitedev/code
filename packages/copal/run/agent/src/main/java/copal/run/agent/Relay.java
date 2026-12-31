@@ -27,14 +27,14 @@ final class Relay {
 
     private Relay() {}
 
-    /** What the program asks: the name of its pipe, the player's address and Minecraft's port. */
+    /** What the program asks: the name of its pipe, the player's address, and Minecraft's address and port. */
     static String tcp(String asks, byte[] token) throws IOException {
         String[] parts = asks.split(" ");
         Socket game = new Socket(Proxy.NO_PROXY);
         try {
             game.setTcpNoDelay(true);
             game.bind(from(parts[1]));
-            game.connect(new InetSocketAddress(address("127.0.0.1"), Integer.parseInt(parts[2])), CONNECT_MILLIS);
+            game.connect(to(parts), CONNECT_MILLIS);
             pass(parts[0], token, game, out -> copy(game.getInputStream(), out), in -> {
                 copy(in, game.getOutputStream());
                 // Minecraft still reads what the player said last, and then ends it.
@@ -52,7 +52,7 @@ final class Relay {
         String[] parts = asks.split(" ");
         DatagramSocket game = new DatagramSocket(from(parts[1]));
         try {
-            game.connect(new InetSocketAddress(address("127.0.0.1"), Integer.parseInt(parts[2])));
+            game.connect(to(parts));
             pass(parts[0], token, game, out -> hear(game, out), in -> say(in, game));
         } catch (IOException | RuntimeException | OutOfMemoryError error) {
             game.close();
@@ -140,6 +140,10 @@ final class Relay {
 
     private static SocketAddress from(String madeUp) throws IOException {
         return new InetSocketAddress(address(madeUp), 0);
+    }
+
+    private static SocketAddress to(String[] parts) throws IOException {
+        return new InetSocketAddress(address(parts[2]), Integer.parseInt(parts[3]));
     }
 
     /** Asks nobody, as a name would. */

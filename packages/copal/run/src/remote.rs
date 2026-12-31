@@ -2,7 +2,7 @@
 //! end.
 
 #[cfg(windows)]
-use std::net::Ipv4Addr;
+use std::net::{Ipv4Addr, SocketAddrV4};
 use std::{
     collections::HashMap,
     io,
@@ -294,21 +294,25 @@ impl Remote {
         Ok(())
     }
 
-    /// Has the server connect one of its own ports to our pipe, as if somebody came from there.
+    /// Has the server connect one of its own addresses to our pipe, as if somebody came from there.
     #[cfg(windows)]
     pub async fn open(
         &self,
         through: Through,
         pipe: &str,
         from: Ipv4Addr,
-        port: u16,
+        to: SocketAddrV4,
     ) -> Result<()> {
         let kind = match through {
             Through::Tcp => OPEN_TCP,
             Through::Udp => OPEN_UDP,
         };
-        self.ask(kind, &format!("{pipe} {from} {port}"), SOON)
-            .await?;
+        self.ask(
+            kind,
+            &format!("{pipe} {from} {} {}", to.ip(), to.port()),
+            SOON,
+        )
+        .await?;
         Ok(())
     }
 

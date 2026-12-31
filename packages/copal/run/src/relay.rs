@@ -6,7 +6,7 @@ use std::{
     collections::HashMap,
     convert::Infallible,
     io::{self, ErrorKind},
-    net::{IpAddr, Ipv4Addr, SocketAddr},
+    net::{IpAddr, Ipv4Addr, SocketAddr, SocketAddrV4},
     sync::{Arc, Mutex},
     time::Duration,
 };
@@ -49,7 +49,7 @@ pub struct Relay {
     pub remote: Arc<Remote>,
     pub sandbox: String,
     pub token: String,
-    pub port: u16,
+    pub minecraft: SocketAddrV4,
 }
 
 /// Somebody who sends us UDP packets.
@@ -154,7 +154,7 @@ impl Relay {
         }
     }
 
-    /// A connection to our port in the server, as if it came from the address we made up.
+    /// A connection to Minecraft in the server, as if it came from the address we made up.
     async fn open(
         &self,
         through: Through,
@@ -163,7 +163,7 @@ impl Relay {
         let meeting = Meeting::new(&self.sandbox)?;
         let opens = async {
             self.remote
-                .open(through, &meeting.random, from, self.port)
+                .open(through, &meeting.random, from, self.minecraft)
                 .await?;
             Ok(meeting.with(&self.token).await?)
         };

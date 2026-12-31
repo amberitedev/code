@@ -23,6 +23,8 @@ use copal_run::{
 use futures::{StreamExt, stream::FuturesUnordered};
 use rsfx::clock;
 #[cfg(windows)]
+use std::net::SocketAddrV4;
+#[cfg(windows)]
 use tokio::net::UdpSocket;
 use tokio::{sync::Mutex, task::LocalSet};
 use waiting::until;
@@ -486,6 +488,7 @@ async fn plays_through_a_relay(name: &'static str) {
     let public_udp = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
     let port = public.local_addr().unwrap().port();
     let real = Ipv4Addr::new(203, 0, 113, 5).into();
+    let minecraft = SocketAddrV4::new(Ipv4Addr::LOCALHOST, test.port);
     let brings_in = async {
         let mut players = FuturesUnordered::new();
         loop {
@@ -493,7 +496,7 @@ async fn plays_through_a_relay(name: &'static str) {
                 player = public.accept() => {
                     let player = player.unwrap().0;
                     player.set_nodelay(true).unwrap();
-                    players.push(server.bring_in(player, real, test.port, b"key"));
+                    players.push(server.bring_in(player, real, minecraft, b"key"));
                 }
                 Some(_) = players.next(), if !players.is_empty() => {}
             }
@@ -556,7 +559,7 @@ async fn plays_through_a_relay(name: &'static str) {
             () = brings_in => unreachable!(),
         }
     };
-    let relays_udp = server.relay_udp(&public_udp, test.port, b"key");
+    let relays_udp = server.relay_udp(&public_udp, minecraft, b"key");
     let ((), udp) = tokio::join!(plays, relays_udp);
     assert!(matches!(udp, Err(RemoteError::Disconnected)), "{udp:?}");
 }
