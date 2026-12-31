@@ -1,6 +1,6 @@
-//! Brings players to a server in a Windows sandbox. Only another sandbox can connect to one, so our
-//! program has the connection with the player, and the server opens a [`Pipe`](crate::Pipe) for each.
-//! `Relay.java` is the other end.
+//! Brings players to a server in a Windows sandbox. On the same computer only another sandbox can
+//! connect to one, so our program has the connection with the player, and the server opens a
+//! [`Pipe`](crate::Pipe) for each. `Relay.java` is the other end.
 
 use std::{
     collections::HashMap,
