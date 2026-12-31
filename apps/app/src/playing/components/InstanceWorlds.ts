@@ -72,6 +72,7 @@ import {
 import { JumpServer, type JumpServerState, RefreshJumpServer } from '../jumpIn.ts'
 import { GameVersions } from '../versions.ts'
 import {
+	addressToShare,
 	byLastPlayed,
 	isSaved,
 	isServer,
@@ -403,7 +404,15 @@ export const InstanceWorldsNoDeps = Html.component({
 						),
 					)
 		},
-		CopiedAddress: ($, { address }) => $.run(CopyText.make({ text: address }).pipe(Command.asNoop)),
+		CopiedAddress: ($, { address }) =>
+			$.run(
+				CopyText.make({
+					text: addressToShare(
+						address,
+						serversOnCores(coresOf($.queries.cores), $.queries.servers),
+					),
+				}).pipe(Command.asNoop),
+			),
 		OpenedFolder: ($, { world }) =>
 			$.run(
 				UseInstanceFolder.make({ instanceId: $.props.instanceId, use: 'open', world }).pipe(
@@ -952,10 +961,7 @@ const rowOptions = (
 			id: 'copy-address',
 			label: t(messages.copyAddress),
 			icon: ClipboardCopyIcon,
-			// Copied to give to other players.
-			onPick: Message.CopiedAddress({
-				address: (linked && joinAddress(linked.server)) ?? server.address,
-			}),
+			onPick: Message.CopiedAddress({ address: server.address }),
 		},
 		server !== null &&
 			server.source === 'userSynced' &&

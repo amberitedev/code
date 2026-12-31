@@ -1466,7 +1466,7 @@ async fn a_version_that_cannot_be_read_waits_for_the_next_stop() {
     assert!(core.state.servers.hold(&core.server).is_ok());
 }
 
-/// Waiting would never end: the server would stop and start for a version nobody can read.
+/// Nobody can read it any more, so it would wait forever and never say why.
 #[tokio::test]
 async fn a_version_whose_share_is_gone_stops_waiting() {
     let version = Arc::new(std::sync::atomic::AtomicI32::new(2));

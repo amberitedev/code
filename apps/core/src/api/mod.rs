@@ -312,9 +312,9 @@ where
 }
 
 /// A stream that starts once `check` lets the caller in.
-pub fn checked<T, E, S>(
-    check: impl Future<Output = Result<Caller, Failure<E>>> + Send + 'static,
-    then: impl FnOnce(Caller) -> S + Send + 'static,
+pub fn checked<A, T, E, S>(
+    check: impl Future<Output = Result<A, Failure<E>>> + Send + 'static,
+    then: impl FnOnce(A) -> S + Send + 'static,
 ) -> impl Stream<Item = Result<T, Failure<E>>> + Send + 'static
 where
     T: Send + 'static,

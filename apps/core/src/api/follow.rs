@@ -244,9 +244,7 @@ pub(super) async fn apply_pending(state: Arc<CoreState>, id: String) {
     if let Err(error) = read {
         let gone = matches!(
             engine::error_code(&error),
-            "shared_instance_deleted"
-                | "shared_instance_access_revoked"
-                | "shared_instance_quarantined"
+            "shared_instance_deleted" | "shared_instance_access_revoked"
         );
         if gone {
             // No later stop would read it either.
