@@ -53,8 +53,9 @@ pub use self::run::{
     launch, try_update_playtime_by_instance_id,
 };
 pub(crate) use self::shared::{
-    CONFIG_DIRECTORY, CONFIG_FILE_EXTENSIONS, CONFIG_FILE_TYPE,
-    CONFIG_SYNC_ENABLED, PublishReports, is_shareable_file_path, restore_data,
+    AppliedFiles, CONFIG_DIRECTORY, CONFIG_FILE_EXTENSIONS, CONFIG_FILE_TYPE,
+    CONFIG_SYNC_ENABLED, PublishReports, all_applied_files,
+    is_shareable_file_path, restore_applied_files, restore_data,
     set_applied_files, share_backend, shared_instance_update_data,
     shared_modpack_files,
 };

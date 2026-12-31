@@ -777,6 +777,7 @@ pub(crate) async fn restore_instance_content_snapshot(
     instance_id: &str,
     files: &[InstanceFile],
     entries: &[ContentEntryRow],
+    locked: &HashSet<String>,
     pool: &SqliteClient,
 ) -> Result<(), RecordError> {
     pool.with_transaction(async |tx| {
@@ -801,6 +802,15 @@ pub(crate) async fn restore_instance_content_snapshot(
 
         for file in files {
             upsert_instance_file(file, &mut *tx).await?;
+            // Its lock went with its row.
+            if locked.contains(&file.id) {
+                sqlx::query(
+                    "INSERT INTO instance_content_locks (file_id) VALUES (?)",
+                )
+                .bind(&file.id)
+                .execute(&mut *tx)
+                .await?;
+            }
         }
         for entry in entries {
             insert_content_entry(entry, &mut *tx).await?;

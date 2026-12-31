@@ -56,6 +56,41 @@ pub(super) async fn applied_files(
         .map_err(Into::into)
 }
 
+/// The version of the share an instance applied last, and its manifest files.
+pub(crate) type AppliedFiles = (i32, Vec<ExternalFile>);
+
+pub(crate) async fn all_applied_files(
+    instance_id: &str,
+    pool: &rsfx::sql_sqlite::SqliteClient,
+) -> crate::Result<Option<AppliedFiles>> {
+    let row: Option<(i32, String)> = sqlx::query_as(
+        "SELECT version, files FROM shared_instance_applied_files WHERE instance_id = ?",
+    )
+    .bind(instance_id)
+    .fetch_optional(pool)
+    .await?;
+    row.map(|(version, files)| Ok((version, serde_json::from_str(&files)?)))
+        .transpose()
+}
+
+/// Puts back what [`all_applied_files`] answered before an update.
+pub(crate) async fn restore_applied_files(
+    instance_id: &str,
+    applied: Option<&AppliedFiles>,
+    pool: &rsfx::sql_sqlite::SqliteClient,
+) -> crate::Result<()> {
+    if let Some((version, files)) = applied {
+        return set_applied_files(instance_id, *version, files, pool).await;
+    }
+    sqlx::query(
+        "DELETE FROM shared_instance_applied_files WHERE instance_id = ?",
+    )
+    .bind(instance_id)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
 /// Keeps the manifest files of `version`, which the instance just applied, for its next update.
 pub(crate) async fn set_applied_files(
     instance_id: &str,
