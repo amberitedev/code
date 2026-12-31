@@ -1,6 +1,7 @@
 use std::path::{Component, Path, PathBuf};
 
 use anyhow::{Result, anyhow, bail};
+use serde::{Deserialize, Serialize};
 
 /// Types which Windows or a common runtime executes, installs or imports when
 /// they are opened.
@@ -295,7 +296,7 @@ pub enum PathPermission {
 ///
 /// Rules also apply to everything inside of their path. If multiple rules apply to
 /// a path, the last one takes precedence.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[non_exhaustive]
 pub enum PathRule {
     /// Can't be exposed at all, including by paths that the sandbox is explicitly
@@ -359,7 +360,7 @@ enum BlockLevel {
     Hard,
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 struct ResolvedRule {
     path: PathBuf,
     /// The path before resolving links, if it's different. Replacing one of those
@@ -368,7 +369,7 @@ struct ResolvedRule {
     rule: PathRule,
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct PathRules {
     rules: Vec<ResolvedRule>,
 }

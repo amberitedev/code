@@ -208,6 +208,18 @@ fn act(action: &str) -> std::io::Result<String> {
                 return Ok("not set".into());
             }
         }
+        #[cfg(target_os = "linux")]
+        "start-sleeper" => {
+            _ = std::process::Command::new("/usr/bin/sleep")
+                .arg("infinity")
+                .spawn()?;
+        }
+        #[cfg(target_os = "linux")]
+        "connect-bus" => {
+            let address = std::env::var("DBUS_SESSION_BUS_ADDRESS").unwrap();
+            let path = address.strip_prefix("unix:path=").unwrap();
+            _ = std::os::unix::net::UnixStream::connect(path)?;
+        }
         #[cfg(windows)]
         _ => return super::windows::tests::act(action),
         #[cfg(not(windows))]
@@ -422,6 +434,69 @@ async fn its_process_group_is_the_whole_sandbox() {
     // Its output ends only once every process inside has.
     sandbox.results.read_to_end(&mut Vec::new()).unwrap();
     assert!(!sandbox.child.wait().await.unwrap().success());
+}
+
+#[cfg_attr(target_os = "linux", ignore = "needs `bwrap` and `xdg-dbus-proxy`")]
+#[tokio::test]
+async fn what_it_leaves_behind_stays_until_it_has_ended() {
+    let fixture = Fixture::new();
+    let mut command = fixture.command("a", &["hold".into()]);
+    command.die_with_parent = false;
+    let mut sandbox = fixture.start(command).await;
+    assert_eq!(sandbox.next(), "holding");
+    let Running {
+        child,
+        stdin,
+        mut results,
+    } = sandbox;
+    let saved = child.saved().unwrap().clone();
+    drop(child);
+    assert_eq!(saved.leftovers.is_empty(), cfg!(windows));
+    assert!(saved.leftovers.iter().all(|path| path.exists()));
+
+    drop(stdin);
+    results.read_to_end(&mut Vec::new()).unwrap();
+    saved.clean_up();
+    assert!(!saved.leftovers.iter().any(|path| path.exists()));
+}
+
+#[cfg(target_os = "linux")]
+#[ignore = "needs `bwrap` and `xdg-dbus-proxy`"]
+#[tokio::test]
+async fn it_ends_with_its_first_process() {
+    let fixture = Fixture::new();
+    let command = fixture.command("a", &["start-sleeper".into()]);
+    let mut sandbox = fixture.start(command).await;
+    assert_eq!(sandbox.next(), OK);
+    // The sleeper has it too, and never ends by itself.
+    sandbox.results.read_to_end(&mut Vec::new()).unwrap();
+    assert!(sandbox.child.wait().await.unwrap().success());
+}
+
+#[cfg(target_os = "linux")]
+#[ignore = "needs `bwrap`, `xdg-dbus-proxy` and a session bus"]
+#[tokio::test]
+async fn it_reaches_the_desktop_when_its_starter_is_gone() {
+    let fixture = Fixture::new();
+    let connect = || "connect-bus".to_owned();
+    let actions = [connect(), "hold".into(), connect()];
+    let mut command = fixture.command("a", &actions);
+    command.rules.desktop = true;
+    command.die_with_parent = false;
+    let mut sandbox = fixture.start(command).await;
+    assert_eq!(sandbox.next(), OK);
+    assert_eq!(sandbox.next(), "holding");
+    let Running {
+        child,
+        stdin,
+        mut results,
+    } = sandbox;
+    let saved = child.saved().unwrap().clone();
+    drop(child);
+    drop(stdin);
+    assert_eq!(next_result(&mut results), OK);
+    results.read_to_end(&mut Vec::new()).unwrap();
+    saved.clean_up();
 }
 
 #[cfg(target_os = "macos")]

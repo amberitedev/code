@@ -28,6 +28,7 @@ mod local_programs;
 pub mod minecraft;
 mod path_access;
 mod rules;
+mod saved;
 mod util;
 
 use std::{
@@ -45,6 +46,7 @@ pub use error::SandboxError;
 pub use local_programs::LocalPrograms;
 pub use path_access::{PathPermission, PathRule};
 pub use rules::{Requests, SandboxRules};
+pub use saved::{ResumedSandbox, SavedSandbox};
 pub use util::SandboxArg;
 
 use crate::{
@@ -330,6 +332,9 @@ pub struct SandboxChild {
     /// Analogous to [`std::process::Child::stderr`].
     pub stderr: Option<PipeReader>,
     on_finish: Vec<Box<dyn FnOnce() + Send + Sync>>,
+    /// What to delete once it has ended.
+    leftovers: Vec<PathBuf>,
+    saved: Option<SavedSandbox>,
     handle: backend::SandboxHandle,
     imp: backend::SandboxChild,
 }
@@ -342,6 +347,15 @@ impl SandboxChild {
     /// after the start.
     pub fn id(&self) -> Option<u32> {
         SandboxChildOp::id(&self.imp)
+    }
+
+    /// What to keep, so that another run of this program can look after it.
+    ///
+    /// `None` when it ends together with this one: with
+    /// [`die_with_parent`](SandboxCommand::die_with_parent), and always in a Flatpak. Also without a
+    /// real sandbox.
+    pub fn saved(&self) -> Option<&SavedSandbox> {
+        self.saved.as_ref()
     }
 
     /// Add a callback to be run when the process finishes or the struct is dropped
@@ -360,7 +374,7 @@ impl SandboxChild {
     pub fn try_wait(&mut self) -> Result<Option<SandboxExitStatus>> {
         let res = SandboxChildOp::try_wait(&mut self.imp);
         if matches!(res, Ok(Some(_))) {
-            self.finish();
+            self.ended();
         }
         res
     }
@@ -377,7 +391,7 @@ impl SandboxChild {
     pub async fn wait(&mut self) -> Result<SandboxExitStatus> {
         let res = SandboxChildOp::wait(&mut self.imp).await;
         if res.is_ok() {
-            self.finish();
+            self.ended();
         }
         res
     }
@@ -388,7 +402,11 @@ impl SandboxChild {
     /// This is analogous to [`std::process::Child::kill`].
     pub async fn kill(&mut self) -> Result<()> {
         let res = SandboxChildOp::kill(&mut self.imp).await;
-        self.finish();
+        if res.is_ok() {
+            self.ended();
+        } else {
+            self.finish();
+        }
         res
     }
 
@@ -397,6 +415,11 @@ impl SandboxChild {
         SandboxHandle {
             imp: self.handle.clone(),
         }
+    }
+
+    fn ended(&mut self) {
+        self.finish();
+        saved::remove(&std::mem::take(&mut self.leftovers));
     }
 
     fn finish(&mut self) {
@@ -408,7 +431,12 @@ impl SandboxChild {
 
 impl Drop for SandboxChild {
     fn drop(&mut self) {
-        self.finish();
+        if self.saved.is_some() {
+            // It may run on, and still use what it would leave behind.
+            self.finish();
+        } else {
+            self.ended();
+        }
     }
 }
 

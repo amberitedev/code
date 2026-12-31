@@ -54,7 +54,7 @@
 
 use std::collections::{BTreeMap, HashSet};
 use std::io;
-use std::os::windows::io::{AsRawHandle, OwnedHandle};
+use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 use std::path::Path;
 use std::{ffi::OsStr, os::windows::ffi::OsStrExt};
 
@@ -512,7 +512,16 @@ impl ProcessIdentity {
         })
     }
 
+    pub(super) fn id(self) -> u32 {
+        self.pid
+    }
+
     fn is_alive(self) -> Result<bool> {
+        Ok(self.open()?.is_some())
+    }
+
+    /// `None` when it has ended. Windows gives its id to no other process while this is open.
+    pub(super) fn open(self) -> Result<Option<OwnedHandle>> {
         let handle = match unsafe {
             OpenProcess(
                 PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE_PROCESS,
@@ -521,21 +530,21 @@ impl ProcessIdentity {
             )
         } {
             Ok(handle) => handle,
-            Err(error) if error.code() == E_INVALIDARG => return Ok(false),
+            Err(error) if error.code() == E_INVALIDARG => return Ok(None),
             // Processes we spawn are always openable by us, so a denied open
             // means the PID has been reused by an unrelated process
-            Err(error) if error.code() == E_ACCESSDENIED => return Ok(false),
+            Err(error) if error.code() == E_ACCESSDENIED => return Ok(None),
             Err(error) => {
                 return Err(io::Error::other(error.to_string()).into());
             }
         };
-        let handle = ProcessHandle(handle);
-        if process_creation_time(handle.0)? != self.creation_time {
-            return Ok(false);
+        let process = unsafe { OwnedHandle::from_raw_handle(handle.0) };
+        if process_creation_time(handle)? != self.creation_time {
+            return Ok(None);
         }
-        match unsafe { WaitForSingleObject(handle.0, 0) } {
-            WAIT_TIMEOUT => Ok(true),
-            WAIT_OBJECT_0 => Ok(false),
+        match unsafe { WaitForSingleObject(handle, 0) } {
+            WAIT_TIMEOUT => Ok(Some(process)),
+            WAIT_OBJECT_0 => Ok(None),
             WAIT_FAILED => Err(io::Error::last_os_error().into()),
             wait => Err(io::Error::other(format!(
                 "unexpected process wait result: {wait:?}"
@@ -611,16 +620,6 @@ fn permission_strength(permission: PermissionType) -> u8 {
         PermissionType::Traverse => 0,
         PermissionType::Read => 1,
         PermissionType::Write => 2,
-    }
-}
-
-struct ProcessHandle(HANDLE);
-
-impl Drop for ProcessHandle {
-    fn drop(&mut self) {
-        unsafe {
-            let _ = CloseHandle(self.0);
-        }
     }
 }
 

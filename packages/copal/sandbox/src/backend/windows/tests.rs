@@ -55,6 +55,8 @@ use super::{
 };
 use crate::{
     LocalPrograms, SandboxCommand, SandboxEnv, SandboxRules, SandboxStdio,
+    SavedSandbox,
+    api::service::tests::{request_that_says_nothing, service},
     backend::tests::{
         ACTIONS, DENIED, Fixture, INSIDE, OK, action, next_result, read, write,
     },
@@ -421,6 +423,7 @@ async fn java_reaches_only_the_local_programs_it_is_given() {
     command.shared_read_only_paths.push(java);
     command.read_write_paths.push(folder);
     command.local_programs = local_programs;
+    command.extra_environment = [("SAY".into(), "hello".into())].into();
     // Nobody gave the permission for this, so it starts without it.
     command.rules.this_computer = true;
     let env = SandboxEnv::new().await.unwrap();
@@ -448,6 +451,63 @@ async fn java_reaches_only_the_local_programs_it_is_given() {
     }
     assert_eq!(sandbox.next(), "ConnectException", "another local program");
     sandbox.finish().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn java_reaches_only_the_service_of_the_next_run() {
+    let fixture = Fixture::new();
+    let java = PathBuf::from(std::env::var_os("JAVA_HOME").unwrap());
+    let folder = fixture.folder("Game");
+    let program = folder.join("Connect.java");
+    std::fs::write(&program, include_str!("tests/Connect.java")).unwrap();
+    let api = service().start(uuid::Uuid::nil()).unwrap();
+    let known = api.save().unwrap();
+    let mut local_programs = LocalPrograms::default();
+    let addresses = [api.get_address(), local_program("other").await]
+        .map(|program| local_programs.allow(program).to_string());
+    let mut command = fixture.command("a", &[]);
+    command.is_jvm = true;
+    command.executable = java.join("bin").join("java.exe");
+    command.args = addresses.map(Into::into).into();
+    command.args.insert(0, program.into());
+    command.shared_read_only_paths.push(java);
+    command.read_write_paths.push(folder);
+    command.local_programs = local_programs;
+    command.extra_environment =
+        [("SAY".into(), request_that_says_nothing(&known).into())].into();
+    command.die_with_parent = false;
+    let env = SandboxEnv::new().await.unwrap();
+    let mut child = env.spawn(command).await.unwrap();
+    let mut input = child.stdin.take().unwrap();
+    let mut output = BufReader::new(child.stdout.take().unwrap());
+    _ = next_result(&mut output);
+    let mut ask = || {
+        input.write_all(b"\n").unwrap();
+        [(); 2].map(|()| next_result(&mut output))
+    };
+    let [from_api, from_other] = ask();
+    assert!(from_api.starts_with("HTTP/1.1 400"), "{from_api}");
+    assert!(from_other.starts_with("other"), "{from_other}");
+
+    let mut saved = child.saved().unwrap().clone();
+    saved.api = Some(known);
+    let saved = serde_json::to_string(&saved).unwrap();
+    drop((child, api));
+    let saved: SavedSandbox = serde_json::from_str(&saved).unwrap();
+    let resumed = saved.resume(service()).unwrap();
+    let [from_api, from_other] = ask();
+    assert!(from_api.starts_with("HTTP/1.1 400"), "{from_api}");
+    assert_eq!(from_other, "", "a program the first run let it reach");
+
+    // Its output ends a moment before it does.
+    let process = saved.windows.open().unwrap().unwrap();
+    drop(input);
+    let ended = unsafe {
+        WaitForSingleObject(HANDLE(process.as_raw_handle()), INFINITE)
+    };
+    assert_eq!(ended, WAIT_OBJECT_0);
+    drop(resumed);
+    saved.resume(service()).unwrap_err();
 }
 
 #[tokio::test]

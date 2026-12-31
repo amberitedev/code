@@ -64,8 +64,8 @@ mod sid;
 #[cfg(all(test, feature = "os-sandbox"))]
 pub(super) mod tests;
 
-pub(crate) use appcontainer::AppContainerChild;
 pub use appcontainer::WindowsSandboxHandle;
+pub(crate) use appcontainer::{AppContainerChild, Helpers, SavedAppContainer};
 
 pub(crate) struct ProcThreadAttribute {
     pub(crate) attribute: usize,

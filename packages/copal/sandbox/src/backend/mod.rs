@@ -4,6 +4,7 @@ use std::{
     collections::{BTreeMap, HashSet},
     ffi::{OsStr, OsString},
     fmt::Debug,
+    net::SocketAddr,
     path::Path,
     sync::OnceLock,
 };
@@ -13,7 +14,7 @@ use async_trait::async_trait;
 use enum_dispatch::enum_dispatch;
 
 use crate::{
-    ExposedPath, SandboxCommand,
+    ExposedPath, SandboxCommand, SavedSandbox,
     backend::pathset::{PathSet, ReadWritePathSet},
     helper::MakeHelper,
     path_access::{PathPermission, PathRules},
@@ -32,6 +33,14 @@ mod tests;
 mod unix;
 #[cfg(windows)]
 mod windows;
+
+#[cfg(windows)]
+pub(crate) use windows::{Helpers, SavedAppContainer};
+
+/// What runs in this program for a sandbox.
+#[cfg(not(windows))]
+#[derive(Debug)]
+pub(crate) struct Helpers;
 
 /// See [`crate::SandboxEnv::new`].
 #[async_trait]
@@ -61,6 +70,28 @@ pub trait SandboxEnv: Debug + Send + Sync {
         _description: &OsStr,
     ) -> Result<()> {
         Ok(())
+    }
+}
+
+/// Does for a sandbox what the program that started it did, with the service at `api`.
+pub(crate) fn resume(
+    saved: &SavedSandbox,
+    api: Option<SocketAddr>,
+) -> Result<(SandboxHandle, Helpers)> {
+    #[cfg(windows)]
+    return windows::appcontainer::resume(saved, api);
+
+    // Nothing else has to run on these.
+    #[cfg(not(windows))]
+    let _ = api;
+    #[cfg(all(target_os = "linux", feature = "os-sandbox"))]
+    return Ok((linux::bubblewrap::resume(saved), Helpers));
+    #[cfg(all(target_os = "macos", feature = "os-sandbox"))]
+    return Ok((macos::resume(saved), Helpers));
+    #[cfg(all(unix, not(feature = "os-sandbox")))]
+    {
+        let _ = saved;
+        anyhow::bail!("this build has no OS sandbox")
     }
 }
 

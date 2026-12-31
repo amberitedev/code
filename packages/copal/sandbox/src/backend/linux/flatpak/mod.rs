@@ -371,6 +371,8 @@ async fn spawn(
         stdout,
         stderr,
         on_finish: command.on_finish,
+        leftovers: Vec::new(),
+        saved: None,
         handle: SandboxHandle::Flatpak(FlatpakSandboxHandle {
             path_set: Arc::new(path_set),
             path_rules: Arc::new(path_rules),

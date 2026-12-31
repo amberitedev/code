@@ -3,7 +3,8 @@ use std::{
     ffi::{OsStr, OsString},
     fs::OpenOptions,
     io::{Error, ErrorKind},
-    os::windows::{ffi::OsStrExt, fs::OpenOptionsExt},
+    net::SocketAddr,
+    os::windows::{ffi::OsStrExt, fs::OpenOptionsExt, io::OwnedHandle},
     path::{Path, PathBuf},
     sync::Arc,
 };
@@ -80,6 +81,7 @@ use uuid::Uuid;
 
 use crate::{
     SandboxCommand, SandboxError, SandboxExitStatus, SandboxRules,
+    SavedSandbox,
     backend::{
         Backend, ExposedPath, SandboxChild, SandboxChildOp, SandboxEnv,
         SandboxHandle, SandboxHandleOp,
@@ -93,10 +95,14 @@ use crate::{
 
 use super::{
     Job, WindowsChild,
-    acl::{AppliedAclLedger, Grant, GrantKind, PermissionType, paths_equal},
+    acl::{
+        AppliedAclLedger, Grant, GrantKind, PermissionType, ProcessIdentity,
+        paths_equal,
+    },
     drag_intercept::DragInterceptHandle,
     home::link_into_sandbox_home,
     lock::ProcessLock,
+    relay::SavedRelay,
     sid::{Sid, wide},
 };
 
@@ -513,9 +519,9 @@ fn spawn(
     if command.is_jvm {
         let mut relay_options = Vec::new();
         if !command.local_programs.programs.is_empty() {
-            let (task, options) =
+            let (task, saved, options) =
                 super::relay::start(&label_text, &command.local_programs)?;
-            relay = Some(task);
+            relay = Some((task, saved));
             relay_options = options;
         }
         // The program can change this copy, but only for itself
@@ -582,46 +588,55 @@ fn spawn(
         job.hold();
     }
     let acl_instance_id = prepared.id();
-    if let Err(err) = child
-        .process_identity()
-        .and_then(|process| prepared.activate(process))
-    {
-        // Nothing would know that its folders are still in use
-        child.terminate().context("stopping an untracked process")?;
-        return Err(err).context("recording the sandbox's access");
-    }
+    let process = match child.process_identity().and_then(|process| {
+        prepared.activate(process)?;
+        Ok(process)
+    }) {
+        Ok(process) => process,
+        Err(err) => {
+            // Nothing would know that its folders are still in use
+            child.terminate().context("stopping an untracked process")?;
+            return Err(err).context("recording the sandbox's access");
+        }
+    };
     drop(prepared);
 
-    let handle = WindowsSandboxHandle {
-        path_set: Arc::new(Mutex::new(path_set)),
-        path_rules: Arc::new(path_rules),
-        identity: identity_text.into(),
-        label: label_text.into(),
-        acl_instance_id,
-        users_folder: users_folder.into(),
-        expose_lock: Arc::new(Mutex::new(())),
+    let (relay, saved_relay) = relay.unzip();
+    let name = command.app_container_name.as_os_str().to_string_lossy();
+    let saved = SavedSandbox {
+        path_set,
+        path_rules,
+        leftovers: Vec::new(),
+        api: None,
+        windows: SavedAppContainer {
+            process,
+            name: name.into_owned(),
+            identity: identity_text,
+            label: label_text,
+            acl_instance_id,
+            users_folder,
+            relay: saved_relay,
+        },
     };
-    // It runs in this program, so a child that outlives us goes without
-    let drag_intercept = command
-        .die_with_parent
-        .then(|| {
-            start_drag_intercept(
-                &child,
-                &command.app_container_name.as_os_str().to_string_lossy(),
-                handle.clone(),
-            )
-        })
-        .flatten();
+    let handle = WindowsSandboxHandle::of(&saved);
+    let helpers = Helpers {
+        _drag_intercept: child.id().and_then(|process| {
+            start_drag_intercept(process, &saved.windows.name, handle.clone())
+        }),
+        _relay: relay,
+        _process: None,
+    };
 
     let mut child = crate::SandboxChild {
         stdin: pipes.stdin,
         stdout: pipes.stdout,
         stderr: pipes.stderr,
         on_finish: command.on_finish,
+        leftovers: Vec::new(),
+        saved: (!command.die_with_parent).then_some(saved),
         handle: SandboxHandle::AppContainer(handle),
         imp: SandboxChild::AppContainer(AppContainerChild {
-            _drag_intercept: drag_intercept,
-            _relay: relay,
+            _helpers: helpers,
             child,
         }),
     };
@@ -631,6 +646,38 @@ fn spawn(
     }
 
     Ok(child)
+}
+
+/// Does what [`spawn`] left running in the program that started it.
+pub(crate) fn resume(
+    saved: &SavedSandbox,
+    api: Option<SocketAddr>,
+) -> Result<(SandboxHandle, Helpers)> {
+    let SavedAppContainer {
+        process,
+        name,
+        label,
+        relay,
+        ..
+    } = &saved.windows;
+    let running = process.open()?.context("the sandbox has ended")?;
+    let handle = WindowsSandboxHandle::of(saved);
+    let relay = match (relay, &saved.api, api) {
+        (Some(relay), Some(known), Some(api)) => {
+            Some(super::relay::resume(relay.clone(), label, known.port, api))
+        }
+        _ => None,
+    };
+    let helpers = Helpers {
+        _drag_intercept: start_drag_intercept(
+            process.id(),
+            name,
+            handle.clone(),
+        ),
+        _relay: relay,
+        _process: Some(running),
+    };
+    Ok((SandboxHandle::AppContainer(handle), helpers))
 }
 
 /// No sandbox is ever let into these, not even when this program could: the top of a drive, and the
@@ -694,11 +741,11 @@ fn run_elevated(
 }
 
 fn start_drag_intercept(
-    child: &WindowsChild,
+    process: u32,
     name: &str,
     sandbox: WindowsSandboxHandle,
 ) -> Option<DragInterceptHandle> {
-    match DragInterceptHandle::start(child.id()?, name, sandbox) {
+    match DragInterceptHandle::start(process, name, sandbox) {
         Ok(handle) => Some(handle),
         Err(err) => {
             tracing::error!("unable to start drag intercept: {err:#}");
@@ -707,11 +754,39 @@ fn start_drag_intercept(
     }
 }
 
+/// The part of a [`SavedSandbox`] that only Windows has.
+#[derive(Clone, Deserialize, Serialize)]
+pub struct SavedAppContainer {
+    process: ProcessIdentity,
+    name: String,
+    identity: String,
+    label: String,
+    acl_instance_id: Uuid,
+    users_folder: PathBuf,
+    relay: Option<SavedRelay>,
+}
+
+#[cfg(test)]
+impl SavedAppContainer {
+    pub(super) fn open(&self) -> Result<Option<OwnedHandle>> {
+        self.process.open()
+    }
+}
+
+/// What runs in this program for a sandbox. The sandbox runs on without it.
 #[derive(Debug)]
-pub(crate) struct AppContainerChild {
-    /// Must be dropped before `child`, as its process ID can be reused after that.
+pub struct Helpers {
+    /// Must be dropped before the process is closed, as its ID can be reused after that.
     _drag_intercept: Option<DragInterceptHandle>,
     _relay: Option<tokio::task::JoinSet<()>>,
+    /// Missing when a child holds it.
+    _process: Option<OwnedHandle>,
+}
+
+#[derive(Debug)]
+pub(crate) struct AppContainerChild {
+    /// Must be dropped before `child`, which holds the process.
+    _helpers: Helpers,
     child: WindowsChild,
 }
 
@@ -743,6 +818,27 @@ pub struct WindowsSandboxHandle {
     acl_instance_id: Uuid,
     users_folder: Arc<Path>,
     expose_lock: Arc<Mutex<()>>,
+}
+
+impl WindowsSandboxHandle {
+    fn of(saved: &SavedSandbox) -> Self {
+        let SavedAppContainer {
+            identity,
+            label,
+            acl_instance_id,
+            users_folder,
+            ..
+        } = saved.windows.clone();
+        Self {
+            path_set: Arc::new(Mutex::new(saved.path_set.clone())),
+            path_rules: Arc::new(saved.path_rules.clone()),
+            identity: identity.into(),
+            label: label.into(),
+            acl_instance_id,
+            users_folder: users_folder.into(),
+            expose_lock: Arc::new(Mutex::new(())),
+        }
+    }
 }
 
 impl std::fmt::Debug for WindowsSandboxHandle {

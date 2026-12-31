@@ -71,6 +71,8 @@ fn is_link_allowed(requests: &Requests, url: &Url) -> bool {
 struct DiscoveredEndpoints {
     custom_session_join: Option<Url>,
     replace_authorization_header: HashMap<Arc<str>, Url>,
+    /// Set when a game asked for these before this program ran. It asks only once, at its start.
+    ask_again: bool,
 }
 
 // todo(boris): idk how this will look in ffi, probably going to be a bit of a pain so feel free
@@ -85,6 +87,16 @@ pub trait SandboxApiLauncher: Send + Sync {
 /// Dropping all handles will result in the localhost server being stopped until the next call to start
 #[derive(Clone)]
 pub struct SandboxApiChild(Arc<SandboxApiChildInner>);
+
+/// Everything the service knew of a child, so that another run of the launcher can serve it.
+#[derive(Clone, Deserialize, Serialize)]
+pub(crate) struct SavedApiChild {
+    dummy_access_token: Arc<str>,
+    secret: Arc<str>,
+    pub(crate) port: u16,
+    pub(crate) account: Uuid,
+    requests: Requests,
+}
 
 struct SandboxApiChildInner {
     dummy_access_token: Arc<str>,
@@ -111,6 +123,21 @@ impl SandboxApiChild {
 
     pub fn get_address(&self) -> SocketAddr {
         SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), self.0.port)
+    }
+
+    /// `None` once it is no longer registered.
+    pub(crate) fn save(&self) -> Option<SavedApiChild> {
+        let inner = self.0.inner.lock();
+        let child = inner.children_by_secret.get(&self.0.secret)?;
+        let account =
+            *inner.dummy_access_tokens.get(&self.0.dummy_access_token)?;
+        Some(SavedApiChild {
+            dummy_access_token: self.0.dummy_access_token.clone(),
+            secret: self.0.secret.clone(),
+            port: self.0.port,
+            account,
+            requests: Requests::clone(&child.requests),
+        })
     }
 
     /// Arguments which make the game use the sandbox api, when running it with the
@@ -195,7 +222,7 @@ impl Drop for SandboxApiChildInner {
             inner.dummy_access_tokens.remove(&self.dummy_access_token);
         }
 
-        self.notify.notify_one();
+        self.notify.notify_waiters();
     }
 }
 
@@ -221,8 +248,8 @@ struct SandboxApiServiceInner {
     discovered_endpoints: DiscoveredEndpoints,
     children_by_secret: HashMap<Arc<str>, ServiceChildState>,
     dummy_access_tokens: HashMap<Arc<str>, Uuid>,
-    /// Set for as long as the server runs.
-    port: Option<u16>,
+    /// Where a server listens. More than one when a game knows the port of an earlier run.
+    ports: Vec<u16>,
 }
 
 impl SandboxApiService {
@@ -270,30 +297,80 @@ impl SandboxApiService {
             .collect::<String>();
         let secret: Arc<str> = secret.into();
 
+        self.register(
+            SavedApiChild {
+                dummy_access_token,
+                secret,
+                port: 0,
+                account: account_uuid,
+                requests: Requests::default(),
+            },
+            None,
+        )
+    }
+
+    /// Serves a child that an earlier run of the launcher started.
+    ///
+    /// Fails when another program has its port by now.
+    pub(crate) fn resume(
+        self,
+        child: SavedApiChild,
+    ) -> std::io::Result<SandboxApiChild> {
+        self.inner.lock().discovered_endpoints.ask_again = true;
+        // On Windows the relay brings it to any port. Elsewhere it only knows this one.
+        let port = (!cfg!(windows)).then_some(child.port);
+        self.register(child, port)
+    }
+
+    /// Listens on `port`, or on any if that doesn't matter.
+    fn register(
+        self,
+        child: SavedApiChild,
+        port: Option<u16>,
+    ) -> std::io::Result<SandboxApiChild> {
+        let SavedApiChild {
+            dummy_access_token,
+            secret,
+            port: _,
+            account,
+            requests,
+        } = child;
         let port = {
             let mut inner = self.inner.lock();
-            let port = match inner.port {
+            let listening =
+                inner.ports.iter().copied().find(|listening| {
+                    port.is_none_or(|port| port == *listening)
+                });
+            let port = match listening {
                 Some(port) => port,
                 None => {
-                    let listener =
-                        std::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
+                    let listener = std::net::TcpListener::bind((
+                        Ipv4Addr::LOCALHOST,
+                        port.unwrap_or(0),
+                    ))?;
                     listener.set_nonblocking(true)?;
                     let listener = TcpListener::from_std(listener)?;
                     let address = listener.local_addr()?;
                     info!("starting sandboxapi service on {address}");
                     tokio::task::spawn(
-                        self.clone().run_localhost_server(listener),
+                        self.clone()
+                            .run_localhost_server(listener, address.port()),
                     );
-                    *inner.port.insert(address.port())
+                    inner.ports.push(address.port());
+                    address.port()
                 }
             };
-            // The server looks at these under the same lock before it stops
-            inner
-                .children_by_secret
-                .insert(secret.clone(), ServiceChildState::default());
+            // The servers look at these under the same lock before they stop
+            inner.children_by_secret.insert(
+                secret.clone(),
+                ServiceChildState {
+                    requests: Arc::new(requests),
+                    ..Default::default()
+                },
+            );
             inner
                 .dummy_access_tokens
-                .insert(dummy_access_token.clone(), account_uuid);
+                .insert(dummy_access_token.clone(), account);
             port
         };
 
@@ -306,9 +383,19 @@ impl SandboxApiService {
         })))
     }
 
-    async fn run_localhost_server(self, listener: TcpListener) {
+    async fn run_localhost_server(self, listener: TcpListener, port: u16) {
         loop {
+            // Before looking, so that no change after it is missed
             let notify = self.notify.clone().notified_owned();
+            {
+                let mut inner = self.inner.lock();
+                if inner.children_by_secret.is_empty() {
+                    // Whoever asks for this port next has to find it free
+                    drop(listener);
+                    inner.ports.retain(|listening| *listening != port);
+                    return;
+                }
+            }
             let accept = async {
                 let permit = self
                     .connections
@@ -318,7 +405,7 @@ impl SandboxApiService {
                     .expect("the semaphore is never closed");
                 (listener.accept().await, permit)
             };
-            let notified = tokio::select! {
+            tokio::select! {
                 (res, permit) = accept => {
                     match res {
                         Ok((stream, _)) => {
@@ -334,17 +421,8 @@ impl SandboxApiService {
                             tokio::time::sleep(Duration::from_millis(50)).await;
                         }
                     }
-                    false
                 },
-                _ = notify => true,
-            };
-
-            if notified {
-                let mut inner = self.inner.lock();
-                if inner.children_by_secret.is_empty() {
-                    inner.port = None;
-                    return;
-                }
+                _ = notify => {},
             }
         }
     }
@@ -587,6 +665,7 @@ impl SandboxApiService {
                     return;
                 };
 
+                self.discover_for_resumed_games().await;
                 let to = self
                     .inner
                     .lock()
@@ -615,86 +694,13 @@ impl SandboxApiService {
                     RequestStatus::BadRequest.write(stream).await;
                     return;
                 };
-                let Ok(discovery) = self.http_client.get("https://discovery.minecraftservices.com/minecraft/client").send().await else {
-                    RequestStatus::InternalServerError.write(stream).await;
-                    return;
-                };
-
-                let mut discovery_result = match discovery
-                    .json::<MinecraftDiscoveryResult>()
-                    .await
-                {
+                let discovery_result = match self.discover(address).await {
                     Ok(discovery_result) => discovery_result,
-                    Err(err) => {
-                        error!("failed to get discovery: {:?}", err);
-                        RequestStatus::InternalServerError.write(stream).await;
+                    Err(error_status) => {
+                        error_status.write(stream).await;
                         return;
                     }
                 };
-
-                discovery_result.environment = Some("sandboxauth".into());
-                for (service_name, endpoints) in
-                    &mut discovery_result.discovery.services
-                {
-                    for (endpoint_name, endpoint) in &mut endpoints.endpoints {
-                        let Some(old_uri) = &endpoint.uri else {
-                            continue;
-                        };
-                        if old_uri.contains('{') && old_uri.contains('}') {
-                            // Skip URIs with path replacements for now, currently these are only
-                            // used for profile/skin lookups which are unauthenticated anyways
-                            continue;
-                        }
-                        let Ok(old_url) = Url::parse(old_uri) else {
-                            continue;
-                        };
-                        if !old_url.has_host() {
-                            continue;
-                        }
-
-                        // Custom behaviour for session join since it puts the access token in the
-                        // body instead of the Authorization header
-                        if &**service_name == "session"
-                            && &**endpoint_name == "join"
-                        {
-                            // Update custom_session_join
-                            self.inner
-                                .lock()
-                                .discovered_endpoints
-                                .custom_session_join =
-                                if &**old_uri == DEFAULT_SESSION_JOIN {
-                                    None
-                                } else {
-                                    Some(old_url)
-                                };
-
-                            // Override join with our custom endpoint
-                            *endpoint = MinecraftEndpoint {
-                                uri: Some(format!("http://{address}/sandboxauth/session/session/minecraft/join").into()),
-                                valid_uris: None,
-                                other_values: HashMap::default()
-                            };
-                        } else {
-                            // Create new endpoint string
-                            let new_endpoint_path: Arc<str> = format!("/sandboxauth/discovered-service/{service_name}/{endpoint_name}").into();
-                            let new_endpoint: Arc<str> =
-                                format!("http://{address}{new_endpoint_path}")
-                                    .into();
-
-                            self.inner
-                                .lock()
-                                .discovered_endpoints
-                                .replace_authorization_header
-                                .insert(new_endpoint_path.clone(), old_url);
-
-                            *endpoint = MinecraftEndpoint {
-                                uri: Some(new_endpoint),
-                                valid_uris: None,
-                                other_values: HashMap::default(),
-                            };
-                        }
-                    }
-                }
 
                 if write_json_response(&mut stream, &discovery_result)
                     .await
@@ -744,6 +750,7 @@ impl SandboxApiService {
                     return;
                 } else if path.starts_with("/sandboxauth/discovered-service") {
                     // Arbitrary service discovered through discovery.minecraftservices.com (26.3+)
+                    self.discover_for_resumed_games().await;
                     let to = self
                         .inner
                         .lock()
@@ -765,6 +772,101 @@ impl SandboxApiService {
                 }
                 RequestStatus::NotFound.write(stream).await;
             }
+        }
+    }
+
+    /// Where Minecraft's services are, as the game that reaches us at `address` should see it. Requests
+    /// to those are passed on to the real ones from then on.
+    async fn discover(
+        &self,
+        address: &str,
+    ) -> Result<MinecraftDiscoveryResult, RequestStatus> {
+        let discovery = self
+            .http_client
+            .get("https://discovery.minecraftservices.com/minecraft/client")
+            .send()
+            .await
+            .map_err(|_| RequestStatus::InternalServerError)?;
+
+        let mut discovery_result =
+            match discovery.json::<MinecraftDiscoveryResult>().await {
+                Ok(discovery_result) => discovery_result,
+                Err(err) => {
+                    error!("failed to get discovery: {:?}", err);
+                    return Err(RequestStatus::InternalServerError);
+                }
+            };
+
+        discovery_result.environment = Some("sandboxauth".into());
+        for (service_name, endpoints) in
+            &mut discovery_result.discovery.services
+        {
+            for (endpoint_name, endpoint) in &mut endpoints.endpoints {
+                let Some(old_uri) = &endpoint.uri else {
+                    continue;
+                };
+                if old_uri.contains('{') && old_uri.contains('}') {
+                    // Skip URIs with path replacements for now, currently these are only
+                    // used for profile/skin lookups which are unauthenticated anyways
+                    continue;
+                }
+                let Ok(old_url) = Url::parse(old_uri) else {
+                    continue;
+                };
+                if !old_url.has_host() {
+                    continue;
+                }
+
+                // Custom behaviour for session join since it puts the access token in the
+                // body instead of the Authorization header
+                if &**service_name == "session" && &**endpoint_name == "join" {
+                    // Update custom_session_join
+                    self.inner
+                        .lock()
+                        .discovered_endpoints
+                        .custom_session_join =
+                        if &**old_uri == DEFAULT_SESSION_JOIN {
+                            None
+                        } else {
+                            Some(old_url)
+                        };
+
+                    // Override join with our custom endpoint
+                    *endpoint = MinecraftEndpoint {
+                        uri: Some(format!("http://{address}/sandboxauth/session/session/minecraft/join").into()),
+                        valid_uris: None,
+                        other_values: HashMap::default()
+                    };
+                } else {
+                    // Create new endpoint string
+                    let new_endpoint_path: Arc<str> = format!("/sandboxauth/discovered-service/{service_name}/{endpoint_name}").into();
+                    let new_endpoint: Arc<str> =
+                        format!("http://{address}{new_endpoint_path}").into();
+
+                    self.inner
+                        .lock()
+                        .discovered_endpoints
+                        .replace_authorization_header
+                        .insert(new_endpoint_path.clone(), old_url);
+
+                    *endpoint = MinecraftEndpoint {
+                        uri: Some(new_endpoint),
+                        valid_uris: None,
+                        other_values: HashMap::default(),
+                    };
+                }
+            }
+        }
+
+        self.inner.lock().discovered_endpoints.ask_again = false;
+        Ok(discovery_result)
+    }
+
+    /// Without an answer, the services are where they always were.
+    async fn discover_for_resumed_games(&self) {
+        let ask_again = self.inner.lock().discovered_endpoints.ask_again;
+        if ask_again && self.discover("").await.is_err() {
+            warn!("unable to find Minecraft's services again");
         }
     }
 
@@ -1482,7 +1584,7 @@ impl RequestStatus {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::SandboxRules;
 
@@ -1514,5 +1616,84 @@ mod tests {
         }
         let link = Url::parse("https://modrinth.com").unwrap();
         assert!(!is_link_allowed(&SandboxRules::server().requests, &link));
+    }
+
+    struct NoAccounts;
+
+    impl SandboxApiLauncher for NoAccounts {
+        fn login(
+            &self,
+            _uuid: Uuid,
+            _token: tokio::sync::oneshot::Sender<Arc<str>>,
+        ) {
+        }
+    }
+
+    pub(crate) fn service() -> SandboxApiService {
+        SandboxApiService::new(Arc::new(NoAccounts))
+    }
+
+    /// Which the service only understands from a child it knows, and answers with 400.
+    pub(crate) fn request_that_says_nothing(child: &SavedApiChild) -> String {
+        format!(
+            "POST /sandboxapi/open-uri HTTP/1.1\r\nAuthorization: Bearer {}\r\n\r\n",
+            child.secret
+        )
+    }
+
+    /// Whether the service at `address` knows the child: it does not refuse its request.
+    async fn knows(address: SocketAddr, child: &SavedApiChild) -> bool {
+        let mut stream = TcpStream::connect(address).await.unwrap();
+        let request = request_that_says_nothing(child);
+        stream.write_all(request.as_bytes()).await.unwrap();
+        let mut answer = String::new();
+        stream.read_to_string(&mut answer).await.unwrap();
+        let knows = answer.starts_with("HTTP/1.1 400");
+        assert!(knows || answer.starts_with("HTTP/1.1 403"), "{answer}");
+        knows
+    }
+
+    /// A child of a launcher that has ended since.
+    fn child_of_an_earlier_run() -> SavedApiChild {
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let _runtime = runtime.enter();
+        let child = service().start(Uuid::nil()).unwrap();
+        child.set_requests(SandboxRules::game().requests);
+        let saved = serde_json::to_string(&child.save().unwrap()).unwrap();
+        serde_json::from_str(&saved).unwrap()
+    }
+
+    #[test]
+    fn another_run_serves_a_child_again() {
+        let saved = child_of_an_earlier_run();
+        tokio::runtime::Runtime::new().unwrap().block_on(async {
+            let service = service();
+            // Has a port of its own by now
+            let other = service.clone().start(Uuid::nil()).unwrap();
+            assert!(!knows(other.get_address(), &saved).await);
+
+            let resumed = service.resume(saved.clone()).unwrap();
+            if cfg!(unix) {
+                assert_eq!(resumed.get_address().port(), saved.port);
+            }
+            assert!(knows(resumed.get_address(), &saved).await);
+            assert!(knows(other.get_address(), &other.save().unwrap()).await);
+            let again = resumed.save().unwrap();
+            assert_eq!(again.requests.links, saved.requests.links);
+
+            drop(resumed);
+            assert!(!knows(other.get_address(), &saved).await);
+        });
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_child_whose_port_is_taken_is_not_served() {
+        let saved = child_of_an_earlier_run();
+        let _other =
+            std::net::TcpListener::bind((Ipv4Addr::LOCALHOST, saved.port))
+                .unwrap();
+        let err = service().resume(saved).unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::AddrInUse);
     }
 }

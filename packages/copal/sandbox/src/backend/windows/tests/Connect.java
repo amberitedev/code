@@ -4,13 +4,18 @@ import java.io.InputStream;
 import java.net.Socket;
 
 /**
- * Says which pipe its agent opens first, and waits for a line. Then says "hello" to each address it is
- * given, several at once, and what comes back until the end.
+ * Says which pipe its agent opens first. Then, for each line it gets, says {@code SAY} to each address
+ * it is given, several at once, and what comes back until the end.
  */
 public class Connect {
     public static void main(String[] args) throws Exception {
         System.out.println("result:" + System.getProperty("modrinth.sandboxagent.relay.pipe"));
-        System.in.read();
+        while (System.in.read() != -1) {
+            askAll(args);
+        }
+    }
+
+    private static void askAll(String[] args) throws InterruptedException {
         String[] answers = new String[args.length];
         Thread[] threads = new Thread[args.length];
         for (int i = 0; i < args.length; i++) {
@@ -27,7 +32,7 @@ public class Connect {
     private static String ask(String address) {
         String[] parts = address.split(":");
         try (Socket socket = new Socket(parts[0], Integer.parseInt(parts[1]))) {
-            socket.getOutputStream().write("hello".getBytes());
+            socket.getOutputStream().write(System.getenv("SAY").getBytes());
             socket.shutdownOutput();
             StringBuilder answer = new StringBuilder();
             InputStream in = new BufferedInputStream(socket.getInputStream());

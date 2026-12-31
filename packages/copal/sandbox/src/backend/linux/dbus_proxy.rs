@@ -11,7 +11,7 @@ use crate::{SandboxStdio, backend::unix, util::SandboxArg};
 #[derive(Debug)]
 pub struct DbusProxy {
     socket_path: PathBuf,
-    _keep_alive_read_fd: OwnedFd,
+    keep_alive_read_fd: OwnedFd,
 }
 
 impl DbusProxy {
@@ -82,12 +82,19 @@ impl DbusProxy {
 
         Ok(Self {
             socket_path,
-            _keep_alive_read_fd: keep_alive_read_fd,
+            keep_alive_read_fd,
         })
     }
 
     pub fn socket_path(&self) -> &Path {
         &self.socket_path
+    }
+
+    /// The proxy runs until this and every copy of it is closed.
+    pub fn keep_alive(&self) -> Result<OwnedFd> {
+        self.keep_alive_read_fd
+            .try_clone()
+            .context("copying what keeps the dbus proxy running")
     }
 }
 

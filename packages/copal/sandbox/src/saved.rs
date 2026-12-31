@@ -1,0 +1,96 @@
+//! Looking after a sandbox again, after the program that started it has ended.
+
+use std::path::PathBuf;
+
+use anyhow::Result;
+use derive_more::Debug;
+use serde::{Deserialize, Serialize};
+use uuid::Uuid;
+
+use crate::{
+    api::{SandboxApiChild, SandboxApiService, SavedApiChild},
+    backend::{self, pathset::ReadWritePathSet},
+    path_access::PathRules,
+};
+
+/// What another run of the program needs to look after a sandbox that outlived the one before. From
+/// [`SandboxChild::saved`](crate::SandboxChild::saved).
+///
+/// Keep it where no sandbox can read it, and until the sandbox has ended. Whoever has it can ask the
+/// launcher for what the sandbox may. The real token of the account is not in it.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct SavedSandbox {
+    pub(crate) path_set: ReadWritePathSet,
+    #[debug(skip)]
+    pub(crate) path_rules: PathRules,
+    /// What to delete once it has ended.
+    pub(crate) leftovers: Vec<PathBuf>,
+    #[debug(skip)]
+    pub(crate) api: Option<SavedApiChild>,
+    #[cfg(windows)]
+    #[debug(skip)]
+    pub(crate) windows: backend::SavedAppContainer,
+}
+
+/// What this program does for a sandbox that an earlier run started. Dropping it ends that, and the
+/// sandbox runs on.
+#[derive(Debug)]
+pub struct ResumedSandbox {
+    _helpers: backend::Helpers,
+    _api: Option<SandboxApiChild>,
+}
+
+impl SavedSandbox {
+    /// Does again what the program that started it did: serve its requests, and on Windows let the
+    /// player drop files on it. Other [`LocalPrograms`](crate::LocalPrograms) stay closed on Windows,
+    /// because anything can have their ports by now. On Linux, files that the player drops or chooses
+    /// stay closed too.
+    ///
+    /// Has to be called inside of a Tokio runtime.
+    ///
+    /// # Errors
+    ///
+    /// When it has ended, and on Linux and macOS when another program has the port of the service by
+    /// now. Then a game can't open links or join servers that ask who the player is.
+    pub fn resume(&self, service: SandboxApiService) -> Result<ResumedSandbox> {
+        let api = self
+            .api
+            .clone()
+            .map(|api| service.resume(api))
+            .transpose()?;
+        let (handle, helpers) =
+            backend::resume(self, api.as_ref().map(|api| api.get_address()))?;
+        if let Some(api) = &api {
+            api.set_sandbox_handle(handle);
+        }
+        Ok(ResumedSandbox {
+            _helpers: helpers,
+            _api: api,
+        })
+    }
+
+    /// The account it uses the service with, which the launcher has to be signed in to.
+    pub fn account(&self) -> Option<Uuid> {
+        self.api.as_ref().map(|api| api.account)
+    }
+
+    /// Deletes what a sandbox leaves behind. Only for one that has ended.
+    pub fn clean_up(&self) {
+        remove(&self.leftovers);
+    }
+}
+
+pub(crate) fn remove(leftovers: &[PathBuf]) {
+    for path in leftovers {
+        let removed = if path.is_dir() {
+            std::fs::remove_dir_all(path)
+        } else {
+            std::fs::remove_file(path)
+        };
+        if let Err(err) = removed
+            && err.kind() != std::io::ErrorKind::NotFound
+        {
+            tracing::warn!("unable to delete {path:?} of a sandbox: {err}");
+        }
+    }
+}

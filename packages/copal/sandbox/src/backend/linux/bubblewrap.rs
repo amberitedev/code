@@ -16,7 +16,7 @@ use libseccomp::{
 use uuid::Uuid;
 
 use crate::{
-    ExposedPath, SandboxRules,
+    ExposedPath, SandboxRules, SavedSandbox,
     backend::{
         Backend, SandboxChild, SandboxChildOp, SandboxCommand, SandboxEnv,
         SandboxExitStatus, SandboxHandle, SandboxHandleOp,
@@ -399,6 +399,10 @@ fn spawn(
         builder.push("--share-net");
     }
 
+    // Without it a first process of Bubblewrap waits for everything the program started, and what still
+    // runs then would keep the sandbox after the program has ended
+    builder.push("--as-pid-1");
+
     // Detach from the controlling terminal so TIOCSTI can't inject input into it (CVE-2017-5226)
     builder.push("--new-session");
 
@@ -592,6 +596,14 @@ instance-id={instance_id}
         }
     };
 
+    let mut leftovers = vec![instance_dir];
+    let mut pass_fds = Vec::new();
+    if let Some(dbus_proxy) = &dbus_proxy {
+        leftovers.push(dbus_proxy.socket_path().to_path_buf());
+        // The proxy runs for as long as anyone has this, so the sandbox keeps it when we are gone
+        pass_fds.push(dbus_proxy.keep_alive()?);
+    }
+
     // Set up seccomp filtering
     let seccomp_fd = create_seccomp_filter()?;
     arguments.push("--seccomp".into());
@@ -603,6 +615,12 @@ instance-id={instance_id}
         arguments.push(arg);
     }
 
+    pass_fds.extend([
+        flatpak_info_fd1,
+        flatpak_info_fd2,
+        info_write,
+        seccomp_fd,
+    ]);
     let (pipes, child) = unix::spawn(
         env.bwrap.clone().into(),
         arguments,
@@ -611,7 +629,7 @@ instance-id={instance_id}
         command.stdout,
         command.stderr,
         command.working_directory,
-        vec![flatpak_info_fd1, flatpak_info_fd2, info_write, seccomp_fd],
+        pass_fds,
         env.dev_null,
         false,
         command.die_with_parent,
@@ -631,6 +649,12 @@ instance-id={instance_id}
         .ok()
         .map(|BubblewrapInfo { child_pid }| child_pid);
 
+    let saved = SavedSandbox {
+        path_set,
+        path_rules,
+        leftovers: leftovers.clone(),
+        api: None,
+    };
     let mut child = crate::SandboxChild {
         stdin: pipes.stdin,
         stdout: pipes.stdout,
@@ -638,14 +662,15 @@ instance-id={instance_id}
         imp: SandboxChild::Bubblewrap(BubblewrapChild {
             child,
             inside,
-            instance_dir,
             _dbus_proxy: dbus_proxy,
         }),
         handle: SandboxHandle::Bubblewrap(BubblewrapSandboxHandle {
             file_sharing,
-            path_set: Arc::new(path_set),
-            path_rules: Arc::new(path_rules),
+            path_set: Arc::new(saved.path_set.clone()),
+            path_rules: Arc::new(saved.path_rules.clone()),
         }),
+        leftovers,
+        saved: (!command.die_with_parent).then_some(saved),
         on_finish: command.on_finish,
     };
 
@@ -654,6 +679,15 @@ instance-id={instance_id}
     }
 
     Ok(child)
+}
+
+/// The sharing of files ended with the program that started it.
+pub fn resume(saved: &SavedSandbox) -> SandboxHandle {
+    SandboxHandle::Bubblewrap(BubblewrapSandboxHandle {
+        file_sharing: None,
+        path_set: Arc::new(saved.path_set.clone()),
+        path_rules: Arc::new(saved.path_rules.clone()),
+    })
 }
 
 /// The sockets and settings of the display, the sound server and dropped files.
@@ -784,14 +818,7 @@ pub(crate) struct BubblewrapChild {
     child: UnixChild,
     /// The first process of the sandbox. `None` when Bubblewrap could not start one.
     inside: Option<libc::pid_t>,
-    instance_dir: PathBuf,
     _dbus_proxy: Option<DbusProxy>,
-}
-
-impl Drop for BubblewrapChild {
-    fn drop(&mut self) {
-        _ = std::fs::remove_dir_all(&self.instance_dir);
-    }
 }
 
 #[async_trait]
