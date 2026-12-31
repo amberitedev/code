@@ -1435,6 +1435,27 @@ async fn a_version_that_cannot_be_read_waits_for_the_next_stop() {
     assert!(core.state.servers.hold(&core.server).is_ok());
 }
 
+/// Waiting would never end: the server would stop and start for a version nobody can read.
+#[tokio::test]
+async fn a_version_whose_share_is_gone_stops_waiting() {
+    let version = Arc::new(std::sync::atomic::AtomicI32::new(2));
+    let core = core_with_backend(Some(&share_versions(version).await)).await;
+    left_applying(&core).await;
+    sqlx::query(
+        "UPDATE follows SET state = 'pending', pending = 1, \
+         shared_instance_id = 'not-ours-any-more'",
+    )
+    .execute(&core.state.db)
+    .await
+    .unwrap();
+    let state = Arc::clone(&core.state);
+    super::follow::apply_pending(state, core.server.clone()).await;
+    let failed =
+        "SELECT COUNT(*) FROM follows WHERE state = 'failed' AND NOT pending";
+    assert_eq!(core.count(failed).await, 1);
+    assert!(core.state.servers.hold(&core.server).is_ok());
+}
+
 /// Marks a version as applying to the server, as a Core that stopped mid-update left it.
 async fn left_applying(core: &Core) {
     sqlx::query(
