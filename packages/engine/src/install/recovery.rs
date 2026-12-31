@@ -83,9 +83,7 @@ pub(crate) async fn prepare_instance_update_backup(
                     }
                     let staging_dir =
                         instance_update_backup_dir(owner, &state.directories);
-                    if tokio::fs::try_exists(&staging_dir).await? {
-                        crate::util::io::remove_dir_all(&staging_dir).await?;
-                    }
+                    delete_backup(&staging_dir).await?;
                     crate::util::io::create_dir_all(&staging_dir).await?;
 
                     let result = async {
@@ -279,7 +277,7 @@ pub(crate) async fn prepare_instance_update_backup(
                         };
                         // That file says the backup is whole, also after a power cut.
                         on_disk(
-                            &state.directories.config_dir,
+                            &state.directories.metadata_dir(),
                             vec![staging_dir.clone()],
                         )
                         .await?;
@@ -298,8 +296,7 @@ pub(crate) async fn prepare_instance_update_backup(
                     .await;
 
                     if result.is_err() {
-                        let _ =
-                            crate::util::io::remove_dir_all(&staging_dir).await;
+                        let _ = delete_backup(&staging_dir).await;
                         let _ = state
                             .content_store
                             .release("rollback", owner)
@@ -330,24 +327,32 @@ pub(crate) async fn instance_update_backup_is_complete(
     )
 }
 
-/// Deletes an update's backup and lets the content store drop what it kept for it. Its snapshot
-/// goes first, so a backup whose deletion stops part-way no longer counts as whole.
+/// Deletes a backup, if there is one. Its snapshot goes first, also after a power cut, so one whose
+/// deletion stops part-way no longer counts as whole: restoring it would delete what it misses.
+async fn delete_backup(staging_dir: &Path) -> crate::Result<()> {
+    let snapshot = staging_dir.join(SHARED_INSTANCE_ROLLBACK_FILE);
+    remove_path(&snapshot).await?;
+    on_disk(staging_dir, vec![snapshot]).await?;
+    match crate::util::io::remove_dir_all(staging_dir).await {
+        // Also halfway: a cancelled try may still be deleting it.
+        Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+            Err(error.into())
+        }
+        _ => Ok(()),
+    }
+}
+
+/// Deletes an update's backup and lets the content store drop what it kept for it.
 pub(crate) async fn discard_instance_update_backup(
     staging_dir: &Path,
     instance_id: &str,
     state: &Engine,
 ) -> crate::Result<()> {
     // Not while an upload is put in it.
-    let deleted = state.instance_locks.content(instance_id, async {
-        remove_path(&staging_dir.join(SHARED_INSTANCE_ROLLBACK_FILE)).await?;
-        match crate::util::io::remove_dir_all(staging_dir).await {
-            Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
-                Err(crate::Error::from(error))
-            }
-            _ => Ok(()),
-        }
-    });
-    deleted.await?;
+    let locks = &state.instance_locks;
+    locks
+        .content(instance_id, delete_backup(staging_dir))
+        .await?;
     if let Some(owner) = staging_dir.file_name().and_then(|name| name.to_str())
     {
         state.content_store.release("rollback", owner).await?;
@@ -812,9 +817,8 @@ pub(crate) async fn restore_instance_update(
             .await?;
         }
     }
+    let kept = kept_pack(state, instance_id);
     if metadata.instance.kind.is_server() {
-        let kept = kept_pack(state, instance_id);
-        restored.push(kept.clone());
         remove_path(&kept).await?;
         copy_path(
             &staging_dir.join(KEPT_PACK),
@@ -826,8 +830,14 @@ pub(crate) async fn restore_instance_update(
     }
     // Or a power cut could leave empty files, with the backup deleted. The files are back, so one
     // that another program holds is no reason to stop halfway.
-    if let Err(error) = on_disk(&state.directories.config_dir, restored).await {
-        tracing::warn!(%error, "could not wait until an undo is on disk");
+    let directories = &state.directories;
+    for (root, paths) in [
+        (&directories.instances_dir(), restored),
+        (&directories.config_dir, vec![kept]),
+    ] {
+        if let Err(error) = on_disk(root, paths).await {
+            tracing::warn!(%error, "could not wait until an undo is on disk");
+        }
     }
     content_rows::restore_instance_content_snapshot(
         &metadata.instance.id,
@@ -1411,6 +1421,15 @@ mod tests {
         let discard =
             || discard_instance_update_backup(&staging, "half", &engine);
         assert!(discard().await.is_err());
+        assert!(!instance_update_backup_is_complete(&staging).await.unwrap());
+
+        // A retry makes the backup again.
+        std::fs::write(staging.join(SHARED_INSTANCE_ROLLBACK_FILE), "{}")
+            .unwrap();
+        let metadata = stored_mod(&engine, "half").await;
+        let again =
+            prepare_instance_update_backup("run", &metadata, None, &engine);
+        assert!(again.await.is_err());
         assert!(!instance_update_backup_is_complete(&staging).await.unwrap());
 
         drop(held);
