@@ -50,6 +50,7 @@ zbus = { workspace = true, optional = true }
 
 [dev-dependencies]
 clap = { workspace = true, features = ["derive"] }
+rustls = { workspace = true, features = ["ring"] }
 tokio = { workspace = true, features = ["full"] }
 tracing-subscriber = { workspace = true, features = ["chrono", "env-filter"] }
 

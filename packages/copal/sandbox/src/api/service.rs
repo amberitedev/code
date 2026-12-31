@@ -1630,6 +1630,8 @@ pub(crate) mod tests {
     }
 
     pub(crate) fn service() -> SandboxApiService {
+        // The launcher does this. Only a build with TLS asks for it.
+        _ = rustls::crypto::ring::default_provider().install_default();
         SandboxApiService::new(Arc::new(NoAccounts))
     }
 
@@ -1687,9 +1689,11 @@ pub(crate) mod tests {
     }
 
     #[cfg(unix)]
-    #[tokio::test]
-    async fn a_child_whose_port_is_taken_is_not_served() {
+    #[test]
+    fn a_child_whose_port_is_taken_is_not_served() {
         let saved = child_of_an_earlier_run();
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let _runtime = runtime.enter();
         let _other =
             std::net::TcpListener::bind((Ipv4Addr::LOCALHOST, saved.port))
                 .unwrap();

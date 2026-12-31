@@ -51,6 +51,10 @@ jobs:
           sudo sysctl kernel.apparmor_restrict_unprivileged_userns=0
           mkdir -m 700 "$RUNNER_TEMP/runtime"
           echo "XDG_RUNTIME_DIR=$RUNNER_TEMP/runtime" >> "$GITHUB_ENV"
+          # A desktop's message bus, which these machines don't run.
+          bus="unix:path=$RUNNER_TEMP/runtime/bus"
+          dbus-daemon --session --fork --address="$bus"
+          echo "DBUS_SESSION_BUS_ADDRESS=$bus" >> "$GITHUB_ENV"
       - run: cargo test -p copal-sandbox --all-features --locked --no-fail-fast -- --include-ignored
       # After the tests, so that a lint never hides their result.
       - if: ${{ !cancelled() }}
