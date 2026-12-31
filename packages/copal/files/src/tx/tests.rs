@@ -281,6 +281,10 @@ fn old() -> Tree {
         ("mods/lithium.jar", Some("lithium")),
         ("resourcepacks", None),
         ("resourcepacks/pack.zip", Some("pack")),
+        ("saves", None),
+        ("saves/level.dat", Some("saved")),
+        ("saves/region", None),
+        ("saves/region/r.mca", Some("region")),
         ("world", None),
         ("world/level.dat", Some("old level")),
         ("world/playerdata", None),
@@ -304,6 +308,10 @@ async fn change(tx: &mut Transaction) -> Result<(), TxError> {
     tx.write_file("packs/resource/pack.zip", text("pack 2"))
         .await?;
     tx.make_directory("shaders/empty").await?;
+    // A new folder with a new folder and a new file in it, which nobody can tell from the old ones.
+    tx.renew("saves").await?;
+    tx.renew("saves/region").await?;
+    tx.renew("saves/level.dat").await?;
     tx.remove("world").await?;
     tx.write_directory("world", |world| -> Result<(), TxError> {
         for (path, content) in [("level.dat", "level"), ("region/r.mca", "r")] {
@@ -326,6 +334,10 @@ fn new() -> Tree {
         ("packs/resource", None),
         ("packs/resource/new.zip", Some("new")),
         ("packs/resource/pack.zip", Some("pack 2")),
+        ("saves", None),
+        ("saves/level.dat", Some("saved")),
+        ("saves/region", None),
+        ("saves/region/r.mca", Some("region")),
         ("shaders", None),
         ("shaders/empty", None),
         ("world", None),
@@ -532,6 +544,132 @@ async fn a_power_cut_that_loses_renames_leaves_the_folder_wholly_old_or_new() {
                 break;
             }
         }
+    }
+}
+
+/// Which file or folder is at `path`, whatever its name.
+fn identity(path: &Path) -> (u64, u64) {
+    use cap_fs_ext::MetadataExt;
+    let folder = Folder::open(path.parent().unwrap()).unwrap();
+    let name = path.file_name().unwrap().to_str().unwrap();
+    let found = folder.metadata(name).unwrap();
+    (found.dev(), found.ino())
+}
+
+#[tokio::test]
+async fn a_renewed_file_or_folder_is_another_one_with_the_same_in_it() {
+    let dir = tempfile::tempdir().unwrap();
+    lay(dir.path(), &old());
+    let at = |path: &str| dir.path().join(path);
+    let long_ago =
+        std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000_000);
+    std::fs::File::options()
+        .write(true)
+        .open(at("world/level.dat"))
+        .unwrap()
+        .set_modified(long_ago)
+        .unwrap();
+    let mut permissions = std::fs::metadata(at("world/level.dat"))
+        .unwrap()
+        .permissions();
+    permissions.set_readonly(true);
+    std::fs::set_permissions(at("world/level.dat"), permissions).unwrap();
+    // Kept open, so that no new file can get the number of an old one.
+    let kept: Vec<_> = ["world/level.dat", "world/playerdata/a.dat"]
+        .map(|path| std::fs::File::open(at(path)).unwrap())
+        .into();
+    let paths = [
+        "world",
+        "world/level.dat",
+        "world/playerdata",
+        "world/playerdata/a.dat",
+    ];
+    let before = paths.map(|path| identity(&at(path)));
+
+    fs(dir.path())
+        .await
+        .with_transaction(async |tx| {
+            tx.renew("world").await?;
+            tx.renew("world/playerdata").await?;
+            tx.renew("world/level.dat").await
+        })
+        .await
+        .unwrap();
+
+    drop(kept);
+    assert_eq!(tree(dir.path()), old());
+    let after = paths.map(|path| identity(&at(path)));
+    assert_ne!(before[0], after[0]);
+    assert_ne!(before[1], after[1]);
+    assert_ne!(before[2], after[2]);
+    assert_eq!(before[3], after[3], "nothing else is copied");
+    let level = std::fs::metadata(at("world/level.dat")).unwrap();
+    assert_eq!(level.modified().unwrap(), long_ago);
+    assert!(level.permissions().readonly());
+}
+
+#[tokio::test]
+async fn someone_changing_what_is_renewed_keeps_their_change() {
+    for theirs in ["world/level.dat", "world/new.dat"] {
+        let dir = tempfile::tempdir().unwrap();
+        lay(dir.path(), &old());
+        let mut expected = old();
+        expected.insert(theirs.to_owned(), Some("a longer text".to_owned()));
+        let done = fs(dir.path())
+            .await
+            .with_transaction(async |tx| {
+                tx.renew("world").await?;
+                tx.renew("world/level.dat").await?;
+                std::fs::write(dir.path().join(theirs), "a longer text")
+                    .unwrap();
+                Ok::<_, TxError>(())
+            })
+            .await;
+        assert!(
+            matches!(&done, Err(TxError::Conflict { path, undone: true }) if path == theirs),
+            "{done:?}"
+        );
+        assert_eq!(tree(dir.path()), expected);
+    }
+}
+
+/// A folder that an earlier renew moved is back in its place too, for a caller that goes on.
+#[tokio::test]
+async fn a_file_that_comes_while_its_folder_is_renewed_stays() {
+    for (first, renewed) in [(None, "saves"), (Some("saves"), "saves/region")] {
+        let dir = tempfile::tempdir().unwrap();
+        lay(dir.path(), &old());
+        let theirs = format!("{renewed}/new.dat");
+        let mut expected = old();
+        expected.insert(theirs.clone(), Some("theirs".to_owned()));
+        let power = Power::default();
+        builder(dir.path(), &power)
+            .make()
+            .await
+            .unwrap()
+            .with_transaction(async |tx| {
+                if let Some(first) = first {
+                    tx.renew(first).await?;
+                }
+                let path = dir.path().join(&theirs);
+                // Its new folder is made once what is in it was listed.
+                power.0.lock().unwrap().hook =
+                    Some(Box::new(move |what, _| {
+                        if what == "create_dir" {
+                            std::fs::write(&path, "theirs").unwrap();
+                        }
+                    }));
+                let refused = tx.renew(renewed).await;
+                power.0.lock().unwrap().hook = None;
+                assert!(
+                    matches!(&refused, Err(TxError::Conflict { path, .. }) if *path == theirs),
+                    "{refused:?}"
+                );
+                Ok::<_, TxError>(())
+            })
+            .await
+            .unwrap();
+        assert_eq!(tree(dir.path()), expected);
     }
 }
 

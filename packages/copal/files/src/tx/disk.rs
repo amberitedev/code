@@ -221,11 +221,13 @@ impl Disk {
         }
     }
 
-    /// Write a new file, wait until it is on disk, and return its SHA-256.
+    /// Write a new file, with the time and permissions of `like`, wait until it is on disk, and return
+    /// its SHA-256.
     pub fn write(
         &self,
         path: &str,
         reader: &mut impl Read,
+        like: Option<&std::fs::Metadata>,
     ) -> io::Result<String> {
         let mut file = self.change("write", path, || {
             let (dir, name) = self.folder.parent(path)?;
@@ -236,6 +238,11 @@ impl Disk {
             Ok(file)
         })?;
         let sha256 = copy_hashed(reader, &mut file)?;
+        let file = file.into_std();
+        if let Some(like) = like {
+            file.set_modified(like.modified()?)?;
+            file.set_permissions(like.permissions())?;
+        }
         file.sync_all()?;
         Ok(sha256)
     }

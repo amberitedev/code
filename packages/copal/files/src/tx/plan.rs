@@ -168,6 +168,23 @@ impl Plan {
             .collect()
     }
 
+    /// Whether an item ends inside `path`, not counting one that ends at `path` itself.
+    pub fn has_inside(&self, path: &str) -> bool {
+        let key = self.key(path);
+        self.placed
+            .range(format!("{key}/")..format!("{key}0"))
+            .next()
+            .is_some()
+    }
+
+    /// Whether `path` on disk was taken out by itself, or with a folder above it that is deeper than
+    /// `level`.
+    pub fn is_taken(&self, path: &str, level: usize) -> bool {
+        upwards(&self.key(path))
+            .take_while(|above| depth(above) > level)
+            .any(|above| self.taken.contains(above))
+    }
+
     pub fn find(&self, path: &str) -> Spot {
         let over = upwards(&self.key(path))
             .find_map(|above| Some((*self.placed.get(above)?, depth(above))));
@@ -186,11 +203,7 @@ impl Plan {
             },
             None => (path.to_owned(), 0),
         };
-        // Taken out by itself, or with a folder above it.
-        let taken = upwards(&self.key(&disk))
-            .take_while(|above| depth(above) > moved_from)
-            .any(|above| self.taken.contains(above));
-        if taken {
+        if self.is_taken(&disk, moved_from) {
             Spot::Nothing
         } else {
             Spot::Disk(disk)
