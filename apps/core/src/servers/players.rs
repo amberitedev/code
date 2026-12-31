@@ -1875,11 +1875,11 @@ mod tests {
         assert_eq!(names(&files, List::Bans), ["Griefer", "vandal"]);
         // A pardon in the console settles a late ban too.
         let game = Freezes::start(&servers, &id).await;
-        servers.ban(&id, &vandal, None).await.unwrap_err();
-        servers.owner_command(&id, "/pardon vandal").await.unwrap();
+        servers.ban(&id, &friend, None).await.unwrap_err();
+        servers.owner_command(&id, "/pardon friend").await.unwrap();
         assert!(servers.unconfirmed(&id).await.unwrap().is_empty());
         game.goes_on();
-        assert_eq!(names(&files, List::Bans), ["Griefer"]);
+        assert_eq!(names(&files, List::Bans), ["Griefer", "vandal"]);
 
         let game = Freezes::start(&servers, &id).await;
         let made = servers.set_operator(&id, &friend.id, true).await;
