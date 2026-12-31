@@ -127,7 +127,7 @@ import { LibraryGroups, newOptions } from './LibraryGroups.ts'
 import { LibrarySelectionBar } from './LibrarySelectionBar.ts'
 import { LibraryToolbar, newInstanceButton } from './LibraryToolbar.ts'
 import { LaunchErrorModal } from './LaunchErrorModal.ts'
-import { quickPlayInto, worldName } from '../worlds.ts'
+import { addressToShare, quickPlayInto, worldName } from '../worlds.ts'
 import { MinecraftRequiredModal } from './MinecraftRequiredModal.ts'
 
 const Message = LibraryMessage
@@ -571,7 +571,15 @@ export const LibraryNoDeps = Html.component({
 		HidFromHome: ($, { recent }) => $.run(HideFromHome.make({ recent }).pipe(finished)),
 		OpenedWorldFolder: ($, { instanceId, world }) =>
 			$.run(UseInstanceFolder.make({ instanceId, use: 'open', world }).pipe(finished)),
-		CopiedAddress: ($, { address }) => $.run(CopyText.make({ text: address }).pipe(Command.asNoop)),
+		CopiedAddress: ($, { address }) =>
+			$.run(
+				CopyText.make({
+					text: addressToShare(
+						address,
+						serversOnCores(coresOf($.queries.cores), $.queries.servers),
+					),
+				}).pipe(Command.asNoop),
+			),
 		RefreshedJumpServer: ($, server) =>
 			$.run(
 				RefreshJumpServer.make({ instanceId: server.instanceId, address: server.address }).pipe(

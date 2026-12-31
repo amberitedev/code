@@ -76,6 +76,26 @@ describe('serverRows', () => {
 		])
 	})
 
+	it("joins at 127.0.0.1 on the Core's own computer, still shown once", () => {
+		const home = linked('home.net')
+		const here = {
+			...home,
+			server: {
+				...home.server,
+				net: { ...home.server.net, gamePort: 25570, onThisComputer: true },
+			},
+		}
+		const lastPlayed = DateTime.makeUnsafe('2026-01-01T00:00:00Z')
+		const rows = serverRows(
+			[server(0, '127.0.0.1:25570'), { ...server(1, 'home.net'), lastPlayed }],
+			[here],
+			null,
+		)
+		expect(rows.map(({ world }) => [world.kind.address, world.lastPlayed])).toEqual([
+			['127.0.0.1:25570', lastPlayed],
+		])
+	})
+
 	it("marks only the project's own server as managed", () => {
 		const rows = serverRows([server(0, 'other.net'), server(1, 'play.net:25565')], [], {
 			id: 'play',

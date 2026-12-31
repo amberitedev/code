@@ -1,6 +1,9 @@
+import type { ServerOnCore } from '@amberite/client-runtime/instanceList'
 import { InstanceWorld } from '@amberite/contracts/engine'
 import type { WorldKind } from '@amberite/contracts/engine'
 import * as Schema from 'effect/Schema'
+
+import { joinAddress, playAddress } from '../servers/servers.ts'
 
 /** A world or server with its icon as a URL the page can load. */
 export const WorldWithIcon = Schema.Struct({
@@ -43,6 +46,18 @@ export const sameServerKey = (address: string) => {
 	const [, bracketed, bare, port] =
 		/^(?:\[([^\]]+)\]|([^:]*))(?::(\d+))?$/.exec(text) ?? ([null, undefined, text] as const)
 	return `${bracketed ?? bare}:${port ?? 25565}`
+}
+
+/**
+ * What to give other players for an address this computer joins at: a server on a Core of this
+ * computer is at 127.0.0.1 only here.
+ */
+export const addressToShare = (address: string, servers: ReadonlyArray<ServerOnCore>): string => {
+	const key = sameServerKey(address)
+	const here = servers.find(
+		({ server }) => server.net.onThisComputer && sameServerKey(playAddress(server) ?? '') === key,
+	)
+	return (here && joinAddress(here.server)) ?? address
 }
 
 /** The last played first, the never played last. */

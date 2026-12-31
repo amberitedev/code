@@ -46,7 +46,7 @@ import { Html } from 'effect/ui/html'
 
 import { CopyText } from '../../CopyText.ts'
 import { AppRoute } from '../../routes.ts'
-import { joinAddress } from '../../servers/servers.ts'
+import { joinAddress, playAddress } from '../../servers/servers.ts'
 import { coresOf } from '../../sharing/linked-servers.ts'
 import {
 	ActionFailed,
@@ -72,6 +72,7 @@ import {
 import { JumpServer, type JumpServerState, RefreshJumpServer } from '../jumpIn.ts'
 import { GameVersions } from '../versions.ts'
 import {
+	addressToShare,
 	byLastPlayed,
 	isSaved,
 	isServer,
@@ -261,28 +262,35 @@ export const serverRows = (
 	project: ProjectServer | null,
 ): ReadonlyArray<ServerRow> => {
 	const own = worlds.filter(isServer)
-	const at = (address: string) => {
-		const key = sameServerKey(address)
-		return (server: ServerWorld) => sameServerKey(server.kind.address) === key
+	const at = (...addresses: ReadonlyArray<string>) => {
+		const keys = new Set(addresses.map(sameServerKey))
+		return (server: ServerWorld) => keys.has(sameServerKey(server.kind.address))
 	}
+	// The instance's own entry can be the one it was given to join from another computer.
+	const entriesOf = ({ server }: ServerOnCore) =>
+		at(...[playAddress(server), joinAddress(server)].filter((address) => address !== null))
 	const isProjects = project === null ? () => false : at(project.address)
 	const linkedRows = linked.flatMap((each) => {
-		const address = joinAddress(each.server)
+		const address = playAddress(each.server)
 		return address === null
 			? []
 			: [
 					{
-						world: linkedWorld(each, address, own.find(at(address))),
+						world: linkedWorld(
+							each,
+							address,
+							own.filter(entriesOf(each)).toSorted(byLastPlayed)[0],
+						),
 						managed: false,
 						linked: each,
 					},
 				]
 	})
-	const taken = new Set(linkedRows.map(({ world }) => sameServerKey(world.kind.address)))
+	const taken = linked.map(entriesOf)
 	return [
 		...linkedRows,
 		...oncePerAddress(
-			own.filter((server) => !taken.has(sameServerKey(server.kind.address))),
+			own.filter((server) => !taken.some((isTaken) => isTaken(server))),
 			(server) => isProjects(server) && server.name === project?.name,
 		).map((world) => ({ world, managed: isProjects(world), linked: undefined })),
 	].toSorted((a, b) => byLastPlayed(a.world, b.world))
@@ -341,7 +349,7 @@ export const InstanceWorldsNoDeps = Html.component({
 					...heldOr<ReadonlyArray<WorldWithIcon>>(queries.worlds, [])
 						.filter(isServer)
 						.map(({ kind }) => kind.address),
-					...linkedTo(props.instanceId, queries).flatMap(({ server }) => joinAddress(server) ?? []),
+					...linkedTo(props.instanceId, queries).flatMap(({ server }) => playAddress(server) ?? []),
 				]
 				return [...new Set(addresses)].map((address) => ({ instanceId: props.instanceId, address }))
 			},
@@ -398,7 +406,15 @@ export const InstanceWorldsNoDeps = Html.component({
 						),
 					)
 		},
-		CopiedAddress: ($, { address }) => $.run(CopyText.make({ text: address }).pipe(Command.asNoop)),
+		CopiedAddress: ($, { address }) =>
+			$.run(
+				CopyText.make({
+					text: addressToShare(
+						address,
+						serversOnCores(coresOf($.queries.cores), $.queries.servers),
+					),
+				}).pipe(Command.asNoop),
+			),
 		OpenedFolder: ($, { world }) =>
 			$.run(
 				UseInstanceFolder.make({ instanceId: $.props.instanceId, use: 'open', world }).pipe(

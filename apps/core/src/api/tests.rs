@@ -1,7 +1,7 @@
 //! Calls as the App and the CLI make them: dangerous actions, sessions, servers, their streams
 //! and their files, against a real router and an in-memory database.
 
-use std::sync::Arc;
+use std::{net::IpAddr, sync::Arc};
 
 use axum::{
     Router,
@@ -19,7 +19,7 @@ use super::{CoreState, router};
 use crate::{
     CoreRpcs,
     access::{
-        self, CoreAccess,
+        self, CoreAccess, Peer,
         local::Local,
         now, sessions,
         tickets::test_support::{Signer, claims},
@@ -229,6 +229,32 @@ impl Core {
         .unwrap();
         self.client("stranger").await
     }
+}
+
+/// The App on this computer joins at 127.0.0.1, which nobody else could.
+#[tokio::test]
+async fn an_app_on_this_computer_is_told_so() {
+    let core = core().await;
+    let token = core.sign_in("owner").await;
+    let from = async |ip: IpAddr| {
+        let router = core.router.clone().layer(axum::Extension(Peer(ip)));
+        let client: Client = rpc_socket(&router, Some(&token)).await.unwrap();
+        servers(&client).await[0].net.on_this_computer
+    };
+    let cli = core.local().await;
+    assert!(servers(&cli).await[0].net.on_this_computer);
+    let own = connect::public_ip::local_ipv4().expect("a network");
+    assert!(from(own.into()).await);
+    assert!(!from("192.0.2.7".parse().unwrap()).await);
+
+    let properties = core
+        .state
+        .servers
+        .paths()
+        .server(&core.server)
+        .join("server.properties");
+    std::fs::write(properties, "server-ip=192.0.2.1\n").unwrap();
+    assert!(!from(own.into()).await, "it listens at that address alone");
 }
 
 /// Every server now, as `WatchServers` first answers.
@@ -1244,15 +1270,20 @@ async fn share_versions(version: Arc<std::sync::atomic::AtomicI32>) -> String {
     let latest = move |request: GetLatestShareVersion,
                        context: rsfx::rpc::RpcContext| {
         let refused = |tag: &str| {
-            serde_json::from_value(
-                json!({ "_tag": tag, "reason": "notOwner", "message": "no" }),
-            )
+            serde_json::from_value(json!({
+                "_tag": tag,
+                "reason": "notOwner",
+                "resource": "share",
+                "message": "no",
+            }))
             .unwrap()
         };
         std::future::ready(
             if context.headers().get("authorization") != Some("Bearer amc_key")
             {
                 Err(rsfx::rpc::Failure::Fail(refused("InvalidCredentials")))
+            } else if request.id == "deleted" {
+                Err(rsfx::rpc::Failure::Fail(refused("NotFound")))
             } else if request.id != "share" {
                 Err(rsfx::rpc::Failure::Fail(refused("Forbidden")))
             } else {
@@ -1432,6 +1463,27 @@ async fn a_version_that_cannot_be_read_waits_for_the_next_stop() {
     let state = Arc::clone(&core.state);
     super::follow::apply_pending(state, core.server.clone()).await;
     assert_eq!(core.count("SELECT pending FROM follows").await, 1);
+    assert!(core.state.servers.hold(&core.server).is_ok());
+}
+
+/// Nobody can read it any more, so it would wait forever and never say why.
+#[tokio::test]
+async fn a_version_whose_share_is_gone_stops_waiting() {
+    let version = Arc::new(std::sync::atomic::AtomicI32::new(2));
+    let core = core_with_backend(Some(&share_versions(version).await)).await;
+    left_applying(&core).await;
+    sqlx::query(
+        "UPDATE follows SET state = 'pending', pending = 1, \
+         shared_instance_id = 'deleted'",
+    )
+    .execute(&core.state.db)
+    .await
+    .unwrap();
+    let state = Arc::clone(&core.state);
+    super::follow::apply_pending(state, core.server.clone()).await;
+    let failed =
+        "SELECT COUNT(*) FROM follows WHERE state = 'failed' AND NOT pending";
+    assert_eq!(core.count(failed).await, 1);
     assert!(core.state.servers.hold(&core.server).is_ok());
 }
 
