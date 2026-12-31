@@ -180,9 +180,6 @@ impl Instances {
                     || patch.loader.is_some()
                     || patch.loader_version.is_some()
             });
-        let mut instance = instance_rows::get_instance_by_id(instance_id, pool)
-            .await?
-            .ok_or(RecordError::NoInstance)?;
         if modifies_content
             && crate::state::get_instance(instance_id, pool)
                 .await?
@@ -192,99 +189,96 @@ impl Instances {
         }
         let now = Utc::now();
 
-        apply_instance_patch(&mut instance, &patch, now);
-        let server = match (patch.server, &mut instance.kind) {
-            (None, _) => None,
-            (Some(server_patch), InstanceKind::Server(config)) => {
-                apply_server_patch(config, server_patch);
-                Some(config.clone())
-            }
-            (Some(_), InstanceKind::Client(_)) => {
-                return Err(InstanceError::NotAServer);
-            }
-        };
-
-        let mut content_set = match patch.content_set_patch {
-            Some(content_set_patch) => {
-                let applied_content_set =
-                    content_rows::get_applied_content_set(&instance.id, pool)
+        // Reads what it changes in the same transaction: two edits at once must both stay.
+        let instance = pool
+            .with_transaction(async |tx| {
+                let mut instance =
+                    instance_rows::get_instance_by_id(instance_id, &mut *tx)
                         .await?
-                        .ok_or_else(|| {
-                            RecordError::Stored(format!(
-                                "instance {} has no applied content set",
-                                instance.id
-                            ))
-                        })?;
-                Some(apply_content_set_patch(
-                    applied_content_set,
-                    content_set_patch,
-                    now,
-                ))
-            }
-            None => None,
-        };
-        let mut launch_overrides = match patch.launch_overrides {
-            Some(launch_patch) => {
-                let current = instance_rows::get_instance_launch_overrides(
-                    &instance.id,
-                    pool,
-                )
-                .await?
-                .unwrap_or_else(|| {
-                    InstanceLaunchOverrides::empty(instance.id.clone())
-                });
-                Some(apply_launch_overrides_patch(current, launch_patch))
-            }
-            None => None,
-        };
+                        .ok_or(RecordError::NoInstance)?;
+                apply_instance_patch(&mut instance, &patch, now);
+                instance_rows::update_instance(&instance, &mut *tx).await?;
 
-        pool.with_transaction(async |tx| {
-            instance_rows::update_instance(&instance, &mut *tx).await?;
+                match (patch.server, &mut instance.kind) {
+                    (None, _) => {}
+                    (Some(server), InstanceKind::Server(config)) => {
+                        apply_server_patch(config, server);
+                        instance_rows::update_server(
+                            instance_id,
+                            config,
+                            &mut *tx,
+                        )
+                        .await?;
+                    }
+                    (Some(_), InstanceKind::Client(_)) => {
+                        return Err(InstanceError::NotAServer);
+                    }
+                }
 
-            if let Some(server) = &server {
-                instance_rows::update_server(&instance.id, server, &mut *tx)
+                if let Some(content_set_patch) = patch.content_set_patch {
+                    let current = content_rows::get_applied_content_set(
+                        instance_id,
+                        &mut *tx,
+                    )
+                    .await?
+                    .ok_or_else(|| {
+                        RecordError::Stored(format!(
+                            "instance {instance_id} has no applied content set"
+                        ))
+                    })?;
+                    let changed = apply_content_set_patch(
+                        current,
+                        content_set_patch,
+                        now,
+                    );
+                    content_rows::update_content_set(&changed, &mut *tx)
+                        .await?;
+                }
+
+                if let Some(link) = &patch.link {
+                    instance_rows::upsert_instance_link(
+                        instance_id,
+                        link,
+                        &mut *tx,
+                    )
                     .await?;
-            }
+                }
 
-            if let Some(content_set) = content_set.as_mut() {
-                content_rows::update_content_set(content_set, &mut *tx).await?;
-            }
+                if let Some(launch_patch) = patch.launch_overrides {
+                    let current = instance_rows::get_instance_launch_overrides(
+                        instance_id,
+                        &mut *tx,
+                    )
+                    .await?
+                    .unwrap_or_else(|| {
+                        InstanceLaunchOverrides::empty(instance_id.to_owned())
+                    });
+                    instance_rows::upsert_instance_launch_overrides(
+                        &apply_launch_overrides_patch(current, launch_patch),
+                        &mut *tx,
+                    )
+                    .await?;
+                }
 
-            if let Some(link) = &patch.link {
-                instance_rows::upsert_instance_link(
-                    &instance.id,
-                    link,
-                    &mut *tx,
-                )
-                .await?;
-            }
+                if let Some(icon_config) = &patch.icon_config {
+                    instance_rows::update_instance_icon_config(
+                        instance_id,
+                        icon_config.as_ref(),
+                        &mut *tx,
+                    )
+                    .await?;
+                } else if patch.icon_path.is_some() {
+                    instance_rows::update_instance_icon_config(
+                        instance_id,
+                        None,
+                        &mut *tx,
+                    )
+                    .await?;
+                }
 
-            if let Some(overrides) = launch_overrides.as_mut() {
-                instance_rows::upsert_instance_launch_overrides(
-                    overrides, &mut *tx,
-                )
-                .await?;
-            }
-
-            if let Some(icon_config) = &patch.icon_config {
-                instance_rows::update_instance_icon_config(
-                    &instance.id,
-                    icon_config.as_ref(),
-                    &mut *tx,
-                )
-                .await?;
-            } else if patch.icon_path.is_some() {
-                instance_rows::update_instance_icon_config(
-                    &instance.id,
-                    None,
-                    &mut *tx,
-                )
-                .await?;
-            }
-
-            Ok::<_, RecordError>(())
-        })
-        .await?;
+                Ok(instance)
+            })
+            .await?;
 
         if should_mark_shared_instance_stale {
             crate::state::mark_shared_instance_stale(instance_id, pool).await?;
@@ -397,4 +391,51 @@ fn apply_launch_overrides_patch(
     }
 
     overrides
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::state::tests::{add_server, engine};
+
+    #[tokio::test]
+    async fn two_edits_at_once_both_stay() {
+        let dir = tempfile::tempdir().unwrap();
+        let engine = engine(dir.path().to_path_buf()).await;
+        add_server(&engine, "server", "server", 25565).await;
+        let flags = vec!["-XX:+UseZGC".to_owned()];
+        let memory = EditInstance {
+            name: Some("Renamed".to_owned()),
+            server: Some(ServerConfigPatch {
+                memory_mb: Some(3072),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let java = EditInstance {
+            server: Some(ServerConfigPatch {
+                java_args: Some(Some(flags.clone())),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+
+        let (first, second) = tokio::join!(
+            engine.instances.edit("server", memory),
+            engine.instances.edit("server", java),
+        );
+        first.unwrap();
+        second.unwrap();
+
+        let server = instance_rows::get_instance_by_id("server", &engine.pool)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(server.name, "Renamed");
+        let InstanceKind::Server(config) = server.kind else {
+            panic!("a server stays a server");
+        };
+        assert_eq!(config.memory_mb, 3072);
+        assert_eq!(config.java_args, Some(flags));
+    }
 }
