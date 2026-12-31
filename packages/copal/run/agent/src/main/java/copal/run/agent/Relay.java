@@ -9,7 +9,6 @@ import java.net.DatagramPacket;
 import java.net.DatagramSocket;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
-import java.net.PortUnreachableException;
 import java.net.Proxy;
 import java.net.Socket;
 import java.net.SocketAddress;
@@ -50,11 +49,11 @@ final class Relay {
     /** A voice mod, for one. Every packet comes after its length. */
     static String udp(String asks, byte[] token) throws IOException {
         String[] parts = asks.split(" ");
+        InetSocketAddress to = to(parts);
         DatagramSocket game = new DatagramSocket(from(parts[1]));
         try {
-            game.connect(to(parts));
-            pass(parts[0], token, game, out -> hear(game, out), in -> say(in, game));
-        } catch (IOException | RuntimeException | OutOfMemoryError error) {
+            pass(parts[0], token, game, out -> hear(game, to.getPort(), out), in -> say(in, game, to));
+        } catch (RuntimeException | OutOfMemoryError error) {
             game.close();
             throw error;
         }
@@ -109,14 +108,16 @@ final class Relay {
         }
     }
 
-    private static void hear(DatagramSocket game, OutputStream out) throws IOException {
+    /**
+     * Only knows the server by its port. One that listens on every address answers from another than
+     * the one we talk to, so a socket connected to that would not hear it.
+     */
+    private static void hear(DatagramSocket game, int port, OutputStream out) throws IOException {
         byte[] bytes = new byte[2 + PACKET_BYTES];
         while (true) {
             DatagramPacket packet = new DatagramPacket(bytes, 2, PACKET_BYTES);
-            try {
-                game.receive(packet);
-            } catch (PortUnreachableException nobody) {
-                // The mod does not listen yet.
+            game.receive(packet);
+            if (packet.getPort() != port) {
                 continue;
             }
             int length = packet.getLength();
@@ -126,15 +127,11 @@ final class Relay {
         }
     }
 
-    private static void say(DataInputStream in, DatagramSocket game) throws IOException {
+    private static void say(DataInputStream in, DatagramSocket game, SocketAddress to) throws IOException {
         while (true) {
             byte[] bytes = new byte[in.readUnsignedShort()];
             in.readFully(bytes);
-            try {
-                game.send(new DatagramPacket(bytes, bytes.length));
-            } catch (PortUnreachableException nobody) {
-                // The mod does not listen yet.
-            }
+            game.send(new DatagramPacket(bytes, bytes.length, to));
         }
     }
 
@@ -142,7 +139,7 @@ final class Relay {
         return new InetSocketAddress(address(madeUp), 0);
     }
 
-    private static SocketAddress to(String[] parts) throws IOException {
+    private static InetSocketAddress to(String[] parts) throws IOException {
         return new InetSocketAddress(address(parts[2]), Integer.parseInt(parts[3]));
     }
 

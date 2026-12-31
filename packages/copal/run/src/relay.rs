@@ -311,7 +311,7 @@ mod tests {
             .collect();
         assert!(Place::take(&here, from(1)).is_none());
         assert!(Place::take(&here, from(2)).is_some());
-        places.pop();
+        drop(places.pop());
         assert!(Place::take(&here, from(1)).is_some());
     }
 
