@@ -1,7 +1,7 @@
 //! `server.properties`, read and changed line by line so comments, order, and keys Core does not
 //! know survive. `server-port` is Core's: it is set at every start and never changed here.
 
-use std::{collections::BTreeMap, io, path::Path};
+use std::{collections::BTreeMap, io, net::IpAddr, path::Path};
 
 use crate::servers::launch::{
     property_key, read_server_file, write_server_file,
@@ -25,6 +25,19 @@ pub fn read(dir: &Path) -> io::Result<BTreeMap<String, String>> {
             Some((key.to_owned(), value.trim_start().to_owned()))
         })
         .collect())
+}
+
+/// Whether the server takes connections at 127.0.0.1: its owner's `server-ip` can name one other
+/// address to listen on.
+pub fn listens_on_loopback(dir: &Path) -> bool {
+    let Ok(properties) = read(dir) else {
+        return false;
+    };
+    let ip = properties.get("server-ip").map_or("", |ip| ip.trim());
+    ip.is_empty()
+        || ip
+            .parse::<IpAddr>()
+            .is_ok_and(|ip| ip.is_unspecified() || ip.is_loopback())
 }
 
 /// Change the server folder's `server.properties` as [`patched`] does.

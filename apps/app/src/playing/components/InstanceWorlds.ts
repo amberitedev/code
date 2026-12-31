@@ -46,7 +46,7 @@ import { Html } from 'effect/ui/html'
 
 import { CopyText } from '../../CopyText.ts'
 import { AppRoute } from '../../routes.ts'
-import { joinAddress } from '../../servers/servers.ts'
+import { joinAddress, playAddress } from '../../servers/servers.ts'
 import { coresOf } from '../../sharing/linked-servers.ts'
 import {
 	ActionFailed,
@@ -267,7 +267,7 @@ export const serverRows = (
 	}
 	const isProjects = project === null ? () => false : at(project.address)
 	const linkedRows = linked.flatMap((each) => {
-		const address = joinAddress(each.server)
+		const address = playAddress(each.server)
 		return address === null
 			? []
 			: [
@@ -278,7 +278,12 @@ export const serverRows = (
 					},
 				]
 	})
-	const taken = new Set(linkedRows.map(({ world }) => sameServerKey(world.kind.address)))
+	// The instance's own entry can be the one it was given to join from another computer.
+	const taken = new Set(
+		linked
+			.flatMap(({ server }) => [playAddress(server) ?? [], joinAddress(server) ?? []].flat())
+			.map(sameServerKey),
+	)
 	return [
 		...linkedRows,
 		...oncePerAddress(
@@ -341,7 +346,7 @@ export const InstanceWorldsNoDeps = Html.component({
 					...heldOr<ReadonlyArray<WorldWithIcon>>(queries.worlds, [])
 						.filter(isServer)
 						.map(({ kind }) => kind.address),
-					...linkedTo(props.instanceId, queries).flatMap(({ server }) => joinAddress(server) ?? []),
+					...linkedTo(props.instanceId, queries).flatMap(({ server }) => playAddress(server) ?? []),
 				]
 				return [...new Set(addresses)].map((address) => ({ instanceId: props.instanceId, address }))
 			},
@@ -947,7 +952,10 @@ const rowOptions = (
 			id: 'copy-address',
 			label: t(messages.copyAddress),
 			icon: ClipboardCopyIcon,
-			onPick: Message.CopiedAddress({ address: server.address }),
+			// Copied to give to other players.
+			onPick: Message.CopiedAddress({
+				address: (linked && joinAddress(linked.server)) ?? server.address,
+			}),
 		},
 		server !== null &&
 			server.source === 'userSynced' &&

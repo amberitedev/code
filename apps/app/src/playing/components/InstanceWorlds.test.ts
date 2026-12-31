@@ -76,6 +76,19 @@ describe('serverRows', () => {
 		])
 	})
 
+	it("joins at 127.0.0.1 on the Core's own computer, still shown once", () => {
+		const home = linked('home.net')
+		const here = {
+			...home,
+			server: {
+				...home.server,
+				net: { ...home.server.net, gamePort: 25570, onThisComputer: true },
+			},
+		}
+		const rows = serverRows([server(0, 'home.net'), server(1, '127.0.0.1:25570')], [here], null)
+		expect(rows.map(({ world }) => world.kind.address)).toEqual(['127.0.0.1:25570'])
+	})
+
 	it("marks only the project's own server as managed", () => {
 		const rows = serverRows([server(0, 'other.net'), server(1, 'play.net:25565')], [], {
 			id: 'play',

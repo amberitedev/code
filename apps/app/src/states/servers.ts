@@ -69,6 +69,7 @@ const server = (serverId: string, name: string, fields: Partial<Server> = {}): S
 		port: 25565,
 		outside: null,
 		gamePort: 25565,
+		onThisComputer: false,
 	},
 	installing: false,
 	needsSetup: false,

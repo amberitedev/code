@@ -46,6 +46,8 @@ export const Net = Schema.Struct({
 	outside: Schema.NullOr(JoinAddress),
 	/** The port the server listens on. */
 	gamePort: Num.u16,
+	/** The caller runs on the Core's own computer, where the server is at `127.0.0.1:gamePort`. */
+	onThisComputer: Schema.Boolean,
 })
 export type Net = typeof Net.Type
 

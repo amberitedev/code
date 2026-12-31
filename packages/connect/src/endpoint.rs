@@ -392,6 +392,12 @@ impl Connection {
     }
 }
 
+/// Whether `ip` is an address of this computer on one of its networks. Loopback is not: a proxy on
+/// this computer dials from there for others.
+pub fn is_own_address(ip: IpAddr) -> bool {
+    own_addresses(true).contains(&ip)
+}
+
 /// Whether `ip` is this computer, or on a network this computer is plugged into, so it can be
 /// tried with no introduction.
 pub fn on_own_network(ip: IpAddr) -> bool {

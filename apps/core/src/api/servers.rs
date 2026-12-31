@@ -17,7 +17,7 @@ use super::{
 };
 use crate::{
     CoreRpcs,
-    access::{Caller, activity},
+    access::{Caller, Peer, activity},
     core_rpcs::{
         CreateServer, CreateServerError, CreateServerSuccess, DeleteServer,
         DeleteServerError, EditServer, EditServerError, InstallLoader,
@@ -67,18 +67,23 @@ impl Core {
     + Send
     + use<> {
         let core = self.clone();
+        let peer = call.client().get::<Peer>().copied();
+        let caller = {
+            let core = self.clone();
+            async move { core.owner(&call).await }
+        };
         checked(
-            {
-                let core = self.clone();
-                async move { core.owner(&call).await }
+            async move {
+                caller.await?;
+                Ok(on_this_computer(peer).await)
             },
-            move |_| {
+            move |here| {
                 let sql = core.engine.pool().clone();
                 sql.reactive(
                     [servers::LIST, engine::changes::keys::INSTANCES],
                     move || {
                         let core = core.clone();
-                        async move { core.server_list().await }
+                        async move { core.server_list(here).await }
                     },
                 )
                 .scan(None, |last: &mut Option<Vec<Server>>, read| {
@@ -97,14 +102,15 @@ impl Core {
         )
     }
 
-    async fn server_list(&self) -> Result<Vec<Server>, ApiError> {
+    /// `here`: whoever asks is on this computer.
+    async fn server_list(&self, here: bool) -> Result<Vec<Server>, ApiError> {
         let mut servers = Vec::new();
         for row in server_rows::list(&self.db, &self.engine)
             .await
             .map_err(internal)?
         {
             // A server deleted while the list was read is left out.
-            match server(self, row).await {
+            match server(self, row, here).await {
                 Ok(server) => servers.push(server),
                 Err(ServerRead::Gone) => {}
                 Err(ServerRead::Failed(error)) => return Err(error),
@@ -392,7 +398,18 @@ fn join_address(
     }
 }
 
-fn net(state: &CoreState, row: &server_rows::ServerRow) -> Net {
+/// Whether the App at the other end of the connection runs on this computer.
+async fn on_this_computer(peer: Option<Peer>) -> bool {
+    let Some(Peer(ip)) = peer else {
+        return false;
+    };
+    // Listing the networks may wait for a router.
+    tokio::task::spawn_blocking(move || connect::is_own_address(ip))
+        .await
+        .unwrap_or(false)
+}
+
+fn net(state: &CoreState, row: &server_rows::ServerRow, here: bool) -> Net {
     let game_port = u16::try_from(row.port).unwrap_or_default();
     // Known while the server runs and its port is forwarded, or open on a public address.
     let outside = state
@@ -408,6 +425,10 @@ fn net(state: &CoreState, row: &server_rows::ServerRow) -> Net {
             port: address.port(),
         }),
         game_port,
+        on_this_computer: here
+            && servers::properties::listens_on_loopback(
+                &state.servers.paths().server(&row.id),
+            ),
     }
 }
 
@@ -451,6 +472,7 @@ impl From<ApiError> for ServerRead {
 async fn server(
     state: &CoreState,
     row: server_rows::ServerRow,
+    here: bool,
 ) -> Result<Server, ServerRead> {
     let phase = state.servers.phase(&row.id);
     let used = state.servers.server_use(&row.id);
@@ -513,7 +535,7 @@ async fn server(
         })
     });
     Ok(Server {
-        net: net(state, &row),
+        net: net(state, &row, here),
         installing: phase == Some(Phase::Installing)
             && state.servers.held_because(&row.id).is_none(),
         needs_setup: !installed,

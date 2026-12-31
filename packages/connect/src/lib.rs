@@ -48,7 +48,7 @@ pub use connections::{Connections, Keep, Lease, LeasedStream};
 pub use dialer::Dialer;
 pub use endpoint::{
     Connection, Endpoint, Incoming, MAX_CANDIDATES, Protocol, Stream,
-    on_own_network,
+    is_own_address, on_own_network,
 };
 pub use error::{DialError, IntroduceError};
 pub use introduce::{Answer, Introducer, Introduction, Offer};

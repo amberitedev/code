@@ -2,7 +2,7 @@ import type { ServerOnCore } from '@amberite/client-runtime/instanceList'
 import type { Server } from '@amberite/contracts/core'
 import { describe, expect, it } from 'vitest'
 
-import { joinAddress, listed } from './servers.ts'
+import { joinAddress, listed, playAddress } from './servers.ts'
 
 const server = (overrides: Partial<Server>): Server =>
 	({
@@ -11,7 +11,7 @@ const server = (overrides: Partial<Server>): Server =>
 		power: 'stopped',
 		installing: false,
 		needsSetup: false,
-		net: { ip: null, port: 25565, outside: null, gamePort: 25565 },
+		net: { ip: null, port: 25565, outside: null, gamePort: 25565, onThisComputer: false },
 		...overrides,
 	}) as Server
 
@@ -43,9 +43,26 @@ describe('servers', () => {
 						port: 25565,
 						outside: { ip: '5.6.7.8', port: 40000 },
 						gamePort: 25565,
+						onThisComputer: false,
 					},
 				}),
 			),
 		).toBe('5.6.7.8:40000')
+	})
+
+	it("plays at 127.0.0.1 on the Core's own computer, and where players join elsewhere", () => {
+		const at = (onThisComputer: boolean) =>
+			server({
+				net: {
+					ip: '192.168.1.20',
+					port: 40000,
+					outside: { ip: '5.6.7.8', port: 40000 },
+					gamePort: 25570,
+					onThisComputer,
+				},
+			})
+		expect(playAddress(at(true))).toBe('127.0.0.1:25570')
+		expect(playAddress(at(false))).toBe('5.6.7.8:40000')
+		expect(joinAddress(at(true))).toBe('5.6.7.8:40000')
 	})
 })
