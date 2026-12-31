@@ -109,7 +109,7 @@ impl ContentFiles {
         if instance.kind.is_client() {
             return Ok(project_type.get_folder().to_owned());
         }
-        let dir = self.directories.instances_dir().join(&instance.path);
+        let dir = self.folders.instances.join(&instance.path);
         let level = tokio::task::spawn_blocking(move || {
             crate::util::server_files::level_name_at(&dir)
         })

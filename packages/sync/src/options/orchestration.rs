@@ -407,7 +407,7 @@ async fn set_global_option_with_state(
     }
     if option == SyncedOption::Screenshots {
         // Linking or unlinking the shared folder moves screenshots between instances.
-        engine::changes::screenshots(state);
+        engine::changes::screenshots(state.pool());
     }
 
     get_global_options_with_state(state).await

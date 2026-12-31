@@ -570,10 +570,10 @@ async fn retained_files_stay_until_they_are_released() {
     let pushed = store.store_bytes("pushed").await.unwrap().sha512;
     store.retain("share_history", "1", &[pushed]).await.unwrap();
 
-    store.cleanup(&engine, true).await.unwrap();
+    engine.storage.cleanup(true).await.unwrap();
     assert_eq!(stored(&engine, ["pushed"]).await, [true]);
     store.release("share_history", "1").await.unwrap();
-    store.cleanup(&engine, true).await.unwrap();
+    engine.storage.cleanup(true).await.unwrap();
     assert_eq!(stored(&engine, ["pushed"]).await, [false]);
 }
 
@@ -600,7 +600,7 @@ async fn the_files_of_a_store_from_before_the_library_are_kept() {
     let engine = Engine::new(config).await.unwrap();
     assert_eq!(stored(&engine, ["private", "public"]).await, [true, true]);
 
-    engine.content_store.cleanup(&engine, true).await.unwrap();
+    engine.storage.cleanup(true).await.unwrap();
     assert_eq!(stored(&engine, ["private", "public"]).await, [true, false]);
     let kept = engine.content_store.lookup(&sha512("private")).await;
     let kept = kept.unwrap().unwrap();

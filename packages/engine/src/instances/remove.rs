@@ -14,63 +14,50 @@ impl Instances {
                 .await?
                 .ok_or(RecordError::NoInstance)?;
         // A host pass in flight, such as the App's synced options, writes into the folder this deletes.
-        let _host_guard = self.hooks.removing().await;
-        self
-        .locks
-        .content(instance_id, async {
-            self
-                .store
-                .with_files(async {
-                    let _store_lease = self.store.lease().await;
-                    if self.processes.is_running(instance_id)
-                    .await
-                    .map_err(InstanceError::Host)?
-                    {
-                        return Err(InstanceError::Running);
-                    }
-                    self.store.recover(Some(instance_id)).await?;
-
-                    let row = instance_rows::delete_instance_by_id(
-                        &instance.id,
-                        &self.pool,
-                    );
-                    let files = async {
-                        crate::state::instances::watcher::unwatch_instance_folder(
-                            &instance,
-                            &self.watcher,
-                        )
-                        .await;
-                        let path = self
-                            .directories
-                            .instances_dir()
-                            .join(&instance.path);
-                        let private = self
-                            .directories
-                            .instance_private_dir(&instance.id);
-                        let mut removed = Ok(());
-                        for path in [path, private] {
-                            if path.exists() {
-                                removed = removed
-                                    .and(io::remove_dir_all(&path).await);
-                            }
+        let _host_guard = self.host.removing().await;
+        self.locks
+            .content(instance_id, async {
+                self.store
+                    .with_files(async {
+                        let _store_lease = self.store.lease().await;
+                        if self.running.is_running(instance_id).await {
+                            return Err(InstanceError::Running);
                         }
-                        removed
-                    };
-                    // A player's instance can have servers, which its row then refuses to leave.
-                    // A server's row stays until its files are gone, so the Core can try again.
-                    if instance.kind.is_server() {
-                        files.await?;
-                        row.await?;
-                    } else {
-                        row.await?;
-                        files.await?;
-                    }
+                        self.store.recover(Some(instance_id)).await?;
 
-                    Ok(())
-                })
-                .await
-        })
-        .await
+                        let row = instance_rows::delete_instance_by_id(
+                            &instance.id,
+                            &self.pool,
+                        );
+                        let files = async {
+                            self.host.unwatch(&instance).await;
+                            let path =
+                                self.folders.instances.join(&instance.path);
+                            let private = self.folders.private(&instance.id);
+                            let mut removed = Ok(());
+                            for path in [path, private] {
+                                if path.exists() {
+                                    removed = removed
+                                        .and(io::remove_dir_all(&path).await);
+                                }
+                            }
+                            removed
+                        };
+                        // A player's instance can have servers, which its row then refuses to leave.
+                        // A server's row stays until its files are gone, so the Core can try again.
+                        if instance.kind.is_server() {
+                            files.await?;
+                            row.await?;
+                        } else {
+                            row.await?;
+                            files.await?;
+                        }
+
+                        Ok(())
+                    })
+                    .await
+            })
+            .await
     }
 }
 

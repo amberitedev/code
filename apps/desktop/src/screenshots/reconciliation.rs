@@ -11,7 +11,7 @@ use engine::state::DirectoryInfo;
 use engine::state::instances::adapters::sqlite::instance_rows::{
     self, InstanceScreenshotSource,
 };
-use engine::util::fetch::sha1_file_async;
+use engine::util::content_hash::sha1_file_async;
 use engine::util::io::IOError;
 use futures::stream::{self, StreamExt, TryStreamExt};
 use std::collections::HashMap;

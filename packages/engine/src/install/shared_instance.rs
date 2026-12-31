@@ -1701,7 +1701,7 @@ pub(crate) async fn instance_has_shared_file(
         return Ok(false);
     }
 
-    let (_, sha1) = crate::util::fetch::sha1_file_async(&path).await?;
+    let (_, sha1) = crate::util::content_hash::sha1_file_async(&path).await?;
     Ok(sha1.eq_ignore_ascii_case(expected_sha1))
 }
 

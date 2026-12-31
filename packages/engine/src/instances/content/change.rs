@@ -158,7 +158,7 @@ impl<'a> InstanceContent<'a> {
             }
             crate::changes::paths(
                 &self.content.pool,
-                &self.content.feeds,
+                &self.content.changed_paths,
                 &self.instance.id,
                 vec![file.relative_path.clone()],
             );
@@ -483,7 +483,7 @@ impl<'a> InstanceContent<'a> {
     ) -> Result<ContentChangeResult, ContentError> {
         let legacy_sha1 = match &prepared.change {
             PreparedChange::Install { stored_file, .. } => Some(
-                crate::util::fetch::sha1_file_async(stored_file.path())
+                crate::util::content_hash::sha1_file_async(stored_file.path())
                     .await?
                     .1,
             ),

@@ -1,6 +1,8 @@
 use crate::ErrorKind;
+use crate::access::BoxFuture;
 use crate::changes;
 use crate::feeds::{Feeds, LogEvent, LogPayload};
+use crate::instances::RunningInstances;
 use crate::instances::worlds::Worlds;
 use crate::state::DirectoryInfo;
 use crate::util::io::{IOError, OpenMode, open_no_follow};
@@ -242,6 +244,22 @@ pub struct GameCrash {
     pub instance_id: String,
     pub instance_name: String,
     pub at: DateTime<Utc>,
+}
+
+impl RunningInstances for ProcessManager {
+    fn is_running<'a>(&'a self, instance_id: &'a str) -> BoxFuture<'a, bool> {
+        Box::pin(async move {
+            ProcessManager::is_running(self, instance_id)
+                .await
+                .unwrap_or_else(|error| {
+                    tracing::warn!(
+                        instance_id,
+                        "Could not find out whether the instance runs, so it counts as running: {error:#}"
+                    );
+                    true
+                })
+        })
+    }
 }
 
 impl ProcessManager {

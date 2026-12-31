@@ -4,23 +4,19 @@ use std::fs::File as StdFile;
 use std::io::{BufRead, BufReader, Cursor, Seek};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::Duration;
 
 use bytes::Bytes;
 use image::imageops::FilterType;
 
-use crate::util::fetch::{IoSemaphore, sha1_async};
-use crate::util::io::{self, IOError};
+use crate::util::content_hash::sha1_async;
+use crate::util::io::{self, IOError, IoSemaphore};
 
 const INSTANCE_ICON_MAX_BYTES: usize = 4 * 1024 * 1024;
 const INSTANCE_ICON_MAX_DIMENSION: u32 = 512;
 const INSTANCE_ICON_MAX_DECODE_BYTES: u64 = 256 * 1024 * 1024;
 static INSTANCE_ICON_DECODES: tokio::sync::Semaphore =
     tokio::sync::Semaphore::const_new(2);
-const REMOTE_ICON_MAX_BYTES: usize = 4 * 1024 * 1024;
-const REMOTE_ICON_MAX_AGE: std::time::Duration =
-    std::time::Duration::from_secs(24 * 60 * 60);
-static REMOTE_ICON_DOWNLOADS: tokio::sync::Semaphore =
-    tokio::sync::Semaphore::const_new(4);
 
 /// Why an icon was not kept or read.
 #[derive(Debug, thiserror::Error)]
@@ -42,12 +38,6 @@ pub(crate) enum IconError {
     TooLarge,
     #[error("SVG instance icons are not supported")]
     Svg,
-    #[error("remote icons must use https")]
-    NotHttps,
-    #[error("remote icons must be at most 4 MiB")]
-    RemoteTooLarge,
-    #[error(transparent)]
-    Download(#[from] reqwest::Error),
     #[error(transparent)]
     Files(#[from] IOError),
 }
@@ -59,9 +49,9 @@ impl From<std::io::Error> for IconError {
 }
 
 impl IconError {
-    /// Whether the image is at fault, not the download or the disk.
+    /// Whether the image is at fault, not the disk.
     pub(crate) fn is_refusal(&self) -> bool {
-        !matches!(self, Self::Download(_) | Self::Files(_))
+        !matches!(self, Self::Files(_))
     }
 }
 
@@ -154,67 +144,49 @@ impl Icons {
         self.write(bytes).await
     }
 
-    pub(crate) async fn cache_remote(
+    /// The icon kept for `url` by [`Self::cache_from`], and how long ago that was.
+    pub(crate) async fn cached_from(
         &self,
-        source: &str,
-    ) -> Result<PathBuf, IconError> {
-        if !source.starts_with("https://") {
-            return Err(IconError::NotHttps);
-        }
-        let source_hash =
-            sha1_async(Bytes::copy_from_slice(source.as_bytes())).await?;
-        let mapping = self.dir.join(format!("remote-{source_hash}.txt"));
+        url: &str,
+    ) -> Result<Option<(PathBuf, Option<Duration>)>, IconError> {
+        let mapping = self.mapping(url).await?;
         if let Ok(metadata) = tokio::fs::metadata(&mapping).await
             && let Ok(filename) = tokio::fs::read_to_string(&mapping).await
             && is_cached_icon_filename(&filename)
         {
             let path = self.dir.join(filename);
             if tokio::fs::try_exists(&path).await? {
-                let fresh = metadata
+                let age = metadata
                     .modified()
                     .ok()
-                    .and_then(|modified| modified.elapsed().ok())
-                    .is_some_and(|age| age < REMOTE_ICON_MAX_AGE);
-                if !fresh {
-                    let source = source.to_string();
-                    let icons = self.clone();
-                    tokio::spawn(async move {
-                        if let Err(error) =
-                            icons.refresh_remote(&source, &mapping).await
-                        {
-                            tracing::warn!(
-                                source,
-                                %error,
-                                "Could not refresh cached icon"
-                            );
-                        }
-                    });
-                }
-                return Ok(io::canonicalize(path)?);
+                    .and_then(|modified| modified.elapsed().ok());
+                return Ok(Some((io::canonicalize(path)?, age)));
             }
         }
-
-        self.refresh_remote(source, &mapping).await
+        Ok(None)
     }
 
-    async fn refresh_remote(
+    /// Keeps the icon that `url` answered with.
+    pub(crate) async fn cache_from(
         &self,
-        source: &str,
-        mapping: &Path,
+        url: &str,
+        bytes: Bytes,
     ) -> Result<PathBuf, IconError> {
-        let _permit = REMOTE_ICON_DOWNLOADS
-            .acquire()
-            .await
-            .map_err(std::io::Error::other)?;
-        let bytes = download_remote_icon(source).await?;
         let path = self.cache(bytes).await?;
         let filename = path
             .file_name()
             .unwrap_or_default()
             .to_string_lossy()
             .into_owned();
-        self.write_file(mapping, filename.as_bytes()).await?;
+        self.write_file(&self.mapping(url).await?, filename.as_bytes())
+            .await?;
         Ok(path)
+    }
+
+    /// The file that names the icon of `url`.
+    async fn mapping(&self, url: &str) -> std::io::Result<PathBuf> {
+        let hash = sha1_async(Bytes::copy_from_slice(url.as_bytes())).await?;
+        Ok(self.dir.join(format!("remote-{hash}.txt")))
     }
 
     async fn write(&self, bytes: Bytes) -> Result<PathBuf, IconError> {
@@ -248,29 +220,6 @@ impl Icons {
         io::create_dir_all(&self.dir).await?;
         io::write(path, bytes).await
     }
-}
-
-async fn download_remote_icon(source: &str) -> Result<Bytes, IconError> {
-    let mut response = crate::util::fetch::REQWEST_CLIENT
-        .get(source)
-        .timeout(std::time::Duration::from_secs(15))
-        .send()
-        .await?
-        .error_for_status()?;
-    if response
-        .content_length()
-        .is_some_and(|length| length > REMOTE_ICON_MAX_BYTES as u64)
-    {
-        return Err(IconError::RemoteTooLarge);
-    }
-    let mut bytes = Vec::new();
-    while let Some(chunk) = response.chunk().await? {
-        if bytes.len() + chunk.len() > REMOTE_ICON_MAX_BYTES {
-            return Err(IconError::RemoteTooLarge);
-        }
-        bytes.extend_from_slice(&chunk);
-    }
-    Ok(Bytes::from(bytes))
 }
 
 fn is_cached_icon_filename(filename: &str) -> bool {

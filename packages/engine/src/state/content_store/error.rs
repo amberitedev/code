@@ -47,9 +47,6 @@ pub enum StoreError {
     /// The app's own records of a change do not fit together.
     #[error("{0}")]
     Broken(&'static str),
-    /// A download, the runtime files or the list of running games failed.
-    #[error(transparent)]
-    Host(#[from] anyhow::Error),
 }
 
 impl From<SqlError> for StoreError {

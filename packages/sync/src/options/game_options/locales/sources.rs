@@ -4,7 +4,7 @@ use crate::state::SyncedOptions;
 use anyhow::bail;
 use engine::ErrorKind;
 use engine::state::InstanceMetadata;
-use engine::util::{fetch, io};
+use engine::util::{content_hash, io};
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
@@ -68,7 +68,7 @@ pub(super) async fn snapshot_instance(
         let path = instance_dir.join(&file.relative_path);
         let hash = match hashes.remove(&file.stamp) {
             Some(hash) => hash,
-            None => fetch::sha1_file_async(&path).await?.1,
+            None => content_hash::sha1_file_async(&path).await?.1,
         };
         mods.push(ArchiveSource { hash, path });
     }

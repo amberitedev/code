@@ -29,7 +29,7 @@ use crate::{
     install::recovery::{Placed, UpdateBackups},
     kinds::{self, FileGuard, Kind, Refusal},
     state::{
-        DirectoryInfo, InstanceLocks,
+        InstanceFolders, InstanceLocks,
         content_store::{
             ContentStore, PathError, validate_instance_path,
             validate_parent_directories, validate_relative,
@@ -156,7 +156,7 @@ impl Opened {
 #[derive(Clone)]
 pub struct Files {
     pool: SqliteClient,
-    directories: DirectoryInfo,
+    folders: InstanceFolders,
     /// The folder of every instance's, with no link in its own path.
     instances: PathBuf,
     locks: Arc<InstanceLocks>,
@@ -168,14 +168,14 @@ pub struct Files {
 impl Files {
     pub(crate) fn new(
         pool: SqliteClient,
-        directories: DirectoryInfo,
+        folders: InstanceFolders,
         store: &ContentStore,
         locks: Arc<InstanceLocks>,
         backups: UpdateBackups,
     ) -> Self {
         Self {
             pool,
-            directories,
+            folders,
             instances: store.profiles.clone(),
             locks,
             store_files: store.files_lock.clone(),
@@ -397,7 +397,7 @@ impl Files {
         // A played instance links its game settings to the ones its instances share.
         let synced = kind
             .is_played()
-            .then(|| self.directories.synced_options_dir());
+            .then(|| self.folders.synced_options.clone());
         blocking(move || {
             // Another program holding it says so, and anything else is a defect.
             match files.folder.open_file(&path) {
@@ -778,9 +778,11 @@ impl Files {
                 )
             }
         };
-        let staged = staging(&self.directories)
+        let staged = self
+            .folders
+            .staging
             .join(format!("zip-{}", uuid::Uuid::new_v4()));
-        tokio::fs::create_dir_all(staging(&self.directories))
+        tokio::fs::create_dir_all(&self.folders.staging)
             .await
             .map_err(die)?;
         let result = self
@@ -911,11 +913,6 @@ fn synced_file(link: &Path, synced: &Path) -> Option<std::fs::File> {
     let target = std::fs::canonicalize(link).ok()?;
     let inside = target.starts_with(std::fs::canonicalize(synced).ok()?);
     inside.then(|| std::fs::File::open(&target).ok()).flatten()
-}
-
-/// Where uploads and zips wait before they go in place, outside every instance's folder.
-fn staging(directories: &DirectoryInfo) -> PathBuf {
-    directories.caches_dir().join("staging")
 }
 
 /// Add `dir` to `zip` under `prefix`, skipping links.

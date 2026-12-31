@@ -378,7 +378,9 @@ pub(crate) async fn instance_icon_is_replaceable(
             .flatten()
             .and_then(|project| project.icon_url.flatten())
     {
-        pack_icons.push(state.icons.cache_remote(&icon_url).await);
+        pack_icons.push(
+            super::remote_icon::remote_icon(&state.icons, &icon_url).await,
+        );
     }
     let override_icon = state
         .directories
@@ -386,7 +388,13 @@ pub(crate) async fn instance_icon_is_replaceable(
         .join(&metadata.instance.path)
         .join("icon.png");
     if tokio::fs::try_exists(&override_icon).await.unwrap_or(false) {
-        pack_icons.push(state.icons.cache_file(&override_icon).await);
+        pack_icons.push(
+            state
+                .icons
+                .cache_file(&override_icon)
+                .await
+                .map_err(Into::into),
+        );
     }
 
     Ok(pack_icons

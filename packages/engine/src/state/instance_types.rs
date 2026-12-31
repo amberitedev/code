@@ -38,6 +38,11 @@ impl InstanceInstallStage {
             _ => Self::NotInstalled,
         }
     }
+
+    /// Whether an install works on the instance, or stopped half-way.
+    pub fn is_installing(self) -> bool {
+        matches!(self, Self::MinecraftInstalling | Self::PackInstalling)
+    }
 }
 
 #[derive(
