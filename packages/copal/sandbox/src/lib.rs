@@ -126,8 +126,8 @@ impl SandboxEnv {
         Self::create(make_helper, Surroundings::Desktop).await
     }
 
-    /// For a program that runs where no desktop is, such as a service. Its sandboxes can't have
-    /// [`SandboxRules::desktop`].
+    /// For a program that runs where no desktop is, such as a service. With Bubblewrap, its sandboxes
+    /// can't have [`SandboxRules::desktop`].
     ///
     /// `bubblewrap` is the path of the Bubblewrap to use, `None` for the one in `PATH`. Only Linux
     /// needs one. Some systems let only a program at a path that an administrator chose make a sandbox.

@@ -500,7 +500,8 @@ async fn a_service_starts_one_with_its_own_bubblewrap() {
         .env(BUBBLEWRAP, bubblewrap)
         .output()
         .unwrap();
-        assert!(output.status.success(), "{output:?}");
+        let text = String::from_utf8_lossy(&output.stdout);
+        assert!(text.contains("1 passed"), "{output:?}");
         return;
     };
     let fixture = Fixture::new();
@@ -520,7 +521,8 @@ async fn a_service_starts_one_with_its_own_bubblewrap() {
 
     let mut command = fixture.command("a", &[]);
     command.rules.desktop = true;
-    env.spawn(command).await.unwrap_err();
+    let error = env.spawn(command).await.unwrap_err();
+    assert!(error.to_string().contains("without a desktop"), "{error}");
 }
 
 #[cfg(target_os = "linux")]

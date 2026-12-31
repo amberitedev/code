@@ -42,7 +42,13 @@ pub async fn init(surroundings: Surroundings) -> Result<Box<dyn SandboxEnv>> {
         Surroundings::NoDesktop { bubblewrap } => (bubblewrap, None),
     };
     let bwrap = match bwrap {
-        Some(bwrap) => bwrap,
+        Some(bwrap) => {
+            anyhow::ensure!(
+                bwrap.is_absolute() && bwrap.exists(),
+                "there is no Bubblewrap at {bwrap:?}"
+            );
+            bwrap
+        }
         None => find_command("bwrap")
             .await
             .context("searching for `bwrap` executable")?,
