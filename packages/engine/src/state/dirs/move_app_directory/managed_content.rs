@@ -136,5 +136,5 @@ pub(super) async fn commit(pool: &SqliteClient) -> crate::Result<()> {
 }
 
 pub(super) async fn clear_checkpoint(pool: &SqliteClient) -> crate::Result<()> {
-    content_store::set_setting(pool, CHECKPOINT_KEY, "").await
+    Ok(content_store::set_setting(pool, CHECKPOINT_KEY, "").await?)
 }

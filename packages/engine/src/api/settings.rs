@@ -36,18 +36,18 @@ pub async fn allow_this_computer(state: &Engine) -> crate::Result<()> {
 }
 
 pub async fn store_usage(state: &Engine) -> crate::Result<StoreUsage> {
-    state.content_store.usage(state).await
+    Ok(state.content_store.usage(state).await?)
 }
 
 pub async fn store_cleanup(state: &Engine) -> crate::Result<u64> {
-    state.content_store.cleanup(state, true).await
+    Ok(state.content_store.cleanup(state, true).await?)
 }
 
 pub async fn store_set_cache_limit(
     state: &Engine,
     bytes: u64,
 ) -> crate::Result<()> {
-    state.content_store.set_cache_limit(bytes).await
+    Ok(state.content_store.set_cache_limit(bytes).await?)
 }
 
 /// Finishes a pending data-directory move before `Engine::new`, and returns the data directory:

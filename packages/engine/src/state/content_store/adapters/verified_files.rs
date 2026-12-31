@@ -86,13 +86,10 @@ impl VerifiedFiles {
     pub(in crate::state::content_store) async fn hash_file(
         &self,
         path: &Path,
-    ) -> crate::Result<String> {
+    ) -> io::Result<String> {
         let cache = self.clone();
         let path = path.to_path_buf();
-        Ok(
-            tokio::task::spawn_blocking(move || cache.hash(&path, &|_| {}))
-                .await??,
-        )
+        tokio::task::spawn_blocking(move || cache.hash(&path, &|_| {})).await?
     }
 
     fn hash(&self, path: &Path, on_read: &dyn Fn(u64)) -> io::Result<String> {

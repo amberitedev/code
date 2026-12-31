@@ -1,7 +1,7 @@
-use super::{InstanceFileStorage, adapters::verified_files::VerifiedFiles};
-use crate::ErrorKind;
+use super::{
+    InstanceFileStorage, StoreError, adapters::verified_files::VerifiedFiles,
+};
 use crate::state::DirectoryInfo;
-use anyhow::bail;
 use copal_library::{Library, Stored};
 use fs4::tokio::AsyncFileExt;
 use rsfx::Semaphore;
@@ -42,7 +42,7 @@ impl ContentStore {
 
     pub(crate) async fn lock_process(
         settings_dir: &Path,
-    ) -> crate::Result<File> {
+    ) -> Result<File, StoreError> {
         fs::create_dir_all(settings_dir).await?;
         let file = File::options()
             .create(true)
@@ -53,9 +53,7 @@ impl ContentStore {
         match file.try_lock() {
             Ok(()) => {}
             Err(fs4::TryLockError::WouldBlock) => {
-                bail!(ErrorKind::ContentStoreError(
-                    "another Amberite process is using this data folder".into(),
-                ));
+                return Err(StoreError::InUse);
             }
             Err(fs4::TryLockError::Error(error)) => return Err(error.into()),
         }
@@ -66,7 +64,7 @@ impl ContentStore {
         dirs: &DirectoryInfo,
         pool: SqliteClient,
         process_lock: File,
-    ) -> crate::Result<Self> {
+    ) -> Result<Self, StoreError> {
         fs::create_dir_all(dirs.content_store_dir()).await?;
         fs::create_dir_all(dirs.instances_dir()).await?;
         let root = dunce::canonicalize(dirs.content_store_dir())?;

@@ -1,12 +1,10 @@
-use crate::ErrorKind;
 use crate::state::Sessions;
 use crate::state::content_store::adapters::downloads;
 use crate::state::content_store::{
-    ContentStore, GetFileResult, StoredFileHandle,
+    ContentStore, GetFileResult, StoreError, StoredFileHandle,
 };
 use crate::util::content_hash::{FileHashes, hash_file, temporary_file};
 use crate::util::fetch::{DownloadMeta, FetchProgressFn, FetchSemaphore};
-use anyhow::bail;
 use copal_library::{LibraryError, Sha512};
 use std::io::Cursor;
 use std::path::Path;
@@ -22,12 +20,8 @@ impl ContentStore {
         semaphore: &FetchSemaphore,
         sessions: &Sessions,
         progress: Option<&mut FetchProgressFn<'_>>,
-    ) -> crate::Result<GetFileResult> {
-        let sha512 = sha512.ok_or_else(|| {
-            ErrorKind::ContentStoreError(
-                "content download is missing a SHA-512 hash".into(),
-            )
-        })?;
+    ) -> Result<GetFileResult, StoreError> {
+        let sha512 = sha512.ok_or(StoreError::NoHash)?;
         let expected: Sha512 = sha512.parse()?;
         let _acquisition = self.download_lock(sha512).lock().await;
         if let Some(stored_file) = self.lookup_replaceable(sha512).await {
@@ -57,13 +51,14 @@ impl ContentStore {
         }
         let guard = self.lease().await;
         // Kept, so it is a plain file from here on. The library deletes what it does not take in.
-        let staged = download.into_temporary()?.keep()?;
+        let staged = download
+            .into_temporary()?
+            .keep()
+            .map_err(|error| error.error)?;
         let name = staged
             .file_name()
             .and_then(|name| name.to_str())
-            .ok_or_else(|| {
-                ErrorKind::ContentStoreError("invalid staging path".into())
-            })?;
+            .ok_or(StoreError::Broken("invalid staging path"))?;
         let stored = self.library.take(name, Some(expected)).await?;
         Ok(GetFileResult {
             stored_file: Self::handle(stored, guard),
@@ -74,7 +69,7 @@ impl ContentStore {
     pub async fn store_file(
         &self,
         source: &Path,
-    ) -> crate::Result<StoredFileHandle> {
+    ) -> Result<StoredFileHandle, StoreError> {
         if let Some(stored_file) = self.find_file_by_path(source).await? {
             return Ok(stored_file);
         }
@@ -91,7 +86,7 @@ impl ContentStore {
     pub(crate) async fn import_file(
         &self,
         source: &Path,
-    ) -> crate::Result<StoredFileHandle> {
+    ) -> Result<StoredFileHandle, StoreError> {
         self.add_file(source, &hash_file(source).await?).await
     }
 
@@ -99,17 +94,14 @@ impl ContentStore {
         &self,
         source: &Path,
         hashes: &FileHashes,
-    ) -> crate::Result<StoredFileHandle> {
+    ) -> Result<StoredFileHandle, StoreError> {
         self.require_staging_space(hashes.size)?;
         let file = File::open(source).await?.into_std().await;
         let guard = self.lease().await;
         match self.library.add(file, Some(hashes.sha512.parse()?)).await {
             Ok(stored) => Ok(Self::handle(stored, guard)),
             Err(LibraryError::WrongContent { .. }) => {
-                bail!(ErrorKind::ContentStoreError(
-                    "content changed while it was being imported; try again after closing the instance"
-                        .into(),
-                ))
+                Err(StoreError::ChangedOutside("content changed while it was being imported; try again after closing the instance".into()))
             }
             Err(error) => Err(error.into()),
         }
@@ -118,7 +110,7 @@ impl ContentStore {
     pub async fn store_bytes(
         &self,
         bytes: impl AsRef<[u8]> + Send + 'static,
-    ) -> crate::Result<StoredFileHandle> {
+    ) -> Result<StoredFileHandle, StoreError> {
         let guard = self.lease().await;
         let stored = self.library.add(Cursor::new(bytes), None).await?;
         Ok(Self::handle(stored, guard))
@@ -127,11 +119,11 @@ impl ContentStore {
     /// A file next to the store, for what is on its way in.
     pub(crate) async fn temporary(
         &self,
-    ) -> crate::Result<(File, tempfile::TempPath)> {
-        temporary_file(Some(&self.library.staging())).await
+    ) -> Result<(File, tempfile::TempPath), StoreError> {
+        Ok(temporary_file(Some(&self.library.staging())).await?)
     }
 
-    pub fn require_staging_space(&self, size: u64) -> crate::Result<()> {
+    pub fn require_staging_space(&self, size: u64) -> Result<(), StoreError> {
         if fs4::available_space(self.library.staging())?
             < size.saturating_add(64 * 1024 * 1024)
         {

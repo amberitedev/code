@@ -1,5 +1,3 @@
-use crate::ErrorKind;
-use crate::state::content_store::InstanceFileStatus;
 use crate::state::content_store::adapters::filesystem;
 use crate::state::content_store::adapters::filesystem::symlink_metadata_if_exists;
 use crate::state::content_store::adapters::filesystem::{
@@ -8,15 +6,16 @@ use crate::state::content_store::adapters::filesystem::{
 use crate::state::content_store::adapters::sqlite as catalog;
 use crate::state::content_store::domain::{journal_move, journal_noop};
 use crate::state::content_store::model::FileChangeJournal;
-use crate::state::content_store::{ContentStore, FileStorageKind};
-use crate::state::instances as content_rows;
-use anyhow::bail;
+use crate::state::content_store::{
+    ContentStore, FileStorageKind, InstanceFileStatus, StoreError,
+};
+use crate::state::instances::{self as content_rows, RecordError};
 
 impl ContentStore {
     pub(crate) async fn recover(
         &self,
         instance_id: Option<&str>,
-    ) -> crate::Result<()> {
+    ) -> Result<(), StoreError> {
         for payload in
             catalog::pending_file_changes(&self.pool, instance_id).await?
         {
@@ -29,7 +28,7 @@ impl ContentStore {
                         );
                         continue;
                     }
-                    Err(error) => return Err(error.into()),
+                    Err(error) => return Err(RecordError::from(error).into()),
                 };
             if let Err(error) = self.rollback_journal(&journal).await {
                 if instance_id.is_some() {
@@ -47,11 +46,11 @@ impl ContentStore {
     pub(in crate::state::content_store) async fn finish_journal(
         &self,
         journal: &FileChangeJournal,
-    ) -> crate::Result<()> {
+    ) -> Result<(), StoreError> {
         self.pool
             .with_transaction(async |tx| {
                 catalog::finish_file_change(&mut *tx, &journal.id).await?;
-                Ok::<_, crate::Error>(())
+                Ok::<_, StoreError>(())
             })
             .await?;
         Ok(())
@@ -60,7 +59,7 @@ impl ContentStore {
     pub(in crate::state::content_store) async fn rollback_journal(
         &self,
         journal: &FileChangeJournal,
-    ) -> crate::Result<()> {
+    ) -> Result<(), StoreError> {
         if let (Some(before), Some(after)) = (&journal.before, &journal.after)
             && before.present
             && after.present
@@ -113,7 +112,7 @@ impl ContentStore {
             {
                 InstanceFileStatus::Healthy => {}
                 InstanceFileStatus::Conflict => {
-                    bail!(ErrorKind::ContentStoreError(format!(
+                    return Err(StoreError::ChangedOutside(format!(
                         "cannot recover {}: its contents were changed outside the app",
                         before.relative_path
                     )));
@@ -123,7 +122,7 @@ impl ContentStore {
                         .instance_file_matches(&after_path, &after.sha512)
                         .await?
                     {
-                        bail!(ErrorKind::ContentStoreError(format!(
+                        return Err(StoreError::ChangedOutside(format!(
                             "cannot recover {}: the toggled content is missing or changed",
                             after.relative_path
                         )));
@@ -148,7 +147,7 @@ impl ContentStore {
                     {
                         return self.finish_journal(journal).await;
                     }
-                    bail!(ErrorKind::ContentStoreError(format!(
+                    return Err(StoreError::ChangedOutside(format!(
                         "cannot recover {}: its contents were changed outside the app",
                         after.relative_path
                     )));
@@ -164,27 +163,19 @@ impl ContentStore {
                 let status =
                     self.check_instance_path(&path, &before.sha512).await?;
                 if status == InstanceFileStatus::Conflict {
-                    bail!(ErrorKind::ContentStoreError(
+                    return Err(StoreError::ChangedOutside(
                         "recovery would overwrite externally changed content"
                             .into(),
                     ));
                 }
                 if status == InstanceFileStatus::Missing {
-                    let stored_file = self
-                        .lookup(&before.sha512)
-                        .await?
-                        .ok_or_else(|| {
-                            ErrorKind::ContentStoreError(
-                                "recovery content needs repair or re-import"
-                                    .into(),
-                            )
-                        })?;
-                    before.storage_kind.ok_or_else(|| {
-                        ErrorKind::ContentStoreError(
-                            "recovery content has no previous storage method"
-                                .into(),
-                        )
-                    })?;
+                    let stored_file =
+                        self.lookup(&before.sha512).await?.ok_or(
+                            StoreError::Damaged("recovery content".into()),
+                        )?;
+                    before.storage_kind.ok_or(StoreError::Broken(
+                        "recovery content has no previous storage method",
+                    ))?;
                     let storage_kind =
                         self.create_instance_file(&stored_file, &path).await?;
                     if let Some(file) =
@@ -211,7 +202,7 @@ impl ContentStore {
                                     &journal.id,
                                 )
                                 .await?;
-                                Ok::<_, crate::Error>(())
+                                Ok::<_, StoreError>(())
                             })
                             .await?;
                         return Ok(());
@@ -225,7 +216,7 @@ impl ContentStore {
     pub(crate) async fn recover_abandoned(
         &self,
         install_backups: &std::path::Path,
-    ) -> crate::Result<()> {
+    ) -> Result<(), StoreError> {
         for owner in catalog::retained_owners(&self.pool, "rollback").await? {
             if uuid::Uuid::parse_str(&owner).is_ok()
                 && !filesystem::path_exists(&install_backups.join(&owner))

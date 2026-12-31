@@ -162,14 +162,14 @@ async fn owns_file(
     else {
         return Ok(false);
     };
-    state
+    Ok(state
         .content_store
         .instance_file_matches(
             &instance_dir(metadata, state)
                 .join(engine::state::content_store::content_file_path(&file)),
             &stored_file.sha512,
         )
-        .await
+        .await?)
 }
 
 async fn toggle_pack(

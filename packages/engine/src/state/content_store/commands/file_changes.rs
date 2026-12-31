@@ -1,4 +1,3 @@
-use crate::ErrorKind;
 use crate::state::content_store::adapters::filesystem::symlink_metadata_if_exists;
 use crate::state::content_store::adapters::filesystem::{
     move_instance_file, remove_instance_file,
@@ -10,11 +9,10 @@ use crate::state::content_store::model::{
 };
 use crate::state::content_store::{
     ContentStore, FileStorageKind, InstanceFileStatus, InstanceFileStorage,
-    StoredFileHandle, content_file_path, file_path_on_disk,
+    StoreError, StoredFileHandle, content_file_path, file_path_on_disk,
 };
 use crate::state::instances as content_rows;
 use crate::state::{Instance, InstanceFile};
-use anyhow::bail;
 use rsfx::sql::Transaction;
 use sqlx::Sqlite;
 
@@ -29,7 +27,7 @@ impl ContentStore {
         &self,
         instance: &Instance,
         request: FileChangeRequest<'_>,
-    ) -> crate::Result<PendingFileChange> {
+    ) -> Result<PendingFileChange, StoreError> {
         let FileChangeRequest {
             relative_path,
             replacement: stored_file,
@@ -38,9 +36,7 @@ impl ContentStore {
             previous_content,
         } = request;
         if !crate::state::content_store::is_content_path(relative_path) {
-            bail!(ErrorKind::ContentStoreError(
-                "unsupported managed content path".into()
-            ));
+            return Err(StoreError::NotContent);
         }
         let canonical_path = relative_path.trim_end_matches(".disabled");
         let requested_source = legacy_path.unwrap_or(canonical_path);
@@ -76,9 +72,10 @@ impl ContentStore {
             && source != target
             && symlink_metadata_if_exists(&target).await?.is_some()
         {
-            bail!(ErrorKind::ContentStoreError(format!(
-                "both {source_relative} and {target_relative} exist; resolve the duplicate before continuing"
-            )));
+            return Err(StoreError::Duplicate {
+                source_path: source_relative,
+                target: target_relative,
+            });
         }
         let binding = match &existing {
             Some(file) => catalog::file_storage(&self.pool, &file.id).await?,
@@ -86,16 +83,15 @@ impl ContentStore {
         };
         let metadata = symlink_metadata_if_exists(&source).await?;
         if previous_content.is_some() && metadata.is_none() {
-            bail!(ErrorKind::ContentStoreError(
+            return Err(StoreError::ChangedOutside(
                 "legacy content disappeared before it could be adopted".into(),
             ));
         }
         let mut previous_lease = None;
         let before = if let Some(metadata) = &metadata {
             if metadata.file_type().is_symlink() {
-                bail!(ErrorKind::ContentStoreError(
-                    "external symlinks must be imported explicitly before changing content"
-                        .into(),
+                return Err(StoreError::NotAFile(
+                    "external symlinks must be imported explicitly before changing content",
                 ));
             } else if metadata.is_file() {
                 let previous = if let Some(known) = previous_content {
@@ -106,10 +102,7 @@ impl ContentStore {
                 if let Some(binding) = &binding
                     && previous.sha512 != binding.blob_sha512
                 {
-                    bail!(ErrorKind::ContentStoreError(
-                        "the content file was changed outside the app; preserve or re-import it before continuing"
-                            .into(),
-                    ));
+                    return Err(StoreError::ChangedOutside("the content file was changed outside the app; preserve or re-import it before continuing".into()));
                 }
                 let file_status = FileState {
                     relative_path: source_relative.clone(),
@@ -126,8 +119,8 @@ impl ContentStore {
                 previous_lease = Some(previous);
                 Some(file_status)
             } else {
-                bail!(ErrorKind::ContentStoreError(
-                    "A managed content file was replaced by a directory".into(),
+                return Err(StoreError::NotAFile(
+                    "A managed content file was replaced by a directory",
                 ));
             }
         } else {
@@ -175,23 +168,18 @@ impl ContentStore {
         file: &InstanceFile,
         binding: &InstanceFileStorage,
         enabled: bool,
-    ) -> crate::Result<PendingFileChange> {
+    ) -> Result<PendingFileChange, StoreError> {
         if binding.file_id != file.id
             || !crate::state::content_store::is_content_path(
                 &file.relative_path,
             )
         {
-            bail!(ErrorKind::ContentStoreError(
-                "invalid managed content move".into()
-            ));
+            return Err(StoreError::Broken("invalid managed content move"));
         }
         if self.check_instance_file(instance, file, binding).await?
             != InstanceFileStatus::Healthy
         {
-            bail!(ErrorKind::ContentStoreError(
-                "content cannot be toggled because its instance path is missing or changed"
-                    .into(),
-            ));
+            return Err(StoreError::ChangedOutside("content cannot be toggled because its instance path is missing or changed".into()));
         }
         let source_relative = content_file_path(file);
         let target_relative = file_path_on_disk(&file.relative_path, enabled);
@@ -223,7 +211,7 @@ impl ContentStore {
     pub(in crate::state::content_store) async fn save_journal(
         &self,
         journal: &FileChangeJournal,
-    ) -> crate::Result<()> {
+    ) -> Result<(), StoreError> {
         self.pool
             .with_transaction(async |tx| {
                 for file_status in
@@ -244,7 +232,7 @@ impl ContentStore {
                     journal,
                 )
                 .await?;
-                Ok::<_, crate::Error>(())
+                Ok::<_, StoreError>(())
             })
             .await?;
         Ok(())
@@ -254,7 +242,7 @@ impl PendingFileChange {
     pub(crate) async fn apply(
         &mut self,
         store: &ContentStore,
-    ) -> crate::Result<()> {
+    ) -> Result<(), StoreError> {
         let mut mutation_started = false;
         let result = self.apply_inner(store, &mut mutation_started).await;
         if result.is_err() {
@@ -271,7 +259,7 @@ impl PendingFileChange {
         &mut self,
         store: &ContentStore,
         mutation_started: &mut bool,
-    ) -> crate::Result<()> {
+    ) -> Result<(), StoreError> {
         if journal_noop(&self.journal) {
             return Ok(());
         }
@@ -289,14 +277,12 @@ impl PendingFileChange {
                 )
                 .await?;
             if !store.instance_file_matches(&source, &before.sha512).await? {
-                bail!(ErrorKind::ContentStoreError(
+                return Err(StoreError::ChangedOutside(
                     "content changed before the toggle could be applied".into(),
                 ));
             }
             if symlink_metadata_if_exists(&target).await?.is_some() {
-                bail!(ErrorKind::ContentStoreError(
-                    "the content toggle destination already exists".into(),
-                ));
+                return Err(StoreError::DestinationExists);
             }
             *mutation_started = true;
             move_instance_file(&source, &target).await?;
@@ -316,13 +302,10 @@ impl PendingFileChange {
                 }
                 InstanceFileStatus::Missing if !before.present => {}
                 InstanceFileStatus::Missing => {
-                    bail!(ErrorKind::ContentStoreError(
-                        "content disappeared before the operation could be applied"
-                            .into(),
-                    ));
+                    return Err(StoreError::ChangedOutside("content disappeared before the operation could be applied".into()));
                 }
                 InstanceFileStatus::Conflict => {
-                    bail!(ErrorKind::ContentStoreError(
+                    return Err(StoreError::ChangedOutside(
                         "content changed before the operation could be applied"
                             .into(),
                     ));
@@ -333,9 +316,10 @@ impl PendingFileChange {
         if let Some(after) = &mut self.journal.after
             && after.present
         {
-            let stored_file = self.stored_file.as_ref().ok_or_else(|| {
-                ErrorKind::ContentStoreError("missing content lease".into())
-            })?;
+            let stored_file = self
+                .stored_file
+                .as_ref()
+                .ok_or(StoreError::Broken("missing content lease"))?;
             let path = store
                 .instance_path(
                     &self.journal.instance_path,
@@ -353,23 +337,22 @@ impl PendingFileChange {
         &self,
         tx: &mut Transaction<Sqlite>,
         file_id: Option<&str>,
-    ) -> crate::Result<()> {
+    ) -> Result<(), StoreError> {
         if let (Some(file_id), Some(after)) = (file_id, &self.journal.after) {
-            let storage_kind = after.storage_kind.ok_or_else(|| {
-                ErrorKind::ContentStoreError(
-                    "content storage method was not selected".into(),
-                )
-            })?;
+            let storage_kind = after.storage_kind.ok_or(StoreError::Broken(
+                "content storage method was not selected",
+            ))?;
             catalog::set_file_storage(tx, file_id, &after.sha512, storage_kind)
                 .await?;
         }
-        catalog::finish_file_change(tx, &self.journal.id).await
+        catalog::finish_file_change(tx, &self.journal.id).await?;
+        Ok(())
     }
 
     pub(crate) async fn rollback(
         &self,
         store: &ContentStore,
-    ) -> crate::Result<()> {
+    ) -> Result<(), StoreError> {
         store.rollback_journal(&self.journal).await
     }
 }

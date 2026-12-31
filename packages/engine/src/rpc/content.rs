@@ -939,6 +939,7 @@ mod tests {
     use super::*;
     use crate::instances::content::ContentError;
     use crate::state::ContentProblem as P;
+    use crate::state::content_store::StoreError;
     use crate::util::io::IOError;
 
     /// The tag of the typed error a call failed with; none for a defect.
@@ -1058,16 +1059,16 @@ mod tests {
     fn a_held_file_is_file_busy() {
         let path = "mods/a.jar";
         let held = || std::io::Error::from(std::io::ErrorKind::ResourceBusy);
-        let from_store =
-            || crate::Error::from(IOError::with_path(held(), path));
+        let from_host = || crate::Error::from(IOError::with_path(held(), path));
         for error in [
             crate::Error::from(crate::ErrorKind::from(IOError::with_path(
                 held(),
                 path,
             ))),
             ContentError::from(held()).into(),
-            ContentError::from(from_store()).into(),
-            ContentError::from(from_store().context("moving")).into(),
+            ContentError::from(from_host()).into(),
+            ContentError::from(from_host().context("moving")).into(),
+            ContentError::from(StoreError::from(held())).into(),
         ] {
             let error = error.context("toggling mods/a.jar");
             for answer in [

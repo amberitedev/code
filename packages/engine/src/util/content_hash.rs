@@ -30,7 +30,7 @@ impl ContentHasher {
 
 pub(crate) async fn temporary_file(
     directory: Option<&Path>,
-) -> crate::Result<(File, tempfile::TempPath)> {
+) -> std::io::Result<(File, tempfile::TempPath)> {
     let directory = directory.map(Path::to_path_buf);
     let (file, path) = tokio::task::spawn_blocking(move || {
         match directory {
@@ -39,18 +39,19 @@ pub(crate) async fn temporary_file(
         }
         .map(tempfile::NamedTempFile::into_parts)
     })
-    .await??;
+    .await
+    .map_err(std::io::Error::from)??;
     Ok((File::from_std(file), path))
 }
 
-pub async fn hash_file(path: &Path) -> crate::Result<FileHashes> {
+pub async fn hash_file(path: &Path) -> std::io::Result<FileHashes> {
     hash_file_with_progress(path, &|_| {}).await
 }
 
 pub(crate) async fn hash_file_with_progress(
     path: &Path,
     on_read: &(dyn Fn(u64) + Send + Sync),
-) -> crate::Result<FileHashes> {
+) -> std::io::Result<FileHashes> {
     let file = File::open(path).await?;
     copy_and_hash(file, &mut tokio::io::sink(), on_read).await
 }
@@ -59,7 +60,7 @@ pub(crate) async fn copy_and_hash(
     input: impl AsyncRead + Unpin,
     output: &mut (impl AsyncWrite + Unpin),
     on_read: &(dyn Fn(u64) + Send + Sync),
-) -> crate::Result<FileHashes> {
+) -> std::io::Result<FileHashes> {
     let mut hashes = ContentHasher::default();
     let size = {
         let reader = InspectReader::new(input, |bytes| {

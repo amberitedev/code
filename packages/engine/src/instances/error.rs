@@ -1,5 +1,5 @@
 use crate::state::ContentProblem;
-use crate::state::content_store::PathError;
+use crate::state::content_store::{PathError, StoreError};
 use crate::state::instances::RecordError;
 use crate::util::io::IOError;
 
@@ -23,7 +23,9 @@ pub enum InstanceError {
     NotAServer,
     #[error("stop this instance before removing it")]
     Running,
-    /// The content store or the list of running games failed.
+    #[error(transparent)]
+    Store(#[from] StoreError),
+    /// The list of running games failed.
     #[error(transparent)]
     Host(anyhow::Error),
 }

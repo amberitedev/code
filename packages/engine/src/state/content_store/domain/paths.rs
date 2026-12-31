@@ -1,18 +1,20 @@
-use crate::ErrorKind;
+use crate::state::content_store::StoreError;
 use crate::state::instances::adapters::filesystem::{
     is_scannable_project_file, server_addon_type,
 };
-use anyhow::bail;
 use itertools::Itertools;
 use std::path::{Component, Path, PathBuf};
 
-pub(crate) fn validate_digest(hash: &str, length: usize) -> crate::Result<()> {
+pub(crate) fn validate_digest(
+    hash: &str,
+    length: usize,
+) -> Result<(), StoreError> {
     if hash.len() != length
         || !hash
             .bytes()
             .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
     {
-        bail!(ErrorKind::ContentStoreError("invalid content hash".into()));
+        return Err(StoreError::InvalidHash);
     }
     Ok(())
 }

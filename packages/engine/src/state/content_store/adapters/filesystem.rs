@@ -1,9 +1,7 @@
-use crate::ErrorKind;
-use crate::state::content_store::PathError;
 use crate::state::content_store::model::InstancePathContent;
+use crate::state::content_store::{PathError, StoreError};
 use crate::util::content_hash::hash_file;
 use crate::util::io;
-use anyhow::bail;
 use std::fs::Metadata;
 use std::path::Path;
 use tokio::fs::{self, File};
@@ -18,7 +16,7 @@ pub(crate) async fn symlink_metadata_if_exists(
     }
 }
 
-pub async fn sync_directory(path: &Path) -> crate::Result<()> {
+pub async fn sync_directory(path: &Path) -> std::io::Result<()> {
     #[cfg(unix)]
     File::open(path).await?.sync_all().await?;
     #[cfg(not(unix))]
@@ -33,7 +31,7 @@ pub async fn sync_directory(path: &Path) -> crate::Result<()> {
 pub(crate) async fn writable_copy(
     source: &Path,
     destination: &Path,
-) -> crate::Result<()> {
+) -> std::io::Result<()> {
     let mut input = File::open(source).await?;
     let permissions = input.metadata().await?.permissions();
     let mut output = File::create(destination).await?;
@@ -43,7 +41,7 @@ pub(crate) async fn writable_copy(
     make_writable(destination).await
 }
 
-async fn make_writable(destination: &Path) -> crate::Result<()> {
+async fn make_writable(destination: &Path) -> std::io::Result<()> {
     let mut permissions = fs::metadata(destination).await?.permissions();
     #[cfg(unix)]
     {
@@ -56,27 +54,24 @@ async fn make_writable(destination: &Path) -> crate::Result<()> {
         reason = "Windows only: clears the read-only attribute"
     )]
     permissions.set_readonly(false);
-    fs::set_permissions(destination, permissions).await?;
-    Ok(())
+    fs::set_permissions(destination, permissions).await
 }
 pub(in crate::state::content_store) async fn move_instance_file(
     source: &Path,
     target: &Path,
-) -> crate::Result<()> {
+) -> Result<(), StoreError> {
     let metadata = fs::symlink_metadata(source).await?;
     if metadata.is_dir() {
-        bail!(ErrorKind::ContentStoreError(
-            "refusing to move a directory as content".into()
+        return Err(StoreError::NotAFile(
+            "refusing to move a directory as content",
         ));
     }
-    let parent = target.parent().ok_or_else(|| {
-        ErrorKind::ContentStoreError("content destination has no parent".into())
-    })?;
+    let parent = target
+        .parent()
+        .ok_or(StoreError::Broken("content destination has no parent"))?;
     fs::create_dir_all(parent).await?;
     if symlink_metadata_if_exists(target).await?.is_some() {
-        bail!(ErrorKind::ContentStoreError(
-            "content destination already exists".into()
-        ));
+        return Err(StoreError::DestinationExists);
     }
     // On this task: after a cancel another thread would still do it, while the undo runs.
     std::fs::rename(source, target)?;
@@ -98,11 +93,13 @@ pub(crate) fn link_unavailable(error: &std::io::Error) -> bool {
 }
 
 /// On this task, like [`move_instance_file`].
-pub(crate) async fn remove_instance_file(path: &Path) -> crate::Result<()> {
+pub(crate) async fn remove_instance_file(
+    path: &Path,
+) -> Result<(), StoreError> {
     let metadata = fs::symlink_metadata(path).await?;
     if metadata.is_dir() {
-        bail!(ErrorKind::ContentStoreError(
-            "refusing to remove a directory as content".into()
+        return Err(StoreError::NotAFile(
+            "refusing to remove a directory as content",
         ));
     }
     #[cfg(windows)]
@@ -157,7 +154,7 @@ pub(crate) async fn validate_parent_directories(
 
 pub(in crate::state::content_store) async fn inspect_instance_path(
     path: &Path,
-) -> crate::Result<InstancePathContent> {
+) -> std::io::Result<InstancePathContent> {
     Ok(match symlink_metadata_if_exists(path).await? {
         None => InstancePathContent::Missing,
         Some(metadata) if metadata.is_file() => {
@@ -169,6 +166,6 @@ pub(in crate::state::content_store) async fn inspect_instance_path(
 
 pub(in crate::state::content_store) async fn path_exists(
     path: &Path,
-) -> crate::Result<bool> {
-    Ok(fs::try_exists(path).await?)
+) -> std::io::Result<bool> {
+    fs::try_exists(path).await
 }
