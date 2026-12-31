@@ -410,17 +410,16 @@ pub fn error_kinds(error: &Error) -> impl Iterator<Item = &ErrorKind> {
 /// The host's own failure that one of our errors carries, or else `error`. Such an error is
 /// transparent, so neither `downcast_ref` nor `chain` finds what is inside it.
 fn host_error(error: &Error) -> &Error {
-    let inner = match (
+    match (
         server_list_error(error),
         error.downcast_ref(),
         error.downcast_ref(),
     ) {
         (Some(ServerListError::Host(inner)), _, _)
         | (_, Some(InstanceError::Host(inner)), _)
-        | (_, _, Some(ContentError::Host(inner))) => inner,
-        _ => return error,
-    };
-    host_error(inner)
+        | (_, _, Some(ContentError::Host(inner))) => host_error(inner),
+        _ => error,
+    }
 }
 
 fn server_list_error(error: &Error) -> Option<&ServerListError> {
@@ -446,9 +445,10 @@ pub(crate) fn disk_errors(
 }
 
 pub fn error_code(error: &Error) -> &'static str {
-    let error = match error.is::<ErrorKind>() {
-        true => error,
-        false => host_error(error),
+    let error = if error.is::<ErrorKind>() {
+        error
+    } else {
+        host_error(error)
     };
     let servers = server_list_error(error);
     let permission_denied = disk_errors(error)
