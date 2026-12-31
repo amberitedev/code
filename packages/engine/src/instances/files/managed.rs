@@ -7,6 +7,7 @@ use crate::state::content_store::{
 };
 use crate::state::instances::RecordError;
 use crate::state::instances::adapters::sqlite::{content_rows, instance_rows};
+use crate::util::io;
 use rsfx::sql_sqlite::SqliteClient;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -149,9 +150,7 @@ impl InstanceFileWriter {
         let place = self.files.store_files.with_permit(Box::pin(async {
             self.destination(path).await?;
             // On this task: another thread would still do it after a cancel, while the undo runs.
-            temporary
-                .persist(destination)
-                .map_err(|error| error.error)?;
+            io::place(temporary, &destination).await?;
             Ok(())
         }));
         self.files.locks.content(&self.instance_id, place).await

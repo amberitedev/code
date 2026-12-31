@@ -348,6 +348,7 @@ impl BubblewrapCommandBuilder {
     }
 }
 
+#[expect(clippy::disallowed_methods, reason = "only read while the game runs")]
 fn spawn(
     env: &BubblewrapEnv,
     mut command: SandboxCommand,

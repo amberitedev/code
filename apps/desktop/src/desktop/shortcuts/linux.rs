@@ -4,6 +4,7 @@ use url::Url;
 
 pub(super) const SHORTCUT_EXTENSION: &str = "desktop";
 
+#[expect(clippy::disallowed_methods, reason = "made again with a click")]
 pub(super) async fn create_shortcut(
     profile_name: &str,
     launch_url: &Url,

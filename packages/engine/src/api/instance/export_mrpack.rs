@@ -180,6 +180,7 @@ impl ExportSelectionNode {
 }
 
 #[tracing::instrument(skip_all)]
+#[expect(clippy::disallowed_methods, reason = "made again with a click")]
 pub async fn export_mrpack(
     state: &Engine,
     instance_id: &str,

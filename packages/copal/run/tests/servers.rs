@@ -1,6 +1,10 @@
 //! Every kind of server we support, for real. `COPAL_RUN_SERVERS` names a folder with one folder per
 //! server below, each with a `launch.txt`: the path to Java, then one argument per line.
 //! `cargo test -p copal-run --test servers -- --test-threads=2`
+#![allow(
+    clippy::disallowed_methods,
+    reason = "no crash cuts off a test's files"
+)]
 
 mod player;
 mod waiting;

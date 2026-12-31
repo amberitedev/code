@@ -242,6 +242,10 @@ async fn copy_planned(
 
 /// `None` when the file was already copied. Only targets the move wrote may be
 /// trusted by modification time or replaced; `protected` targets must match.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "it gets its name only once it is whole"
+)]
 async fn copy_file(
     source: &Path,
     target: &Path,
@@ -367,12 +371,6 @@ async fn create_link(
                         original, target,
                     )
                     .await?;
-                    fs::File::options()
-                        .write(true)
-                        .open(target)
-                        .await?
-                        .sync_all()
-                        .await?;
                     if hash_file(original).await? != hash_file(target).await? {
                         bail!(ErrorKind::InputError(
                             "symlink fallback copy changed during migration"

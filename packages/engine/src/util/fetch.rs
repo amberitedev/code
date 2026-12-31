@@ -460,9 +460,7 @@ impl DownloadedFile {
         crate::state::content_store::writable_copy(self.path(), &temporary)
             .await?;
         // On this task: after a cancel another thread would still do it, while the undo runs.
-        temporary
-            .persist(path)
-            .map_err(|error| IOError::with_path(error.error, path))?;
+        io::place(temporary, path).await?;
         Ok(())
     }
 }
@@ -1248,6 +1246,10 @@ pub(crate) enum PackHash<'a> {
 
 /// Download `url` with a server's pack client into `path`, checked against `hash`, and cut
 /// off once it passes `limit` bytes. The file at `path` is only ever whole and checked.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "it gets its name only once it is whole"
+)]
 pub(crate) async fn fetch_pack_file(
     client: &reqwest::Client,
     url: &str,

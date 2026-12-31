@@ -4,7 +4,13 @@
 //!
 //! A server shares nothing. Every write goes through a [`SyncedInstance`], which only a player's
 //! instance is.
-
+#![cfg_attr(
+    test,
+    allow(
+        clippy::disallowed_methods,
+        reason = "no crash cuts off a test's files"
+    )
+)]
 // A launch waits on one future that holds every step of syncing.
 #![recursion_limit = "256"]
 

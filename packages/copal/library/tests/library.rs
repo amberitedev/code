@@ -1,3 +1,7 @@
+#![allow(
+    clippy::disallowed_methods,
+    reason = "no crash cuts off a test's files"
+)]
 use copal_files::Folder;
 use copal_library::{Collected, Library, LibraryError, Sha512, Stored, Usage};
 use std::collections::HashSet;

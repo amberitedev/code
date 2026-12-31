@@ -3,6 +3,7 @@
 //! ```sh
 //! cargo run -p modrinth-skin-rendering --example render -- model.gltf skin.png preview.png
 //! ```
+#![allow(clippy::disallowed_methods, reason = "an example")]
 
 use modrinth_skin_rendering::{
     Camera, Model, RenderOptions, Scene, SkinTexture, Texture, Vec3, render,

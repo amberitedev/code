@@ -10,6 +10,13 @@
 //! - `diff`: what one share content changes over another, for updates, pushes and history.
 //! - `history`: the versions an owner pushed, kept locally by the side that pushed them.
 //! - `crypto`: the pool's encryption.
+#![cfg_attr(
+    test,
+    allow(
+        clippy::disallowed_methods,
+        reason = "no crash cuts off a test's files"
+    )
+)]
 
 rsfx::import!({
     BackendError, BackendRpcs, ExternalFile, FaultKind, Paths

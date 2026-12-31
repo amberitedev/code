@@ -253,6 +253,10 @@ pub async fn push(
 }
 
 #[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "half a list only makes the next push start over"
+)]
 async fn push_hashed(
     backend: &ShareBackend,
     store: &StoreClient,
@@ -597,6 +601,10 @@ fn file_keys<'a>(
 }
 
 /// Encrypts `source` into `folder`, named by its hash once that is known.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "an encrypted copy of a file that is still there"
+)]
 async fn encrypt_file(
     key: &[u8; 32],
     source: &Path,

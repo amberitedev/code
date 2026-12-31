@@ -1,4 +1,8 @@
 //! Installs a small made-up version of Minecraft from files in memory.
+#![allow(
+    clippy::disallowed_methods,
+    reason = "no crash cuts off a test's files"
+)]
 
 use std::collections::HashMap;
 use std::fs;

@@ -217,6 +217,10 @@ struct Saved {
 }
 
 impl Persist for JsonFile {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "damaged keys are fetched again"
+    )]
     async fn save(
         &self,
         keys: &PublicKeys,

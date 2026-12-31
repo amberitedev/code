@@ -1,7 +1,7 @@
 //! Small helpers every part of Core uses.
 
 use std::{
-    fs::File,
+    fs::{File, OpenOptions},
     io::{self, Write},
     path::Path,
 };
@@ -13,30 +13,37 @@ use serde::Serialize;
 /// Write a JSON file whole and wait until it is on disk: readers, and a Core started after a power
 /// cut, see the old file or the new one, never half of one.
 pub fn write_json(path: &Path, value: &impl Serialize) -> io::Result<()> {
-    let staged = path.with_extension("json.new");
-    let mut file = File::create(&staged)?;
-    file.write_all(&serde_json::to_vec_pretty(value)?)?;
-    file.sync_all()?;
-    drop(file);
-    std::fs::rename(&staged, path)?;
-    sync_dir(path.parent().expect("a file is in a folder"))
+    write_whole(path, &serde_json::to_vec_pretty(value)?)
+}
+
+/// Write a file whole and wait until it is on disk, as [`write_json`] does.
+pub fn write_whole(path: &Path, contents: &[u8]) -> io::Result<()> {
+    write_beside(path, contents, &mut File::options(), |_| Ok(()))
 }
 
 /// Write a file that only its owner may read, whole or not at all. `prepare` gets the new file before
-/// it has its name, to give it another owner. Windows keeps the folder's own permissions.
+/// it has its name, to give it another owner or mode. Windows keeps the folder's own permissions.
 pub fn write_private(
     path: &Path,
     contents: &[u8],
     prepare: impl FnOnce(&File) -> io::Result<()>,
 ) -> io::Result<()> {
+    let mut options = File::options();
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    write_beside(path, contents, &mut options, prepare)
+}
+
+fn write_beside(
+    path: &Path,
+    contents: &[u8],
+    options: &mut OpenOptions,
+    prepare: impl FnOnce(&File) -> io::Result<()>,
+) -> io::Result<()> {
     let mut staged = path.as_os_str().to_owned();
     staged.push(".new");
     if_present(std::fs::remove_file(&staged))?;
-    let mut options = File::options();
-    options.write(true).create_new(true);
-    #[cfg(unix)]
-    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-    let mut file = options.open(&staged)?;
+    let mut file = options.write(true).create_new(true).open(&staged)?;
     file.write_all(contents)?;
     prepare(&file)?;
     file.sync_all()?;

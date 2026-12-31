@@ -301,7 +301,7 @@ mod platform {
     use color_eyre::eyre::Result;
 
     use super::{NAME, State};
-    use crate::daemon::accounts::CORE;
+    use crate::{daemon::accounts::CORE, util::write_whole};
 
     const UNIT: &str = "/etc/systemd/system/amberite-core.service";
 
@@ -369,7 +369,7 @@ mod platform {
              WantedBy=multi-user.target\n",
             exe.display()
         );
-        std::fs::write(UNIT, unit)?;
+        write_whole(Path::new(UNIT), unit.as_bytes())?;
         if !systemd() {
             return Ok(format!(
                 "systemd is not running here, so Core does not start at boot. Run it with: sudo -u {CORE} {} run",
@@ -413,7 +413,7 @@ mod platform {
     use color_eyre::eyre::Result;
 
     use super::State;
-    use crate::daemon::accounts::CORE;
+    use crate::{daemon::accounts::CORE, util::write_whole};
 
     const LABEL: &str = "dev.amberite.core";
     const PLIST: &str = "/Library/LaunchDaemons/dev.amberite.core.plist";
@@ -464,7 +464,7 @@ mod platform {
 "#,
             exe.display()
         );
-        std::fs::write(PLIST, plist)?;
+        write_whole(Path::new(PLIST), plist.as_bytes())?;
         start()?;
         Ok(format!("launchd daemon {LABEL} loaded"))
     }

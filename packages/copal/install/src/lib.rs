@@ -1,4 +1,11 @@
 //! Gets Minecraft, its mod loaders and Java ready to run.
+#![cfg_attr(
+    test,
+    allow(
+        clippy::disallowed_methods,
+        reason = "no crash cuts off a test's files"
+    )
+)]
 
 use std::io;
 use std::path::PathBuf;

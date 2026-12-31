@@ -1,4 +1,11 @@
 //! Changes a folder without following links, and makes several changes happen together or not at all.
+#![cfg_attr(
+    test,
+    allow(
+        clippy::disallowed_methods,
+        reason = "no crash cuts off a test's files"
+    )
+)]
 
 pub mod archive;
 #[cfg(any(test, feature = "crash-test"))]

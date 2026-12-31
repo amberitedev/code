@@ -31,7 +31,11 @@ use sqlx::SqlitePool;
 use tokio::{io::AsyncWriteExt, sync::Notify};
 use tracing::{info, warn};
 
-use crate::{daemon::paths::Paths, servers::Servers, util::if_present};
+use crate::{
+    daemon::paths::Paths,
+    servers::Servers,
+    util::{if_present, write_whole},
+};
 use release::{Channel, Manifest, ManifestError, Release};
 
 /// Where releases are listed when `update_url` is not set.
@@ -207,7 +211,7 @@ impl Updater {
         let version = current().to_string();
         if self.paths.version(&version).is_dir()
             && let Err(error) =
-                std::fs::write(versions::marker(&self.paths, &version), "")
+                write_whole(&versions::marker(&self.paths, &version), b"")
         {
             warn!(%error, "could not write the health marker");
         }
@@ -541,6 +545,10 @@ impl Updater {
         Ok(())
     }
 
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "its version folder gets its name only once it is whole"
+    )]
     async fn download(
         &self,
         candidate: &Candidate,

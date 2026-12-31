@@ -1,4 +1,8 @@
 //! Downloads real Javas, so these run only when asked: `cargo test -p copal-run --test java`
+#![allow(
+    clippy::disallowed_methods,
+    reason = "no crash cuts off a test's files"
+)]
 
 use std::{env, fs};
 

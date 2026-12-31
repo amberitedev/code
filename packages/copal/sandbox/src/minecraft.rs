@@ -442,6 +442,10 @@ pub(crate) fn create_sandbox_agent(dir: &Path) -> Result<PathBuf> {
 ///
 /// This also attempts to remove other versions of the JAR that haven't been used
 /// recently.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "it gets its name only once it is whole"
+)]
 pub fn create_launcher_jar(
     dir: &Path,
     name: &str,

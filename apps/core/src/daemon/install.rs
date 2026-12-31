@@ -8,6 +8,7 @@ use std::path::Path;
 use std::path::PathBuf;
 
 use color_eyre::eyre::{Result, WrapErr, bail};
+use engine::util::io::sync_dir;
 use serde::{Deserialize, Serialize};
 
 use super::{
@@ -23,6 +24,7 @@ use crate::{
         ui::{Mark, Ui},
     },
     network::firewall,
+    update::versions::copy_synced,
     util::write_private,
 };
 
@@ -736,13 +738,14 @@ fn install_binary() -> Result<PathBuf> {
         let dir = target.parent().expect("the program has a folder");
         std::fs::create_dir_all(dir)?;
         let staged = dir.join("core-cli.new");
-        std::fs::copy(&current, &staged)?;
+        copy_synced(&current, &staged)?;
         std::fs::rename(&staged, &target).wrap_err_with(|| {
             format!(
                 "could not replace {}. A running server still uses it; stop every server and run setup again",
                 target.display()
             )
         })?;
+        sync_dir(dir)?;
     }
     #[cfg(unix)]
     {
@@ -761,17 +764,19 @@ fn install_sudoers() -> Result<()> {
 
     let helper = Path::new(HELPER);
     std::fs::create_dir_all(helper.parent().expect("the helper has a folder"))?;
-    std::fs::write(helper, HELPER_SCRIPT)?;
-    std::fs::set_permissions(helper, std::fs::Permissions::from_mode(0o755))?;
+    // Before it has its name, as a running server may start it at any moment.
+    write_private(helper, HELPER_SCRIPT.as_bytes(), |file| {
+        file.set_permissions(std::fs::Permissions::from_mode(0o755))
+    })?;
 
     // sudo skips files in sudoers.d with a dot in their name, so a half-written file is never
     // read. A file visudo rejects would break sudo for everyone, so it is checked first.
     let staged = format!("{SUDOERS}.new");
-    std::fs::write(
-        &staged,
-        format!("{CORE} ALL=({SERVERS}) NOPASSWD: {HELPER}\n"),
+    write_private(
+        Path::new(&staged),
+        format!("{CORE} ALL=({SERVERS}) NOPASSWD: {HELPER}\n").as_bytes(),
+        |file| file.set_permissions(std::fs::Permissions::from_mode(0o440)),
     )?;
-    std::fs::set_permissions(&staged, std::fs::Permissions::from_mode(0o440))?;
     let checked = std::process::Command::new("visudo")
         .args(["-cf", &staged])
         .output()?;
@@ -783,6 +788,7 @@ fn install_sudoers() -> Result<()> {
         );
     }
     std::fs::rename(&staged, SUDOERS)?;
+    sync_dir(Path::new(SUDOERS).parent().expect("it is in a folder"))?;
     Ok(())
 }
 

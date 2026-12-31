@@ -173,6 +173,7 @@ fn file_key(dir: &Path) -> std::io::Result<Key> {
     file.write_all(&key)?;
     file.as_file().sync_all()?;
     file.persist(path)?;
+    engine::util::io::sync_dir(dir)?;
     Ok(key)
 }
 

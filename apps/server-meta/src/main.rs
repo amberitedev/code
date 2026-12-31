@@ -237,6 +237,7 @@ fn profile_path(out: &Path, job: &Job) -> PathBuf {
         .join(format!("{}.json", job.id))
 }
 
+#[expect(clippy::disallowed_methods, reason = "a generator, which runs again")]
 fn generate(
     remote: &Remote,
     vanilla: &Vanilla,

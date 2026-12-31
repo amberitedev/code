@@ -1230,6 +1230,10 @@ async fn copy(
 /// its bytes are on disk. Region files are stored, being compressed already; the rest is deflated.
 /// A file gone by the time it is read is left out; one larger than listed fails the copy, as does
 /// passing `deadline`.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "it gets its name only once it is whole"
+)]
 fn write_zip(
     folder: &Folder,
     listing: &Listing,

@@ -68,18 +68,6 @@ pub async fn read_dir(
         })
 }
 
-pub async fn create_dir(
-    path: impl AsRef<std::path::Path>,
-) -> Result<(), IOError> {
-    let path = path.as_ref();
-    tokio::fs::create_dir(path)
-        .await
-        .map_err(|e| IOError::IOPathError {
-            source: e,
-            path: path.to_string_lossy().to_string(),
-        })
-}
-
 pub async fn create_dir_all(
     path: impl AsRef<std::path::Path>,
 ) -> Result<(), IOError> {
@@ -292,6 +280,7 @@ fn try_openat2(
 /// The sandbox can't create links on Windows, other than to folders that it can
 /// already write to, so we don't need any special logic here.
 #[cfg(not(unix))]
+#[expect(clippy::disallowed_methods, reason = "a log, emptied on purpose")]
 pub fn open_no_follow(
     folder: &Path,
     path: &Path,
@@ -353,8 +342,8 @@ pub async fn write(
     place(written, path).await
 }
 
-/// Renames `made`, which is beside `path`, over it.
-async fn place(made: TempPath, path: &Path) -> Result<(), IOError> {
+/// Renames `made`, which is beside `path` and on disk, over it.
+pub(crate) async fn place(made: TempPath, path: &Path) -> Result<(), IOError> {
     let mut made = Some(made);
     patient(&path.to_string_lossy(), || {
         let beside = made.take().expect("a failed rename gives it back");
@@ -532,6 +521,10 @@ pub(crate) fn flush_path(path: &Path) -> std::io::Result<()> {
     }
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the caller waits for the disk once, after all its files"
+)]
 pub async fn copy(
     from: impl AsRef<std::path::Path>,
     to: impl AsRef<std::path::Path>,
