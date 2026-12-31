@@ -1945,8 +1945,11 @@ pub fn run_helper(
 ) -> anyhow::Result<bool> {
     let args = args.into_iter().collect::<Vec<_>>();
     if localhost::is_for_us(&args) {
-        localhost::run_helper()?;
-        return Ok(true);
+        // A program that calls this from its async `main` has a runtime on this thread already.
+        return std::thread::spawn(localhost::run_helper)
+            .join()
+            .map_err(|_| anyhow::anyhow!("the helper stopped by a bug"))?
+            .map(|()| true);
     }
     let [changes] = args.as_slice() else {
         bail!("invalid arguments");

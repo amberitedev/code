@@ -232,8 +232,8 @@ pub struct SandboxCommand {
     /// files. Created if missing, and has to be this sandbox's alone.
     pub private_dir: PathBuf,
     /// (Windows only) Where a copy of [the helper](helper) goes, which looks after the connections to
-    /// this computer until the sandbox ends. The sandbox may not write there. Without it, a sandbox
-    /// starts without [`SandboxRules::this_computer`].
+    /// this computer until the sandbox ends. All else in it is deleted, and the sandbox may not write
+    /// there. Without it, a sandbox starts without [`SandboxRules::this_computer`].
     pub helper_dir: PathBuf,
     /// (Windows only) Programs that [`SandboxRules::this_computer`] does not open, wherever they listen,
     /// such as the launcher itself.

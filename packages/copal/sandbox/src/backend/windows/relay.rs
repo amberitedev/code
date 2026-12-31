@@ -26,14 +26,13 @@ use crate::{LocalPrograms, local_programs::LocalProgram};
 
 /// More than a game needs, and few enough to leave the others some of what this program can open.
 const MAX_CONNECTIONS: usize = 16;
-/// The agent keeps trying for longer than another program can hold a pipe with this.
 pub(super) const PROVE_TIMEOUT: Duration = Duration::from_secs(5);
 const LISTEN_AGAIN: Duration = Duration::from_millis(100);
 
 /// What a sandbox knows of its relay from the start, so that another run can be it.
 #[derive(Clone, Deserialize, Serialize)]
 pub struct SavedRelay {
-    /// The first pipe. The agent comes back to it when it finds nobody at the next one.
+    /// Of the pipes.
     name: String,
     token: String,
 }
@@ -43,32 +42,29 @@ pub(super) fn start(
     label: &str,
     programs: &LocalPrograms,
 ) -> Result<(JoinSet<()>, SavedRelay, Vec<OsString>)> {
-    let saved = SavedRelay {
-        name: random_name(),
-        token: random(),
-    };
+    let saved = SavedRelay::new();
     let addresses = programs
         .programs
         .iter()
         .map(|program| program.inside.to_string())
         .collect::<Vec<_>>()
         .join(",");
-    let options = [
-        format!("-Dmodrinth.sandboxagent.relay.pipe={}", saved.name),
-        format!("-Dmodrinth.sandboxagent.relay.token={}", saved.token),
-        format!("-Dmodrinth.sandboxagent.relay.addresses={addresses}"),
-    ];
+    let mut options = Vec::from(saved.options("relay"));
+    options.push(
+        format!("-Dmodrinth.sandboxagent.relay.addresses={addresses}").into(),
+    );
 
-    let first = Pipe::listen(&saved.name, label)
+    let first = saved
+        .listen(label)
         .context("making a pipe for the sandbox")?;
     let relay = Relay {
-        token: saved.token.clone(),
+        saved: saved.clone(),
         label: label.to_owned(),
         target: Target::Programs(programs.programs.clone()),
     };
     let mut task = JoinSet::new();
-    task.spawn(relay.run(first, saved.name.clone()));
-    Ok((task, saved, options.map(Into::into).into()))
+    task.spawn(relay.run(first));
+    Ok((task, saved, options))
 }
 
 /// Brings a sandbox that an earlier run started to one program, which it knows as `port`.
@@ -79,7 +75,7 @@ pub(super) fn resume(
     program: SocketAddr,
 ) -> JoinSet<()> {
     let relay = Relay {
-        token: saved.token,
+        saved,
         label: label.to_owned(),
         target: Target::Programs(vec![LocalProgram {
             real: program,
@@ -88,24 +84,39 @@ pub(super) fn resume(
     };
     let mut task = JoinSet::new();
     task.spawn(async move {
-        let first = relay.listen_again(&saved.name).await;
-        relay.run(first, saved.name).await;
+        let first = relay.take_name().await;
+        relay.run(first).await;
     });
     task
 }
 
-pub(super) fn random() -> String {
+fn random() -> String {
     format!("{:032x}", rand::rng().random::<u128>())
 }
 
-/// Always as long, which the agent counts on.
-pub(super) fn random_name() -> String {
-    format!("copal-sandbox-{}", random())
+impl SavedRelay {
+    pub(super) fn new() -> Self {
+        Self {
+            name: format!("copal-sandbox-{}", random()),
+            token: random(),
+        }
+    }
+
+    pub(super) fn listen(&self, label: &str) -> io::Result<Pipe> {
+        Pipe::listen(&self.name, label)
+    }
+
+    /// For Java. `kind` is which part of the agent uses it.
+    pub(super) fn options(&self, kind: &str) -> [OsString; 2] {
+        [("pipe", &self.name), ("token", &self.token)].map(|(what, value)| {
+            format!("-Dmodrinth.sandboxagent.{kind}.{what}={value}").into()
+        })
+    }
 }
 
 #[derive(Clone)]
 pub(super) struct Relay {
-    pub(super) token: String,
+    pub(super) saved: SavedRelay,
     pub(super) label: String,
     pub(super) target: Target,
 }
@@ -117,20 +128,27 @@ pub(super) enum Target {
 }
 
 impl Relay {
-    /// Each connection has a pipe of its own.
-    pub(super) async fn run(self, mut pipe: Pipe, mut name: String) {
+    /// Each connection has a pipe of its own, all by the same name. There is always one open, because
+    /// everyone on this computer can list the pipes there are, and take a name that is free.
+    pub(super) async fn run(self, mut pipe: Pipe) {
         let mut connections = JoinSet::new();
         loop {
-            let (sandbox, next) = match self.welcome(pipe, &name).await {
-                Ok(welcomed) => welcomed,
+            let opened = async {
+                let sandbox = pipe.opened().await?;
+                let next = Pipe::listen_again(&self.saved.name, &self.label)?;
+                io::Result::Ok((sandbox, next))
+            };
+            let sandbox = match opened.await {
+                Ok((sandbox, next)) => {
+                    pipe = next;
+                    sandbox
+                }
                 Err(err) => {
                     tracing::debug!("a pipe did not reach the sandbox: {err}");
-                    // The only name that the agent knows.
-                    pipe = self.listen_again(&name).await;
+                    pipe = self.take_name().await;
                     continue;
                 }
             };
-            (pipe, name) = next;
             while connections.try_join_next().is_some() {}
             if connections.len() >= MAX_CONNECTIONS
                 && matches!(self.target, Target::Programs(_))
@@ -146,32 +164,10 @@ impl Relay {
         }
     }
 
-    /// Gives the connection and the next pipe. Its name is told only to who has proven itself, because
-    /// everyone on this computer can list the pipes there are, and take a name they can guess.
-    async fn welcome(
-        &self,
-        pipe: Pipe,
-        name: &str,
-    ) -> io::Result<(
-        impl AsyncRead + AsyncWrite + Unpin + Send + use<>,
-        (Pipe, String),
-    )> {
-        let mut sandbox = pipe.opened().await?;
-        tokio::time::timeout(PROVE_TIMEOUT, async {
-            prove(&mut sandbox, name.as_bytes(), &self.token).await?;
-            let next = random_name();
-            let pipe = Pipe::listen(&next, &self.label)?;
-            sandbox.write_all(next.as_bytes()).await?;
-            sandbox.flush().await?;
-            Ok((sandbox, (pipe, next)))
-        })
-        .await?
-    }
-
-    /// It can take a moment before Windows has let go of the one before.
-    async fn listen_again(&self, name: &str) -> Pipe {
+    /// It can take a moment before Windows has let go of the ones before.
+    async fn take_name(&self) -> Pipe {
         loop {
-            match Pipe::listen(name, &self.label) {
+            match self.saved.listen(&self.label) {
                 Ok(pipe) => return pipe,
                 Err(err) => tracing::debug!("a pipe is still there: {err}"),
             }
@@ -183,6 +179,12 @@ impl Relay {
         self,
         mut sandbox: impl AsyncRead + AsyncWrite + Unpin,
     ) -> io::Result<()> {
+        let SavedRelay { name, token } = &self.saved;
+        tokio::time::timeout(
+            PROVE_TIMEOUT,
+            prove(&mut sandbox, name.as_bytes(), token),
+        )
+        .await??;
         let programs = match self.target {
             Target::Programs(programs) => programs,
             Target::ThisComputer(computer) => {

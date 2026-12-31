@@ -42,6 +42,16 @@ impl Pipe {
     /// capability when more programs share that. Nobody else may know `name` before, and a sandbox
     /// cannot make a pipe by such a name itself.
     pub fn listen(name: &str, sandbox: &str) -> io::Result<Self> {
+        Self::make(name, sandbox, true)
+    }
+
+    /// One more by the same name. Only while what the one before gave is still open: nobody else can
+    /// have the name then.
+    pub fn listen_again(name: &str, sandbox: &str) -> io::Result<Self> {
+        Self::make(name, sandbox, false)
+    }
+
+    fn make(name: &str, sandbox: &str, is_first: bool) -> io::Result<Self> {
         // It would end up between the permissions below.
         is_one_sandbox(sandbox)?;
         // Windows asks for both in a sandbox: its user and its SID. `OW` is the owner, who could
@@ -75,8 +85,7 @@ impl Pipe {
                 .pipe_mode(PipeMode::Byte)
                 .access_outbound(to_them)
                 .access_inbound(!to_them)
-                .first_pipe_instance(true)
-                .max_instances(1)
+                .first_pipe_instance(is_first)
                 .reject_remote_clients(true);
             // SAFETY: `security` is a filled in SECURITY_ATTRIBUTES, and its descriptor is alive.
             unsafe {
@@ -97,11 +106,15 @@ impl Pipe {
     /// too, but the name can stay taken for a moment.
     pub async fn opened(self) -> io::Result<impl AsyncRead + AsyncWrite> {
         loop {
-            self.to_them.connect().await?;
-            match timeout(SECOND_HALF, self.from_them.connect()).await {
-                Ok(opened) => break opened?,
-                Err(_) => self.to_them.disconnect()?,
+            // An error is somebody who has left already.
+            if self.to_them.connect().await.is_ok()
+                && let Ok(Ok(())) =
+                    timeout(SECOND_HALF, self.from_them.connect()).await
+            {
+                break;
             }
+            _ = self.from_them.disconnect();
+            self.to_them.disconnect()?;
         }
         Ok(tokio::io::join(self.from_them, self.to_them))
     }

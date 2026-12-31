@@ -7,9 +7,11 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.BindException;
 import java.net.InetAddress;
+import java.net.InetSocketAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
 import java.security.GeneralSecurityException;
+import java.util.Arrays;
 import java.util.concurrent.Semaphore;
 
 /**
@@ -44,6 +46,12 @@ final class Relay {
                 System.err.println("Something listens at " + address + " already, probably the first Java of this game");
             }
         }
+    }
+
+    /** Whether that is in this sandbox, so that the game's own services never wait for the other helper. */
+    static boolean listensAt(InetSocketAddress address) {
+        String at = address.getAddress().getHostAddress() + ":" + address.getPort();
+        return Arrays.asList(System.getProperty(ADDRESSES, "").split(",")).contains(at);
     }
 
     private void listen(ServerSocket listener) {

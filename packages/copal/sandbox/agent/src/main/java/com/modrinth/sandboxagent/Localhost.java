@@ -26,8 +26,7 @@ public final class Localhost implements UnaryOperator<Object> {
     private static final String TOKEN = "modrinth.sandboxagent.localhost.token";
 
     /** The helper's first start can take seconds, while Windows checks it for viruses. */
-    private static final int FIRST_ATTEMPTS = 40;
-    private static final int ATTEMPTS = 5;
+    private static final int ATTEMPTS = 40;
     private static final int ACCEPT_MILLIS = 10_000;
 
     private static final int REFUSED = 0;
@@ -36,7 +35,6 @@ public final class Localhost implements UnaryOperator<Object> {
 
     private static final LauncherPipes PIPES =
             new LauncherPipes(System.getProperty(PIPE), System.getProperty(TOKEN));
-    private static boolean hasAnswered;
     /** Nobody starts the helper again. */
     private static volatile boolean isGone;
 
@@ -47,7 +45,7 @@ public final class Localhost implements UnaryOperator<Object> {
             return address;
         }
         InetSocketAddress asked = (InetSocketAddress) address;
-        if (asked.isUnresolved() || !canBeThisComputer(asked.getAddress())) {
+        if (asked.isUnresolved() || !canBeThisComputer(asked.getAddress()) || Relay.listensAt(asked)) {
             return address;
         }
         try {
@@ -110,9 +108,7 @@ public final class Localhost implements UnaryOperator<Object> {
                 throw new IOException("the helper has ended");
             }
             try {
-                Pipe pipe = PIPES.open(hasAnswered ? ATTEMPTS : FIRST_ATTEMPTS);
-                hasAnswered = true;
-                return pipe;
+                return PIPES.open(ATTEMPTS);
             } catch (IOException | GeneralSecurityException e) {
                 // Not when somebody only stopped this thread
                 isGone = !Thread.currentThread().isInterrupted();

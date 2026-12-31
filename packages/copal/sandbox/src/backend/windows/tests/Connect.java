@@ -3,18 +3,24 @@ import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
+import java.lang.management.ManagementFactory;
+import java.net.DatagramSocket;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
+import java.nio.channels.DatagramChannel;
 import java.nio.channels.SelectionKey;
 import java.nio.channels.Selector;
 import java.nio.channels.SocketChannel;
+import java.util.ArrayList;
+import java.util.List;
 
 /**
  * Says which pipe its agent opens first. Then, for each line it gets, says {@code SAY} to each address
  * it is given, several at once, and what comes back until the end. The addresses are those of the line,
- * or its arguments when that is empty. {@code itself} is a server of its own.
+ * or its arguments when that is empty. {@code itself} is a server of its own, {@code udp/} connects
+ * without TCP, and {@code again/} asks from a second Java with the same options.
  */
 public class Connect {
     public static void main(String[] args) throws Exception {
@@ -46,6 +52,12 @@ public class Connect {
         if (address.startsWith("nio/")) {
             return connectLikeMinecraft(address.substring(4));
         }
+        if (address.startsWith("udp/")) {
+            return connectWithoutTcp(address.substring(4));
+        }
+        if (address.startsWith("again/")) {
+            return askAgain(address.substring(6));
+        }
         String[] parts = address.split(":");
         try (Socket socket = new Socket(parts[0], Integer.parseInt(parts[1]))) {
             socket.getOutputStream().write(System.getenv("SAY").getBytes());
@@ -69,6 +81,35 @@ public class Connect {
             }
         } catch (IOException e) {
             return e.getClass().getSimpleName();
+        }
+    }
+
+    private static String connectWithoutTcp(String address) {
+        String[] parts = address.split(":");
+        InetSocketAddress to = new InetSocketAddress(parts[0], Integer.parseInt(parts[1]));
+        try (DatagramChannel channel = DatagramChannel.open(); DatagramSocket socket = new DatagramSocket()) {
+            socket.connect(to);
+            channel.connect(to);
+            return to.equals(channel.getRemoteAddress()) ? "connected" : "not yet";
+        } catch (IOException e) {
+            return e.getClass().getSimpleName();
+        }
+    }
+
+    private static String askAgain(String address) {
+        List<String> command = new ArrayList<>();
+        command.add(System.getProperty("java.home") + "/bin/java.exe");
+        command.addAll(ManagementFactory.getRuntimeMXBean().getInputArguments());
+        command.add(System.getenv("PROGRAM"));
+        try {
+            Process again = new ProcessBuilder(command).redirectError(ProcessBuilder.Redirect.INHERIT).start();
+            BufferedReader said = new BufferedReader(new InputStreamReader(again.getInputStream()));
+            again.getOutputStream().write((address + "\n").getBytes());
+            again.getOutputStream().close();
+            said.readLine();
+            return said.readLine().substring("result:".length());
+        } catch (IOException e) {
+            return e.toString();
         }
     }
 

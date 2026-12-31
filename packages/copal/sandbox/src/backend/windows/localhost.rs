@@ -21,7 +21,6 @@ use std::{
 };
 
 use anyhow::{Context, Result, ensure};
-use copal_run::Pipe;
 use serde::{Deserialize, Serialize};
 use tokio::{
     io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt},
@@ -38,7 +37,8 @@ use windows::{
         },
         Networking::WinSock::{AF_INET, AF_INET6},
         System::Threading::{
-            CREATE_NO_WINDOW, INFINITE, OpenProcess, PROCESS_NAME_WIN32,
+            CREATE_BREAKAWAY_FROM_JOB, CREATE_NO_WINDOW, INFINITE, OpenProcess,
+            PROCESS_CREATION_FLAGS, PROCESS_NAME_WIN32,
             PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
             WaitForSingleObject,
         },
@@ -50,7 +50,7 @@ use super::{
     acl::{ProcessIdentity, paths_equal},
     appcontainer::strip_verbatim_prefix,
     lock::{has_capability, is_sandboxed},
-    relay::{self, Relay, Target},
+    relay::{self, Relay, SavedRelay, Target},
     sid::Sid,
 };
 use crate::helper::MakeHelper;
@@ -72,8 +72,7 @@ const CARRIED: u8 = 2;
 
 #[derive(Deserialize, Serialize)]
 struct Setup {
-    name: String,
-    token: String,
+    relay: SavedRelay,
     label: String,
     run: String,
     closed_programs: Vec<PathBuf>,
@@ -94,38 +93,34 @@ pub(super) fn start(
     closed_programs: &[PathBuf],
 ) -> Result<(Helper, Vec<OsString>)> {
     let setup = Setup {
-        name: relay::random_name(),
-        token: relay::random(),
+        relay: SavedRelay::new(),
         label: label.to_owned(),
         run: run.to_owned(),
         closed_programs: closed_programs
             .iter()
-            .map(|program| {
-                strip_verbatim_prefix(
-                    &program.canonicalize().unwrap_or(program.clone()),
-                )
-            })
+            .map(|program| full_path(program))
             .collect(),
     };
     let helper = make_helper();
     let program = copy(Path::new(helper.get_program()), folder)?;
-    let mut started = std::process::Command::new(&program)
+    let mut command = std::process::Command::new(&program);
+    command
         .args(helper.get_args())
         .arg(HELPER)
         .current_dir(folder)
         .stdin(Stdio::piped())
         .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .creation_flags(CREATE_NO_WINDOW.0)
-        .spawn()
+        .stderr(Stdio::null());
+    let mut start = |flags: PROCESS_CREATION_FLAGS| {
+        command.creation_flags((CREATE_NO_WINDOW | flags).0).spawn()
+    };
+    // Like the sandbox itself: a job that this program is in may end the helper with it.
+    let mut started = start(CREATE_BREAKAWAY_FROM_JOB)
+        .or_else(|_| start(PROCESS_CREATION_FLAGS(0)))
         .with_context(|| format!("starting {program:?}"))?;
     let mut input = started.stdin.take().context("it has no input")?;
     write_line(&mut input, &setup)?;
-    let options = [
-        format!("-Dmodrinth.sandboxagent.localhost.pipe={}", setup.name),
-        format!("-Dmodrinth.sandboxagent.localhost.token={}", setup.token),
-    ];
-    Ok((Helper { input }, options.map(Into::into).into()))
+    Ok((Helper { input }, setup.relay.options("localhost").into()))
 }
 
 impl Helper {
@@ -180,9 +175,9 @@ pub(super) fn run_helper() -> Result<()> {
         .enable_all()
         .build()?;
     runtime.block_on(async {
-        let first = Pipe::listen(&setup.name, &setup.label)?;
+        let first = setup.relay.listen(&setup.label)?;
         let relay = Relay {
-            token: setup.token,
+            saved: setup.relay,
             label: setup.label,
             target: Target::ThisComputer(Arc::new(ThisComputer {
                 run: setup.run,
@@ -204,7 +199,7 @@ pub(super) fn run_helper() -> Result<()> {
         });
         tokio::select! {
             ended = ended => ended?,
-            () = relay.run(first, setup.name) => Ok(()),
+            () = relay.run(first) => Ok(()),
         }
     })
 }
@@ -228,10 +223,7 @@ impl ThisComputer {
         )
         .await??;
         // Looked up for each connection: a program can come back on another port.
-        let listeners = listeners()?;
-        let decision =
-            decide(asked, &listeners, is_ours, |process| self.owner(process));
-        tracing::debug!("a sandbox connects to {asked}: {decision:?}");
+        let decision = self.decide(asked)?;
         let to = match decision {
             Decision::Refused => None,
             Decision::ConnectYourself(ip) => {
@@ -251,6 +243,11 @@ impl ThisComputer {
             }
             _ => None,
         };
+        // A closed program can have taken the port since.
+        let program = match program {
+            Some(program) if self.decide(asked)? == decision => Some(program),
+            _ => None,
+        };
         let Some(program) = program else {
             sandbox.write_u8(REFUSED).await?;
             return sandbox.flush().await;
@@ -258,6 +255,13 @@ impl ThisComputer {
         sandbox.write_u8(CARRIED).await?;
         sandbox.flush().await?;
         relay::carry(sandbox, program).await
+    }
+
+    fn decide(&self, asked: SocketAddr) -> io::Result<Decision> {
+        let listeners = listeners()?;
+        Ok(decide(asked, &listeners, is_ours, |process| {
+            self.owner(process)
+        }))
     }
 
     fn owner(&self, process: u32) -> Owner {
@@ -272,10 +276,14 @@ impl ThisComputer {
         if ours || is_sandboxed(handle).unwrap_or(false) {
             return if ours { Owner::Itself } else { Owner::Sandbox };
         }
-        let closed = program_of(handle).is_ok_and(|program| {
-            self.closed_programs
-                .iter()
-                .any(|closed| paths_equal(&closed.to_string_lossy(), &program))
+        let closed = program_of(handle).map_or(true, |program| {
+            let program = full_path(Path::new(&program));
+            self.closed_programs.iter().any(|closed| {
+                paths_equal(
+                    &closed.to_string_lossy(),
+                    &program.to_string_lossy(),
+                )
+            })
         });
         if closed { Owner::Closed } else { Owner::Other }
     }
@@ -342,6 +350,12 @@ fn decide(
     } else {
         Decision::Carry(SocketAddr::new(ip, asked.port()))
     }
+}
+
+/// Without short names and links, so that two paths can be compared.
+fn full_path(program: &Path) -> PathBuf {
+    let full = program.canonicalize();
+    strip_verbatim_prefix(&full.unwrap_or(program.to_owned()))
 }
 
 /// Whether this computer has the address. Only then can we listen at it.

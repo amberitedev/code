@@ -471,12 +471,16 @@ impl Asking {
         let mut command = fixture.command("a", &[]);
         command.is_jvm = true;
         command.executable = java.join("bin").join("java.exe");
-        command.args = vec![program.into()];
+        command.args = vec![program.clone().into()];
         command.shared_read_only_paths.push(java);
         command.read_write_paths.push(folder);
         command.helper_dir = fixture.dir.path().join("helper");
         command.closed_programs = closed_programs;
-        command.extra_environment = [("SAY".into(), "hello".into())].into();
+        command.extra_environment = [
+            ("SAY".into(), "hello".into()),
+            ("PROGRAM".into(), program.into()),
+        ]
+        .into();
         command.rules.this_computer = true;
         command.die_with_parent = false;
         let env = SandboxEnv::with_helper(helper_command).await.unwrap();
@@ -504,8 +508,9 @@ fn helper_command() -> Command {
     command
 }
 
-#[test]
-fn helper() {
+/// Async, like the `main` of some programs.
+#[tokio::test]
+async fn helper() {
     if std::env::args().next_back().as_deref() == Some(localhost::HELPER) {
         let ours = crate::helper::run_with_args([localhost::HELPER.into()]);
         assert!(ours.unwrap());
@@ -548,6 +553,9 @@ async fn java_reaches_this_computer_for_as_long_as_the_sandbox_runs() {
         &program.to_string(),
         &format!("localhost:{}", program.port()),
         &format!("nio/{program}"),
+        &format!("again/{program}"),
+        &format!("udp/{program}"),
+        &format!("udp/{nobody}"),
         &nobody.to_string(),
         &format!("nio/{nobody}"),
         "itself",
@@ -556,6 +564,9 @@ async fn java_reaches_this_computer_for_as_long_as_the_sandbox_runs() {
     let expected = [
         heard.as_str(),
         &heard,
+        "connected",
+        &heard,
+        "connected",
         "connected",
         "ConnectException",
         "ConnectException",
