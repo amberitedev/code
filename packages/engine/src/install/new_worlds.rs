@@ -262,6 +262,10 @@ impl NewWorlds {
         for world in new.values() {
             self.move_in_one(world, &gathered(world))?;
         }
+        // One that stopped right after its last world left the folder.
+        for beside in ["saves/", ""] {
+            let _ = self.folder.remove_empty_dir(&gathering(beside));
+        }
         Ok(())
     }
 
