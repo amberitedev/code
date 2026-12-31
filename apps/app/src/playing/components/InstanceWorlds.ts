@@ -262,10 +262,13 @@ export const serverRows = (
 	project: ProjectServer | null,
 ): ReadonlyArray<ServerRow> => {
 	const own = worlds.filter(isServer)
-	const at = (address: string) => {
-		const key = sameServerKey(address)
-		return (server: ServerWorld) => sameServerKey(server.kind.address) === key
+	const at = (...addresses: ReadonlyArray<string>) => {
+		const keys = new Set(addresses.map(sameServerKey))
+		return (server: ServerWorld) => keys.has(sameServerKey(server.kind.address))
 	}
+	// The instance's own entry can be the one it was given to join from another computer.
+	const entriesOf = ({ server }: ServerOnCore) =>
+		at(...[playAddress(server), joinAddress(server)].filter((address) => address !== null))
 	const isProjects = project === null ? () => false : at(project.address)
 	const linkedRows = linked.flatMap((each) => {
 		const address = playAddress(each.server)
@@ -273,22 +276,21 @@ export const serverRows = (
 			? []
 			: [
 					{
-						world: linkedWorld(each, address, own.find(at(address))),
+						world: linkedWorld(
+							each,
+							address,
+							own.filter(entriesOf(each)).toSorted(byLastPlayed)[0],
+						),
 						managed: false,
 						linked: each,
 					},
 				]
 	})
-	// The instance's own entry can be the one it was given to join from another computer.
-	const taken = new Set(
-		linked
-			.flatMap(({ server }) => [playAddress(server) ?? [], joinAddress(server) ?? []].flat())
-			.map(sameServerKey),
-	)
+	const taken = linked.map(entriesOf)
 	return [
 		...linkedRows,
 		...oncePerAddress(
-			own.filter((server) => !taken.has(sameServerKey(server.kind.address))),
+			own.filter((server) => !taken.some((isTaken) => isTaken(server))),
 			(server) => isProjects(server) && server.name === project?.name,
 		).map((world) => ({ world, managed: isProjects(world), linked: undefined })),
 	].toSorted((a, b) => byLastPlayed(a.world, b.world))

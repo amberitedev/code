@@ -608,8 +608,7 @@ pub async fn address(
     };
     let mut at =
         join_addresses(&server, crate::network::public_ip::local_ipv4());
-    if !at.is_empty()
-        && server.net.on_this_computer
+    if server.net.on_this_computer
         && !at.iter().any(|(_, place)| *place == Place::ThisComputer)
     {
         let here = format!("localhost:{}", server.net.game_port);
