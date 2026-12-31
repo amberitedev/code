@@ -1473,6 +1473,97 @@ async fn a_pack_update_its_retry_and_its_cancel_leave_played_worlds_alone() {
     assert_eq!(saves.count(), 3, "nothing is left beside the worlds");
 }
 
+/// Moves `folder` of the instance out of it, and leaves a link to it there.
+fn link_away(instance: &std::path::Path, folder: &str, to: &std::path::Path) {
+    std::fs::create_dir_all(instance.join(folder)).unwrap();
+    std::fs::rename(instance.join(folder), to).unwrap();
+    crate::state::tests::link_dir(to, &instance.join(folder));
+}
+
+/// Puts a folder with only `file` where a link was.
+fn unlink(folder: &std::path::Path, file: &str, text: &str) {
+    #[cfg(windows)]
+    std::fs::remove_dir(folder).unwrap();
+    #[cfg(not(windows))]
+    std::fs::remove_file(folder).unwrap();
+    std::fs::create_dir(folder).unwrap();
+    std::fs::write(folder.join(file), text).unwrap();
+}
+
+fn is_link(path: &std::path::Path) -> bool {
+    std::fs::symlink_metadata(path).unwrap().is_symlink()
+}
+
+#[tokio::test]
+async fn an_update_changes_nothing_behind_a_link() {
+    crate::install_crypto_provider();
+    let dir = tempfile::tempdir().unwrap();
+    let engine = engine(dir.path().to_path_buf()).await;
+    let client = serve(Arc::clone(&engine), Arc::new(Host));
+    let api = FakeModrinth::default().serve().await;
+    minecraft_never_downloads(&engine, &api).await;
+    let over = PackOver::new(&engine, dir.path(), "local:linked").await;
+    let pack = pack_with(&[("config/pack.txt", "pack"), ("new.txt", "pack")]);
+    std::fs::write(dir.path().join("New.mrpack"), pack).unwrap();
+    let packs = dir.path().join("my-packs");
+    link_away(&over.instance, "resourcepacks", &packs);
+    std::fs::write(packs.join("mine.zip"), "mine").unwrap();
+    let configs = dir.path().join("my-configs");
+    link_away(&over.instance, "config", &configs);
+    let read = |path: &std::path::Path| std::fs::read_to_string(path).unwrap();
+    let untouched = || {
+        over.as_it_was();
+        assert_eq!(over.read("new.txt"), None);
+        assert_eq!(read(&configs.join("pack.txt")), "mine");
+        assert_eq!(file_names(&packs), ["mine.zip"]);
+        assert!(is_link(&over.instance.join("resourcepacks")));
+    };
+
+    let started =
+        client.call(InstallPackToExistingInstanceDiscard(over.install.clone()));
+    let execution_id = started.await.unwrap();
+    let failed_at = |rows: &BTreeMap<String, WorkflowRun>, text: &str| {
+        failed_with(rows, &execution_id)
+            .is_some_and(|error| error.cause.0.to_string().contains(text))
+    };
+    let refused = "“config” is a link";
+    watch_until(&client, |rows| failed_at(rows, refused)).await;
+    assert!(is_link(&over.instance.join("config")));
+    untouched();
+
+    // Nothing in the pack is a resource pack, so only that link does not stop it.
+    unlink(&over.instance.join("config"), "pack.txt", "mine");
+    client
+        .call(InstallPackToExistingInstanceResume {
+            execution_id: execution_id.clone(),
+        })
+        .await
+        .unwrap();
+    watch_until(&client, |rows| {
+        failed_with(rows, &execution_id).is_some() && !failed_at(rows, refused)
+    })
+    .await;
+    assert_eq!(over.read("config/pack.txt").as_deref(), Some("pack"));
+    assert_eq!(over.read("new.txt").as_deref(), Some("pack"));
+
+    let since = dir.path().join("since");
+    link_away(&over.instance, "config", &since);
+    std::fs::write(since.join("pack.txt"), "theirs").unwrap();
+    let cancel = || CancelWorkflow {
+        execution_id: execution_id.clone(),
+    };
+    client.call(cancel()).await.unwrap();
+    watch_until(&client, |rows| failed_at(rows, refused)).await;
+    assert_eq!(read(&since.join("pack.txt")), "theirs");
+    assert_eq!(over.read("new.txt").as_deref(), Some("pack"), "it began");
+
+    unlink(&over.instance.join("config"), "own.txt", "since");
+    client.call(cancel()).await.unwrap();
+    watch_until(&client, gone(&execution_id)).await;
+    untouched();
+    assert_eq!(read(&since.join("pack.txt")), "theirs");
+}
+
 /// The upload is the user's, not the install's to undo.
 #[tokio::test]
 async fn files_uploaded_while_a_failed_install_waits_survive_its_cancel() {

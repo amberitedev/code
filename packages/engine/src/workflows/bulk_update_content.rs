@@ -57,7 +57,7 @@ impl Kind for BulkUpdateContent {
             .await?;
         backup::guard(&engine, &workflow, &metadata).await?;
         let owner = workflow.execution_id().to_owned();
-        let take = take_backup(&engine, &owner, &metadata);
+        let take = take_backup(&engine, &owner, &metadata, &self);
         workflow.activity("backup", steps.step(take)).await?;
         let update =
             update(&engine, &owner, &metadata, &self, plan, steps.progress());
@@ -115,12 +115,16 @@ async fn take_backup(
     engine: &Engine,
     owner: &str,
     metadata: &InstanceMetadata,
+    payload: &BulkUpdateContent,
 ) -> crate::Result<()> {
     engine
         .installs
         .run(async {
             lock_instance(&metadata.instance.id, engine).await?;
-            backup::take(engine, owner, metadata, content_folders()).await
+            let updated =
+                payload.updates.iter().map(|update| &update.project_path);
+            let scope = content_folders().into_iter().chain(updated.cloned());
+            backup::take(engine, owner, metadata, scope.collect()).await
         })
         .await
 }

@@ -2,9 +2,9 @@ use crate::ErrorKind;
 use crate::api::instance::{
     AppliedFiles, all_applied_files, restore_applied_files,
 };
-use crate::api::pack::sandboxed_install::kept_pack;
+use crate::api::pack::sandboxed_install::{kept_pack, open_folder};
 use crate::state::content_store::{
-    ContentStore, file_path_on_disk, is_content_path,
+    ContentStore, PathError, file_path_on_disk, is_content_path,
 };
 use crate::state::instances::adapters::filesystem::server_addon_type;
 use crate::state::instances::adapters::sqlite::content_rows::ContentEntryRow;
@@ -20,6 +20,7 @@ use crate::workflows::Runs;
 use anyhow::{Context, bail};
 use async_walkdir::WalkDir;
 use chrono::Utc;
+use copal_files::Folder;
 use futures::StreamExt;
 use rsfx::sql_sqlite::SqliteClient;
 use serde::{Deserialize, Serialize};
@@ -67,7 +68,8 @@ async fn on_disk(root: &Path, paths: Vec<PathBuf>) -> std::io::Result<()> {
 /// Backs the instance up for an update by `owner`, a run. With `scoped_paths`, only
 /// those instance-relative files and folders are backed up, and on a server also its plugins, its
 /// world's data packs and every file the engine recorded, as a pack install deletes the ones the
-/// new pack dropped. A path that does not exist yet is removed again on rollback.
+/// new pack dropped. A path that does not exist yet is removed again on rollback. A scoped folder
+/// that is a link is left out, and a scoped path behind a link is refused.
 pub(crate) async fn prepare_instance_update_backup(
     owner: &str,
     metadata: &InstanceMetadata,
@@ -179,26 +181,38 @@ pub(crate) async fn prepare_instance_update_backup(
                             .iter()
                             .map(|binding| binding.blob_sha512.clone())
                             .collect::<Vec<_>>();
-                        let scoped_paths = scoped_paths.map(|mut paths| {
-                            if metadata.instance.kind.is_server() {
-                                paths.extend(
-                                    files
-                                        .iter()
-                                        .map(|file| file.relative_path.clone()),
-                                );
-                                // An install replaces a file that is turned off under its other name.
-                                let off = paths
-                                    .iter()
-                                    .map(|path| file_path_on_disk(path, false))
-                                    .collect::<Vec<_>>();
-                                paths.extend(off);
-                            }
-                            outermost_paths(paths)
-                        });
                         let instance_path = state
                             .directories
                             .instances_dir()
                             .join(&metadata.instance.path);
+                        let scoped_paths = match scoped_paths {
+                            Some(paths) => {
+                                let mut paths =
+                                    outside_links(&instance_path, paths)
+                                        .await?;
+                                if metadata.instance.kind.is_server() {
+                                    for file in &files {
+                                        let path = &file.relative_path;
+                                        if linked_folder(&instance_path, path)
+                                            .await?
+                                            .is_none()
+                                        {
+                                            paths.push(path.clone());
+                                        }
+                                    }
+                                    // An install replaces a file that is turned off under its other name.
+                                    let off = paths
+                                        .iter()
+                                        .map(|path| {
+                                            file_path_on_disk(path, false)
+                                        })
+                                        .collect::<Vec<_>>();
+                                    paths.extend(off);
+                                }
+                                Some(outermost_paths(paths))
+                            }
+                            None => None,
+                        };
                         let backup_path = staging_dir
                             .join(SHARED_INSTANCE_ROLLBACK_INSTANCE_DIR);
                         // A restore needs it, even when the instance has none of the paths yet.
@@ -788,10 +802,27 @@ pub(crate) async fn restore_instance_update(
     let mut restored = Vec::new();
     match &snapshot.scoped_paths {
         Some(paths) => {
-            for path in paths {
+            // Before anything is touched: a link made since the backup leads to files that are
+            // not the instance's. One that hides nothing of the backup is left alone.
+            let mut linked = std::collections::HashSet::new();
+            for path in paths.iter().chain(&snapshot.addon_folders) {
+                let Some(folder) = linked_folder(&instance_path, path).await?
+                else {
+                    continue;
+                };
+                if symlink_metadata(&backup_path.join(path)).await?.is_some() {
+                    bail!(PathError::NotAFolder(folder));
+                }
+                linked.insert(path);
+            }
+            tokio::fs::create_dir_all(&instance_path).await?;
+            let instance =
+                open_folder(&crate::util::io::canonicalize(&instance_path)?)
+                    .await?;
+            for path in paths.iter().filter(|path| !linked.contains(path)) {
                 let target = instance_path.join(path);
                 restored.push(target.clone());
-                remove_path(&target).await?;
+                remove_in(&instance, path).await?;
                 copy_path(
                     &backup_path.join(path),
                     &target,
@@ -800,13 +831,13 @@ pub(crate) async fn restore_instance_update(
                 )
                 .await?;
             }
-            for folder in &snapshot.addon_folders {
+            let folders = &snapshot.addon_folders;
+            for folder in folders.iter().filter(|folder| !linked.contains(folder)) {
                 for addon in
                     addon_files(&instance_path, folder).await?.into_iter().flatten()
                 {
-                    let addon = instance_path.join(addon);
-                    remove_path(&addon).await?;
-                    restored.push(addon);
+                    remove_in(&instance, &addon).await?;
+                    restored.push(instance_path.join(addon));
                 }
                 for addon in
                     addon_files(&backup_path, folder).await?.into_iter().flatten()
@@ -1015,6 +1046,55 @@ async fn addon_files(
     Ok(Some(addons))
 }
 
+/// The first folder on the way to `path` in the instance, or at `path`, that is a link. A link to a
+/// file at `path` itself is none: the App links a player's options.
+async fn linked_folder(
+    instance_path: &Path,
+    path: &str,
+) -> crate::Result<Option<String>> {
+    let ends = path.match_indices('/').map(|(end, _)| end);
+    for end in ends.chain([path.len()]) {
+        let part = instance_path.join(&path[..end]);
+        match symlink_metadata(&part).await? {
+            Some(metadata) if metadata.is_symlink() => {
+                let is_file = end == path.len()
+                    && tokio::fs::metadata(&part)
+                        .await
+                        .is_ok_and(|target| target.is_file());
+                return Ok((!is_file).then(|| path[..end].to_owned()));
+            }
+            Some(metadata) if metadata.is_dir() => {}
+            _ => return Ok(None),
+        }
+    }
+    Ok(None)
+}
+
+/// `scoped` without the folders that are links, which an update leaves alone. Refuses an update that
+/// has something to change behind one.
+async fn outside_links(
+    instance_path: &Path,
+    scoped: Vec<String>,
+) -> crate::Result<Vec<String>> {
+    let mut paths = Vec::new();
+    for path in scoped {
+        match linked_folder(instance_path, &path).await? {
+            None => paths.push(path),
+            Some(folder) if folder == path => {}
+            Some(folder) => bail!(PathError::NotAFolder(folder)),
+        }
+    }
+    Ok(paths)
+}
+
+/// Removes what is at `path` in the instance, never through a link.
+async fn remove_in(instance: &Arc<Folder>, path: &str) -> crate::Result<()> {
+    let (folder, name) = (Arc::clone(instance), path.to_owned());
+    tokio::task::spawn_blocking(move || folder.remove(&name))
+        .await?
+        .with_context(|| format!("could not remove {path}"))
+}
+
 /// Drops duplicates and paths inside another listed folder.
 fn outermost_paths(paths: Vec<String>) -> Vec<String> {
     let all = paths
@@ -1169,7 +1249,14 @@ async fn copy_symlink(source: &Path, target: &Path) -> crate::Result<()> {
     {
         let metadata = tokio::fs::metadata(source).await?;
         if metadata.is_dir() {
-            tokio::fs::symlink_dir(link_target, target).await?;
+            tokio::fs::symlink_dir(link_target, target)
+                .await
+                .with_context(|| {
+                    format!(
+                        "Windows does not let Amberite back up the link {}",
+                        source.display()
+                    )
+                })?;
         } else {
             tokio::fs::symlink_file(link_target, target).await?;
         }

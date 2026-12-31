@@ -24,8 +24,10 @@ pub enum PathError {
     Relative(String),
     #[error("invalid instance folder path {0:?}")]
     Folder(String),
-    #[error("managed content directories must not be symbolic links or files")]
-    NotAFolder,
+    #[error(
+        "“{0}” is a link to somewhere else, or a file. Amberite changes nothing behind a link: put a normal folder there and try again"
+    )]
+    NotAFolder(String),
     #[error(transparent)]
     Io(#[from] std::io::Error),
 }
