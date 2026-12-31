@@ -53,6 +53,9 @@ struct SharedInstanceUpdateRollback {
     /// new and writes over the player's.
     #[serde(default)]
     applied_share: Option<AppliedFiles>,
+    /// The files the player locked, by id.
+    #[serde(default)]
+    locked: std::collections::HashSet<String>,
 }
 
 /// Waits until everything at `paths`, and their names up to `root`, are on disk.
@@ -282,6 +285,11 @@ pub(crate) async fn prepare_instance_update_backup(
                             scoped_paths,
                             addon_folders,
                             applied_share: all_applied_files(
+                                &metadata.instance.id,
+                                &state.pool,
+                            )
+                            .await?,
+                            locked: content_rows::get_locked_instance_file_ids(
                                 &metadata.instance.id,
                                 &state.pool,
                             )
@@ -855,6 +863,7 @@ pub(crate) async fn restore_instance_update(
         &metadata.instance.id,
         &snapshot.files,
         &snapshot.entries,
+        &snapshot.locked,
         &state.pool,
     )
     .await?;
@@ -1342,12 +1351,16 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_restore_puts_back_which_share_files_were_applied() {
+    async fn a_restore_puts_back_locks_and_which_share_files_were_applied() {
         crate::install_crypto_provider();
         let dir = tempfile::tempdir().unwrap();
         let engine = engine(dir.path().to_path_buf()).await;
         let id = "local:shared";
         let metadata = stored_mod(&engine, id).await;
+        let jar = "mods/a.jar";
+        content_rows::set_instance_file_locked(id, jar, true, &engine.pool)
+            .await
+            .unwrap();
         for before in [None, Some((1, Vec::new()))] {
             restore_applied_files(id, before.as_ref(), &engine.pool)
                 .await
@@ -1369,6 +1382,9 @@ mod tests {
                 restored.map(|(version, _)| version),
                 before.map(|(version, _)| version)
             );
+            let locked =
+                content_rows::is_instance_file_locked(id, jar, &engine.pool);
+            assert!(locked.await.unwrap());
         }
     }
 
