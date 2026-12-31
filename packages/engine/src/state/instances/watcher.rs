@@ -3,6 +3,7 @@ use crate::api::instance::CONFIG_DIRECTORY;
 use crate::changes;
 use crate::feeds::{Feeds, emit_warning};
 use crate::state::{Instance, InstanceInstallStage, ProjectType};
+use copal_files::TX_FOLDER;
 use dashmap::{DashMap, mapref::entry::Entry};
 use futures::StreamExt;
 use rsfx::FiberMap;
@@ -302,11 +303,18 @@ impl Changes {
     async fn tell(self, engine: &Arc<Engine>) {
         let pool = engine.pool();
         let id = &self.instance_id;
+        // While a repair replaces files, a world can be out of its place for longer than `GATHER`.
+        let is_moving = || {
+            self.folder
+                .parent()
+                .is_some_and(|above| above.join(TX_FOLDER).exists())
+        };
         for world in &self.touched_worlds {
             let level = self.folder.join("saves").join(world).join("level.dat");
             if tokio::fs::try_exists(level)
                 .await
                 .is_ok_and(|exists| !exists)
+                && !is_moving()
                 && let Err(error) =
                     engine.worlds.forget_singleplayer(id, world).await
             {
