@@ -3,7 +3,7 @@ use crate::ErrorKind;
 use crate::modrinth::{Modrinth, published, release_channel};
 use crate::saved::Freshness;
 use crate::state::instances::{
-    ContentRequirement, ContentSourceKind, Instance, InstanceFile,
+    ContentRequirement, ContentSourceKind, Instance, InstanceFile, RecordError,
     adapters::sqlite::{content_rows, instance_rows},
 };
 use crate::state::{DirectoryInfo, ModLoader, ProjectType, ReleaseChannel};
@@ -569,23 +569,24 @@ impl Content {
             None => super::embedded::infer_project_type_path(path).await?,
         };
         let stored_file = self.content_store.import_file(path).await?;
-        self.install_stored_file(
-            instance_id,
-            InstallContent {
-                requested_path: &format!(
-                    "{}/{}",
-                    self.content_folder(instance_id, project_type).await?,
-                    file_name
-                ),
-                stored_file: &stored_file,
-                project_type,
-                source_kind: ContentSourceKind::Local,
-                origin: None,
-                enabled_override: None,
-                previous_path: None,
-            },
-        )
-        .await
+        Ok(self
+            .install_stored_file(
+                instance_id,
+                InstallContent {
+                    requested_path: &format!(
+                        "{}/{}",
+                        self.content_folder(instance_id, project_type).await?,
+                        file_name
+                    ),
+                    stored_file: &stored_file,
+                    project_type,
+                    source_kind: ContentSourceKind::Local,
+                    origin: None,
+                    enabled_override: None,
+                    previous_path: None,
+                },
+            )
+            .await?)
     }
 
     pub(crate) async fn add_project_bytes(
@@ -617,28 +618,29 @@ impl Content {
             }
         }
         let stored_file = self.content_store.store_bytes(bytes).await?;
-        self.install_stored_file(
-            instance_id,
-            InstallContent {
-                requested_path: &format!(
-                    "{}/{}",
-                    self.content_folder(instance_id, project_type).await?,
-                    file_name
-                ),
-                stored_file: &stored_file,
-                project_type,
-                source_kind,
-                origin: project_id.zip(version_id).map(
-                    |(project_id, version_id)| ContentOrigin {
-                        project_id,
-                        version_id,
-                    },
-                ),
-                enabled_override: None,
-                previous_path: None,
-            },
-        )
-        .await
+        Ok(self
+            .install_stored_file(
+                instance_id,
+                InstallContent {
+                    requested_path: &format!(
+                        "{}/{}",
+                        self.content_folder(instance_id, project_type).await?,
+                        file_name
+                    ),
+                    stored_file: &stored_file,
+                    project_type,
+                    source_kind,
+                    origin: project_id.zip(version_id).map(
+                        |(project_id, version_id)| ContentOrigin {
+                            project_id,
+                            version_id,
+                        },
+                    ),
+                    enabled_override: None,
+                    previous_path: None,
+                },
+            )
+            .await?)
     }
 
     /// The folder content of `project_type` goes in. A server keeps datapacks in its world, which
@@ -825,7 +827,7 @@ pub(super) async fn upsert_entry_for_file(
     version_id: Option<&str>,
     source_kind: ContentSourceKind,
     tx: &mut rsfx::sql::Transaction<sqlx::Sqlite>,
-) -> crate::Result<()> {
+) -> Result<(), RecordError> {
     content_rows::upsert_content_entry_from_parts(
         content_rows::UpsertContentEntry {
             instance_id: &scope.instance.id,

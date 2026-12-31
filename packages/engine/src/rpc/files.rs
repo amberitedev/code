@@ -24,12 +24,10 @@ use super::engine_rpcs::{
     ZipInstanceFilesError,
 };
 use super::shared::{die, fail};
-use super::{
-    EngineRpcs, Handlers, defect, input_reason, reason, streams, unary,
-};
+use super::{EngineRpcs, Handlers, defect, reason, streams, unary};
 use crate::instance;
 use crate::instances::IconError;
-use crate::instances::content::infer_project_type_path;
+use crate::instances::content::{ProjectTypeError, infer_project_type_path};
 
 import!({
     ExtractDryRunResult, InstanceFileItem, InstanceFileStat, InstanceUpload, InvalidIcon, NoIcon,
@@ -284,11 +282,12 @@ impl Handlers {
             // Read here: a file the engine cannot read as content is the caller's.
             let kind =
                 infer_project_type_path(&path).await.map_err(|error| {
-                    match input_reason(&error) {
-                        Some(reason) => {
-                            fail(UnreadableContent { path: name, reason })
-                        }
-                        None => defect(error),
+                    match error {
+                        ProjectTypeError::Io(error) => defect(error),
+                        unreadable => fail(UnreadableContent {
+                            path: name,
+                            reason: reason(&crate::Error::from(unreadable)),
+                        }),
                     }
                 })?;
             instance::add_project_from_path(

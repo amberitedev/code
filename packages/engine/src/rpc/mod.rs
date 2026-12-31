@@ -34,7 +34,7 @@ use self::shared::{die, fail};
 use crate::failure::defect;
 use crate::state::instances::adapters::sqlite::instance_rows;
 use crate::{
-    Engine, EngineRpcs, ErrorKind,
+    Engine, EngineRpcs,
     access::{Access, Caller},
     engine_rpcs, kinds,
 };
@@ -403,15 +403,6 @@ pub(crate) fn failure_kind(error: &crate::Error) -> EngineFailureKind {
         "pool_files_unavailable" => EngineFailureKind::FilesUnavailable,
         _ => EngineFailureKind::Internal,
     }
-}
-
-/// What an `InputError` says is wrong with what the caller sent, if `error` holds one. Upstream
-/// also raises `InputError` for its own failures, so only a call whose every `InputError` is about
-/// its input may call this invalid input.
-fn input_reason(error: &crate::Error) -> Option<String> {
-    crate::error_kinds(error)
-        .any(|kind| matches!(kind, ErrorKind::InputError(_)))
-        .then(|| reason(error))
 }
 
 /// What `error` says, as a sentence for the person reading it.

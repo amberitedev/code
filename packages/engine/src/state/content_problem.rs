@@ -1,5 +1,8 @@
-/// What a content call fails with that its caller can act on. It rides on an error as context,
-/// and `error.downcast_ref::<ContentProblem>()` finds it again. Any other failure is a bug.
+use crate::instances::InstanceError;
+use crate::instances::content::ContentError;
+
+/// What a content call fails with that its caller can act on: [`ContentProblem::of`] finds it in an
+/// error. Any other failure is a bug.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum ContentProblem {
     #[error("content in a quarantined instance cannot be changed")]
@@ -28,4 +31,14 @@ pub enum ContentProblem {
     NotAnAddon,
     #[error("the server follows a shared instance")]
     FollowsShare,
+}
+
+impl ContentProblem {
+    pub(crate) fn of(error: &crate::Error) -> Option<Self> {
+        match (error.downcast_ref(), error.downcast_ref()) {
+            (Some(ContentError::Problem(problem)), _)
+            | (_, Some(InstanceError::Content(problem))) => Some(*problem),
+            _ => error.downcast_ref().copied(),
+        }
+    }
 }

@@ -1,10 +1,10 @@
-use super::Content;
+use super::{Content, ContentError};
 use crate::state::content_store::{
     FileContent, InstanceFileStatus, InstanceFileStorage, content_file_path,
     file_path_on_disk,
 };
 use crate::state::instances::adapters::{filesystem, sqlite};
-use crate::state::instances::{Instance, InstanceFile};
+use crate::state::instances::{Instance, InstanceFile, RecordError};
 use crate::state::{InstanceInstallStage, ModLoader, ProjectType};
 use crate::util::server_files;
 use chrono::Utc;
@@ -19,13 +19,11 @@ impl Content {
     pub(crate) async fn sync_content_files(
         &self,
         instance_id: &str,
-    ) -> crate::Result<Vec<InstanceFile>> {
+    ) -> Result<Vec<InstanceFile>, ContentError> {
         let instance =
             sqlite::instance_rows::get_instance_by_id(instance_id, &self.pool)
                 .await?
-                .ok_or(crate::ErrorKind::InputError(
-                    "unknown instance".to_string(),
-                ))?;
+                .ok_or(RecordError::NoInstance)?;
 
         self.sync_instance_content_files(&instance).await
     }
@@ -33,7 +31,7 @@ impl Content {
     pub(crate) async fn sync_instance_content_files(
         &self,
         instance: &Instance,
-    ) -> crate::Result<Vec<InstanceFile>> {
+    ) -> Result<Vec<InstanceFile>, ContentError> {
         if instance.kind.is_server() {
             return self.sync_server_content_files(instance).await;
         }
@@ -361,7 +359,7 @@ impl Content {
                     );
                 }
             }
-            Ok::<_, crate::Error>(stored)
+            Ok::<_, ContentError>(stored)
         })
         .await?;
     if changed {
@@ -381,7 +379,7 @@ impl Content {
         instance: &Instance,
         file: &InstanceFile,
         binding: &InstanceFileStorage,
-    ) -> crate::Result<bool> {
+    ) -> Result<bool, ContentError> {
         Ok(
             match self
                 .content_store
@@ -405,7 +403,7 @@ impl Content {
     pub(crate) async fn reconcile_instance_renames(
         &self,
         instance: &Instance,
-    ) -> crate::Result<bool> {
+    ) -> Result<bool, ContentError> {
         let files =
             sqlite::content_rows::get_instance_files(&instance.id, &self.pool)
                 .await?;
@@ -532,7 +530,7 @@ impl Content {
                         &mut *tx,
                     )
                     .await?;
-                    Ok::<_, crate::Error>(())
+                    Ok::<_, ContentError>(())
                 })
                 .await?;
             changed = true;
@@ -570,7 +568,7 @@ impl Content {
             crate::state::content_store::InstanceFileStorage,
         >,
         scanned: &[filesystem::ScannedContentFile],
-    ) -> crate::Result<bool> {
+    ) -> Result<bool, ContentError> {
         let mut renames = Vec::new();
         for scanned in scanned {
             let canonical = scanned.relative_path.trim_end_matches(".disabled");
@@ -635,7 +633,7 @@ impl Content {
                     .await?;
                 }
             }
-            Ok::<_, crate::Error>(())
+            Ok::<_, ContentError>(())
         })
         .await?;
         Ok(true)
@@ -654,7 +652,7 @@ impl Content {
     async fn sync_server_content_files(
         &self,
         instance: &Instance,
-    ) -> crate::Result<Vec<InstanceFile>> {
+    ) -> Result<Vec<InstanceFile>, ContentError> {
         let changed_paths =
             InstanceContent::with(&instance.id, self, |_content| async move {
                 let loader = sqlite::content_rows::get_applied_content_set(
@@ -698,7 +696,8 @@ impl Content {
                             .collect::<HashMap<_, _>>();
                         (scanned, new_files)
                     })
-                    .await?;
+                    .await
+                    .map_err(std::io::Error::from)?;
                 let on_disk = scanned
                     .iter()
                     .map(|addon| addon.path.as_str())
@@ -766,7 +765,7 @@ impl Content {
             changed_paths.push(file.relative_path.clone());
         }
                         }
-                        Ok::<_, crate::Error>(())
+                        Ok::<_, ContentError>(())
                     })
                     .await?;
                 Ok(changed_paths)

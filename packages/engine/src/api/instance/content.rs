@@ -31,7 +31,7 @@ pub async fn sync_content_files(
     state: &Engine,
     instance_id: &str,
 ) -> crate::Result<Vec<crate::state::instances::InstanceFile>> {
-    state.content.sync_content_files(instance_id).await
+    Ok(state.content.sync_content_files(instance_id).await?)
 }
 
 #[tracing::instrument(skip(state))]

@@ -1,5 +1,6 @@
 //! Theseus error type
 use crate::data::ModLoader;
+use crate::instances::content::{ContentError, ProjectTypeError};
 use crate::instances::files::FilesError;
 use crate::instances::worlds::WorldsError;
 use crate::instances::{IconError, InstanceError};
@@ -392,38 +393,63 @@ impl ErrorKind {
     }
 }
 
-/// `downcast_ref` stops at the outermost kind, so this also yields kinds
-/// further down the chain.
+/// Every kind in `error`. `downcast_ref` stops at the outermost one, and finds none of the host's
+/// inside our own errors.
 pub fn error_kinds(error: &Error) -> impl Iterator<Item = &ErrorKind> {
-    error
-        .downcast_ref::<ErrorKind>()
-        .into_iter()
-        .chain(error.chain().filter_map(|cause| cause.downcast_ref()))
+    [error, host_error(error)].into_iter().flat_map(|error| {
+        error
+            .downcast_ref::<ErrorKind>()
+            .into_iter()
+            .chain(error.chain().filter_map(|cause| cause.downcast_ref()))
+    })
 }
 
-pub fn error_code(error: &Error) -> &'static str {
-    let servers = match error.downcast_ref() {
+/// The host's own failure that one of our errors carries, or else `error`. Such an error is
+/// transparent, so neither `downcast_ref` nor `chain` finds what is inside it.
+fn host_error(error: &Error) -> &Error {
+    match (
+        server_list_error(error),
+        error.downcast_ref(),
+        error.downcast_ref(),
+    ) {
+        (Some(ServerListError::Host(inner)), _, _)
+        | (_, Some(InstanceError::Host(inner)), _)
+        | (_, _, Some(ContentError::Host(inner))) => host_error(inner),
+        _ => error,
+    }
+}
+
+fn server_list_error(error: &Error) -> Option<&ServerListError> {
+    match error.downcast_ref() {
         Some(WorldsError::Servers(error)) => Some(error),
-        _ => error.downcast_ref::<ServerListError>(),
-    };
-    if let Some(ServerListError::Host(error)) = servers {
-        return error_code(error);
+        _ => error.downcast_ref(),
     }
-    if let Some(InstanceError::Host(error)) = error.downcast_ref() {
-        return error_code(error);
-    }
-    let permission_denied = error.chain().any(|cause| {
-        // Transparent, so the chain does not have the error inside it.
-        let io = match cause.downcast_ref() {
+}
+
+/// Every error of the disk in `error`, outermost first.
+pub(crate) fn disk_errors(
+    error: &Error,
+) -> impl Iterator<Item = &std::io::Error> {
+    [error, host_error(error)]
+        .into_iter()
+        .flat_map(Error::chain)
+        .filter_map(|cause| match cause.downcast_ref() {
             Some(copal_run::JavaError::Io(io)) => Some(io),
             _ => cause
                 .downcast_ref::<std::io::Error>()
                 .or_else(|| file_error(cause)),
-        };
-        io.is_some_and(|error| {
-            error.kind() == std::io::ErrorKind::PermissionDenied
         })
-    });
+}
+
+pub fn error_code(error: &Error) -> &'static str {
+    let error = if error.is::<ErrorKind>() {
+        error
+    } else {
+        host_error(error)
+    };
+    let servers = server_list_error(error);
+    let permission_denied = disk_errors(error)
+        .any(|error| error.kind() == std::io::ErrorKind::PermissionDenied);
 
     if error_kinds(error)
         .any(|kind| matches!(kind, ErrorKind::DirectoryMoveFailed))
@@ -469,8 +495,9 @@ pub fn error_code(error: &Error) -> &'static str {
         record_error_code(error)
     } else if let Some(FilesError::Records(error)) = error.downcast_ref() {
         record_error_code(error)
+    } else if let Some(ContentError::Records(error)) = error.downcast_ref() {
+        record_error_code(error)
     } else if error.chain().any(|cause| file_error(cause).is_some())
-        || matches!(error.downcast_ref(), Some(InstanceError::Files(_)))
         || matches!(error.downcast_ref(), Some(IconError::Files(_)))
     {
         "filesystem_error"
@@ -480,7 +507,9 @@ pub fn error_code(error: &Error) -> &'static str {
             ServerListError::Damaged(_) => "parse_error",
             _ => "internal_error",
         }
-    } else if error.is::<ZipError>() {
+    } else if error.is::<ZipError>()
+        || matches!(error.downcast_ref(), Some(ProjectTypeError::Archive(_)))
+    {
         "archive_error"
     } else if error.is::<serde::de::value::Error>()
         || error.is::<StripPrefixError>()
@@ -507,14 +536,34 @@ pub fn error_code(error: &Error) -> &'static str {
 fn file_error<'a>(
     error: &'a (dyn std::error::Error + 'static),
 ) -> Option<&'a std::io::Error> {
-    let path = match error.downcast_ref() {
-        Some(FilesError::Io(io)) => return Some(io),
-        Some(FilesError::Path(path)) => Some(path),
+    if let Some(FilesError::Io(io)) = error.downcast_ref() {
+        return Some(io);
+    }
+    if let Some(ProjectTypeError::Io(io)) = error.downcast_ref() {
+        return Some(io);
+    }
+    let path = match (
+        error.downcast_ref(),
+        error.downcast_ref(),
+        error.downcast_ref(),
+    ) {
+        (Some(FilesError::Path(path)), _, _)
+        | (_, Some(InstanceError::Path(path)), _)
+        | (_, _, Some(ContentError::Path(path))) => Some(path),
         _ => error.downcast_ref(),
     };
-    match path {
-        Some(PathError::Io(io)) => Some(io),
-        _ => None,
+    if let Some(PathError::Io(io)) = path {
+        return Some(io);
+    }
+    let file = match (error.downcast_ref(), error.downcast_ref()) {
+        (Some(InstanceError::Files(file)), _)
+        | (_, Some(ContentError::Files(file))) => file,
+        _ => error.downcast_ref()?,
+    };
+    match file {
+        IOError::IOPathError { source: io, .. } | IOError::IOError(io) => {
+            Some(io)
+        }
     }
 }
 
@@ -628,11 +677,37 @@ mod tests {
         }
     }
 
+    /// Our own errors hide what the host failed with, and a caller still needs it.
     #[test]
-    fn a_java_folder_that_cannot_be_written_is_a_permission_error() {
-        let denied = std::io::Error::from(std::io::ErrorKind::PermissionDenied);
-        let error =
-            Error::new(copal_run::JavaError::Io(denied)).context("Java 21");
-        assert_eq!(error_code(&error), "permission_denied");
+    fn the_hosts_failure_is_found_inside_our_own_errors() {
+        let offline = || Error::new(ErrorKind::ApiIsDownError(1));
+        for error in [
+            Error::new(ContentError::Host(offline())),
+            Error::new(ContentError::Host(offline())).context("adding a mod"),
+            Error::new(InstanceError::Host(
+                ContentError::Host(offline()).into(),
+            )),
+        ] {
+            assert_eq!(error_code(&error), "network_error", "{error:?}");
+            assert!(
+                error_kinds(&error)
+                    .any(|kind| matches!(kind, ErrorKind::ApiIsDownError(_)))
+            );
+        }
+        let paused = Error::new(ContentError::Host(offline()))
+            .context(ErrorKind::InstallPaused);
+        assert_eq!(error_code(&paused), "install_paused");
+    }
+
+    #[test]
+    fn a_denied_file_is_found_inside_our_own_errors() {
+        let denied =
+            || std::io::Error::from(std::io::ErrorKind::PermissionDenied);
+        for error in [
+            Error::new(copal_run::JavaError::Io(denied())).context("Java 21"),
+            Error::new(ProjectTypeError::Io(denied())),
+        ] {
+            assert_eq!(error_code(&error), "permission_denied", "{error:?}");
+        }
     }
 }

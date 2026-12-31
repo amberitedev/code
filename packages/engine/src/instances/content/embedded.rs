@@ -1,9 +1,7 @@
-use super::Content;
-use crate::ErrorKind;
+use super::{Content, ContentError, ProjectTypeError};
 use crate::state::{
     ContentFile, EmbeddedContentMetadata, Instance, ModLoader, ProjectType,
 };
-use anyhow::Context;
 use bytes::Bytes;
 use futures::stream::{self, StreamExt};
 use rsfx::persistence::{Persistable, PrimaryKey};
@@ -56,49 +54,33 @@ enum ModMetadataKind {
 
 pub(crate) async fn infer_project_type_path(
     path: &Path,
-) -> crate::Result<ProjectType> {
+) -> Result<ProjectType, ProjectTypeError> {
     let path = path.to_path_buf();
     tokio::task::spawn_blocking(move || {
-        let mut archive = ZipArchive::new(File::open(path)?).context(
-            ErrorKind::InputError(
-                "unable to infer project type for input file".to_string(),
-            ),
-        )?;
-        infer_project_type(&mut archive)
+        infer_project_type(&mut ZipArchive::new(File::open(path)?)?)
     })
-    .await?
+    .await
+    .map_err(std::io::Error::from)?
 }
 
 pub(crate) fn infer_project_type_bytes(
     bytes: &Bytes,
-) -> crate::Result<ProjectType> {
-    let mut archive = ZipArchive::new(Cursor::new(&**bytes)).context(
-        ErrorKind::InputError(
-            "unable to infer project type for input file".to_string(),
-        ),
-    )?;
-    infer_project_type(&mut archive)
+) -> Result<ProjectType, ProjectTypeError> {
+    infer_project_type(&mut ZipArchive::new(Cursor::new(&**bytes))?)
 }
 
 fn inspect_content_file(
     path: &Path,
     loader: ModLoader,
-) -> crate::Result<ArchiveInspection> {
-    let file = File::open(path).context(format!(
-        "could not open content archive {}",
-        path.display()
-    ))?;
-    inspect_content_archive(file, Some(loader))
+) -> Result<ArchiveInspection, ProjectTypeError> {
+    inspect_content_archive(File::open(path)?, Some(loader))
 }
 
 fn inspect_content_archive<R: Read + Seek>(
     reader: R,
     loader: Option<ModLoader>,
-) -> crate::Result<ArchiveInspection> {
-    let mut archive =
-        ZipArchive::new(reader).context(ErrorKind::InputError(
-            "unable to infer project type for input file".to_string(),
-        ))?;
+) -> Result<ArchiveInspection, ProjectTypeError> {
+    let mut archive = ZipArchive::new(reader)?;
     let project_type = infer_project_type(&mut archive)?;
     let (metadata, icon) = match project_type {
         ProjectType::Mod | ProjectType::Plugin => {
@@ -115,7 +97,7 @@ fn inspect_content_archive<R: Read + Seek>(
 
 fn infer_project_type<R: Read + Seek>(
     archive: &mut ZipArchive<R>,
-) -> crate::Result<ProjectType> {
+) -> Result<ProjectType, ProjectTypeError> {
     let mut has_data = false;
     let mut has_shaders = false;
     for name in archive.file_names() {
@@ -139,10 +121,7 @@ fn infer_project_type<R: Read + Seek>(
     } else if has_shaders {
         Ok(ProjectType::ShaderPack)
     } else {
-        Err(ErrorKind::InputError(
-            "unable to infer project type for input file".to_string(),
-        )
-        .into())
+        Err(ProjectTypeError::Unknown)
     }
 }
 
@@ -521,7 +500,7 @@ impl Content {
         instance: &Instance,
         loader: ModLoader,
         files: &[(String, ContentFile)],
-    ) -> crate::Result<HashMap<String, EmbeddedContentMetadata>> {
+    ) -> Result<HashMap<String, EmbeddedContentMetadata>, ContentError> {
         let tracked = crate::state::instances::adapters::sqlite::content_rows::get_instance_files(&instance.id, &self.pool).await?;
         let mut candidates = HashMap::new();
         for (relative_path, file) in files {
