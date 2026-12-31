@@ -15,7 +15,7 @@ import org.objectweb.asm.tree.MethodNode;
 /**
  * Minecraft 1.16 to 1.18.2 sometimes never starts. While it loads its data, each of its threads takes
  * what it finished out of one set, which is not made for more than one thread. When two do that at
- * once the set can stay full, and Minecraft waits for it forever. Gives it a set that is made for it.
+ * once the set may never get empty, and Minecraft waits for that forever. Gives it a set that is made for it.
  */
 final class LoadingTransformer implements ClassFileTransformer {
     private static final String SETS = "com/google/common/collect/Sets";
@@ -32,7 +32,7 @@ final class LoadingTransformer implements ClassFileTransformer {
         try {
             return hook(bytes);
         } catch (Throwable error) {
-            System.err.println("[copal-run] This server may hang while it starts, did not change " + name + ": " + error);
+            System.err.println("[copal-run] Did not check " + name + ", so Minecraft 1.16 to 1.18.2 may hang while it starts: " + error);
             return null;
         }
     }
