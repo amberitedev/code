@@ -104,7 +104,9 @@ pub(crate) async fn finalize_shared_instance_attachment(
         .and_then(|metadata| metadata.shared_instance)
         .filter(|attachment| attachment.role == SharedInstanceRole::Owner)
     {
-        let latest = owner.latest_version == Some(data.version);
+        // An update brings the latest, also when it is newer than the one known here.
+        let latest = data.restore.is_none()
+            || owner.latest_version == Some(data.version);
         if latest {
             keep_applied_files(instance_id, data, state).await?;
         }
@@ -120,7 +122,11 @@ pub(crate) async fn finalize_shared_instance_attachment(
             } else {
                 owner.applied_version
             },
-            owner.latest_version,
+            if latest {
+                Some(data.version)
+            } else {
+                owner.latest_version
+            },
             &state.pool,
         )
         .await?);
@@ -1931,9 +1937,9 @@ mod tests {
         assert_eq!(server.read("config/ops.json").as_deref(), Some("sent"));
     }
 
-    /// Or their next update writes over the configs they edited on this computer.
+    /// Or it is offered again, and writes over the configs they edited on this computer.
     #[tokio::test]
-    async fn an_owners_update_keeps_which_files_it_applied() {
+    async fn an_owners_update_is_recorded_with_its_files() {
         let owner = Member::new(false).await;
         let pool = &owner.engine.pool;
         crate::state::attach_shared_instance(
@@ -1946,10 +1952,10 @@ mod tests {
                 server_manager_name: None,
                 server_manager_icon_url: None,
                 linked_user_id: None,
-                status: ContentSetSyncStatus::UpdateAvailable,
+                status: ContentSetSyncStatus::UpToDate,
                 applied_version: Some(1),
                 applied_backtrack_version: None,
-                latest_version: Some(2),
+                latest_version: Some(1),
             },
             pool,
         )
@@ -1968,6 +1974,11 @@ mod tests {
         )
         .await
         .unwrap();
+        let metadata = crate::state::get_instance(MEMBER, pool).await.unwrap();
+        let attachment = metadata.unwrap().shared_instance.unwrap();
+        assert_eq!(attachment.applied_version, Some(2));
+        assert_eq!(attachment.latest_version, Some(2));
+        assert_eq!(attachment.status, ContentSetSyncStatus::UpToDate);
         let files = || crate::api::instance::all_applied_files(MEMBER, pool);
         assert_eq!(files().await.unwrap().map(|(version, _)| version), Some(2));
 

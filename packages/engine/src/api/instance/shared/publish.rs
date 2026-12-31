@@ -1590,6 +1590,23 @@ pub(super) async fn attach_new_shared_instance(
     Ok(())
 }
 
+/// Whether this computer pushed `version`.
+pub(super) async fn made_here(
+    instance_id: &str,
+    version: &SharedVersion,
+    state: &Engine,
+) -> crate::Result<bool> {
+    let made = pushed_version(
+        &version.manifest.content,
+        &version.manifest.external_files,
+    );
+    Ok(
+        crate::state::shared_instance_pushed_version(instance_id, &state.pool)
+            .await?
+            .is_some_and(|pushed| pushed.contains(&made)),
+    )
+}
+
 /// Fails when the instance is behind `latest`. A version this computer made counts as applied, even
 /// when its push stopped waiting before the Core confirmed it.
 async fn ensure_owner_up_to_date(
@@ -1605,14 +1622,7 @@ async fn ensure_owner_up_to_date(
     {
         return Ok(());
     }
-    let made = pushed_version(
-        &latest.manifest.content,
-        &latest.manifest.external_files,
-    );
-    if crate::state::shared_instance_pushed_version(instance_id, &state.pool)
-        .await?
-        .is_some_and(|pushed| pushed.contains(&made))
-    {
+    if made_here(instance_id, latest, state).await? {
         attachment.applied_version = Some(latest_version);
         attachment.latest_version = Some(latest_version);
         keep_applied(instance_id, latest, state).await?;
