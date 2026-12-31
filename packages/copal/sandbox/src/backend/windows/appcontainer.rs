@@ -197,6 +197,8 @@ fn spawn(
     let identity_text = identity.to_text()?;
     let label = label_sid(&command)?;
     let label_text = label.to_text()?;
+    // No folder is given to it. It tells this run from another one with the same label.
+    let run = Sid::of_capability(format!("sandbox.run.{}", Uuid::new_v4()))?;
     let acl_ledger = AppliedAclLedger::open(&identity_text)
         .context("opening AppContainer ACL ledger")?;
 
@@ -278,10 +280,10 @@ fn spawn(
         })
         .collect::<Vec<_>>();
 
-    capabilities.push(SID_AND_ATTRIBUTES {
-        Sid: label.as_psid(),
+    capabilities.extend([&label, &run].map(|sid| SID_AND_ATTRIBUTES {
+        Sid: sid.as_psid(),
         Attributes: SE_GROUP_ENABLED as u32,
-    });
+    }));
 
     // Ideally we could just add the appcontainer's sid to winsta0 directly,
     // but for some reason this triggers a bug in chrome.
@@ -613,6 +615,7 @@ fn spawn(
             name: name.into_owned(),
             identity: identity_text,
             label: label_text,
+            run: run.to_text()?,
             acl_instance_id,
             users_folder,
             relay: saved_relay,
@@ -620,11 +623,18 @@ fn spawn(
     };
     let handle = WindowsSandboxHandle::of(&saved);
     let helpers = Helpers {
-        _drag_intercept: child.id().and_then(|process| {
-            start_drag_intercept(process, &saved.windows.name, handle.clone())
-        }),
+        _drag_intercept: child
+            .process()
+            .and_then(|process| {
+                DragInterceptHandle::start(
+                    process,
+                    &saved.windows.name,
+                    handle.clone(),
+                )
+            })
+            .inspect_err(warn_of_no_drops)
+            .ok(),
         _relay: relay,
-        _process: None,
     };
 
     let mut child = crate::SandboxChild {
@@ -669,13 +679,14 @@ pub(crate) fn resume(
         _ => None,
     };
     let helpers = Helpers {
-        _drag_intercept: start_drag_intercept(
-            process.id(),
+        _drag_intercept: DragInterceptHandle::start(
+            running,
             name,
             handle.clone(),
-        ),
+        )
+        .inspect_err(warn_of_no_drops)
+        .ok(),
         _relay: relay,
-        _process: Some(running),
     };
     Ok((SandboxHandle::AppContainer(handle), helpers))
 }
@@ -740,18 +751,8 @@ fn run_elevated(
     Ok(())
 }
 
-fn start_drag_intercept(
-    process: u32,
-    name: &str,
-    sandbox: WindowsSandboxHandle,
-) -> Option<DragInterceptHandle> {
-    match DragInterceptHandle::start(process, name, sandbox) {
-        Ok(handle) => Some(handle),
-        Err(err) => {
-            tracing::error!("unable to start drag intercept: {err:#}");
-            None
-        }
-    }
+fn warn_of_no_drops(err: &anyhow::Error) {
+    tracing::error!("unable to start drag intercept: {err:#}");
 }
 
 /// The part of a [`SavedSandbox`] that only Windows has.
@@ -761,13 +762,22 @@ pub struct SavedAppContainer {
     name: String,
     identity: String,
     label: String,
+    run: String,
     acl_instance_id: Uuid,
     users_folder: PathBuf,
     relay: Option<SavedRelay>,
 }
 
-#[cfg(test)]
 impl SavedAppContainer {
+    pub(crate) fn end_all(&self) {
+        let ended =
+            Sid::parse(&self.run).and_then(|run| super::lock::end_all(&run));
+        if let Err(err) = ended {
+            tracing::warn!("unable to end what a sandbox started: {err:#}");
+        }
+    }
+
+    #[cfg(test)]
     pub(super) fn open(&self) -> Result<Option<OwnedHandle>> {
         self.process.open()
     }
@@ -776,16 +786,12 @@ impl SavedAppContainer {
 /// What runs in this program for a sandbox. The sandbox runs on without it.
 #[derive(Debug)]
 pub struct Helpers {
-    /// Must be dropped before the process is closed, as its ID can be reused after that.
     _drag_intercept: Option<DragInterceptHandle>,
     _relay: Option<tokio::task::JoinSet<()>>,
-    /// Missing when a child holds it.
-    _process: Option<OwnedHandle>,
 }
 
 #[derive(Debug)]
 pub(crate) struct AppContainerChild {
-    /// Must be dropped before `child`, which holds the process.
     _helpers: Helpers,
     child: WindowsChild,
 }

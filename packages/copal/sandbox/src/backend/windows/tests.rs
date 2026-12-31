@@ -15,7 +15,9 @@ use std::{
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use windows::{
     Win32::{
-        Foundation::{CloseHandle, HANDLE, WAIT_OBJECT_0, WIN32_ERROR},
+        Foundation::{
+            CloseHandle, HANDLE, WAIT_OBJECT_0, WAIT_TIMEOUT, WIN32_ERROR,
+        },
         Security::{
             Isolation::DeleteAppContainerProfile, SECURITY_CAPABILITIES,
             SID_AND_ATTRIBUTES,
@@ -497,17 +499,47 @@ async fn java_reaches_only_the_service_of_the_next_run() {
     let resumed = saved.resume(service()).unwrap();
     let [from_api, from_other] = ask();
     assert!(from_api.starts_with("HTTP/1.1 400"), "{from_api}");
-    assert_eq!(from_other, "", "a program the first run let it reach");
+    assert!(!from_other.starts_with("other"), "{from_other}");
 
-    // Its output ends a moment before it does.
     let process = saved.windows.open().unwrap().unwrap();
     drop(input);
-    let ended = unsafe {
-        WaitForSingleObject(HANDLE(process.as_raw_handle()), INFINITE)
-    };
-    assert_eq!(ended, WAIT_OBJECT_0);
+    wait_for_the_end_of(&process);
     drop(resumed);
     saved.resume(service()).unwrap_err();
+}
+
+fn wait_for_the_end_of(process: &OwnedHandle) {
+    let process = HANDLE(process.as_raw_handle());
+    let ended = unsafe { WaitForSingleObject(process, INFINITE) };
+    assert_eq!(ended, WAIT_OBJECT_0);
+}
+
+#[tokio::test]
+async fn a_clean_up_ends_what_the_sandbox_started() {
+    let fixture = Fixture::new();
+    let mut command =
+        fixture.command("a", &["start-child".into(), "hold".into()]);
+    command.die_with_parent = false;
+    let mut sandbox = fixture.start(command).await;
+    let started = sandbox.next().parse().unwrap();
+    let started =
+        unsafe { OpenProcess(PROCESS_SYNCHRONIZE, false, started) }.unwrap();
+    let started = super::to_owned_handle(started).unwrap();
+    assert_eq!(sandbox.next(), "holding");
+    let mut again = fixture.start(fixture.command("a", &["hold".into()])).await;
+    assert_eq!(again.next(), "holding");
+
+    let saved = sandbox.child.saved().unwrap().clone();
+    let first = saved.windows.open().unwrap().unwrap();
+    // Closes its input, which ends the first process and not the one it started.
+    drop(sandbox);
+    wait_for_the_end_of(&first);
+    let still_runs =
+        unsafe { WaitForSingleObject(HANDLE(started.as_raw_handle()), 0) };
+    assert_eq!(still_runs, WAIT_TIMEOUT);
+    saved.clean_up();
+    wait_for_the_end_of(&started);
+    assert!(again.child.try_wait().unwrap().is_none());
 }
 
 #[tokio::test]

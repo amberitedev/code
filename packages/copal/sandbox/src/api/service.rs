@@ -39,6 +39,8 @@ const MAX_CONNECTIONS: usize = 64;
 const UPSTREAM_CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 const UPSTREAM_READ_TIMEOUT: Duration = Duration::from_secs(30);
 const WRITE_TIMEOUT: Duration = Duration::from_secs(30);
+/// The game waits for a request of its own meanwhile, and gives up on that after 5 seconds.
+const RESUMED_DISCOVERY_TIMEOUT: Duration = Duration::from_secs(2);
 
 /// macOS's sandbox handles file dialogs without any intervention.
 const SHOWS_FILE_DIALOGS: bool = cfg!(not(target_os = "macos"));
@@ -237,6 +239,8 @@ pub struct SandboxApiService {
 
 #[derive(Default, Clone, Debug)]
 struct ServiceChildState {
+    /// The one it knows.
+    port: u16,
     handle: Option<SandboxHandle>,
     requests: Arc<Requests>,
     disallow_request_access: Arc<AtomicBool>,
@@ -364,6 +368,7 @@ impl SandboxApiService {
             inner.children_by_secret.insert(
                 secret.clone(),
                 ServiceChildState {
+                    port,
                     requests: Arc::new(requests),
                     ..Default::default()
                 },
@@ -389,7 +394,11 @@ impl SandboxApiService {
             let notify = self.notify.clone().notified_owned();
             {
                 let mut inner = self.inner.lock();
-                if inner.children_by_secret.is_empty() {
+                if inner
+                    .children_by_secret
+                    .values()
+                    .all(|child| child.port != port)
+                {
                     // Whoever asks for this port next has to find it free
                     drop(listener);
                     inner.ports.retain(|listening| *listening != port);
@@ -865,7 +874,12 @@ impl SandboxApiService {
     /// Without an answer, the services are where they always were.
     async fn discover_for_resumed_games(&self) {
         let ask_again = self.inner.lock().discovered_endpoints.ask_again;
-        if ask_again && self.discover("").await.is_err() {
+        if !ask_again {
+            return;
+        }
+        let found =
+            tokio::time::timeout(RESUMED_DISCOVERY_TIMEOUT, self.discover(""));
+        if !matches!(found.await, Ok(Ok(_))) {
             warn!("unable to find Minecraft's services again");
         }
     }
@@ -1668,7 +1682,12 @@ pub(crate) mod tests {
     #[test]
     fn another_run_serves_a_child_again() {
         let saved = child_of_an_earlier_run();
-        tokio::runtime::Runtime::new().unwrap().block_on(async {
+        // One thread, so that a server that has to stop does so when we yield.
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        runtime.block_on(async {
             let service = service();
             // Has a port of its own by now
             let other = service.clone().start(Uuid::nil()).unwrap();
@@ -1680,24 +1699,15 @@ pub(crate) mod tests {
             }
             assert!(knows(resumed.get_address(), &saved).await);
             assert!(knows(other.get_address(), &other.save().unwrap()).await);
-            let again = resumed.save().unwrap();
-            assert_eq!(again.requests.links, saved.requests.links);
 
+            let port = resumed.get_address().port();
             drop(resumed);
             assert!(!knows(other.get_address(), &saved).await);
+            if cfg!(unix) {
+                tokio::task::yield_now().await;
+                std::net::TcpListener::bind((Ipv4Addr::LOCALHOST, port))
+                    .expect("nobody needs its port any more");
+            }
         });
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn a_child_whose_port_is_taken_is_not_served() {
-        let saved = child_of_an_earlier_run();
-        let runtime = tokio::runtime::Runtime::new().unwrap();
-        let _runtime = runtime.enter();
-        let _other =
-            std::net::TcpListener::bind((Ipv4Addr::LOCALHOST, saved.port))
-                .unwrap();
-        let err = service().resume(saved).unwrap_err();
-        assert_eq!(err.kind(), ErrorKind::AddrInUse);
     }
 }

@@ -19,6 +19,9 @@ use crate::{
 ///
 /// Keep it where no sandbox can read it, and until the sandbox has ended. Whoever has it can ask the
 /// launcher for what the sandbox may. The real token of the account is not in it.
+///
+/// On Linux and macOS, another sandbox that reaches this computer can take the port of the launcher's
+/// service while no launcher runs. It then hears from this one what is in here about the service.
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct SavedSandbox {
     pub(crate) path_set: ReadWritePathSet,
@@ -47,12 +50,12 @@ impl SavedSandbox {
     /// because anything can have their ports by now. On Linux, files that the player drops or chooses
     /// stay closed too.
     ///
-    /// Has to be called inside of a Tokio runtime.
+    /// Only for one that still runs. Has to be called inside of a Tokio runtime.
     ///
     /// # Errors
     ///
-    /// When it has ended, and on Linux and macOS when another program has the port of the service by
-    /// now. Then a game can't open links or join servers that ask who the player is.
+    /// On Linux and macOS when another program has the port of the service by now. Then a game can't
+    /// open links or join servers that ask who the player is.
     pub fn resume(&self, service: SandboxApiService) -> Result<ResumedSandbox> {
         let api = self
             .api
@@ -75,8 +78,12 @@ impl SavedSandbox {
         self.api.as_ref().map(|api| api.account)
     }
 
-    /// Deletes what a sandbox leaves behind. Only for one that has ended.
+    /// Deletes what a sandbox leaves behind. On Windows it also ends what the sandbox started and left
+    /// running, because the next sandbox takes back its folders. Only for one whose first process has
+    /// ended.
     pub fn clean_up(&self) {
+        #[cfg(windows)]
+        self.windows.end_all();
         remove(&self.leftovers);
     }
 }

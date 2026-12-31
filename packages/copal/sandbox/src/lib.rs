@@ -224,7 +224,7 @@ pub struct SandboxCommand {
     /// work.
     pub is_jvm: bool,
     /// Whether the spawned child should terminate when the parent process
-    /// terminates.
+    /// terminates. macOS has nothing for this, so there it runs on.
     pub die_with_parent: bool,
     /// Default io behaviour for stdin.
     pub stdin: SandboxStdio,
@@ -402,11 +402,7 @@ impl SandboxChild {
     /// This is analogous to [`std::process::Child::kill`].
     pub async fn kill(&mut self) -> Result<()> {
         let res = SandboxChildOp::kill(&mut self.imp).await;
-        if res.is_ok() {
-            self.ended();
-        } else {
-            self.finish();
-        }
+        self.finish();
         res
     }
 

@@ -512,10 +512,6 @@ impl ProcessIdentity {
         })
     }
 
-    pub(super) fn id(self) -> u32 {
-        self.pid
-    }
-
     fn is_alive(self) -> Result<bool> {
         Ok(self.open()?.is_some())
     }

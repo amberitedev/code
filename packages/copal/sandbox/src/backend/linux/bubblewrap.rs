@@ -875,7 +875,7 @@ impl SandboxHandleOp for BubblewrapSandboxHandle {
         }
         let Some(file_sharing) = &self.file_sharing else {
             bail!(
-                "file cannot be shared because file sharing filesystem failed to start"
+                "file cannot be shared because the file sharing filesystem did not start, or ended with the program that started the sandbox"
             );
         };
 

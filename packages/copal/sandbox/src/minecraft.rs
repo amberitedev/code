@@ -84,8 +84,8 @@ pub struct MinecraftCommand {
     pub main_class_args: Vec<SandboxArg>,
     /// Additional environment variables set for the sandboxed process.
     pub extra_environment: BTreeMap<SandboxArg, SandboxArg>,
-    /// Whether the game ends when this program does, without saving its world. If not, keep
-    /// [`SandboxChild::saved`].
+    /// Whether the game ends when this program does, without saving its world. If not, and always on
+    /// macOS, keep [`SandboxChild::saved`].
     pub die_with_parent: bool,
     /// Default io behaviour for stdin.
     pub stdin: SandboxStdio,

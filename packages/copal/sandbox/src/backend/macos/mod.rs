@@ -177,7 +177,8 @@ fn spawn(
         on_finish: command.on_finish,
         leftovers,
         handle: resume(&saved),
-        saved: (!command.die_with_parent).then_some(saved),
+        // Nothing on macOS ends it with this program, whatever `die_with_parent` says.
+        saved: Some(saved),
         imp: SandboxChild::Macos(MacosChild { child }),
     };
 

@@ -436,6 +436,7 @@ async fn its_process_group_is_the_whole_sandbox() {
     assert!(!sandbox.child.wait().await.unwrap().success());
 }
 
+#[cfg(unix)]
 #[cfg_attr(target_os = "linux", ignore = "needs `bwrap` and `xdg-dbus-proxy`")]
 #[tokio::test]
 async fn what_it_leaves_behind_stays_until_it_has_ended() {
@@ -451,7 +452,7 @@ async fn what_it_leaves_behind_stays_until_it_has_ended() {
     } = sandbox;
     let saved = child.saved().unwrap().clone();
     drop(child);
-    assert_eq!(saved.leftovers.is_empty(), cfg!(windows));
+    assert!(!saved.leftovers.is_empty());
     assert!(saved.leftovers.iter().all(|path| path.exists()));
 
     drop(stdin);
