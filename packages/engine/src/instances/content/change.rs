@@ -1,5 +1,5 @@
-use super::install::{ContentScope, upsert_entry_for_file};
-use super::{Content, ContentError, FileStamp};
+use super::entries::{ContentScope, upsert_entry_for_file};
+use super::{ContentError, ContentFiles, FileStamp};
 use crate::state::content_store::{
     FileChangeRequest, FileContent, InstanceFileStatus, StoredFileHandle,
     content_file_path,
@@ -69,7 +69,7 @@ struct PendingContentChange {
 }
 
 pub(super) struct InstanceContent<'a> {
-    content: &'a Content,
+    content: &'a ContentFiles,
     instance: crate::state::Instance,
     content_set_id: Option<String>,
 }
@@ -79,7 +79,7 @@ impl<'a> InstanceContent<'a> {
     /// files until it ends.
     pub(super) async fn with<T, F>(
         instance_id: &str,
-        content: &'a Content,
+        content: &'a ContentFiles,
         work: impl FnOnce(Self) -> F,
     ) -> Result<T, ContentError>
     where
@@ -626,7 +626,7 @@ impl<'a> InstanceContent<'a> {
     }
 }
 
-impl Content {
+impl ContentFiles {
     pub async fn install_stored_file(
         &self,
         instance_id: &str,

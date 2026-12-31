@@ -37,6 +37,7 @@ pub mod instances;
 mod kinds;
 mod launcher;
 pub mod modrinth;
+pub mod modrinth_content;
 pub mod rpc;
 mod saved;
 

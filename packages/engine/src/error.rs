@@ -435,6 +435,15 @@ fn store_error<'a>(
     }
 }
 
+fn project_type_error<'a>(
+    error: &'a (dyn std::error::Error + 'static),
+) -> Option<&'a ProjectTypeError> {
+    match error.downcast_ref() {
+        Some(ContentError::ProjectType(error)) => Some(error),
+        _ => error.downcast_ref(),
+    }
+}
+
 /// Every error of the disk in `error`, outermost first.
 pub(crate) fn disk_errors(
     error: &Error,
@@ -521,7 +530,10 @@ pub fn error_code(error: &Error) -> &'static str {
             _ => "internal_error",
         }
     } else if error.is::<ZipError>()
-        || matches!(error.downcast_ref(), Some(ProjectTypeError::Archive(_)))
+        || matches!(
+            error.chain().find_map(project_type_error),
+            Some(ProjectTypeError::Archive(_))
+        )
     {
         "archive_error"
     } else if error.is::<serde::de::value::Error>()
@@ -555,7 +567,7 @@ fn file_error<'a>(
     {
         return Some(io);
     }
-    if let Some(ProjectTypeError::Io(io)) = error.downcast_ref() {
+    if let Some(ProjectTypeError::Io(io)) = project_type_error(error) {
         return Some(io);
     }
     let path = match (
@@ -726,7 +738,7 @@ mod tests {
             || std::io::Error::from(std::io::ErrorKind::PermissionDenied);
         for error in [
             Error::new(copal_run::JavaError::Io(denied())).context("Java 21"),
-            Error::new(ProjectTypeError::Io(denied())),
+            Error::new(ContentError::ProjectType(denied().into())),
         ] {
             assert_eq!(error_code(&error), "permission_denied", "{error:?}");
         }

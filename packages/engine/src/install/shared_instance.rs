@@ -369,22 +369,28 @@ async fn apply_shared_instance_changes(
 
     for project in plan.changes.project_removals {
         state
-            .content
+            .content_files
             .remove_project(instance_id, &project.item)
             .await?;
     }
 
     for path in plan.changes.file_removals {
-        state.content.remove_project(instance_id, &path).await?;
+        state
+            .content_files
+            .remove_project(instance_id, &path)
+            .await?;
     }
 
     for path in plan.modpack_removals {
-        state.content.remove_project(instance_id, &path).await?;
+        state
+            .content_files
+            .remove_project(instance_id, &path)
+            .await?;
     }
 
     for (path, enabled) in plan.modpack_toggles {
         state
-            .content
+            .content_files
             .toggle_disable_project(instance_id, &path, Some(enabled))
             .await?;
     }
@@ -693,7 +699,7 @@ async fn ensure_shared_instance_additions_enabled(
             });
         if desired && (!entry.enabled || !file.enabled || file.missing) {
             state
-                .content
+                .content_files
                 .toggle_disable_project(
                     instance_id,
                     &file.relative_path,
@@ -1014,11 +1020,14 @@ async fn install_shared_instance_additions(
         ));
     }
     for path in changes.removals {
-        state.content.remove_project(instance_id, &path).await?;
+        state
+            .content_files
+            .remove_project(instance_id, &path)
+            .await?;
     }
     for (path, enabled) in changes.toggles {
         state
-            .content
+            .content_files
             .toggle_disable_project(instance_id, &path, Some(enabled))
             .await?;
     }
@@ -1108,7 +1117,7 @@ async fn remove_existing_shared_instance_content(
     for file in files.into_values() {
         if managed_ids.contains(&file.id) {
             state
-                .content
+                .content_files
                 .remove_project(instance_id, &file.relative_path)
                 .await?;
         }
@@ -1369,7 +1378,7 @@ async fn install_shared_instance_mod(
         Box::pin(std::future::ready(Ok(())))
     };
     let project = state
-        .content
+        .modrinth_content
         .download_project_version_with_progress(
             instance_id,
             install.version_id,
@@ -1381,7 +1390,7 @@ async fn install_shared_instance_mod(
     downloaded.add(size.saturating_sub(counted.load(Ordering::Relaxed)));
 
     let new_path = state
-        .content
+        .modrinth_content
         .add_downloaded_project_version(
             instance_id,
             project,
@@ -1392,7 +1401,7 @@ async fn install_shared_instance_mod(
         && current.item != new_path
     {
         state
-            .content
+            .content_files
             .remove_project(instance_id, &current.item)
             .await?;
     }
@@ -1483,7 +1492,7 @@ async fn install_shared_instance_external_file(
     )?;
 
     state
-        .content
+        .content_files
         .add_project_bytes(
             instance_id,
             &file.file_name,

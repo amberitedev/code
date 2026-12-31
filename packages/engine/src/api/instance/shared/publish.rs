@@ -401,12 +401,12 @@ pub(super) async fn collect_publish_snapshot(
         .instances_dir()
         .join(&metadata.instance.path);
     state
-        .content
+        .modrinth_content
         .read_linked_modpack(&metadata.instance.id)
         .await?;
     let (items, shared_files) = if CONFIG_SYNC_ENABLED {
         tokio::try_join!(
-            state.content.list_content(
+            state.modrinth_content.list_content(
                 &metadata.instance.id,
                 None,
                 Freshness::Any
@@ -419,7 +419,7 @@ pub(super) async fn collect_publish_snapshot(
     } else {
         (
             state
-                .content
+                .modrinth_content
                 .list_content(&metadata.instance.id, None, Freshness::Any)
                 .await?,
             Vec::new(),
@@ -431,7 +431,7 @@ pub(super) async fn collect_publish_snapshot(
     if modpack_id.is_some()
         || matches!(metadata.link, InstanceLink::SharedInstance { .. })
     {
-        let managed = state.content.list_linked_modpack_content(
+        let managed = state.modrinth_content.list_linked_modpack_content(
             &metadata.instance.id,
             None,
             Freshness::Any,

@@ -1,4 +1,4 @@
-use super::{Content, ContentError};
+use super::{ContentError, ContentFiles};
 use crate::state::content_store::{
     FileContent, InstanceFileStatus, InstanceFileStorage, content_file_path,
     file_path_on_disk,
@@ -15,7 +15,7 @@ use uuid::Uuid;
 
 use super::change::{ContentChange, ContentChangeResult, InstanceContent};
 
-impl Content {
+impl ContentFiles {
     pub(crate) async fn sync_content_files(
         &self,
         instance_id: &str,
@@ -558,7 +558,7 @@ fn is_content_unchanged(
         && candidate.missing == previous.missing
 }
 
-impl Content {
+impl ContentFiles {
     pub(super) async fn normalize_legacy_content_files(
         &self,
         instance: &Instance,
@@ -646,7 +646,7 @@ pub(crate) fn project_type_for_file(
     filesystem::project_type_from_relative_path(&file.relative_path)
 }
 
-impl Content {
+impl ContentFiles {
     /// A server's addon files on disk, registered so the content routes find them. The rows a pack
     /// install keeps (configs, client-only files, sides) are its own, and are left alone.
     async fn sync_server_content_files(

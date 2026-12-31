@@ -374,7 +374,7 @@ fn queue_content_sync(instance_id: String, state: Arc<Engine>) {
                 {
                     *queued = false;
                 }
-                state.content.sync_content_files(&instance_id).await?;
+                state.content_files.sync_content_files(&instance_id).await?;
                 Ok(true)
             }
             .await;

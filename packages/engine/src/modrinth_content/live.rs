@@ -1,4 +1,4 @@
-use super::Content;
+use super::ModrinthContent;
 use super::list;
 use crate::saved::Freshness;
 use crate::state::{ContentSourceKind as Source, ProjectType as Kind};
@@ -7,7 +7,7 @@ rsfx::import!({
     ContentRow, ContentSourceKind, EmbeddedMetadata, ProjectType
 } from "@amberite/contracts/engine");
 
-impl Content {
+impl ModrinthContent {
     /// The instance's content outside its linked modpack, by Modrinth ids, as its live list holds it.
     pub(crate) async fn list_content_rows(
         &self,
@@ -23,6 +23,7 @@ impl Content {
             )
             .await?;
         let embedded_metadata = self
+            .files
             .resolve_embedded_content_metadata(
                 &resolved.instance,
                 resolved.content_set.loader,

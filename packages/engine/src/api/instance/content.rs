@@ -31,7 +31,7 @@ pub async fn sync_content_files(
     state: &Engine,
     instance_id: &str,
 ) -> crate::Result<Vec<crate::state::instances::InstanceFile>> {
-    Ok(state.content.sync_content_files(instance_id).await?)
+    Ok(state.content_files.sync_content_files(instance_id).await?)
 }
 
 #[tracing::instrument(skip(state))]
@@ -39,7 +39,7 @@ pub async fn list_content_sets(
     state: &Engine,
     instance_id: &str,
 ) -> crate::Result<Vec<ContentSet>> {
-    crate::instances::content::list_content_sets(instance_id, &state.pool).await
+    crate::modrinth_content::list_content_sets(instance_id, &state.pool).await
 }
 
 #[tracing::instrument(skip(state))]
@@ -49,7 +49,7 @@ pub async fn get_projects(
     freshness: Freshness,
 ) -> crate::Result<DashMap<String, ContentFile>> {
     state
-        .content
+        .modrinth_content
         .get_content_projects(instance_id, None, freshness)
         .await
 }
@@ -60,7 +60,7 @@ pub async fn get_installed_project_ids(
     instance_id: &str,
 ) -> crate::Result<Vec<String>> {
     state
-        .content
+        .modrinth_content
         .get_installed_project_ids_for_instance(instance_id, None)
         .await
 }
@@ -72,7 +72,7 @@ pub async fn get_install_candidates(
     project_type: ProjectType,
     targets: Vec<InstanceInstallTarget>,
 ) -> crate::Result<Vec<InstanceInstallCandidate>> {
-    crate::instances::content::get_instance_install_candidates(
+    crate::modrinth_content::get_instance_install_candidates(
         project_id,
         project_type,
         &targets,
@@ -97,9 +97,11 @@ pub fn watch_content(
                     instance_rows::get_instance_path_by_id(&id, &engine.pool)
                         .await?;
                 match path {
-                    Some(_) => {
-                        engine.content.list_content_rows(&id).await.map(Some)
-                    }
+                    Some(_) => engine
+                        .modrinth_content
+                        .list_content_rows(&id)
+                        .await
+                        .map(Some),
                     None => Ok(None),
                 }
             }
@@ -112,7 +114,10 @@ pub async fn refresh_content_updates(
     state: &Engine,
     instance_id: &str,
 ) -> crate::Result<()> {
-    state.content.refresh_content_updates(instance_id).await
+    state
+        .modrinth_content
+        .refresh_content_updates(instance_id)
+        .await
 }
 
 #[tracing::instrument(skip(state))]
@@ -122,7 +127,7 @@ pub async fn get_linked_modpack_content(
     freshness: Freshness,
 ) -> crate::Result<Vec<ContentItem>> {
     state
-        .content
+        .modrinth_content
         .list_linked_modpack_content(instance_id, None, freshness)
         .await
 }
@@ -133,7 +138,7 @@ pub async fn get_linked_modpack_content_counts(
     instance_id: &str,
 ) -> crate::Result<HashMap<ProjectType, u32>> {
     state
-        .content
+        .modrinth_content
         .count_linked_modpack_content(instance_id)
         .await
 }
@@ -145,7 +150,7 @@ pub async fn get_dependencies_as_content_items(
     freshness: Freshness,
 ) -> crate::Result<Vec<ContentItem>> {
     state
-        .content
+        .modrinth_content
         .dependencies_to_content_items(&dependencies, freshness)
         .await
 }
@@ -157,7 +162,7 @@ pub async fn get_linked_modpack_info(
     freshness: Freshness,
 ) -> crate::Result<Option<LinkedModpackInfo>> {
     state
-        .content
+        .modrinth_content
         .get_linked_modpack_info(instance_id, None, freshness)
         .await
 }

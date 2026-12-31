@@ -98,7 +98,7 @@ pub(crate) async fn prepare_instance_update_backup(
 
                     let result = async {
                         state
-                            .content
+                            .content_files
                             .reconcile_instance_renames(&metadata.instance)
                             .await?;
                         let mut files = content_rows::get_instance_files(

@@ -224,7 +224,7 @@ pub(crate) async fn disabled_project_ids(
     state: &Engine,
 ) -> crate::Result<HashSet<String>> {
     Ok(state
-        .content
+        .content_files
         .list_project_files(instance_id)
         .await?
         .into_iter()
@@ -258,7 +258,7 @@ pub(crate) async fn remove_existing_pack_content(
     }
 
     let disabled_project_ids = state
-        .content
+        .content_files
         .list_project_files(instance_id)
         .await?
         .into_iter()
@@ -313,7 +313,7 @@ async fn remove_pack_content_entries(
     {
         if pack_file_ids.contains(&file.id) {
             state
-                .content
+                .content_files
                 .remove_project(instance_id, &file.relative_path)
                 .await?;
         }
@@ -331,13 +331,13 @@ pub(crate) async fn restore_disabled_projects(
         return Ok(());
     }
 
-    for file in state.content.list_project_files(instance_id).await? {
+    for file in state.content_files.list_project_files(instance_id).await? {
         if file.enabled
             && let Some(project_id) = &file.project_id
             && disabled_project_ids.contains(project_id)
         {
             state
-                .content
+                .content_files
                 .toggle_disable_project(
                     instance_id,
                     &file.relative_path,

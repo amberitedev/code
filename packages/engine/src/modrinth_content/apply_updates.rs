@@ -1,4 +1,4 @@
-use super::Content;
+use super::ModrinthContent;
 use crate::ErrorKind;
 use crate::install::{
     ContentUpdateSelection, InstallPhaseDetails, InstallPhaseId,
@@ -87,7 +87,7 @@ struct ResolvedDependency {
     file_size: u64,
 }
 
-impl Content {
+impl ModrinthContent {
     pub(crate) async fn update_project(
         &self,
         instance_id: &str,
@@ -133,12 +133,13 @@ impl Content {
             .await?;
 
         if new_path != project_path {
-            self.rename_project_companion_file(
-                instance_id,
-                project_path,
-                &new_path,
-            )
-            .await?;
+            self.files
+                .rename_project_companion_file(
+                    instance_id,
+                    project_path,
+                    &new_path,
+                )
+                .await?;
         }
 
         Ok(new_path)
@@ -194,7 +195,7 @@ impl Content {
                             )
                             .await?
                             .is_some_and(|file| file.enabled);
-                        self.remove_project(instance_id, path).await?;
+                        self.files.remove_project(instance_id, path).await?;
                     }
                     let new_path = self
                         .add_downloaded_project_version_with_enabled(
@@ -207,12 +208,13 @@ impl Content {
                         .await?;
 
                     if new_path != update.relative_path {
-                        self.rename_project_companion_file(
-                            instance_id,
-                            &update.relative_path,
-                            &new_path,
-                        )
-                        .await?;
+                        self.files
+                            .rename_project_companion_file(
+                                instance_id,
+                                &update.relative_path,
+                                &new_path,
+                            )
+                            .await?;
                     }
                 }
                 DownloadedBulkProject::DependencyAddition(downloaded) => {
@@ -260,7 +262,7 @@ impl BulkDownloadProgress {
     }
 }
 
-impl Content {
+impl ModrinthContent {
     async fn download_planned_projects(
         &self,
         instance_id: &str,
@@ -610,7 +612,7 @@ fn adopt_current_copy(
     }
 }
 
-impl Content {
+impl ModrinthContent {
     async fn bulk_updateable_project_paths(
         &self,
         instance_id: &str,
@@ -711,7 +713,7 @@ async fn is_shared_instance_member(
         .is_some_and(|attachment| attachment.role.is_member()))
 }
 
-impl Content {
+impl ModrinthContent {
     async fn dependency_closure(
         &self,
         root_versions: Vec<Version>,
@@ -776,7 +778,7 @@ fn is_required_dependency(
             && content_set.loader.as_str() == "quilt")
 }
 
-impl Content {
+impl ModrinthContent {
     async fn resolve_dependency_version(
         &self,
         dependency: &Dependency,
