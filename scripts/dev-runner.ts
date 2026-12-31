@@ -573,11 +573,9 @@ function launcherLayer(setup: {
 							}).find((spec) => spec.label === `app:${index}`)!
 							const dataDir = appDataPath(paths, index)
 							NodeFS.mkdirSync(dataDir, { recursive: true })
-							;(await import(fixturesSource(paths, 'downloads.ts'))).fillGameFiles(
-								paths.primary,
-								'app',
-								dataDir,
-							)
+							await (
+								await import(fixturesSource(paths, 'downloads.ts'))
+							).fillGameFiles(paths.primary, 'app', dataDir)
 							// Only now: an App that could not be prepared is not kept for later starts.
 							NodeFS.writeFileSync(paths.stack, `${JSON.stringify(next, null, '\t')}\n`)
 							return {

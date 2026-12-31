@@ -6,7 +6,7 @@ import { describe, expect, it } from 'vite-plus/test'
 import { fillGameFiles, forgetMergedProfiles, keepGameFiles } from './downloads.ts'
 
 describe('game files', () => {
-	it('shares downloads between programs without sharing their folders', () => {
+	it('shares downloads between programs without sharing their files', async () => {
 		const scratch = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), 'fixtures-'))
 		const write = (root: string, path: string, text: string) => {
 			const file = NodePath.join(root, 'meta', path)
@@ -27,11 +27,14 @@ describe('game files', () => {
 			write(first!, 'launcher.json', 'state')
 			// The version profile the engine merged, which its code decides.
 			write(first!, 'versions/1.21.1-21.1.77/1.21.1-21.1.77.json', 'merged')
-			expect(keepGameFiles(scratch, 'app', first!)).toBe(2)
+			expect(await keepGameFiles(scratch, 'app', first!)).toBe(2)
 
 			write(second!, 'versions/1.21.1/client.jar', 'its own')
-			expect(fillGameFiles(scratch, 'app', second!)).toBe(1)
+			expect(await fillGameFiles(scratch, 'app', second!)).toBe(1)
 			expect(read(second!, 'java_versions/21/bin/java')).toBe('java')
+			// A copy of its own: the sandbox changes the permissions of the file, not of one name for it.
+			const java = NodePath.join(second!, 'meta', 'java_versions/21/bin/java')
+			expect(NodeFS.statSync(java).nlink).toBe(1)
 			// A file the program already has is never replaced.
 			expect(read(second!, 'versions/1.21.1/client.jar')).toBe('its own')
 			expect(read(second!, 'install_job_backups/job/instance.json')).toBeUndefined()
@@ -47,7 +50,7 @@ describe('game files', () => {
 			NodeFS.rmSync(NodePath.join(second!, 'meta', 'java_versions'), { recursive: true })
 			expect(read(first!, 'java_versions/21/bin/java')).toBe('java')
 			// An App's downloads never reach a Core, which runs other files.
-			expect(fillGameFiles(scratch, 'core', NodePath.join(scratch, 'core'))).toBe(0)
+			expect(await fillGameFiles(scratch, 'core', NodePath.join(scratch, 'core'))).toBe(0)
 		} finally {
 			NodeFS.rmSync(scratch, { force: true, recursive: true })
 		}
