@@ -1042,7 +1042,50 @@ async fn insert_server(
     Ok(())
 }
 
-/// Changes everything but the kind, which is fixed.
+pub(crate) async fn update_server(
+    instance_id: &str,
+    config: &ServerConfig,
+    tx: &mut Transaction<Sqlite>,
+) -> Result<(), RecordError> {
+    let java_args = config
+        .java_args
+        .as_ref()
+        .map(serde_json::to_string)
+        .transpose()?;
+    let eula_accepted_at = config.eula_accepted_at.map(|at| at.timestamp());
+
+    sqlx::query!(
+        "
+		UPDATE instance_servers
+		SET
+			port = ?,
+			memory_mb = ?,
+			java_args = ?,
+			java_path = ?,
+			auto_start = ?,
+			access_state = ?,
+			priority_order = ?,
+			eula_accepted_at = ?
+		WHERE instance_id = ?
+		",
+        config.port,
+        config.memory_mb,
+        java_args,
+        config.java_path,
+        config.auto_start,
+        config.access_state,
+        config.priority_order,
+        eula_accepted_at,
+        instance_id,
+    )
+    .execute(&mut *tx)
+    .await?;
+
+    Ok(())
+}
+
+/// Changes everything but the kind, which is fixed, and what only a server has
+/// ([`update_server`]).
 pub(crate) async fn update_instance(
     instance: &Instance,
     tx: &mut Transaction<Sqlite>,

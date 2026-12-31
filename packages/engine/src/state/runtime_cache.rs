@@ -326,9 +326,7 @@ impl References {
             .as_ref()
             .map_or(8, |java| java.major_version);
         let selected = context
-            .launch_overrides
-            .java_path
-            .as_deref()
+            .java_path()
             .filter(|path| Path::new(path).is_file())
             .into_iter()
             .chain(java.get(&major).map(|java| java.path.as_str()));

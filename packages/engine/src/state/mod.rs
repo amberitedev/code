@@ -12,7 +12,7 @@ use crate::instances::links::Links;
 use crate::instances::worlds::{LocalServerLists, ServerLists, Worlds};
 pub use crate::instances::{
     AppliedContentSetPatch, CreateInstance, EditInstance,
-    InstanceLaunchOverridesPatch,
+    InstanceLaunchOverridesPatch, ServerConfigPatch,
 };
 use crate::instances::{Icons, Instances};
 use crate::util::fetch::{FetchSemaphore, IoSemaphore};

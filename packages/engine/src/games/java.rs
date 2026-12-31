@@ -105,7 +105,7 @@ impl Games {
         context: &InstanceLaunchContext,
         major: u32,
     ) -> crate::Result<Option<JavaVersion>> {
-        if let Some(path) = &context.launch_overrides.java_path
+        if let Some(path) = context.java_path()
             && let Ok(java) = check_jre(PathBuf::from(path)).await
         {
             return Ok(Some(java));

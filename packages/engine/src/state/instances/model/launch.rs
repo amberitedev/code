@@ -1,5 +1,5 @@
 use crate::state::{
-    ContentSet, Hooks, Instance, InstanceLink, MemorySettings,
+    ContentSet, Hooks, Instance, InstanceKind, InstanceLink, MemorySettings,
     SandboxOverrides, WindowSize,
 };
 use serde::{Deserialize, Serialize};
@@ -122,4 +122,16 @@ pub struct InstanceLaunchContext {
     pub applied_content_set: ContentSet,
     pub link: InstanceLink,
     pub launch_overrides: InstanceLaunchOverrides,
+}
+
+impl InstanceLaunchContext {
+    /// The Java chosen for the instance, if any.
+    pub(crate) fn java_path(&self) -> Option<&str> {
+        match &self.instance.kind {
+            InstanceKind::Client(_) => {
+                self.launch_overrides.java_path.as_deref()
+            }
+            InstanceKind::Server(server) => server.java_path.as_deref(),
+        }
+    }
 }

@@ -1,8 +1,6 @@
 //! A server's memory, JVM flags, and restarts, which the App shows under performance.
 
-use engine::state::{
-    EditInstance, InstanceLaunchOverridesPatch, MemorySettings,
-};
+use engine::state::{EditInstance, ServerConfigPatch};
 use rsfx::rpc::{Failure, RpcContext, RpcServerBuilder};
 use shared::ApiError;
 
@@ -85,11 +83,11 @@ impl Core {
                 "A server needs at least {MIN_MEMORY_MB} MB."
             )));
         }
-        let launch = InstanceLaunchOverridesPatch {
-            memory: Some(Some(MemorySettings { maximum: memory_mb })),
+        let change = ServerConfigPatch {
+            memory_mb: Some(memory_mb),
             ..Default::default()
         };
-        edit_launch(self, &id, launch).await.map_err(super::died)?;
+        edit_server(self, &id, change).await.map_err(super::died)?;
         activity::log(&self.db, &caller, Some(&id), Action::SettingsChanged {})
             .await;
         self.performance(&id).await
@@ -114,11 +112,11 @@ impl Core {
                 "Give at most {MAX_FLAGS} flags, each starting with - and without spaces around it."
             )));
         }
-        let launch = InstanceLaunchOverridesPatch {
-            extra_launch_args: Some(flags),
+        let change = ServerConfigPatch {
+            java_args: Some(flags),
             ..Default::default()
         };
-        edit_launch(self, &id, launch).await.map_err(super::died)?;
+        edit_server(self, &id, change).await.map_err(super::died)?;
         activity::log(&self.db, &caller, Some(&id), Action::SettingsChanged {})
             .await;
         self.performance(&id).await
@@ -149,12 +147,12 @@ impl Core {
     }
 }
 
-/// Change the launch settings the server keeps on its engine instance. Its edit-instance call is
-/// never served by a Core: it would set host paths and launch hooks.
-pub(super) async fn edit_launch(
+/// Change the settings only a server has, which its engine instance keeps. The engine's own
+/// edit-instance call is never served by a Core: it would set host paths and launch hooks.
+pub(super) async fn edit_server(
     state: &CoreState,
     id: &str,
-    launch: InstanceLaunchOverridesPatch,
+    change: ServerConfigPatch,
 ) -> Result<(), ApiError> {
     state
         .engine
@@ -162,7 +160,7 @@ pub(super) async fn edit_launch(
         .edit(
             id,
             EditInstance {
-                launch_overrides: Some(launch),
+                server: Some(change),
                 ..Default::default()
             },
         )

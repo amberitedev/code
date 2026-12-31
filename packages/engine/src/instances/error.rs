@@ -19,6 +19,8 @@ pub enum InstanceError {
     IdInUse(String),
     #[error("instance folder {0} is already in use")]
     FolderInUse(String),
+    #[error("only a server has these settings")]
+    NotAServer,
     #[error("stop this instance before removing it")]
     Running,
     /// The content store or the list of running games failed.

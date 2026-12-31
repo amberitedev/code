@@ -46,17 +46,14 @@ impl ServerRow {
         let InstanceKind::Server(config) = instance.instance.kind else {
             return None;
         };
-        let launch = instance.launch_overrides;
         Some(Self {
             id: row.id,
             name: instance.instance.name,
             created_at: instance.instance.created.timestamp(),
             port: i64::from(config.port),
-            memory_mb: launch
-                .memory
-                .map_or(DEFAULT_MEMORY_MB, |memory| i64::from(memory.maximum)),
-            jvm_flags: launch.extra_launch_args,
-            java_path: launch.java_path,
+            memory_mb: i64::from(config.memory_mb),
+            jvm_flags: config.java_args,
+            java_path: config.java_path,
             java_version: row.java_version,
         })
     }
@@ -79,9 +76,6 @@ pub struct Ended {
     /// The last console lines of a crashed run.
     pub last_lines: Option<String>,
 }
-
-/// Memory for a server whose owner has not picked any.
-const DEFAULT_MEMORY_MB: i64 = 2048;
 
 const COLUMNS: &str = "id, java_version";
 

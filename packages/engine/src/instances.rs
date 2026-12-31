@@ -20,6 +20,7 @@ pub use self::create::CreateInstance;
 pub(crate) use self::create::Lookups;
 pub use self::edit::{
     AppliedContentSetPatch, EditInstance, InstanceLaunchOverridesPatch,
+    ServerConfigPatch,
 };
 pub use self::error::InstanceError;
 pub(crate) use self::icons::{IconError, Icons};
