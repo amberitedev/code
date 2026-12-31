@@ -167,6 +167,8 @@ async fn take_up(state: &Arc<CoreState>) {
             .bind(&id)
             .execute(&state.db)
             .await;
+        } else {
+            tokio::spawn(start_again(Arc::clone(state), id));
         }
     }
     let updated: Vec<String> = sqlx::query_scalar(
@@ -231,9 +233,22 @@ pub(super) async fn apply_pending(state: Arc<CoreState>, id: String) {
         return;
     };
     state.servers.list_changed();
-    if let Err(error) = apply(&state, hold, share_id).await {
+    let applied = async {
+        // Read here too: an install that fails keeps the server off, also when it only could not
+        // reach the backend.
+        engine::instance::followed_shared_instance_version(
+            &state.engine,
+            &id,
+            &share_id,
+        )
+        .await
+        .map_err(api_error)?;
+        apply(&state, hold, share_id).await
+    }
+    .await;
+    if let Err(error) = applied {
         failed(&state, &id, &error.description).await;
-        // Nothing changed yet, so it goes on with the version it has.
+        // No file changed yet, so it goes on with the version it has.
         start_again(state, id).await;
     }
 }

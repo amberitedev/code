@@ -818,8 +818,8 @@ impl Servers {
     /// waiting to start again after a crash, an update or for a restart stays stopped. Refused
     /// while a backup copies it.
     pub async fn stop(&self, id: &str) -> Result<(), ServerError> {
-        self.owner_stopped(id);
         self.restarting().remove(id);
+        self.owner_stopped(id);
         let update = self.take_start_after(id).await;
         let stopped = self.stop_inner(id, matches!(update, Ok(true))).await;
         // It stops anyway, but would start again after the update.
@@ -888,8 +888,8 @@ impl Servers {
     /// Kill the server's Java now. A server waiting to start again after a crash, an update or for
     /// a restart stays stopped.
     pub async fn kill(&self, id: &str) -> Result<(), ServerError> {
-        self.owner_stopped(id);
         self.restarting().remove(id);
+        self.owner_stopped(id);
         let update = self.take_start_after(id).await;
         let cancelled = self.owner_acted(id) || matches!(update, Ok(true));
         let killed = self.kill_inner(id, cancelled).await;
@@ -1030,8 +1030,9 @@ impl Servers {
     /// Wait until a stopping server has stopped, then start it, unless a stop or a kill came. When a
     /// version waited for that stop, its update starts the server.
     async fn start_once_stopped(&self, id: &str) -> Result<(), ServerError> {
-        let stops = self.owner_stops(id);
         self.until(|servers| servers.phase(id).is_none()).await;
+        // Read first: a stop leaves `restarting` and then counts, so one of the two shows it.
+        let stops = self.owner_stops(id);
         if !self.restarting().remove(id) {
             return Ok(());
         }
@@ -1042,11 +1043,12 @@ impl Servers {
         .bind(id)
         .execute(&self.db)
         .await?;
-        if updates.rows_affected() == 0 {
-            return self.start(id).await;
-        }
         if self.owner_stops(id) != stops {
             self.take_start_after(id).await?;
+            return Ok(());
+        }
+        if updates.rows_affected() == 0 {
+            return self.start(id).await;
         }
         Ok(())
     }

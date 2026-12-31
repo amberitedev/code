@@ -15,7 +15,7 @@ use super::{
 };
 use crate::core_rpcs::{AcceptEula, GetEula, SetPower, WatchServers};
 
-rsfx::import!({ PowerAction, Server, ServerPower } from "@amberite/contracts/core");
+rsfx::import!({ LinkedPackState, PowerAction, Server, ServerPower } from "@amberite/contracts/core");
 
 /// `core-cli list`: every server, in three groups. With `online`, only the ones that are on.
 pub async fn list(ui: &Ui, client: &Client, online: bool) -> Result<Done> {
@@ -1069,6 +1069,15 @@ pub async fn restart(
         if server.power == ServerPower::Running {
             spinner
                 .done(format!("Restarted {name} in {}", took(began.elapsed())));
+        } else if server.linked_instance.as_ref().is_some_and(|linked| {
+            matches!(
+                linked.state,
+                LinkedPackState::Pending | LinkedPackState::Applying
+            )
+        }) {
+            spinner.done(format!(
+                "{name} stopped to take a new version, and starts again after it"
+            ));
         } else {
             failed = true;
             spinner.failed(format!(
