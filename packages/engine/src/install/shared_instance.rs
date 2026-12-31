@@ -109,6 +109,12 @@ pub(crate) async fn finalize_shared_instance_attachment(
             || owner.latest_version == Some(data.version);
         if latest {
             keep_applied_files(instance_id, data, state).await?;
+            crate::state::set_shared_instance_pushed_version(
+                instance_id,
+                None,
+                &state.pool,
+            )
+            .await?;
         }
         return Ok(crate::state::set_shared_instance_sync_status(
             instance_id,
