@@ -407,18 +407,12 @@ impl ContentFiles {
         let mut missing = Vec::new();
         for file in &files {
             if let Some(binding) = bindings.get(&file.id) {
-                let path = self
+                let place = self
                     .content_store
-                    .instance_path(&instance.path, &content_file_path(file))
+                    .instance_place(&instance.path, &content_file_path(file))
                     .await?;
-                match tokio::fs::symlink_metadata(path).await {
-                    Err(error)
-                        if error.kind() == std::io::ErrorKind::NotFound =>
-                    {
-                        missing.push((file, binding));
-                    }
-                    Err(error) => return Err(error.into()),
-                    Ok(_) => {}
+                if place.metadata().await?.is_none() {
+                    missing.push((file, binding));
                 }
             }
         }
@@ -462,14 +456,17 @@ impl ContentFiles {
             if possible.is_empty() {
                 continue;
             }
-            let path = self
+            let place = self
                 .content_store
-                .instance_path(&instance.path, &candidate.relative_path)
+                .instance_place(&instance.path, &candidate.relative_path)
                 .await?;
-            let hash = crate::content_store::hash_file(&path).await?.sha512;
+            let content = place.content().await?;
             let matches = possible
                 .into_iter()
-                .filter(|(_, binding)| binding.blob_sha512 == hash)
+                .filter(|(_, binding)| {
+                    content.status(&binding.blob_sha512)
+                        == InstanceFileStatus::Healthy
+                })
                 .collect::<Vec<_>>();
             if matches.len() != 1 {
                 continue;

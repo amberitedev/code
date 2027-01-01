@@ -1,4 +1,5 @@
-use crate::content_hash::{FileHashes, hash_file, temporary_file};
+use crate::content_hash::{FileHashes, copy_and_hash, temporary_file};
+use crate::content_store::adapters::instance_place::InstancePlace;
 use crate::content_store::{
     ContentStore, GetFileResult, StoreError, StoredFileHandle,
 };
@@ -7,6 +8,7 @@ use std::io::Cursor;
 use std::path::{Path, PathBuf};
 use tempfile::TempPath;
 use tokio::fs::File;
+use tokio::io::AsyncSeekExt;
 
 impl ContentStore {
     /// The file with this hash, from the store or else from `download`, which puts it in
@@ -60,12 +62,28 @@ impl ContentStore {
         if let Some(stored_file) = self.find_file_by_path(source).await? {
             return Ok(stored_file);
         }
-        let hashes = hash_file(source).await?;
+        self.store_open_file(File::open(source).await?).await
+    }
+
+    /// Like [`store_file`](Self::store_file), for a file of an instance.
+    pub(crate) async fn store_instance_file(
+        &self,
+        place: &InstancePlace,
+    ) -> Result<StoredFileHandle, StoreError> {
+        self.store_open_file(File::from_std(place.open().await?))
+            .await
+    }
+
+    async fn store_open_file(
+        &self,
+        mut file: File,
+    ) -> Result<StoredFileHandle, StoreError> {
+        let hashes = hash_open_file(&mut file).await?;
         if let Some(stored_file) = self.lookup_replaceable(&hashes.sha512).await
         {
             return Ok(stored_file);
         }
-        self.add_file(source, &hashes).await
+        self.add_file(file, &hashes).await
     }
 
     /// Like [`store_file`](Self::store_file), but reads the store's copy when there is one, and
@@ -74,16 +92,18 @@ impl ContentStore {
         &self,
         source: &Path,
     ) -> Result<StoredFileHandle, StoreError> {
-        self.add_file(source, &hash_file(source).await?).await
+        let mut file = File::open(source).await?;
+        let hashes = hash_open_file(&mut file).await?;
+        self.add_file(file, &hashes).await
     }
 
     async fn add_file(
         &self,
-        source: &Path,
+        file: File,
         hashes: &FileHashes,
     ) -> Result<StoredFileHandle, StoreError> {
         self.require_staging_space(hashes.size)?;
-        let file = File::open(source).await?.into_std().await;
+        let file = file.into_std().await;
         let guard = self.lease().await;
         match self.library.add(file, Some(hashes.sha512.parse()?)).await {
             Ok(stored) => Ok(Self::handle(stored, guard)),
@@ -120,4 +140,12 @@ impl ContentStore {
         }
         Ok(())
     }
+}
+
+/// Hashes the whole file, and goes back to its start.
+async fn hash_open_file(file: &mut File) -> std::io::Result<FileHashes> {
+    let hashes =
+        copy_and_hash(&mut *file, &mut tokio::io::sink(), &|_| {}).await?;
+    file.rewind().await?;
+    Ok(hashes)
 }

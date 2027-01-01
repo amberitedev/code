@@ -66,6 +66,23 @@ pub fn open_instance_folder(root: &Path) -> std::io::Result<Folder> {
     Folder::open(&dunce::canonicalize(root)?)
 }
 
+/// Opens the plain file at `path`, following links, as a player can keep a mod elsewhere. A pipe the
+/// game put there is refused, where opening it the usual way waits for its other end.
+pub async fn open_plain_file(path: &Path) -> std::io::Result<tokio::fs::File> {
+    let mut options = tokio::fs::File::options();
+    options.read(true);
+    #[cfg(unix)]
+    options.custom_flags(rustix::fs::OFlags::NONBLOCK.bits().cast_signed());
+    let file = options.open(path).await?;
+    if !file.metadata().await?.is_file() {
+        return Err(std::io::Error::new(
+            ErrorKind::InvalidInput,
+            "not a plain file",
+        ));
+    }
+    Ok(file)
+}
+
 /// Called before each change to the disk: the test that stops every workflow there ends the process.
 pub fn before_change() {
     #[cfg(feature = "crash-test")]

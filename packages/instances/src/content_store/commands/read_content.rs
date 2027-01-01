@@ -1,11 +1,13 @@
 use crate::InstanceFile;
 use crate::content_store::adapters::filesystem::validate_parent_directories;
+use crate::content_store::adapters::instance_place::InstancePlace;
 use crate::content_store::adapters::sqlite as catalog;
 use crate::content_store::{
     ContentStore, FileContent, InstanceFileStorage, ReadableContent,
     StoreError, StoredFileHandle, content_file_path, validate_digest,
     validate_instance_path, validate_relative,
 };
+use copal_files::Folder;
 use copal_library::Stored;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -123,6 +125,23 @@ impl ContentStore {
         })
     }
 
+    /// The place of a file in an instance's folder, which may not be there yet. A link or a file
+    /// in place of a folder above it is refused here with its name.
+    pub(crate) async fn instance_place(
+        &self,
+        instance_path: &str,
+        relative_path: &str,
+    ) -> Result<InstancePlace, StoreError> {
+        validate_relative(relative_path)?;
+        self.instance_path(instance_path, relative_path).await?;
+        Ok(InstancePlace {
+            folder: Arc::new(Folder::open(&self.profiles)?),
+            path: format!("{instance_path}/{relative_path}"),
+        })
+    }
+
+    /// A path by name, checked only now. For a file the game or server can change meanwhile, use
+    /// [`instance_place`](Self::instance_place).
     pub async fn instance_path(
         &self,
         instance_path: &str,

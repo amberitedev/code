@@ -511,7 +511,7 @@ async fn keep_in_backup(
             Held::Path(path) => source.clone_from(path),
             Held::Stored(sha512) => {
                 if let Some(stored) = store.lookup(sha512).await? {
-                    store.create_instance_file(&stored, &target).await?;
+                    store.copy_out(&stored, &target).await?;
                     continue;
                 }
             }

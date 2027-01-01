@@ -3,7 +3,6 @@ use sha2::{Digest, Sha512};
 use std::collections::HashMap;
 use std::fs::File;
 use std::io::{self, Read};
-use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Instant, SystemTime};
 
@@ -11,7 +10,7 @@ const MAX_VERIFIED_FILES: usize = 4096;
 
 #[derive(Clone, Default)]
 pub(in crate::content_store) struct VerifiedFiles {
-    files: Arc<Mutex<HashMap<PathBuf, VerifiedFile>>>,
+    files: Arc<Mutex<HashMap<String, VerifiedFile>>>,
 }
 
 struct VerifiedFile {
@@ -82,19 +81,36 @@ impl FileStamp {
     }
 }
 
-impl VerifiedFiles {
-    pub(in crate::content_store) async fn hash_file(
-        &self,
-        path: &Path,
-    ) -> io::Result<String> {
-        let cache = self.clone();
-        let path = path.to_path_buf();
-        tokio::task::spawn_blocking(move || cache.hash(&path, &|_| {})).await?
+/// Reads `file` to its end: its SHA-512 and how much it held.
+pub(super) fn hash_open(
+    file: &mut File,
+    on_read: &dyn Fn(u64),
+) -> io::Result<(String, u64)> {
+    let mut hasher = Sha512::new();
+    let mut buffer = vec![0; 256 * 1024];
+    let mut size = 0;
+    loop {
+        let read = file.read(&mut buffer)?;
+        if read == 0 {
+            break;
+        }
+        hasher.update(&buffer[..read]);
+        size += read as u64;
+        on_read(read as u64);
     }
+    let sha512 = crate::content_hash::encode_hex(hasher.finalize().as_slice());
+    Ok((sha512, size))
+}
 
-    fn hash(&self, path: &Path, on_read: &dyn Fn(u64)) -> io::Result<String> {
-        let mut file = File::open(path)?;
-        let before = FileStamp::read(&file);
+impl VerifiedFiles {
+    /// The SHA-512 of `file`, just opened at `path`.
+    pub(super) fn hash(
+        &self,
+        path: &str,
+        file: &mut File,
+        on_read: &dyn Fn(u64),
+    ) -> io::Result<String> {
+        let before = FileStamp::read(file);
         if let Some(stamp) = &before {
             let mut files = self.files.lock();
             if let Some(verified) = files.get_mut(path)
@@ -104,22 +120,9 @@ impl VerifiedFiles {
                 return Ok(verified.sha512.clone());
             }
         }
-        let mut hasher = Sha512::new();
-        let mut buffer = vec![0; 256 * 1024];
-        let mut size = 0;
-        loop {
-            let read = file.read(&mut buffer)?;
-            if read == 0 {
-                break;
-            }
-            hasher.update(&buffer[..read]);
-            size += read as u64;
-            on_read(read as u64);
-        }
-        let sha512 =
-            crate::content_hash::encode_hex(hasher.finalize().as_slice());
+        let (sha512, size) = hash_open(file, on_read)?;
         if let Some(stamp) = before
-            && FileStamp::read(&file).as_ref() == Some(&stamp)
+            && FileStamp::read(file).as_ref() == Some(&stamp)
             && size == stamp.size
         {
             let mut files = self.files.lock();
@@ -133,7 +136,7 @@ impl VerifiedFiles {
                 files.remove(&oldest);
             }
             files.insert(
-                path.to_path_buf(),
+                path.to_owned(),
                 VerifiedFile {
                     stamp,
                     sha512: sha512.clone(),
@@ -151,7 +154,17 @@ mod tests {
     use std::cell::Cell;
     use std::fs;
     use std::io::Write;
+    use std::path::Path;
     use std::time::Duration;
+
+    fn hash(
+        cache: &VerifiedFiles,
+        path: &Path,
+        on_read: &dyn Fn(u64),
+    ) -> String {
+        let mut file = File::open(path).unwrap();
+        cache.hash("mod.jar", &mut file, on_read).unwrap()
+    }
 
     #[test]
     fn unchanged_files_are_not_read_again() {
@@ -161,9 +174,9 @@ mod tests {
         let cache = VerifiedFiles::default();
         let bytes = Cell::new(0);
         let on_read = |read| bytes.set(bytes.get() + read);
-        let expected = cache.hash(&path, &on_read).unwrap();
+        let expected = hash(&cache, &path, &on_read);
         assert_eq!(bytes.get(), 14);
-        assert_eq!(cache.hash(&path, &on_read).unwrap(), expected);
+        assert_eq!(hash(&cache, &path, &on_read), expected);
         assert_eq!(bytes.get(), 14);
     }
 
@@ -191,15 +204,22 @@ mod tests {
         fs::write(&path, b"original").unwrap();
         let modified = fs::metadata(&path).unwrap().modified().unwrap();
         let cache = VerifiedFiles::default();
-        let original = cache.hash(&path, &|_| {}).unwrap();
+        let original = hash(&cache, &path, &|_| {});
         // Restored size and write time leave the change time, which a fast disk can keep within
         // one clock tick of the hash: dated earlier, the cached stamp differs only there.
-        cache.files.lock().get_mut(&path).unwrap().stamp.changed.0 -= 1;
+        cache
+            .files
+            .lock()
+            .get_mut("mod.jar")
+            .unwrap()
+            .stamp
+            .changed
+            .0 -= 1;
         let mut file = File::options().write(true).open(&path).unwrap();
         file.write_all(b"modified").unwrap();
         file.set_modified(modified).unwrap();
         drop(file);
-        assert_ne!(cache.hash(&path, &|_| {}).unwrap(), original);
+        assert_ne!(hash(&cache, &path, &|_| {}), original);
     }
 
     #[test]
@@ -209,7 +229,7 @@ mod tests {
         fs::write(&path, b"original").unwrap();
         let modified = fs::metadata(&path).unwrap().modified().unwrap();
         let cache = VerifiedFiles::default();
-        let original = cache.hash(&path, &|_| {}).unwrap();
+        let original = hash(&cache, &path, &|_| {});
         fs::rename(&path, directory.path().join("old.jar")).unwrap();
         fs::write(&path, b"replaced").unwrap();
         File::options()
@@ -218,12 +238,7 @@ mod tests {
             .unwrap()
             .set_modified(modified)
             .unwrap();
-        assert_ne!(cache.hash(&path, &|_| {}).unwrap(), original);
-        fs::remove_file(&path).unwrap();
-        assert_eq!(
-            cache.hash(&path, &|_| {}).unwrap_err().kind(),
-            io::ErrorKind::NotFound
-        );
+        assert_ne!(hash(&cache, &path, &|_| {}), original);
     }
 
     #[test]
@@ -235,27 +250,21 @@ mod tests {
         fs::write(&path, &original).unwrap();
         let cache = VerifiedFiles::default();
         let edited = Cell::new(false);
-        cache
-            .hash(&path, &|_| {
-                if !edited.replace(true) {
-                    fs::write(&path, &changed).unwrap();
-                    // A fast disk finishes both writes in one clock tick, which leaves
-                    // the stamp as it was.
-                    File::options()
-                        .write(true)
-                        .open(&path)
-                        .unwrap()
-                        .set_modified(
-                            SystemTime::now() + Duration::from_secs(1),
-                        )
-                        .unwrap();
-                }
-            })
-            .unwrap();
+        hash(&cache, &path, &|_| {
+            if !edited.replace(true) {
+                fs::write(&path, &changed).unwrap();
+                // A fast disk finishes both writes in one clock tick, which leaves
+                // the stamp as it was.
+                File::options()
+                    .write(true)
+                    .open(&path)
+                    .unwrap()
+                    .set_modified(SystemTime::now() + Duration::from_secs(1))
+                    .unwrap();
+            }
+        });
         let bytes = Cell::new(0);
-        let actual = cache
-            .hash(&path, &|read| bytes.set(bytes.get() + read))
-            .unwrap();
+        let actual = hash(&cache, &path, &|read| bytes.set(bytes.get() + read));
         assert_eq!(bytes.get(), changed.len() as u64);
         assert_eq!(
             actual,

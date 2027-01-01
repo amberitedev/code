@@ -96,13 +96,22 @@ pub async fn sha1_file_async(
 
 pub async fn sha1_file_async_with_progress<E: From<IOError>>(
     path: impl AsRef<Path>,
-    mut progress: impl FnMut(u64, u64) -> Result<(), E>,
+    progress: impl FnMut(u64, u64) -> Result<(), E>,
 ) -> Result<(u64, String), E> {
     let path = path.as_ref();
     // Local files can be multi-gigabyte .mrpacks, so hash them without materializing bytes.
     let mut file = File::open(path)
         .await
         .map_err(|e| IOError::with_path(e, path))?;
+    sha1_open_file(&mut file, path, progress).await
+}
+
+/// Like [`sha1_file_async_with_progress`], for a file already opened at `path`.
+pub async fn sha1_open_file<E: From<IOError>>(
+    file: &mut File,
+    path: &Path,
+    mut progress: impl FnMut(u64, u64) -> Result<(), E>,
+) -> Result<(u64, String), E> {
     let total = file
         .metadata()
         .await

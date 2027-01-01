@@ -1,10 +1,6 @@
 use crate::RecordError;
 use crate::adapters::sqlite::content_rows;
 use crate::content_store::adapters::filesystem;
-use crate::content_store::adapters::filesystem::symlink_metadata_if_exists;
-use crate::content_store::adapters::filesystem::{
-    move_instance_file, remove_instance_file,
-};
 use crate::content_store::adapters::sqlite as catalog;
 use crate::content_store::domain::{journal_move, journal_noop};
 use crate::content_store::model::FileChangeJournal;
@@ -81,11 +77,12 @@ impl ContentStore {
                 }
                 None => true,
             };
-            let path = self
-                .instance_path(&journal.instance_path, &before.relative_path)
+            let place = self
+                .instance_place(&journal.instance_path, &before.relative_path)
                 .await?;
             if unmanaged
-                && symlink_metadata_if_exists(&path)
+                && place
+                    .metadata()
                     .await?
                     .is_some_and(|metadata| metadata.is_file())
             {
@@ -101,16 +98,13 @@ impl ContentStore {
             return self.finish_journal(journal).await;
         }
         if let Some((before, after)) = journal_move(journal) {
-            let before_path = self
-                .instance_path(&journal.instance_path, &before.relative_path)
+            let before_place = self
+                .instance_place(&journal.instance_path, &before.relative_path)
                 .await?;
-            let after_path = self
-                .instance_path(&journal.instance_path, &after.relative_path)
+            let after_place = self
+                .instance_place(&journal.instance_path, &after.relative_path)
                 .await?;
-            match self
-                .check_instance_path(&before_path, &before.sha512)
-                .await?
-            {
+            match before_place.content().await?.status(&before.sha512) {
                 InstanceFileStatus::Healthy => {}
                 InstanceFileStatus::Conflict => {
                     return Err(StoreError::ChangedOutside(format!(
@@ -119,29 +113,26 @@ impl ContentStore {
                     )));
                 }
                 InstanceFileStatus::Missing => {
-                    if !self
-                        .instance_file_matches(&after_path, &after.sha512)
-                        .await?
+                    if after_place.content().await?.status(&after.sha512)
+                        != InstanceFileStatus::Healthy
                     {
                         return Err(StoreError::ChangedOutside(format!(
                             "cannot recover {}: the toggled content is missing or changed",
                             after.relative_path
                         )));
                     }
-                    move_instance_file(&after_path, &before_path).await?;
+                    after_place.move_to(&before_place).await?;
                 }
             }
             return self.finish_journal(journal).await;
         }
         if let Some(after) = &journal.after {
-            let path = self
-                .instance_path(&journal.instance_path, &after.relative_path)
+            let place = self
+                .instance_place(&journal.instance_path, &after.relative_path)
                 .await?;
-            let content = self.inspect_instance_path(&path).await?;
+            let content = place.content().await?;
             match content.status(&after.sha512) {
-                InstanceFileStatus::Healthy => {
-                    remove_instance_file(&path).await?
-                }
+                InstanceFileStatus::Healthy => place.remove().await?,
                 InstanceFileStatus::Missing => {}
                 InstanceFileStatus::Conflict => {
                     if matches!(&journal.before, Some(before) if before.relative_path == after.relative_path && content.status(&before.sha512) == InstanceFileStatus::Healthy)
@@ -157,12 +148,11 @@ impl ContentStore {
         }
 
         if let Some(before) = &journal.before {
-            let path = self
-                .instance_path(&journal.instance_path, &before.relative_path)
+            let place = self
+                .instance_place(&journal.instance_path, &before.relative_path)
                 .await?;
             if before.present {
-                let status =
-                    self.check_instance_path(&path, &before.sha512).await?;
+                let status = place.content().await?.status(&before.sha512);
                 if status == InstanceFileStatus::Conflict {
                     return Err(StoreError::ChangedOutside(
                         "recovery would overwrite externally changed content"
@@ -178,7 +168,7 @@ impl ContentStore {
                         "recovery content has no previous storage method",
                     ))?;
                     let storage_kind =
-                        self.create_instance_file(&stored_file, &path).await?;
+                        self.place_file(&stored_file, &place).await?;
                     if let Some(file) =
                         content_rows::get_instance_file_by_relative_path(
                             &journal.instance_id,

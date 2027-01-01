@@ -9,7 +9,6 @@ use crate::{ContentProblem, ProjectType};
 use crate::{ContentSourceKind, InstanceFile, RecordError};
 use chrono::Utc;
 use std::path::Path;
-use tokio::fs;
 
 #[derive(Clone, Copy)]
 pub struct ContentOrigin<'a> {
@@ -232,13 +231,13 @@ impl<'a> InstanceContent<'a> {
         let requested_source = self
             .content
             .content_store
-            .instance_path(&self.instance.path, request.requested_path)
+            .instance_place(&self.instance.path, request.requested_path)
             .await?;
         let legacy_path =
             if previous_path.is_some_and(|path| path != relative_path) {
                 previous_path
             } else if existing.is_none()
-                && fs::symlink_metadata(&requested_source).await.is_ok()
+                && requested_source.metadata().await?.is_some()
             {
                 Some(request.requested_path)
             } else {
@@ -300,124 +299,125 @@ impl<'a> InstanceContent<'a> {
             .ok_or(ContentProblem::NotFound)?;
         let enabled = desired_enabled.unwrap_or(!file.enabled);
         file.missing = false;
-        let file_change = match self
-            .content
-            .content_store
-            .file_content(&file)
-            .await?
-        {
-            FileContent::Stored {
-                storage: binding,
-                stored_file,
-            } => {
-                match self
-                    .content
-                    .content_store
-                    .check_instance_file(&self.instance, &file, &binding)
-                    .await?
-                {
-                    InstanceFileStatus::Healthy => {
-                        self.content
-                            .content_store
-                            .prepare_file_move(
-                                &self.instance,
-                                &file,
-                                &binding,
-                                enabled,
-                            )
-                            .await?
-                    }
-                    InstanceFileStatus::Missing => {
-                        file.missing = !enabled;
-                        self.content
-                            .content_store
-                            .prepare_file_change(
-                                &self.instance,
-                                FileChangeRequest {
-                                    relative_path: canonical_path,
-                                    replacement: enabled
-                                        .then_some(&stored_file),
+        let file_change =
+            match self.content.content_store.file_content(&file).await? {
+                FileContent::Stored {
+                    storage: binding,
+                    stored_file,
+                } => {
+                    match self
+                        .content
+                        .content_store
+                        .check_instance_file(&self.instance, &file, &binding)
+                        .await?
+                    {
+                        InstanceFileStatus::Healthy => {
+                            self.content
+                                .content_store
+                                .prepare_file_move(
+                                    &self.instance,
+                                    &file,
+                                    &binding,
                                     enabled,
-                                    legacy_path: None,
-                                    previous_content: None,
-                                },
-                            )
-                            .await?
-                    }
-                    InstanceFileStatus::Conflict => {
-                        return Err(ContentProblem::Damaged.into());
+                                )
+                                .await?
+                        }
+                        InstanceFileStatus::Missing => {
+                            file.missing = !enabled;
+                            self.content
+                                .content_store
+                                .prepare_file_change(
+                                    &self.instance,
+                                    FileChangeRequest {
+                                        relative_path: canonical_path,
+                                        replacement: enabled
+                                            .then_some(&stored_file),
+                                        enabled,
+                                        legacy_path: None,
+                                        previous_content: None,
+                                    },
+                                )
+                                .await?
+                        }
+                        InstanceFileStatus::Conflict => {
+                            return Err(ContentProblem::Damaged.into());
+                        }
                     }
                 }
-            }
-            FileContent::Damaged(binding) => {
-                match self
-                    .content
-                    .content_store
-                    .check_instance_file(&self.instance, &file, &binding)
-                    .await?
-                {
-                    InstanceFileStatus::Healthy => {
-                        self.content
-                            .content_store
-                            .prepare_file_move(
-                                &self.instance,
-                                &file,
-                                &binding,
-                                enabled,
-                            )
-                            .await?
-                    }
-                    InstanceFileStatus::Missing if !enabled => {
-                        file.missing = true;
-                        self.content
-                            .content_store
-                            .prepare_file_change(
-                                &self.instance,
-                                FileChangeRequest {
-                                    relative_path: canonical_path,
-                                    replacement: None,
+                FileContent::Damaged(binding) => {
+                    match self
+                        .content
+                        .content_store
+                        .check_instance_file(&self.instance, &file, &binding)
+                        .await?
+                    {
+                        InstanceFileStatus::Healthy => {
+                            self.content
+                                .content_store
+                                .prepare_file_move(
+                                    &self.instance,
+                                    &file,
+                                    &binding,
                                     enabled,
-                                    legacy_path: None,
-                                    previous_content: None,
-                                },
-                            )
-                            .await?
-                    }
-                    InstanceFileStatus::Missing => {
-                        return Err(ContentProblem::Damaged.into());
-                    }
-                    InstanceFileStatus::Conflict => {
-                        return Err(ContentProblem::Damaged.into());
+                                )
+                                .await?
+                        }
+                        InstanceFileStatus::Missing if !enabled => {
+                            file.missing = true;
+                            self.content
+                                .content_store
+                                .prepare_file_change(
+                                    &self.instance,
+                                    FileChangeRequest {
+                                        relative_path: canonical_path,
+                                        replacement: None,
+                                        enabled,
+                                        legacy_path: None,
+                                        previous_content: None,
+                                    },
+                                )
+                                .await?
+                        }
+                        InstanceFileStatus::Missing => {
+                            return Err(ContentProblem::Damaged.into());
+                        }
+                        InstanceFileStatus::Conflict => {
+                            return Err(ContentProblem::Damaged.into());
+                        }
                     }
                 }
-            }
-            FileContent::Unmanaged => {
-                let physical_path = content_file_path(&file);
-                let path = self
-                    .content
-                    .content_store
-                    .instance_path(&self.instance.path, &physical_path)
-                    .await?;
-                if fs::symlink_metadata(&path).await?.file_type().is_symlink() {
-                    return Err(ContentError::Link);
+                FileContent::Unmanaged => {
+                    let physical_path = content_file_path(&file);
+                    let place = self
+                        .content
+                        .content_store
+                        .instance_place(&self.instance.path, &physical_path)
+                        .await?;
+                    if place.metadata().await?.is_some_and(|metadata| {
+                        metadata.file_type().is_symlink()
+                    }) {
+                        return Err(ContentError::Link);
+                    }
+                    let stored_file = self
+                        .content
+                        .content_store
+                        .store_instance_file(&place)
+                        .await?;
+                    self.content
+                        .content_store
+                        .prepare_file_change(
+                            &self.instance,
+                            FileChangeRequest {
+                                relative_path: canonical_path,
+                                replacement: Some(&stored_file),
+                                enabled,
+                                legacy_path: Some(&physical_path),
+                                previous_content: Some(&stored_file),
+                            },
+                        )
+                        .await?
                 }
-                let stored_file =
-                    self.content.content_store.store_file(&path).await?;
-                self.content
-                    .content_store
-                    .prepare_file_change(
-                        &self.instance,
-                        FileChangeRequest {
-                            relative_path: canonical_path,
-                            replacement: Some(&stored_file),
-                            enabled,
-                            legacy_path: Some(&physical_path),
-                            previous_content: Some(&stored_file),
-                        },
-                    )
-                    .await?
-            }
-        };
+            };
         Ok(PendingContentChange {
             file_change,
             change: PreparedChange::Toggle { file, enabled },
@@ -610,13 +610,12 @@ impl<'a> InstanceContent<'a> {
 
     async fn save_hash(&self, file: &InstanceFile) -> Result<(), ContentError> {
         let physical_path = content_file_path(file);
-        let metadata = fs::metadata(
-            self.content
-                .content_store
-                .instance_path(&self.instance.path, &physical_path)
-                .await?,
-        )
-        .await?;
+        let place = self
+            .content
+            .content_store
+            .instance_place(&self.instance.path, &physical_path)
+            .await?;
+        let metadata = place.open().await?.metadata()?;
         let path = format!("{}/{physical_path}", self.instance.path);
         let stamp = FileStamp::new(path, &metadata)?;
         self.content.hashes.set(&stamp, file.sha1.clone()).await?;

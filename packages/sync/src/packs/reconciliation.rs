@@ -165,11 +165,7 @@ async fn owns_file(
     };
     Ok(state
         .content_store
-        .instance_file_matches(
-            &instance_dir(metadata, state)
-                .join(engine::state::content_store::content_file_path(&file)),
-            &stored_file.sha512,
-        )
+        .instance_file_matches(&metadata.instance, &file, &stored_file.sha512)
         .await?)
 }
 
