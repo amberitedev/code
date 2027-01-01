@@ -16,7 +16,7 @@ use super::{
     config::Config,
     folders,
     paths::Paths,
-    service,
+    sandbox, service,
 };
 use crate::{
     cli::{
@@ -248,6 +248,17 @@ pub fn setup(
     }
     .save(&paths, &created.accounts)?;
 
+    match sandbox::allow(&paths) {
+        Ok(true) => ui.say(
+            Mark::Done,
+            "AppArmor: allowed Amberite Core to run servers in a sandbox",
+        ),
+        Ok(false) => {}
+        Err(error) => ui.say(
+            Mark::Warning,
+            format!("AppArmor: servers may not run in a sandbox ({error:#})"),
+        ),
+    }
     for line in firewall::open(config.port)? {
         ui.say(Mark::Done, format!("Firewall: {line}"));
     }
@@ -389,6 +400,9 @@ pub fn uninstall(ui: &Ui, removal: Removal) -> Result<Done> {
 
     for line in firewall::close(port)? {
         ui.say(Mark::Done, format!("Firewall: {line}"));
+    }
+    if sandbox::forbid()? {
+        ui.say(Mark::Done, "AppArmor: removed the profile");
     }
 
     #[cfg(unix)]

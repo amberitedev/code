@@ -11,6 +11,8 @@ name = "core-cli"
 path = "src/main.rs"
 
 [dependencies]
+# What `copal-sandbox` fails with.
+anyhow = { workspace = true }
 axum = { version = "0.8.4", features = ["multipart", "ws"] }
 base64 = { workspace = true }
 bytes = { workspace = true }
@@ -29,6 +31,8 @@ console = "0.16.6"
 copal-files = { workspace = true }
 # Runs the servers.
 copal-run = { workspace = true }
+# Keeps servers apart from this computer and from each other.
+copal-sandbox = { workspace = true, features = ["os-sandbox"] }
 dunce = { workspace = true }
 # The engine runs this Core's instances, as it runs the App's.
 engine = { workspace = true }

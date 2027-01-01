@@ -26,7 +26,7 @@ use crate::{
         config::{self, Config},
         install::{self, admin_step, as_admin},
         paths::Paths,
-        service,
+        sandbox, service,
     },
     network::firewall,
 };
@@ -35,8 +35,9 @@ use crate::{
 const DEFAULT_PORT: u16 = 16662;
 /// The checks Core answers, for naming them when it does not.
 /// In the order their groups are shown.
-const CORE_CHECKS: [&str; 6] =
-    ["java", "version", "pairing", "backend", "router", "ports"];
+const CORE_CHECKS: [&str; 7] = [
+    "java", "sandbox", "version", "pairing", "backend", "router", "ports",
+];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -92,11 +93,12 @@ impl Silent {
     }
 }
 
-/// Something `--fix` can do. Both take an admin.
+/// Something `--fix` can do. All take an admin.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Repair {
     StartService,
     OpenFirewall(u16),
+    AllowSandbox,
 }
 
 impl Repair {
@@ -106,6 +108,9 @@ impl Repair {
             Self::OpenFirewall(port) => format!(
                 "Let Amberite Core's ports through this computer's firewall (TCP and UDP {port}, and the server ports)"
             ),
+            Self::AllowSandbox => {
+                "Let Amberite Core run servers in a sandbox".into()
+            }
         }
     }
 }
@@ -483,6 +488,7 @@ async fn examine(ui: &Ui, client: &Client, admin: bool) -> Found {
             port,
             admin,
             crate::daemon::dev::active(),
+            sandbox::needs_permission(&Paths::new(&folder)),
         ),
         port,
         installed,
@@ -499,6 +505,8 @@ fn checks(
     admin: bool,
     // In the dev shell, where the dev runner stands in for the service: see `daemon::dev`.
     dev: bool,
+    // The system wants an admin to let our sandbox work, and no one has: see `daemon::sandbox`.
+    sandbox_forbidden: bool,
 ) -> Vec<Check> {
     // Named for what it does, so `fix: Open it with` reads as one thing in plain output.
     let fix_with = |verb: &str| {
@@ -708,6 +716,18 @@ fn checks(
             }));
         }
     }
+    // Core sees only that it does not work. This also answers root, which Core does not.
+    if sandbox_forbidden && !never_set_up {
+        checks.retain(|check| check.check.name != "sandbox");
+        checks.push(own(
+            "sandbox",
+            CheckState::Warn,
+            "this computer does not let Amberite Core run servers in a sandbox yet"
+                .into(),
+            vec![fix_with("Allow")],
+            Some(Repair::AllowSandbox),
+        ));
+    }
     // Stable, so a group keeps the order its checks came in.
     checks.sort_by_key(|check| {
         Group::ALL.iter().position(|group| *group == check.group)
@@ -775,6 +795,11 @@ async fn apply(
             Repair::OpenFirewall(port) => firewall::open(port)
                 .map(|_| ())
                 .map_err(|error| format!("{error:#}")),
+            Repair::AllowSandbox => {
+                sandbox::allow(&Paths::new(config::data_dir()))
+                    .map(|_| ())
+                    .map_err(|error| format!("{error:#}"))
+            }
         };
         match &result {
             Ok(()) => spinner.done(format!("Fixed {name}")),
@@ -1167,6 +1192,7 @@ mod tests {
             16662,
             true,
             false,
+            false,
         );
         assert_eq!(
             repairs(&checks),
@@ -1206,6 +1232,7 @@ mod tests {
                 16662,
                 true,
                 false,
+                false,
             )
         };
         let automatic = plain(&with(true));
@@ -1239,6 +1266,7 @@ mod tests {
             16662,
             false,
             false,
+            false,
         );
         assert_eq!(
             repairs(&checks),
@@ -1251,7 +1279,7 @@ mod tests {
         assert_eq!(skipped, CORE_CHECKS.len());
         assert!(plain(&checks).ends_with(
             "ok   disk: plenty\n\
-             Skipped: java, version, pairing, backend, router, ports. They need Amberite Core running."
+             Skipped: java, sandbox, version, pairing, backend, router, ports. They need Amberite Core running."
         ));
     }
 
@@ -1270,6 +1298,7 @@ mod tests {
             16662,
             true,
             false,
+            false,
         );
         assert_eq!(checks[0].check.state, CheckState::Ok);
         assert_eq!(
@@ -1283,6 +1312,31 @@ mod tests {
         );
     }
 
+    /// Core says that it does not work, and root, whom Core does not answer, can repair it.
+    #[test]
+    fn a_sandbox_the_system_forbids_is_one_warning_that_fix_repairs() {
+        let said = check("sandbox", CheckState::Warn, "it does not work");
+        for core in [Ok(core(vec![said])), Err(Silent::Root)] {
+            let checks = checks(
+                service::State::Running,
+                core,
+                firewall::Rules::Open,
+                disk(),
+                16662,
+                true,
+                false,
+                true,
+            );
+            assert_eq!(
+                repairs(&checks),
+                [("sandbox".to_owned(), Repair::AllowSandbox)]
+            );
+            let named =
+                checks.iter().filter(|check| check.check.name == "sandbox");
+            assert_eq!(named.count(), 1);
+        }
+    }
+
     /// Another user than the one who set Core up is told so, not that Core has an error.
     #[test]
     fn a_user_core_does_not_answer_is_told_to_use_the_one_it_does() {
@@ -1292,6 +1346,7 @@ mod tests {
             firewall::Rules::Open,
             disk(),
             16662,
+            false,
             false,
             false,
         );
@@ -1313,6 +1368,7 @@ mod tests {
                 16662,
                 false,
                 false,
+                false,
             )
         };
         let line = |checks: &[Check], fix| tally(checks, fix, false).line;
@@ -1329,7 +1385,7 @@ mod tests {
         let root = healthy(Err(Silent::Root), firewall::Rules::Open);
         assert_eq!(
             line(&root, false),
-            "3 ok, 6 skipped. Check the rest, without sudo, with: core-cli doctor"
+            "3 ok, 7 skipped. Check the rest, without sudo, with: core-cli doctor"
         );
         // A firewall nobody could read is not fine either.
         let unread = healthy(
@@ -1376,6 +1432,7 @@ mod tests {
             disk(),
             16662,
             true,
+            false,
             false,
         );
         assert_eq!(checks[0].check.state, CheckState::Warn);

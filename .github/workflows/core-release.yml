@@ -67,16 +67,25 @@ jobs:
         with:
           distribution: temurin
           java-version: 17
+      # The Core for Linux carries its own Bubblewrap: see apps/core/src/daemon/sandbox.rs.
+      - if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q libseccomp-dev
+          apps/core/scripts/build-bubblewrap.sh "$RUNNER_TEMP/bubblewrap"
+          echo "CORE_BUBBLEWRAP=$RUNNER_TEMP/bubblewrap/bwrap" >> "$GITHUB_ENV"
       - run: cargo build -p amberite-core --release --locked
       - name: Stage the binary
         shell: bash
         run: |
           mkdir dist
           cp "target/release/${{ matrix.binary }}" "dist/${{ matrix.asset }}"
+          # Its licence asks for the source next to the program.
+          if [ "$RUNNER_OS" = Linux ]; then cp "$RUNNER_TEMP"/bubblewrap/bubblewrap-*.tar.xz dist/; fi
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: ${{ matrix.target }}
-          path: dist/${{ matrix.asset }}
+          path: dist
           if-no-files-found: error
 
   release:

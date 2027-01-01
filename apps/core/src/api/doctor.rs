@@ -66,6 +66,7 @@ impl Core {
                 router,
                 ports,
                 java(state).await.map_err(died)?,
+                sandbox(state).await,
             ],
         })
     }
@@ -344,6 +345,30 @@ fn ports(checked: Option<&Checked>, router: CheckState) -> DoctorCheck {
                 diagnose(&facts).fix,
             )
         }
+    }
+}
+
+/// A warning only: servers do not run in it yet.
+async fn sandbox(state: &CoreState) -> DoctorCheck {
+    match crate::daemon::sandbox::check(state.servers.paths()).await {
+        Ok(()) => check(
+            "sandbox",
+            CheckState::Ok,
+            "works on this computer",
+            vec![],
+            vec![],
+        ),
+        Err(problem) => check(
+            "sandbox",
+            CheckState::Warn,
+            problem.what,
+            problem
+                .output
+                .map(|output| detail("The system said", output))
+                .into_iter()
+                .collect(),
+            problem.fix,
+        ),
     }
 }
 
