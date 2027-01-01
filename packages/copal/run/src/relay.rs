@@ -137,8 +137,8 @@ impl Relay {
                     known.insert(real, Talker { packets, from, came: Instant::now(), stays: false });
                     talking.push(async move {
                         if let Ok(inside) = self.open(Through::Udp, from).await {
-                            let hear = async |packet: &[u8]| {
-                                let _ = public.send_to(packet, real).await;
+                            let hear = |packet: Vec<u8>| async move {
+                                let _ = public.send_to(&packet, real).await;
                             };
                             let _ = talk(inside, said, hear).await;
                         }
@@ -239,11 +239,12 @@ async fn pass_on(
     }
 }
 
-/// Passes packets on both ways, each after its length, until nobody says anything any more.
-async fn talk(
+/// Passes packets on both ways, each after its length, until nobody says anything any more. With an
+/// `AsyncFn(&[u8])` the compiler would not let a program spawn this.
+async fn talk<F: Future<Output = ()>>(
     inside: impl AsyncRead + AsyncWrite,
     mut said: mpsc::Receiver<Vec<u8>>,
-    hear: impl AsyncFn(&[u8]),
+    hear: impl Fn(Vec<u8>) -> F,
 ) -> io::Result<()> {
     let (mut from_server, mut to_server) = split(inside);
     let says = async {
@@ -259,11 +260,11 @@ async fn talk(
         Ok(())
     };
     let hears = async {
-        let mut packet = vec![0; PACKET_BYTES];
         loop {
             let length = usize::from(from_server.read_u16().await?);
-            from_server.read_exact(&mut packet[..length]).await?;
-            hear(&packet[..length]).await;
+            let mut packet = vec![0; length];
+            from_server.read_exact(&mut packet).await?;
+            hear(packet).await;
         }
     };
     tokio::select! {
@@ -351,8 +352,9 @@ mod tests {
         let (inside, mut server) = duplex(1024);
         let (packets, said) = mpsc::channel(PACKETS_WAITING);
         let (hears, mut heard) = mpsc::unbounded_channel();
-        let talk = talk(inside, said, async |packet: &[u8]| {
-            hears.send(packet.to_vec()).unwrap();
+        let talk = talk(inside, said, |packet| {
+            hears.send(packet).unwrap();
+            std::future::ready(())
         });
         let server = async {
             for packet in [&b"one"[..], b"", b"three"] {
