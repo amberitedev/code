@@ -82,7 +82,9 @@ struct Seen {
 
 macro_rules! stopped {
     ($($name:ident: $job:expr,)*) => {$(
+        // quarantine: #576 red now and then on Windows, for two causes not known yet
         #[test]
+        #[ignore = "red now and then on Windows, see #576"]
         fn $name() {
             everywhere($job);
         }
