@@ -212,18 +212,11 @@ pub(crate) async fn get_ready(
     }
 
     let to_download = total(missing.values().filter_map(|(_, file)| file.size));
-    let to_place = total(placed(plan).map(|(_, file)| match &file.from {
-        Source::Text(text) => text.len() as u64,
-        _ => match ready.0.get(&file.sha1) {
-            Some(ready) => ready.size,
-            None => file.size.unwrap_or(0),
-        },
-    }));
     let folder = state.directories.instances_dir().join(&instance.path);
     let spare = check_room(
-        &Disks::read(store.staging(), folder)?,
+        &Disks::read(store.staging(), folder.clone())?,
         to_download,
-        to_place,
+        to_place(plan, &ready),
     )?;
 
     let downloads = Downloads {
@@ -249,6 +242,9 @@ pub(crate) async fn get_ready(
         ready.add_stored(sha1, &stored)?;
     }
     drop(jobs);
+    // Again with the real sizes, as an index can leave one out or say less.
+    let disks = Disks::read(store.staging(), folder)?;
+    check_room(&disks, 0, to_place(plan, &ready))?;
     Ok(ready)
 }
 
@@ -302,7 +298,7 @@ fn pack_entries(pack: &Path) -> crate::Result<HashMap<String, u64>> {
 }
 
 /// The files of `wanted` the library has, by SHA-1. One without a SHA-512 is looked for among those
-/// the instance got before, which is how a retry finds it.
+/// the instance has or got before, which is how a retry finds it.
 async fn in_library(
     state: &Engine,
     instance_id: &str,
@@ -335,9 +331,14 @@ async fn in_library(
         Vec::new()
     } else {
         sqlx::query_scalar(
-            "SELECT blob_sha512 FROM store_retained_refs WHERE owner_kind = ? AND owner_id = ?",
+            "SELECT blob_sha512 FROM store_retained_refs WHERE owner_kind = ? AND owner_id = ?
+            UNION
+            SELECT blob_sha512 FROM store_instance_files
+            INNER JOIN instance_files ON instance_files.id = file_id
+            WHERE instance_id = ?",
         )
         .bind(OWNER_KIND)
+        .bind(instance_id)
         .bind(instance_id)
         .fetch_all(&state.pool)
         .await?
@@ -385,6 +386,17 @@ async fn in_library(
         .await)
 }
 
+/// What the files of `plan` take in the instance, as far as their sizes are known.
+fn to_place(plan: &Plan<WantedFile>, ready: &ReadyFiles) -> u64 {
+    total(placed(plan).map(|(_, file)| match &file.from {
+        Source::Text(text) => text.len() as u64,
+        _ => match ready.0.get(&file.sha1) {
+            Some(ready) => ready.size,
+            None => file.size.unwrap_or(0),
+        },
+    }))
+}
+
 fn total(sizes: impl Iterator<Item = u64>) -> u64 {
     sizes.fold(0, u64::saturating_add)
 }
@@ -427,7 +439,9 @@ fn check_room(
     };
     if disks.one_disk {
         let needed = to_download.saturating_add(to_place);
-        return fits(&disks.instance, needed, disks.instance_room);
+        // The same, unless another disk is mounted inside of this one.
+        let room = disks.instance_room.min(disks.library_room);
+        return fits(&disks.instance, needed, room);
     }
     fits(&disks.instance, to_place, disks.instance_room)?;
     fits(&disks.library, to_download, disks.library_room)
@@ -535,7 +549,12 @@ impl Downloads<'_> {
     ) -> crate::Result<TempPath> {
         let Self { state, spare, .. } = self;
         let store = &state.content_store;
-        let limit = file.size.unwrap_or(0).saturating_add(*spare);
+        // The room is read again, as what came before this may have been larger than it said.
+        let limit = file
+            .size
+            .unwrap_or(0)
+            .saturating_add(*spare)
+            .min(disk_room::room(&store.staging())?);
         if self.instance.kind.is_server() {
             return self.download_for_server(urls, sha512, file, limit).await;
         }
@@ -1080,6 +1099,38 @@ mod tests {
         assert!(site.asked().is_empty());
     }
 
+    #[tokio::test]
+    async fn a_download_larger_than_it_says_is_cut_off() {
+        let (site, pc) = (Site::start().await, Pc::new(false).await);
+        let file = WantedFile {
+            size: Some(3),
+            ..site.file("larger")
+        };
+        let get = async |spare| {
+            let downloads = Downloads {
+                state: &pc.engine,
+                instance: &pc.instance,
+                meta: None,
+                spare,
+                progress: Progress {
+                    files: AtomicU64::new(0),
+                    all_files: 1,
+                    bytes: AtomicU64::new(0),
+                    all_bytes: 3,
+                    report: &|_| {},
+                },
+            };
+            downloads.get(&file).await.map(|(_, stored)| stored.size())
+        };
+        let error = get(2).await.unwrap_err();
+        assert!(matches!(
+            error.downcast_ref(),
+            Some(ReadyError::NoRoom { .. })
+        ));
+        assert!(pc.nothing_is_half_done());
+        assert_eq!(get(3).await.unwrap(), 6);
+    }
+
     #[test]
     fn a_download_counts_twice_on_one_disk_and_once_on_each_of_two() {
         let disks = |library_room, instance_room, one_disk| Disks {
@@ -1091,6 +1142,7 @@ mod tests {
         };
         assert_eq!(check_room(&disks(31, 31, true), 10, 20).unwrap(), 1);
         assert!(check_room(&disks(29, 29, true), 10, 20).is_err());
+        assert!(check_room(&disks(29, 99, true), 10, 20).is_err());
         assert_eq!(check_room(&disks(13, 20, false), 10, 20).unwrap(), 3);
         assert!(check_room(&disks(9, 20, false), 10, 20).is_err());
         assert!(check_room(&disks(13, 19, false), 10, 20).is_err());
