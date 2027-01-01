@@ -104,7 +104,7 @@ What every sandbox on Windows still shares:
 - The identity's own folder in `%LOCALAPPDATA%\Packages` and its registry. Nothing we set points there, but a program that asks Windows for its app data folder gets it.
 - The names of the files next to a granted folder, and next to each folder above it, except at the top of a drive, in `C:\Users`, and in a folder that only an administrator can open up.
 - Objects in memory that have a name, such as a mutex or a shared piece of memory. Another sandbox that knows the name can open them.
-- Window messages and the clipboard. Not tested. A program without a desktop, such as a service, gives each sandbox a hidden one of its own, without the clipboard.
+- Window messages and the clipboard. Not tested. A program without a desktop, such as a service, gives each sandbox a hidden one of its own, without the clipboard. They then still share the short texts that Windows calls global atoms.
 - Read-only files passed as shared, such as Java and the game's libraries.
 - Folders that are given to several of them, such as the skins every Minecraft instance downloads into.
 

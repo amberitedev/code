@@ -19,7 +19,9 @@ use windows::{
             },
             Threading::GetCurrentProcess,
         },
-        UI::WindowsAndMessaging::WINSTA_READATTRIBUTES,
+        UI::WindowsAndMessaging::{
+            WINSTA_ACCESSGLOBALATOMS, WINSTA_READATTRIBUTES,
+        },
     },
     core::{PCWSTR, PWSTR},
 };
@@ -51,10 +53,12 @@ impl Desktop {
         let Some((station, station_name)) = hidden_station()? else {
             return Ok(None);
         };
+        // Nothing starts without these
+        let rights = WINSTA_READATTRIBUTES | WINSTA_ACCESSGLOBALATOMS;
         grant_on_window_object(
             station,
             &identity.as_psid(),
-            READ_CONTROL.0 | WINSTA_READATTRIBUTES as u32,
+            READ_CONTROL.0 | rights as u32,
         )
         .with_context(|| format!("sharing {station_name}"))?;
         // A sandbox needs both the person's entry and its label's to match. `OW` is the owner, which it
