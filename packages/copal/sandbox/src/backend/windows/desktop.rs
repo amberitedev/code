@@ -53,7 +53,7 @@ impl Desktop {
         let Some((station, station_name)) = hidden_station()? else {
             return Ok(None);
         };
-        // Nothing starts without these
+        // Nothing starts without the atoms
         let rights = WINSTA_READATTRIBUTES | WINSTA_ACCESSGLOBALATOMS;
         grant_on_window_object(
             station,

@@ -606,8 +606,9 @@ async fn minecraft_server(folder: &Path) {
     let plays = tokio::time::timeout(Duration::from_mins(5), plays);
     let played = AssertUnwindSafe(plays).catch_unwind().await;
     if !matches!(played, Ok(Ok(()))) {
-        println!("{}", std::fs::read_to_string(server.output()).unwrap());
         child.kill().await.unwrap();
+        let said = std::fs::read(server.output()).unwrap_or_default();
+        println!("{}", String::from_utf8_lossy(&said));
     }
     played.unwrap_or_else(|panic| resume_unwind(panic)).unwrap();
     child.wait().await.unwrap();
