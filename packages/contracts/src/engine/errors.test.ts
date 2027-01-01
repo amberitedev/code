@@ -123,7 +123,6 @@ describe('the logs, Java and process calls', () => {
 		['WatchLiveLog', []],
 		['ClearLiveLog', []],
 		['ListInstanceProcesses', []],
-		['KillProcess', ['InvalidProcessId']],
 	])('%s fails with its own errors', (tag, own) => {
 		expect(errors(tag)).toEqual([...access, ...own].toSorted())
 	})
@@ -327,7 +326,7 @@ describe('the instance calls', () => {
 		['GetInstance', access],
 		['RemoveInstance', access],
 		['EditInstance', [...access, 'InvalidId']],
-		['KillInstance', access],
+		['StopInstance', access],
 		['GetRecommendedJavaVersion', access],
 	])('%s fails with its own errors', (tag, own) => {
 		expect(errors(tag)).toEqual([...own].toSorted())

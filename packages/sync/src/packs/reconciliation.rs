@@ -337,8 +337,7 @@ async fn prepare_pack(
                 },
             )
             .await?;
-        if !plan.dependencies.is_empty()
-            && instance_is_running(metadata, state).await?
+        if !plan.dependencies.is_empty() && instance_is_running(metadata, state)
         {
             prepared.deferred = true;
             return Ok(prepared);
@@ -696,7 +695,7 @@ async fn apply_instance_inner(
     {
         return Ok(());
     }
-    let running = instance_is_running(metadata, state).await?;
+    let running = instance_is_running(metadata, state);
     let global = get_global_options(state).await?;
     let has_packs = removed_pack_id.is_none()
         && library
@@ -1008,7 +1007,7 @@ async fn capture_after_change(
         return Ok(());
     };
     if sync_files_are_protected(&metadata)
-        || instance_is_running(&metadata, state).await?
+        || instance_is_running(&metadata, state)
         || super::super::options::pending::contains(
             instance_id,
             SyncedOption::ResourcePacks,

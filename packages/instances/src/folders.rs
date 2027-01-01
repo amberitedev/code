@@ -11,6 +11,8 @@ pub struct InstanceFolders {
     pub staging: PathBuf,
     /// Holds what [`private`](Self::private) returns.
     pub private: PathBuf,
+    /// Holds what [`run`](Self::run) returns.
+    pub runs: PathBuf,
 }
 
 impl InstanceFolders {
@@ -23,10 +25,19 @@ impl InstanceFolders {
     /// This must not be used by the launcher, since anything in it can be tampered
     /// with by the game.
     pub fn private(&self, instance_id: &str) -> PathBuf {
-        // An ID such as `local:<uuid>` can't be a folder name on Windows, and removing the instance
-        // deletes this folder, so it is never the one above.
-        let name = instance_id
-            .replace(|letter: char| !letter.is_ascii_alphanumeric(), "-");
-        self.private.join(format!("instance-{name}"))
+        self.private.join(folder_name(instance_id))
     }
+
+    /// Where copal-run keeps what it needs to find the instance's game again, and what it printed.
+    pub fn run(&self, instance_id: &str) -> PathBuf {
+        self.runs.join(folder_name(instance_id))
+    }
+}
+
+/// An ID such as `local:<uuid>` can't be a folder name on Windows, and removing the instance deletes
+/// this folder, so it is never the one above.
+pub fn folder_name(instance_id: &str) -> String {
+    let name = instance_id
+        .replace(|letter: char| !letter.is_ascii_alphanumeric(), "-");
+    format!("instance-{name}")
 }

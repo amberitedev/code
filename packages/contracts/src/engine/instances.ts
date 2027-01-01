@@ -236,8 +236,14 @@ export const InstanceRpcs = RpcGroup.make(
 		payload: { id: Schema.String, update: InstanceUpdate },
 		error: Schema.Union([...access, InvalidId]),
 	}),
-	/** Stops the instance's running game. */
-	Rpc.make('KillInstance', { payload: { id: Schema.String }, error: Schema.Union([...access]) }),
+	/**
+	 * Asks the instance's running game to save its world and close, once. Only `force` ends it without
+	 * that. A game that already exited is not an error.
+	 */
+	Rpc.make('StopInstance', {
+		payload: { id: Schema.String, force: Schema.Boolean },
+		error: Schema.Union([...access]),
+	}),
 	/** The Java major version the instance's game version and loader run on. */
 	Rpc.make('GetRecommendedJavaVersion', {
 		payload: { id: Schema.String },

@@ -45,7 +45,7 @@ import {
 	UseInstanceFolder,
 } from '../commands.ts'
 import { RecentIcons, SaveEditedIcon } from '../icons.ts'
-import { isInstalling, isPlaying, loaderLabel } from '../instance.ts'
+import { isInstalling, loaderLabel } from '../instance.ts'
 import { messages as libraryMessages } from '../libraryText.ts'
 import { DeleteInstanceModal } from './DeleteInstanceModal.ts'
 import { DuplicateInstanceModal } from './DuplicateInstanceModal.ts'
@@ -62,6 +62,7 @@ import {
 	waiting,
 } from './LibraryCards.ts'
 import { MinecraftRequiredModal } from './MinecraftRequiredModal.ts'
+import { stopOf } from '../stop.ts'
 
 const messages = defineMessages({
 	title: { id: 'app.behavior-settings.hidden-instances.title', defaultMessage: 'Hidden instances' },
@@ -91,7 +92,7 @@ const Message = UiSchema.TaggedEnum({
 	HeldShift: { held: Schema.Boolean },
 	ClickedShow: { id: Schema.String },
 	ClickedPlay: { instanceId: Schema.String },
-	ClickedStop: { instanceId: Schema.String },
+	ClickedStop: { instanceId: Schema.String, force: Schema.Boolean },
 	ClickedFolder: { instanceId: Schema.String, use: Schema.Literals(['open', 'copy']) },
 	ClickedIcon: { instanceId: Schema.String, change: Schema.Literals(['pick', 'remove']) },
 	ClickedEditIcon: { instanceId: Schema.String },
@@ -247,7 +248,11 @@ export const HiddenInstancesSettingsNoDeps = Html.component({
 					),
 				)
 			case 'ClickedStop':
-				return $.run(StopInstance.make({ instanceId: message.instanceId }).pipe(finished))
+				return $.run(
+					StopInstance.make({ instanceId: message.instanceId, force: message.force }).pipe(
+						finished,
+					),
+				)
 			case 'ClickedFolder':
 				return $.run(
 					UseInstanceFolder.make({ instanceId: message.instanceId, use: message.use }).pipe(
@@ -438,7 +443,9 @@ export const HiddenInstancesSettingsNoDeps = Html.component({
 			})
 		const instanceRow = (instance: Instance) => {
 			const { id, name } = instance
-			const playing = isPlaying(running, id)
+			const stop = stopOf(intl, running, id, (force) =>
+				Message.ClickedStop({ instanceId: id, force }),
+			)
 			const installing = isInstalling(instance)
 			return hiddenRow(h, {
 				id,
@@ -457,7 +464,7 @@ export const HiddenInstancesSettingsNoDeps = Html.component({
 							class: '!rounded-2xl',
 						},
 					}),
-					!playing &&
+					stop === undefined &&
 						(installing || starting.includes(id)) &&
 						waiting(h, true, t(libraryMessages.installing)),
 				],
@@ -468,7 +475,6 @@ export const HiddenInstancesSettingsNoDeps = Html.component({
 						intl,
 						instance,
 						{
-							playing,
 							starting: starting.includes(id),
 							shift: model.shift,
 							iconMenu: {
@@ -478,7 +484,7 @@ export const HiddenInstancesSettingsNoDeps = Html.component({
 						},
 						{
 							play: Message.ClickedPlay({ instanceId: id }),
-							stop: Message.ClickedStop({ instanceId: id }),
+							stop,
 							folder: (use) => Message.ClickedFolder({ instanceId: id, use }),
 							icon: (change) => Message.ClickedIcon({ instanceId: id, change }),
 							editIcon: Message.ClickedEditIcon({ instanceId: id }),

@@ -22,7 +22,7 @@ use super::engine_rpcs::{
     EditInstance, EditInstanceError, GetInstance, GetInstanceError,
     GetInstances, GetInstancesError, GetRecommendedJavaVersion,
     GetRecommendedJavaVersionError, GetRecommendedJavaVersionSuccess,
-    KillInstance, KillInstanceError, RemoveInstance, RemoveInstanceError,
+    RemoveInstance, RemoveInstanceError, StopInstance, StopInstanceError,
     WatchInstances, WatchInstancesError,
 };
 use super::shared::{
@@ -42,7 +42,7 @@ pub(super) fn register(
             get_instance,
             remove_instance,
             edit_instance,
-            kill_instance,
+            stop_instance,
             get_recommended_java_version,
         ]
     )
@@ -128,13 +128,17 @@ impl Handlers {
             .map_err(defect)
     }
 
-    async fn kill_instance(
+    async fn stop_instance(
         &self,
-        KillInstance { id }: KillInstance,
+        StopInstance { id, force }: StopInstance,
         call: RpcContext,
-    ) -> Result<(), Failure<KillInstanceError>> {
+    ) -> Result<(), Failure<StopInstanceError>> {
         self.on_instance(&call, &id).await?;
-        instance::kill(&self.engine, &id).await.map_err(defect)
+        self.engine
+            .process_manager
+            .stop(&id, force)
+            .await
+            .map_err(defect)
     }
 
     async fn get_recommended_java_version(

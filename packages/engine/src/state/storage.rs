@@ -126,7 +126,7 @@ impl Storage {
 
     async fn any_instance_running(&self) -> crate::Result<bool> {
         for instance in load_instance_rows(&self.pool).await? {
-            if self.running.is_running(&instance.id).await {
+            if self.running.is_running(&instance.id) {
                 return Ok(true);
             }
         }

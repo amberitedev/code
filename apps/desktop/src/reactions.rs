@@ -341,6 +341,7 @@ mod tests {
     use super::*;
     use engine::data::{ClientConfig, InstanceKind, InstanceLink, ModLoader};
     use engine::instance;
+    use engine::state::Stop;
 
     rsfx::import!({ IconBackground, IconConfig } from "@amberite/contracts/icons");
 
@@ -351,6 +352,7 @@ mod tests {
             instance_path: "instance".to_string(),
             instance_name: "Instance".to_string(),
             start_time: chrono::Utc::now(),
+            stop: Stop::Ask,
         }
     }
 

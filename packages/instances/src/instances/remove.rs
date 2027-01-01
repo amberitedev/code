@@ -17,7 +17,7 @@ impl Instances {
                 self.store
                     .with_files(async {
                         let _store_lease = self.store.lease().await;
-                        if self.running.is_running(instance_id).await {
+                        if self.running.is_running(instance_id) {
                             return Err(InstanceError::Running);
                         }
                         self.store.recover(Some(instance_id)).await?;
@@ -31,8 +31,9 @@ impl Instances {
                             let path =
                                 self.folders.instances.join(&instance.path);
                             let private = self.folders.private(&instance.id);
+                            let run = self.folders.run(&instance.id);
                             let mut removed = Ok(());
-                            for path in [path, private] {
+                            for path in [path, private, run] {
                                 if path.exists() {
                                     removed = removed
                                         .and(io::remove_dir_all(&path).await);

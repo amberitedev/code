@@ -301,7 +301,7 @@ async fn fingerprint(
     ));
     files.push((
         "running".to_owned(),
-        instance_is_running(metadata, state).await?.to_string(),
+        instance_is_running(metadata, state).to_string(),
     ));
     files.push((
         "pending".to_owned(),

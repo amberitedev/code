@@ -449,7 +449,7 @@ async fn copy_dotminecraft_with_reporter_inner(
     };
     let mut managed_paths = std::collections::HashSet::new();
     if let Some(source) = &source_instance {
-        if state.process_manager.is_running(&source.id).await? {
+        if state.process_manager.is_running(&source.id) {
             bail!(ErrorKind::InputError(
                 "stop the source instance before duplicating it".to_string(),
             ));

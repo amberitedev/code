@@ -756,7 +756,7 @@ pub(crate) async fn lock_instance(
     state
         .instance_locks
         .content(instance_id, async {
-            if state.process_manager.is_running(instance_id).await? {
+            if state.process_manager.is_running(instance_id) {
                 bail!(ErrorKind::InputError(
             "stop this instance before installing or updating its content"
                 .to_string(),

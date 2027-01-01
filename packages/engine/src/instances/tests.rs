@@ -138,6 +138,8 @@ async fn the_folders_stay_until_the_removing_hook_lets_go() {
     std::fs::create_dir_all(&folder).unwrap();
     let private = engine.directories.instance_private_dir("local:a");
     std::fs::create_dir_all(&private).unwrap();
+    let run = engine.directories.run_folder("local:a");
+    std::fs::create_dir_all(&run).unwrap();
     // The sandbox links folders of the person into a game's home, such as Documents.
     let outside = tempfile::tempdir().unwrap();
     let document = outside.path().join("file.txt");
@@ -154,6 +156,7 @@ async fn the_folders_stay_until_the_removing_hook_lets_go() {
     removal.await.unwrap().unwrap();
     assert!(!folder.exists());
     assert!(!private.exists());
+    assert!(!run.exists());
     assert_eq!(std::fs::read_to_string(document).unwrap(), "mine");
 }
 

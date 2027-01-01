@@ -32,7 +32,7 @@ pub async fn capture_modpack_server_override(
     replace_modpack_servers(&metadata, servers, state).await?;
     // Installation owns these files until the new projection has been written.
     if participating(&metadata, state).await?
-        && !instance_is_running(&metadata, state).await?
+        && !instance_is_running(&metadata, state)
     {
         compose_instance(&metadata, state).await?;
     }

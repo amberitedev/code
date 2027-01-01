@@ -36,7 +36,7 @@ pub use self::commands::{InstanceMetadata, get_instance, list_instances};
 pub use self::content_item::*;
 pub use self::content_problem::ContentProblem;
 pub use self::error::RecordError;
-pub use self::folders::InstanceFolders;
+pub use self::folders::{InstanceFolders, folder_name};
 pub use self::instance_locks::InstanceLocks;
 pub use self::model::*;
 pub use self::settings::*;

@@ -377,7 +377,7 @@ async fn set_global_option_with_state(
             continue;
         }
         let running = !option_can_apply_while_running(option)
-            && instance_is_running(&metadata, state).await?;
+            && instance_is_running(&metadata, state);
         if sync_files_are_protected(&metadata) || running {
             continue;
         }
@@ -454,7 +454,7 @@ async fn enable_global_option_from_base(
     }
     if sync_files_are_protected(&source)
         || (!option_can_apply_while_running(option)
-            && instance_is_running(&source, state).await?)
+            && instance_is_running(&source, state))
     {
         return queue_source(&source, option, state).await;
     }
@@ -490,7 +490,7 @@ async fn enable_global_option_from_base(
         let installing = sync_files_are_protected(metadata);
         if installing
             || (!option_can_apply_while_running(option)
-                && instance_is_running(metadata, state).await?)
+                && instance_is_running(metadata, state))
         {
             defer_option(metadata, option, state).await?;
             if option == SyncedOption::CommandHistory && !installing {
@@ -521,7 +521,7 @@ async fn enable_global_option_from_base(
         }
         if sync_files_are_protected(&metadata)
             || (!option_can_apply_while_running(option)
-                && instance_is_running(&metadata, state).await?)
+                && instance_is_running(&metadata, state))
         {
             continue;
         }
@@ -567,7 +567,7 @@ pub async fn stop_instance_option(
     .await?;
     if !sync_files_are_protected(&metadata)
         && (option_can_apply_while_running(option)
-            || !instance_is_running(&metadata, state).await?)
+            || !instance_is_running(&metadata, state))
     {
         detach_option(&metadata, option, state).await?;
     }
@@ -661,7 +661,7 @@ async fn instance_option_join_action(
         }
         SyncedOption::CreativeHotbars => {
             if sync_files_are_protected(metadata)
-                || instance_is_running(metadata, state).await?
+                || instance_is_running(metadata, state)
                 || instance_hotbars_differ_from_synced(metadata, state).await?
             {
                 SyncedOptionJoinAction::RequiresResolution
@@ -728,7 +728,7 @@ async fn apply_pending_changes(state: &SyncedOptions) -> engine::Result<()> {
         }
         if sync_files_are_protected(&metadata)
             || (!option_can_apply_while_running(change.option)
-                && instance_is_running(&metadata, state).await?)
+                && instance_is_running(&metadata, state))
         {
             continue;
         }
@@ -794,59 +794,9 @@ pub async fn reconcile_all(state: &SyncedOptions) -> engine::Result<()> {
     Ok(())
 }
 
-pub(crate) async fn monitor_persisted_processes(
-    state: &SyncedOptions,
-) -> engine::Result<()> {
-    let instance_ids = engine::process::persisted_instance_ids(state).await?;
-    for instance_id in instance_ids {
-        let engine = state.downgrade();
-        tokio::spawn(async move {
-            loop {
-                let Some(state) = engine.upgrade() else {
-                    break;
-                };
-                let Ok(Some(metadata)) =
-                    crate::state::get_instance(&state, &instance_id).await
-                else {
-                    break;
-                };
-                match instance_is_running(&metadata, &state).await {
-                    Ok(true) => {
-                        tokio::time::sleep(std::time::Duration::from_secs(5))
-                            .await;
-                    }
-                    Ok(false) => {
-                        if let Err(error) =
-                            reconcile_instance(&state, &instance_id).await
-                        {
-                            tracing::warn!(
-                                "Failed to reconcile synced options after closing {instance_id}: {error}"
-                            );
-                        }
-                        break;
-                    }
-                    Err(error) => {
-                        tracing::warn!(
-                            "Failed to inspect the persisted process for {instance_id}: {error}"
-                        );
-                        tokio::time::sleep(std::time::Duration::from_secs(5))
-                            .await;
-                    }
-                }
-            }
-        });
-    }
-    Ok(())
-}
-
 /// What the instances changed while the host was closed. One whose game still runs is caught up
 /// with when that ends.
 pub async fn catch_up(state: &SyncedOptions) {
-    if let Err(error) = monitor_persisted_processes(state).await {
-        tracing::error!(
-            "Failed to monitor persisted Minecraft processes: {error}"
-        );
-    }
     if let Err(error) = reconcile_all(state).await {
         tracing::error!(
             "Failed to reconcile instance synced options during startup: {error}"
@@ -960,7 +910,7 @@ async fn reconcile_instance_with_state(
     if !allow_protected && sync_files_are_protected(metadata) {
         return Ok(());
     }
-    let running = instance_is_running(metadata, state).await?;
+    let running = instance_is_running(metadata, state);
     let global = get_global_options_with_state(state).await?;
     for option in SyncedOption::ALL {
         if pending::contains(&metadata.instance.id, option, state).await? {
@@ -1323,7 +1273,7 @@ pub(super) async fn option_effective(
     state: &SyncedOptions,
 ) -> engine::Result<bool> {
     if sync_files_are_protected(metadata)
-        || instance_is_running(metadata, state).await?
+        || instance_is_running(metadata, state)
     {
         return Ok(false);
     }

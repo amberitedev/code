@@ -9,9 +9,9 @@ use shared::Side;
 use super::super::engine_rpcs::{
     AddInstanceUploadChunk, CancelInstanceUpload, CleanStore, EditInstance,
     FinalizeInstanceUpload, GetInstance, GetInstanceIcon, GetInstanceUpload,
-    GetInstances, GetRecommendedJavaVersion, GetStoreUsage, KillInstance,
-    OpenInstanceUpload, RemoveInstance, RemoveInstanceIcon,
-    SetEditedInstanceIcon, SetInstanceIcon, SetStoreCacheLimit, WatchInstances,
+    GetInstances, GetRecommendedJavaVersion, GetStoreUsage, OpenInstanceUpload,
+    RemoveInstance, RemoveInstanceIcon, SetEditedInstanceIcon, SetInstanceIcon,
+    SetStoreCacheLimit, StopInstance, WatchInstances,
 };
 use super::{Ended, client, failed, host, mine, serve};
 use crate::state::tests::{engine, link_dir};
@@ -45,7 +45,14 @@ async fn an_instance_call_fails_as_access_decides() {
         "Forbidden"
     );
     assert_eq!(
-        failed(client.call(KillInstance { id: id() }).await),
+        failed(
+            client
+                .call(StopInstance {
+                    id: id(),
+                    force: true
+                })
+                .await
+        ),
         "Forbidden"
     );
     assert_eq!(

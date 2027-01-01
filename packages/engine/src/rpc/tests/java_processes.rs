@@ -6,8 +6,8 @@ use futures::StreamExt;
 use shared::Side;
 
 use super::super::engine_rpcs::{
-    GetJavaVersions, GetSystemMemory, KillProcess, ListInstanceProcesses,
-    SetJavaVersion, WatchProcesses,
+    GetJavaVersions, GetSystemMemory, ListInstanceProcesses, SetJavaVersion,
+    WatchProcesses,
 };
 use super::{Ended, client, failed, host, serve};
 use crate::state::tests::engine;
@@ -55,21 +55,7 @@ async fn processes_fail_as_the_calls_declare() {
     };
     assert_eq!(failed(owner.call(ghost).await), "InstanceNotFound");
 
-    let kill = |process_id: &str| KillProcess {
-        process_id: process_id.into(),
-    };
-    assert_eq!(
-        failed(owner.call(kill("not a uuid")).await),
-        "InvalidProcessId"
-    );
-    // A game that already exited is not an error.
-    owner
-        .call(kill("2a0c5d3e-4e43-4a88-9a5a-0c3a6a3a1f10"))
-        .await
-        .unwrap();
-
     let ended = serve(engine(dir.path().join("ended")).await, Arc::new(Ended));
     let running = ended.stream(WatchProcesses).next().await.unwrap();
     assert_eq!(failed(running), "SessionEnded");
-    assert_eq!(failed(ended.call(kill("x")).await), "SessionEnded");
 }

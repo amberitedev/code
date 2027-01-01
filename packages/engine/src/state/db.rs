@@ -29,7 +29,7 @@ pub const TABLES: &[&str] = &[
     "instances",
     "java_versions",
     "modpack_files",
-    "processes",
+    "running_games",
     "share_history",
     "shared_instance_applied_files",
     "store_instance_files",

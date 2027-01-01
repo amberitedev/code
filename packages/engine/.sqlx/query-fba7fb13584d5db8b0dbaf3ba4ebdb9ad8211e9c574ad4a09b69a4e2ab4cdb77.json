@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT DISTINCT instance_id FROM processes",
+  "query": "SELECT instance_id FROM running_games",
   "describe": {
     "columns": [
       {
@@ -9,7 +9,7 @@
         "type_info": "Text",
         "origin": {
           "Table": {
-            "table": "processes",
+            "table": "running_games",
             "name": "instance_id"
           }
         }
@@ -22,5 +22,5 @@
       false
     ]
   },
-  "hash": "0f66133eae064cc4b6bc079302d5b56c11ddfa4e1512cbda761e10cba5d78e68"
+  "hash": "fba7fb13584d5db8b0dbaf3ba4ebdb9ad8211e9c574ad4a09b69a4e2ab4cdb77"
 }

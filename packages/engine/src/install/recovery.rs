@@ -82,11 +82,7 @@ pub(crate) async fn prepare_instance_update_backup(
             state
                 .content_store
                 .with_files(async {
-                    if state
-                        .process_manager
-                        .is_running(&metadata.instance.id)
-                        .await?
-                    {
+                    if state.process_manager.is_running(&metadata.instance.id) {
                         bail!(ErrorKind::InputError(
                     "stop this instance before backing it up for an update"
                         .to_string(),
@@ -745,7 +741,7 @@ pub(crate) async fn restore_instance_update(
         return Ok(());
     }
     let _lease = state.content_store.lease().await;
-    if state.process_manager.is_running(instance_id).await? {
+    if state.process_manager.is_running(instance_id) {
         bail!(ErrorKind::InputError(
             "stop this instance before restoring its content".to_string(),
         ));
@@ -1314,7 +1310,7 @@ pub(crate) async fn reset_orphaned_install_stages(
     for instance in instance_rows::list_instances(&state.pool).await? {
         if !instance.install_stage.is_installing()
             || !state.workflows.runs.for_instance(&instance.id).is_empty()
-            || state.process_manager.is_running(&instance.id).await?
+            || state.process_manager.is_running(&instance.id)
         {
             continue;
         }

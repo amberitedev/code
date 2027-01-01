@@ -246,16 +246,17 @@ CREATE TABLE instance_content_update_checks (
 		ON DELETE CASCADE
 );
 
-CREATE TABLE processes (
-	pid INTEGER NOT NULL,
-	start_time INTEGER NOT NULL,
-	name TEXT NOT NULL,
-	executable TEXT NOT NULL,
+CREATE TABLE running_games (
 	instance_id TEXT NOT NULL,
+	started_at INTEGER NOT NULL,
+	counted_until INTEGER NOT NULL,
+	launched INTEGER NOT NULL,
+	xml_logging INTEGER NOT NULL,
+	can_ask INTEGER NOT NULL,
 	post_exit_command TEXT NULL,
+	post_exit_env TEXT NOT NULL,
 
-	UNIQUE (pid),
-	PRIMARY KEY (pid),
+	PRIMARY KEY (instance_id),
 	FOREIGN KEY (instance_id) REFERENCES instances(id) ON DELETE CASCADE
 );
 
@@ -415,8 +416,6 @@ CREATE INDEX instance_content_entries_source_kind
 
 CREATE INDEX instance_content_update_checks_update_version_id
 	ON instance_content_update_checks(update_version_id);
-
-CREATE INDEX processes_instance_id ON processes(instance_id);
 
 CREATE INDEX attached_world_data_instance_id
 	ON attached_world_data(instance_id);

@@ -6,24 +6,12 @@ pub use crate::{
     Engine,
     state::{Hooks, MemorySettings, WindowSize},
 };
-use uuid::Uuid;
 
 // Gets each running stored process in the state
 #[tracing::instrument(skip(state))]
 pub async fn get_all(state: &Engine) -> crate::Result<Vec<ProcessMetadata>> {
     let processes = state.process_manager.get_all();
     Ok(processes)
-}
-
-/// Instances with a game process an earlier run recorded, which may still be running.
-pub async fn persisted_instance_ids(
-    state: &Engine,
-) -> crate::Result<Vec<String>> {
-    Ok(
-        sqlx::query_scalar!("SELECT DISTINCT instance_id FROM processes")
-            .fetch_all(&state.pool)
-            .await?,
-    )
 }
 
 pub async fn resolve_instance_id(
@@ -74,12 +62,4 @@ pub async fn get_by_instance_id(
         .filter(|x| x.instance_id == instance_id)
         .collect();
     Ok(processes)
-}
-
-// Kill a child process stored in the state by UUID, as a string
-#[tracing::instrument(skip(state))]
-pub async fn kill(state: &Engine, uuid: Uuid) -> crate::Result<()> {
-    state.process_manager.kill(uuid).await?;
-
-    Ok(())
 }

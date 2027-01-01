@@ -119,9 +119,6 @@
   "app.action-bar.show-instance": {
     "message": "Show {name}"
   },
-  "app.action-bar.stop-instance": {
-    "message": "Stop instance"
-  },
   "app.action-bar.update": {
     "message": "Update"
   },
@@ -596,14 +593,14 @@
   "app.instance.action.edit": {
     "message": "Edit"
   },
+  "app.instance.action.force-stop": {
+    "message": "Force stop"
+  },
   "app.instance.action.open-folder": {
     "message": "Open folder"
   },
   "app.instance.action.play": {
     "message": "Play"
-  },
-  "app.instance.action.stop": {
-    "message": "Stop"
   },
   "app.instance.actions.label": {
     "message": "Instance actions"
