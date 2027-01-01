@@ -252,6 +252,11 @@ impl MrpackZipReader {
         }
         let (temporary, size, hash) = task.await??;
         // Keep publication in this task so cancellation cannot detach a pending rename.
+        io::before_change();
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "each caller puts what it placed on disk before it goes on"
+        )]
         temporary.persist(&destination).map_err(|error| {
             io::IOError::with_path(error.error, &destination)
         })?;
@@ -603,6 +608,10 @@ async fn install_zipped_mrpack_files_with_reporter_inner(
                     None,
                 )
                 .await?;
+            let root = instance_full_path.clone();
+            let placed = [icon_path.clone()];
+            tokio::task::spawn_blocking(move || io::sync_files(&root, &placed))
+                .await??;
             crate::api::instance::edit_icon(
                 state,
                 &instance_id,
@@ -1401,6 +1410,7 @@ pub async fn remove_all_related_files(
 
 /// On this task: another thread would still delete it after a cancel, while the undo puts it back.
 pub(crate) fn remove_file(path: &Path) -> crate::Result<()> {
+    io::before_change();
     match std::fs::remove_file(path) {
         Err(error) if error.kind() != ErrorKind::NotFound => {
             Err(io::IOError::with_path(error, path).into())

@@ -1,14 +1,14 @@
 #![allow(dead_code)]
 
-use crate::state::instances::RecordError;
-use crate::state::instances::adapters::filesystem::server_addon_type;
-use crate::state::instances::{
+use crate::RecordError;
+use crate::addon_files::server_addon_type;
+use crate::{
     ContentEntry, ContentRequirement, ContentSet, ContentSetRemoteRef,
     ContentSetRemoteRefType, ContentSetStatus, ContentSetSyncProvider,
     ContentSetSyncState, ContentSetSyncStatus, ContentSourceKind,
     ContentUpdateCheck, InstanceFile,
 };
-use crate::state::{ModLoader, ProjectType, ReleaseChannel};
+use crate::{ModLoader, ProjectType, ReleaseChannel};
 use chrono::{DateTime, TimeZone, Utc};
 use rsfx::sql::Transaction;
 use rsfx::sql_sqlite::SqliteClient;
@@ -18,7 +18,7 @@ use std::collections::HashSet;
 use uuid::Uuid;
 
 #[derive(Debug, sqlx::FromRow)]
-pub(crate) struct ContentSetRow {
+pub struct ContentSetRow {
     pub id: String,
     pub instance_id: String,
     pub name: String,
@@ -53,7 +53,7 @@ impl TryFrom<ContentSetRow> for ContentSet {
 }
 
 #[derive(Debug, sqlx::FromRow)]
-pub(crate) struct ContentSetRemoteRefRow {
+pub struct ContentSetRemoteRefRow {
     pub content_set_id: String,
     pub ref_type: String,
     pub ref_id: String,
@@ -72,7 +72,7 @@ impl TryFrom<ContentSetRemoteRefRow> for ContentSetRemoteRef {
 }
 
 #[derive(Debug, sqlx::FromRow)]
-pub(crate) struct ContentSetSyncStateRow {
+pub struct ContentSetSyncStateRow {
     pub content_set_id: String,
     pub provider: String,
     pub applied_update_id: Option<String>,
@@ -99,7 +99,7 @@ impl TryFrom<ContentSetSyncStateRow> for ContentSetSyncState {
 }
 
 #[derive(Debug, sqlx::FromRow)]
-pub(crate) struct InstanceFileRow {
+pub struct InstanceFileRow {
     pub id: String,
     pub instance_id: String,
     pub relative_path: String,
@@ -132,7 +132,7 @@ impl TryFrom<InstanceFileRow> for InstanceFile {
 }
 
 #[derive(Debug, Deserialize, Serialize, sqlx::FromRow)]
-pub(crate) struct ContentEntryRow {
+pub struct ContentEntryRow {
     pub id: String,
     pub instance_id: String,
     pub content_set_id: String,
@@ -182,7 +182,7 @@ impl TryFrom<ContentEntryRow> for ContentEntry {
 }
 
 #[derive(Debug, sqlx::FromRow)]
-pub(crate) struct ContentUpdateCheckRow {
+pub struct ContentUpdateCheckRow {
     pub content_entry_id: String,
     pub update_channel: String,
     pub update_version_id: Option<String>,
@@ -200,7 +200,7 @@ impl From<ContentUpdateCheckRow> for ContentUpdateCheck {
     }
 }
 
-pub(crate) async fn get_applied_content_set<'e, E>(
+pub async fn get_applied_content_set<'e, E>(
     instance_id: &str,
     exec: E,
 ) -> Result<Option<ContentSet>, RecordError>
@@ -224,7 +224,7 @@ where
     row.map(TryInto::try_into).transpose()
 }
 
-pub(crate) async fn get_content_set<'e, E>(
+pub async fn get_content_set<'e, E>(
     content_set_id: &str,
     exec: E,
 ) -> Result<Option<ContentSet>, RecordError>
@@ -246,7 +246,7 @@ where
     row.map(TryInto::try_into).transpose()
 }
 
-pub(crate) async fn get_content_sets_for_instance<'e, E>(
+pub async fn get_content_sets_for_instance<'e, E>(
     instance_id: &str,
     exec: E,
 ) -> Result<Vec<ContentSet>, RecordError>
@@ -269,7 +269,7 @@ where
     rows.into_iter().map(TryInto::try_into).collect()
 }
 
-pub(crate) async fn insert_content_set(
+pub async fn insert_content_set(
     content_set: &ContentSet,
     tx: &mut Transaction<Sqlite>,
 ) -> Result<(), RecordError> {
@@ -321,7 +321,7 @@ pub(crate) async fn insert_content_set(
     Ok(())
 }
 
-pub(crate) async fn update_content_set(
+pub async fn update_content_set(
     content_set: &ContentSet,
     tx: &mut Transaction<Sqlite>,
 ) -> Result<(), RecordError> {
@@ -366,7 +366,7 @@ pub(crate) async fn update_content_set(
     Ok(())
 }
 
-pub(crate) async fn get_content_set_remote_refs<'e, E>(
+pub async fn get_content_set_remote_refs<'e, E>(
     content_set_id: &str,
     exec: E,
 ) -> Result<Vec<ContentSetRemoteRef>, RecordError>
@@ -389,7 +389,7 @@ where
     rows.into_iter().map(TryInto::try_into).collect()
 }
 
-pub(crate) async fn upsert_content_set_remote_ref(
+pub async fn upsert_content_set_remote_ref(
     remote_ref: &ContentSetRemoteRef,
     tx: &mut Transaction<Sqlite>,
 ) -> Result<(), RecordError> {
@@ -418,7 +418,7 @@ pub(crate) async fn upsert_content_set_remote_ref(
     Ok(())
 }
 
-pub(crate) async fn delete_content_set_remote_ref(
+pub async fn delete_content_set_remote_ref(
     content_set_id: &str,
     ref_type: ContentSetRemoteRefType,
     tx: &mut Transaction<Sqlite>,
@@ -439,7 +439,7 @@ pub(crate) async fn delete_content_set_remote_ref(
     Ok(())
 }
 
-pub(crate) async fn upsert_content_set_sync_state(
+pub async fn upsert_content_set_sync_state(
     sync_state: &ContentSetSyncState,
     tx: &mut Transaction<Sqlite>,
 ) -> Result<(), RecordError> {
@@ -487,7 +487,7 @@ pub(crate) async fn upsert_content_set_sync_state(
     Ok(())
 }
 
-pub(crate) async fn delete_content_set_sync_state(
+pub async fn delete_content_set_sync_state(
     content_set_id: &str,
     tx: &mut Transaction<Sqlite>,
 ) -> Result<(), RecordError> {
@@ -546,7 +546,7 @@ pub async fn get_locked_instance_file_ids(
     Ok(file_ids.into_iter().collect())
 }
 
-pub(crate) async fn is_instance_file_locked(
+pub async fn is_instance_file_locked(
     instance_id: &str,
     relative_path: &str,
     pool: &SqliteClient,
@@ -570,7 +570,7 @@ pub(crate) async fn is_instance_file_locked(
 }
 
 /// Answers whether the instance has the file.
-pub(crate) async fn set_instance_file_locked(
+pub async fn set_instance_file_locked(
     instance_id: &str,
     relative_path: &str,
     locked: bool,
@@ -609,7 +609,7 @@ pub(crate) async fn set_instance_file_locked(
     Ok(true)
 }
 
-pub(crate) async fn set_instance_file_missing(
+pub async fn set_instance_file_missing(
     file_id: &str,
     missing: bool,
     tx: &mut Transaction<Sqlite>,
@@ -646,7 +646,7 @@ pub(crate) async fn set_instance_file_missing(
     row.map(TryInto::try_into).transpose()
 }
 
-pub(crate) async fn upsert_instance_file(
+pub async fn upsert_instance_file(
     file: &InstanceFile,
     tx: &mut Transaction<Sqlite>,
 ) -> Result<InstanceFile, RecordError> {
@@ -761,7 +761,7 @@ async fn insert_content_entry(
 }
 
 /// Every content entry of the instance as stored, for a backup.
-pub(crate) async fn content_entry_rows(
+pub async fn content_entry_rows(
     instance_id: &str,
     pool: &SqliteClient,
 ) -> Result<Vec<ContentEntryRow>, RecordError> {
@@ -773,7 +773,7 @@ pub(crate) async fn content_entry_rows(
     .await?)
 }
 
-pub(crate) async fn restore_instance_content_snapshot(
+pub async fn restore_instance_content_snapshot(
     instance_id: &str,
     files: &[InstanceFile],
     entries: &[ContentEntryRow],
@@ -848,7 +848,7 @@ where
     rows.into_iter().map(TryInto::try_into).collect()
 }
 
-pub(crate) async fn get_content_update_check<'e, E>(
+pub async fn get_content_update_check<'e, E>(
     content_entry_id: &str,
     exec: E,
 ) -> Result<Option<ContentUpdateCheck>, RecordError>
@@ -870,7 +870,7 @@ where
     Ok(row.map(Into::into))
 }
 
-pub(crate) struct UpsertInstanceFile<'a> {
+pub struct UpsertInstanceFile<'a> {
     pub instance_id: &'a str,
     pub relative_path: &'a str,
     pub file_name: &'a str,
@@ -901,7 +901,7 @@ pub async fn get_instance_file_by_relative_path(
     row.map(TryInto::try_into).transpose()
 }
 
-pub(crate) async fn upsert_instance_file_from_parts(
+pub async fn upsert_instance_file_from_parts(
     input: UpsertInstanceFile<'_>,
     tx: &mut Transaction<Sqlite>,
 ) -> Result<InstanceFile, RecordError> {
@@ -922,7 +922,7 @@ pub(crate) async fn upsert_instance_file_from_parts(
     upsert_instance_file(&file, tx).await
 }
 
-pub(crate) async fn rename_instance_file(
+pub async fn rename_instance_file(
     instance_id: &str,
     old_relative_path: &str,
     new_relative_path: &str,
@@ -1054,7 +1054,7 @@ pub(crate) async fn rename_instance_file(
     row.map(TryInto::try_into).transpose()
 }
 
-pub(crate) async fn remove_instance_file_by_relative_path(
+pub async fn remove_instance_file_by_relative_path(
     instance_id: &str,
     relative_path: &str,
     tx: &mut Transaction<Sqlite>,
@@ -1073,7 +1073,7 @@ pub(crate) async fn remove_instance_file_by_relative_path(
     Ok(())
 }
 
-pub(crate) struct UpsertContentEntry<'a> {
+pub struct UpsertContentEntry<'a> {
     pub instance_id: &'a str,
     pub content_set_id: &'a str,
     pub file_id: Option<&'a str>,
@@ -1086,7 +1086,7 @@ pub(crate) struct UpsertContentEntry<'a> {
     pub enabled: bool,
 }
 
-pub(crate) async fn get_content_entry_by_file(
+pub async fn get_content_entry_by_file(
     content_set_id: &str,
     file_id: &str,
     pool: &SqliteClient,
@@ -1112,7 +1112,7 @@ pub(crate) async fn get_content_entry_by_file(
     row.map(TryInto::try_into).transpose()
 }
 
-pub(crate) async fn upsert_content_entry_from_parts(
+pub async fn upsert_content_entry_from_parts(
     input: UpsertContentEntry<'_>,
     tx: &mut Transaction<Sqlite>,
 ) -> Result<ContentEntry, RecordError> {
@@ -1311,7 +1311,7 @@ pub(crate) async fn upsert_content_entry_from_parts(
     row.try_into()
 }
 
-pub(crate) async fn set_content_entry_enabled_for_file(
+pub async fn set_content_entry_enabled_for_file(
     content_set_id: &str,
     file_id: &str,
     enabled: bool,
@@ -1337,7 +1337,7 @@ pub(crate) async fn set_content_entry_enabled_for_file(
     Ok(result.rows_affected() > 0)
 }
 
-pub(crate) async fn remove_content_entries_for_file(
+pub async fn remove_content_entries_for_file(
     content_set_id: &str,
     file_id: &str,
     tx: &mut Transaction<Sqlite>,
@@ -1356,7 +1356,7 @@ pub(crate) async fn remove_content_entries_for_file(
     Ok(())
 }
 
-pub(crate) async fn upsert_content_update_check(
+pub async fn upsert_content_update_check(
     content_entry_id: &str,
     update_channel: ReleaseChannel,
     update_version_id: Option<&str>,
@@ -1396,7 +1396,7 @@ pub(crate) async fn upsert_content_update_check(
 /// A file of a server Amberite tracks, by its enabled path. This is what pack installs read and
 /// write.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct TrackedFile {
+pub struct TrackedFile {
     pub relative_path: String,
     /// `Local` for a file someone on the server added, or the source kind of the pack's set.
     pub source_kind: ContentSourceKind,
@@ -1418,7 +1418,7 @@ impl TrackedFile {
 /// A file of the pack the server leaves out because it is client only. It is never on the
 /// server's disk; the content list shows it as not installed.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct SkippedFile {
+pub struct SkippedFile {
     pub relative_path: String,
     pub sha1: String,
     pub size: u64,
@@ -1429,7 +1429,7 @@ pub(crate) struct SkippedFile {
 /// Which sides a tracked file is on for, from its entry. A file the engine does not track is on
 /// for both, the default.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct EntrySides {
+pub struct EntrySides {
     /// Off for both sides: the file is `.disabled` on disk.
     pub enabled: bool,
     /// `Unsupported`: the file is `.disabled` on disk, and players still get it.
@@ -1476,7 +1476,7 @@ impl Default for EntrySides {
 /// by Modrinth project for the ones that have one, so a pack update that renames a file (a new
 /// version's jar is usually named for it) keeps it on.
 #[derive(Debug, Clone, Default)]
-pub(crate) struct ServerOn {
+pub struct ServerOn {
     pub paths: HashSet<String>,
     pub projects: HashSet<String>,
 }
@@ -1540,7 +1540,7 @@ fn server_signed(value: u64) -> i64 {
 
 /// Every file the engine tracks on the server, with its sides, by path. The pack's client-only
 /// files are not among them.
-pub(crate) async fn tracked_files(
+pub async fn tracked_files(
     pool: &SqliteClient,
     instance_id: &str,
 ) -> Result<Vec<(TrackedFile, EntrySides)>, RecordError> {
@@ -1553,7 +1553,7 @@ pub(crate) async fn tracked_files(
     rows.into_iter().map(TryInto::try_into).collect()
 }
 
-pub(crate) async fn tracked_file(
+pub async fn tracked_file(
     pool: &SqliteClient,
     instance_id: &str,
     relative_path: &str,
@@ -1597,7 +1597,7 @@ async fn remove_file_rows(
 /// Record a file the engine placed or found, replacing what was recorded for its path but its
 /// sides, which stay with the path. A client-only row of the pack at the path gives way to it. A
 /// new hash drops the file's content store binding, which names the old content.
-pub(crate) async fn upsert_tracked_file(
+pub async fn upsert_tracked_file(
     pool: &SqliteClient,
     instance_id: &str,
     content_set_id: &str,
@@ -1617,7 +1617,7 @@ pub(crate) async fn upsert_tracked_file(
     if let Some((id, sha1)) = previous
         && sha1 != file.sha1
     {
-        crate::state::content_store::remove_file_storage(&mut *tx, &id).await?;
+        remove_file_storage(&mut *tx, &id).await?;
     }
     let file_id: String = sqlx::query_scalar(
         "INSERT INTO instance_files (id, instance_id, relative_path, file_name, enabled, sha1, \
@@ -1671,7 +1671,7 @@ pub(crate) async fn upsert_tracked_file(
 }
 
 /// Forget a tracked file, its sides with it.
-pub(crate) async fn remove_tracked_file(
+pub async fn remove_tracked_file(
     pool: &SqliteClient,
     instance_id: &str,
     relative_path: &str,
@@ -1685,7 +1685,7 @@ pub(crate) async fn remove_tracked_file(
 }
 
 /// Record a tracked file's sides. `false` when the engine does not track the file.
-pub(crate) async fn set_entry_sides(
+pub async fn set_entry_sides(
     pool: &SqliteClient,
     instance_id: &str,
     relative_path: &str,
@@ -1731,7 +1731,7 @@ pub(crate) async fn set_entry_sides(
 
 /// Record the client-only files of the pack the server follows, in place of those recorded
 /// before. A path the engine already tracks keeps its row.
-pub(crate) async fn set_skipped_files(
+pub async fn set_skipped_files(
     pool: &SqliteClient,
     instance_id: &str,
     content_set_id: &str,
@@ -1808,7 +1808,7 @@ async fn insert_skipped_file(
 
 /// Forget the tracked file at `file`'s path and record it as a client-only file of the pack
 /// again: someone turned the server side of an [`EntrySides::server_override`] file off.
-pub(crate) async fn return_to_client_only(
+pub async fn return_to_client_only(
     pool: &SqliteClient,
     instance_id: &str,
     content_set_id: &str,
@@ -1826,7 +1826,7 @@ pub(crate) async fn return_to_client_only(
 }
 
 /// The pack's client-only files someone turned on for the server.
-pub(crate) async fn server_overrides(
+pub async fn server_overrides(
     pool: &SqliteClient,
     instance_id: &str,
 ) -> Result<ServerOn, RecordError> {
@@ -1849,7 +1849,7 @@ pub(crate) async fn server_overrides(
 
 /// Mark the pack files at `paths` as turned on for the server by hand
 /// ([`EntrySides::server_override`]): a pack update placed them only because they were.
-pub(crate) async fn set_server_overrides(
+pub async fn set_server_overrides(
     pool: &SqliteClient,
     instance_id: &str,
     paths: &HashSet<String>,
@@ -1869,7 +1869,7 @@ pub(crate) async fn set_server_overrides(
 }
 
 /// The client-only files of the pack the server follows, by path.
-pub(crate) async fn skipped_files(
+pub async fn skipped_files(
     pool: &SqliteClient,
     instance_id: &str,
 ) -> Result<Vec<SkippedFile>, RecordError> {
@@ -1922,4 +1922,17 @@ fn unsigned(value: i64, column: &str) -> Result<u64, RecordError> {
     }
 
     Ok(value as u64)
+}
+
+pub async fn remove_file_storage(
+    tx: &mut Transaction<Sqlite>,
+    file_id: &str,
+) -> sqlx::Result<()> {
+    sqlx::query!(
+        "DELETE FROM store_instance_files WHERE file_id = ?",
+        file_id
+    )
+    .execute(&mut *tx)
+    .await?;
+    Ok(())
 }

@@ -2,6 +2,7 @@
 pub(crate) mod move_app_directory;
 use crate::ErrorKind;
 use crate::feeds::Feeds;
+use ::instances::InstanceFolders;
 use anyhow::Context;
 use copal_install::folders::Folders;
 use rsfx::sql_sqlite::SqliteClient;
@@ -25,38 +26,6 @@ pub struct DirectoryInfo {
     instances_dir: PathBuf,
     logs_dir: Option<PathBuf>,
     metadata_dir: Option<PathBuf>,
-}
-
-/// The folders the parts of an instance work in.
-#[derive(Clone, Debug)]
-pub struct InstanceFolders {
-    /// Holds each instance's folder.
-    pub instances: PathBuf,
-    pub store: PathBuf,
-    pub synced_options: PathBuf,
-    /// Files on their way into an instance.
-    pub staging: PathBuf,
-    private: PathBuf,
-    runs: PathBuf,
-}
-
-impl InstanceFolders {
-    pub fn content_store(&self) -> PathBuf {
-        self.store.join("content")
-    }
-
-    /// An instance's own home, app data and temporary files, which no other instance reaches.
-    ///
-    /// This must not be used by the launcher, since anything in it can be tampered
-    /// with by the game.
-    pub fn private(&self, instance_id: &str) -> PathBuf {
-        self.private.join(folder_name(instance_id))
-    }
-
-    /// Where copal-run keeps what it needs to find the instance's game again, and what it printed.
-    pub fn run(&self, instance_id: &str) -> PathBuf {
-        self.runs.join(folder_name(instance_id))
-    }
 }
 
 impl DirectoryInfo {
@@ -368,17 +337,10 @@ impl DirectoryInfo {
         Ok(())
     }
 }
+
 /// See [`DirectoryInfo::run_folder`].
 pub(super) fn run_folder(config_dir: &Path, instance_id: &str) -> PathBuf {
     config_dir
         .join(RUNS_FOLDER_NAME)
-        .join(folder_name(instance_id))
-}
-
-/// An ID such as `local:<uuid>` can't be a folder name on Windows, and removing the instance deletes
-/// this folder, so it is never the one above.
-fn folder_name(instance_id: &str) -> String {
-    let name = instance_id
-        .replace(|letter: char| !letter.is_ascii_alphanumeric(), "-");
-    format!("instance-{name}")
+        .join(::instances::folder_name(instance_id))
 }

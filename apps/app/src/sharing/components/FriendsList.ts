@@ -50,6 +50,10 @@ const messages = defineMessages({
 		id: 'friends.add-friends-to-share',
 		defaultMessage: "<link>Add friends</link> to see what they're playing!",
 	},
+	disconnected: {
+		id: 'friends.disconnected',
+		defaultMessage: 'Cannot reach friends right now. Amberite keeps trying.',
+	},
 	friendActionsLabel: { id: 'friends.friend.actions.label', defaultMessage: 'Friend actions' },
 })
 
@@ -268,6 +272,7 @@ export const FriendsListNoDeps = Html.component({
 				const hasFriends = friends.length > 0
 				// The first read after signing in comes once the socket opens.
 				if (signedIn && value.connection === 'connecting' && !hasFriends) return skeleton()
+				const disconnected = signedIn && value.connection === 'offline'
 				const grouped = sections(friends)
 				const carded = friends.find((friend) => friend.userId === model.card)
 
@@ -471,9 +476,14 @@ export const FriendsListNoDeps = Html.component({
 							h.div
 								.class('flex flex-col gap-2')
 								.children(
+									disconnected &&
+										h.p
+											.attr('role', 'status')
+											.class('m-0 text-sm text-secondary')
+											.children(t(messages.disconnected)),
 									...(signedIn && hasFriends
 										? SECTIONS.map((id) => section(id, grouped[id]))
-										: [empty(signedIn)]),
+										: [!disconnected && empty(signedIn)]),
 								),
 							carded !== undefined &&
 								card.portal(h.div)?.children(

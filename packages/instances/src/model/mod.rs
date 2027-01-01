@@ -1,6 +1,6 @@
 #![allow(dead_code)]
 
-use crate::state::instances::RecordError;
+use crate::RecordError;
 
 mod content_entry;
 pub use self::content_entry::*;

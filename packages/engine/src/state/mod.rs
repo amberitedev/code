@@ -15,7 +15,7 @@ pub use crate::instances::{
     InstanceLaunchOverridesPatch, ServerConfigPatch,
 };
 use crate::instances::{Icons, Instances};
-use crate::modrinth_content::ModrinthContent;
+use crate::modrinth_content::{Installed, ModrinthContent};
 use crate::util::fetch::FetchSemaphore;
 use crate::util::io::IoSemaphore;
 use copal_sandbox::SandboxEnv;
@@ -34,23 +34,14 @@ rsfx::import!({ ContentRow } from "@amberite/contracts/engine");
 mod dirs;
 pub use self::dirs::*;
 
-mod instance_types;
-pub use self::instance_types::*;
-
 pub mod instances;
 pub use self::instances::*;
-
-mod settings;
-pub use self::settings::*;
 
 mod process;
 pub use self::process::*;
 
 mod java_globals;
 pub use self::java_globals::*;
-
-mod content_problem;
-pub use self::content_problem::*;
 
 mod sharing_problem;
 pub use self::sharing_problem::*;
@@ -511,6 +502,7 @@ impl Engine {
             pool: pool.clone(),
             content_store: Arc::clone(&content_store),
             hooks: Arc::clone(&hooks),
+            installed: Installed::new(&saved, &modrinth),
             modrinth: modrinth.clone(),
             sessions: sessions.clone(),
             fetch_semaphore: fetch_semaphore.clone(),

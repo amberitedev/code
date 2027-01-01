@@ -1,5 +1,5 @@
-use crate::state::ProjectType;
-use crate::state::instances::RecordError;
+use crate::ProjectType;
+use crate::RecordError;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 

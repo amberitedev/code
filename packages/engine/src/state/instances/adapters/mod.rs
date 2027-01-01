@@ -1,2 +1,2 @@
 pub mod filesystem;
-pub mod sqlite;
+pub use ::instances::adapters::sqlite;

@@ -12,12 +12,11 @@ pub mod settings;
 pub mod data {
     pub use crate::state::{
         AccessState, AppliedContentSetPatch, AutoStart, ClientConfig,
-        ContentFile, ContentItem, ContentItemOwner, ContentItemProject,
-        ContentItemVersion, CreateInstance, DirectoryInfo, EditInstance, Hooks,
-        InstanceInstallCandidate, InstanceInstallTarget, InstanceKind,
+        ContentFile, ContentItem, CreateInstance, DirectoryInfo, EditInstance,
+        Hooks, InstanceInstallCandidate, InstanceInstallTarget, InstanceKind,
         InstanceLaunchOverridesPatch, InstanceLink, InstanceMetadata,
         InstanceSyncedOption, InstanceSyncedOptions, InstanceTabVisibility,
-        JavaVersion, LinkedModpackInfo, MemorySettings, ModLoader, OwnerType,
+        JavaVersion, LinkedModpackInfo, MemorySettings, ModLoader,
         ProcessMetadata, ProjectType, SandboxMode, SandboxOverrides,
         SandboxSettings, ServerConfig, SharedInstanceAttachment,
         SharedInstanceRole, WindowSize,

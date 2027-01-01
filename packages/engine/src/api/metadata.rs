@@ -138,27 +138,35 @@ where
         + 'static,
     T: Clone + serde::Serialize + DeserializeOwned + Send + Sync + 'static,
 {
-    Saved::new(persistence, store_id, FRESH_FOR, None, move |lists| {
-        let (semaphore, sessions) = (semaphore.clone(), sessions.clone());
-        async move {
-            futures::future::try_join_all(lists.iter().map(async |list: &K| {
-                let url = format!(
-                    "{}{}",
-                    env!("MODRINTH_LAUNCHER_META_URL"),
-                    list.path()
-                );
-                fetch_json(
-                    Method::GET,
-                    &url,
-                    None,
-                    None,
-                    None,
-                    &semaphore,
-                    &sessions,
-                )
+    Saved::new(
+        persistence,
+        store_id,
+        FRESH_FOR,
+        |_| None,
+        move |lists| {
+            let (semaphore, sessions) = (semaphore.clone(), sessions.clone());
+            async move {
+                futures::future::try_join_all(lists.iter().map(
+                    async |list: &K| {
+                        let url = format!(
+                            "{}{}",
+                            env!("MODRINTH_LAUNCHER_META_URL"),
+                            list.path()
+                        );
+                        fetch_json(
+                            Method::GET,
+                            &url,
+                            None,
+                            None,
+                            None,
+                            &semaphore,
+                            &sessions,
+                        )
+                        .await
+                    },
+                ))
                 .await
-            }))
-            .await
-        }
-    })
+            }
+        },
+    )
 }

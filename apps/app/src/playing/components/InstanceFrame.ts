@@ -487,7 +487,6 @@ export const InstanceFrameNoDeps = Html.component({
 		ConfirmedDelete: ($) =>
 			$.evolve({ deleting: false }).run(
 				RemoveInstance.make({ instanceId: $.props.instanceId }).pipe(finished),
-				GoHome.make(),
 			),
 		FinishedAction: ($) => $.model,
 		NeededMinecraftAccount: ($) => $.evolve({ minecraftRequired: true }),

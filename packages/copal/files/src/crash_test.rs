@@ -13,18 +13,22 @@ pub const DIE_AT: &str = "COPAL_FILES_DIE_AT";
 /// How the process exits then.
 pub const DIED: i32 = 86;
 
-static LEFT: LazyLock<Option<AtomicUsize>> = LazyLock::new(|| {
-    let left = std::env::var(DIE_AT).ok()?;
-    Some(AtomicUsize::new(left.parse().expect("a number of changes")))
+static LEFT: LazyLock<AtomicUsize> = LazyLock::new(|| {
+    let left = std::env::var(DIE_AT);
+    AtomicUsize::new(left.map_or(usize::MAX, |left| {
+        left.parse().expect("a number of changes")
+    }))
 });
 
-/// Called before each change.
-pub(crate) fn step() {
-    if let Some(left) = &*LEFT
-        && left
-            .try_update(Relaxed, Relaxed, |left| left.checked_sub(1))
-            .is_err()
-    {
+/// Ends this process after `changes` more, whatever [`DIE_AT`] said.
+pub fn die_at(changes: usize) {
+    LEFT.store(changes, Relaxed);
+}
+
+/// Called before each change. A host calls it before its own, so they count too.
+pub fn step() {
+    let left = LEFT.try_update(Relaxed, Relaxed, |left| left.checked_sub(1));
+    if left.is_err() {
         process::exit(DIED);
     }
 }

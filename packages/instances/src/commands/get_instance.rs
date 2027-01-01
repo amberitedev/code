@@ -1,5 +1,5 @@
-use crate::state::instances::RecordError;
-use crate::state::instances::{
+use crate::RecordError;
+use crate::{
     ContentSet, Instance, InstanceLaunchOverrides, InstanceLink,
     SharedInstanceAttachment, adapters::sqlite::instance_rows,
 };
@@ -35,7 +35,7 @@ pub async fn get_instance(
     get_instance_metadata(instance_id, pool).await
 }
 
-pub(crate) async fn get_instance_metadata(
+pub async fn get_instance_metadata(
     instance_id: &str,
     pool: &SqliteClient,
 ) -> Result<Option<InstanceMetadata>, RecordError> {
@@ -50,7 +50,7 @@ pub(crate) async fn get_instance_metadata(
     Ok(Some(instance_metadata(record, quarantined)))
 }
 
-pub(crate) async fn get_instances_metadata(
+pub async fn get_instances_metadata(
     instance_ids: &[&str],
     pool: &SqliteClient,
 ) -> Result<Vec<InstanceMetadata>, RecordError> {

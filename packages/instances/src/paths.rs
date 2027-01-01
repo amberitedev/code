@@ -1,23 +1,6 @@
-use crate::state::content_store::StoreError;
-use crate::state::instances::adapters::filesystem::{
-    is_scannable_project_file, server_addon_type,
-};
+use crate::addon_files::{is_scannable_project_file, server_addon_type};
 use itertools::Itertools;
 use std::path::{Component, Path, PathBuf};
-
-pub(crate) fn validate_digest(
-    hash: &str,
-    length: usize,
-) -> Result<(), StoreError> {
-    if hash.len() != length
-        || !hash
-            .bytes()
-            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
-    {
-        return Err(StoreError::InvalidHash);
-    }
-    Ok(())
-}
 
 /// Why a path cannot be one of an instance's folder or of a file in it.
 #[derive(Debug, thiserror::Error)]
@@ -64,7 +47,7 @@ pub fn validate_instance_path(path: &str) -> Result<(), PathError> {
         .map_err(|_| PathError::Folder(path.to_owned()))
 }
 
-pub(crate) fn is_managed_content_path(path: &str) -> bool {
+pub fn is_managed_content_path(path: &str) -> bool {
     if validate_relative(path).is_err() {
         return false;
     }
@@ -87,21 +70,21 @@ pub(crate) fn is_managed_content_path(path: &str) -> bool {
 
 /// Whether the file at `path` is content of an instance or a server, whose plugins and world data
 /// packs are content too.
-pub(crate) fn is_content_path(path: &str) -> bool {
+pub fn is_content_path(path: &str) -> bool {
     is_managed_content_path(path)
         || (validate_relative(path).is_ok()
             && server_addon_type(path)
                 .is_some_and(|kind| is_scannable_project_file(kind, path)))
 }
 
-pub(crate) fn relative_link(source: &Path, parent: &Path) -> PathBuf {
+pub fn relative_link(source: &Path, parent: &Path) -> PathBuf {
     if source.components().next() != parent.components().next() {
         return source.to_path_buf();
     }
     pathdiff::diff_paths(source, parent).unwrap_or_else(|| source.to_path_buf())
 }
 
-pub(crate) fn normalize(path: &Path) -> PathBuf {
+pub fn normalize(path: &Path) -> PathBuf {
     let mut normalized = PathBuf::new();
     for part in path.components() {
         match part {
@@ -115,7 +98,7 @@ pub(crate) fn normalize(path: &Path) -> PathBuf {
     normalized
 }
 
-use crate::state::InstanceFile;
+use crate::InstanceFile;
 
 pub fn content_file_path(file: &InstanceFile) -> String {
     file_path_on_disk(&file.relative_path, file.enabled)

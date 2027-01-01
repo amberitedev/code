@@ -1,19 +1,19 @@
-use crate::state::InstanceInstallStage;
-use crate::state::instances::RecordError;
-use crate::state::instances::{
+use crate::InstanceInstallStage;
+use crate::RecordError;
+use crate::{
     InstanceLaunchContext, adapters::sqlite::instance_rows, playtime_to_storage,
 };
 use chrono::{DateTime, Utc};
 use rsfx::sql_sqlite::SqliteClient;
 
-pub(crate) async fn get_instance_launch_context(
+pub async fn get_instance_launch_context(
     instance_id: &str,
     pool: &SqliteClient,
 ) -> Result<Option<InstanceLaunchContext>, RecordError> {
     instance_rows::get_instance_launch_context(instance_id, pool).await
 }
 
-pub(crate) async fn set_instance_install_stage(
+pub async fn set_instance_install_stage(
     instance_id: &str,
     install_stage: InstanceInstallStage,
     pool: &SqliteClient,
@@ -37,7 +37,7 @@ pub(crate) async fn set_instance_install_stage(
     Ok(())
 }
 
-pub(crate) async fn set_applied_content_set_loader_version(
+pub async fn set_applied_content_set_loader_version(
     instance_id: &str,
     loader_version: Option<&str>,
     pool: &SqliteClient,
@@ -64,7 +64,7 @@ pub(crate) async fn set_applied_content_set_loader_version(
     Ok(())
 }
 
-pub(crate) async fn set_applied_content_set_protocol_version(
+pub async fn set_applied_content_set_protocol_version(
     instance_id: &str,
     protocol_version: Option<u32>,
     pool: &SqliteClient,
@@ -92,7 +92,7 @@ pub(crate) async fn set_applied_content_set_protocol_version(
     Ok(())
 }
 
-pub(crate) async fn set_instance_last_played(
+pub async fn set_instance_last_played(
     instance_id: &str,
     last_played: DateTime<Utc>,
     pool: &SqliteClient,
@@ -116,7 +116,7 @@ pub(crate) async fn set_instance_last_played(
     Ok(())
 }
 
-pub(crate) async fn add_instance_recent_playtime(
+pub async fn add_instance_recent_playtime(
     instance_id: &str,
     seconds: u64,
     executor: impl sqlx::SqliteExecutor<'_>,
@@ -155,7 +155,7 @@ pub(crate) async fn add_instance_recent_playtime(
     Ok(())
 }
 
-pub(crate) async fn mark_instance_playtime_submitted(
+pub async fn mark_instance_playtime_submitted(
     instance_id: &str,
     recent_time_played: u64,
     pool: &SqliteClient,

@@ -1,6 +1,6 @@
-use crate::state::instances::RecordError;
-use crate::state::instances::adapters::sqlite::{content_rows, instance_rows};
-use crate::state::instances::{
+use crate::RecordError;
+use crate::adapters::sqlite::{content_rows, instance_rows};
+use crate::{
     ContentSetRemoteRef, ContentSetRemoteRefType, ContentSetSyncProvider,
     ContentSetSyncState, ContentSetSyncStatus, InstanceLink,
     SharedInstanceAttachment, SharedInstanceAttachmentInput,
@@ -9,7 +9,7 @@ use crate::state::instances::{
 use chrono::Utc;
 use rsfx::sql_sqlite::SqliteClient;
 
-pub(crate) async fn attach_shared_instance(
+pub async fn attach_shared_instance(
     instance_id: &str,
     input: SharedInstanceAttachmentInput,
     pool: &SqliteClient,
@@ -48,7 +48,7 @@ pub(crate) async fn attach_shared_instance(
     Ok(())
 }
 
-pub(crate) async fn clear_shared_instance(
+pub async fn clear_shared_instance(
     instance_id: &str,
     pool: &SqliteClient,
 ) -> Result<(), RecordError> {
@@ -102,7 +102,7 @@ pub(crate) async fn clear_shared_instance(
     Ok(())
 }
 
-pub(crate) async fn set_shared_instance_quarantined(
+pub async fn set_shared_instance_quarantined(
     instance_id: &str,
     quarantined: bool,
     pool: &SqliteClient,
@@ -121,7 +121,7 @@ pub(crate) async fn set_shared_instance_quarantined(
     Ok(())
 }
 
-pub(crate) async fn set_shared_instance_restored_from_remote(
+pub async fn set_shared_instance_restored_from_remote(
     instance_id: &str,
     restored_from_remote: bool,
     pool: &SqliteClient,
@@ -134,14 +134,14 @@ pub(crate) async fn set_shared_instance_restored_from_remote(
     .await
 }
 
-pub(crate) async fn shared_instance_pushed_version(
+pub async fn shared_instance_pushed_version(
     instance_id: &str,
     pool: &SqliteClient,
 ) -> Result<Option<String>, RecordError> {
     instance_rows::shared_instance_pushed_version(instance_id, pool).await
 }
 
-pub(crate) async fn set_shared_instance_pushed_version(
+pub async fn set_shared_instance_pushed_version(
     instance_id: &str,
     versions: Option<&str>,
     pool: &SqliteClient,
@@ -154,7 +154,7 @@ pub(crate) async fn set_shared_instance_pushed_version(
     .await
 }
 
-pub(crate) async fn set_shared_instance_sync_status(
+pub async fn set_shared_instance_sync_status(
     instance_id: &str,
     status: ContentSetSyncStatus,
     applied_version: Option<i32>,
@@ -188,7 +188,7 @@ pub(crate) async fn set_shared_instance_sync_status(
     Ok(())
 }
 
-pub(crate) async fn mark_shared_instance_stale(
+pub async fn mark_shared_instance_stale(
     instance_id: &str,
     pool: &SqliteClient,
 ) -> Result<(), RecordError> {
@@ -203,7 +203,7 @@ pub(crate) async fn mark_shared_instance_stale(
     Ok(())
 }
 
-pub(crate) async fn stale_sync_state(
+pub async fn stale_sync_state(
     instance_id: &str,
     pool: &SqliteClient,
 ) -> Result<Option<ContentSetSyncState>, RecordError> {

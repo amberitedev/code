@@ -91,9 +91,10 @@ pub(super) async fn pack_from_item(
     .await??;
     let game_versions = if let Some(version) = &item.version {
         state
-            .modrinth
-            .version(&version.id)
+            .modrinth_content
+            .installed_versions(&[&version.id])
             .await?
+            .pop()
             .ok_or(ErrorKind::InvalidPack(
                 InvalidPack::UnverifiedCompatibility,
             ))?
