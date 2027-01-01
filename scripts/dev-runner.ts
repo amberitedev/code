@@ -1043,7 +1043,7 @@ export function createStackSpecs(input: {
 			cwd: NodePath.join(input.paths.worktree, 'apps', 'desktop'),
 			env: {
 				...input.env,
-				RUST_LOG: 'engine=warn,sync=warn,amberite_app=warn,webview=off',
+				RUST_LOG: 'engine=warn,instances=warn,sync=warn,amberite_app=warn,webview=off',
 				AMBERITE_CONFIG_DIR: dataDir,
 				WEBVIEW2_USER_DATA_FOLDER: NodePath.join(dataDir, 'webview2'),
 			},
