@@ -30,6 +30,8 @@ impl ModrinthContent {
                 &files,
             )
             .await?;
+        let (projects, versions) = list::modrinth_ids(&files);
+        let names = self.installed.saved_metadata(projects, versions).await?;
         let modified =
             self.modification_times(&resolved.instance, &files).await?;
         let sides = self.server_sides(&resolved.instance).await?;
@@ -44,6 +46,7 @@ impl ModrinthContent {
             .into_iter()
             .zip(modified)
             .map(|((path, file), modified)| ContentRow {
+                saved: file.metadata.is_some().then(|| names.names(&file)),
                 server: sides
                     .as_ref()
                     .map(|sides| sides.of(&path, file.enabled)),

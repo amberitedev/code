@@ -24,6 +24,7 @@ use super::{
     serve,
 };
 use crate::Engine;
+use crate::saved::Freshness;
 use crate::state::tests::{add_instance, engine};
 use crate::state::{EditInstance, InstanceInstallStage, InstanceLink};
 
@@ -670,6 +671,103 @@ async fn refresh_lists_new_files_and_the_updates_it_finds() {
             && row(rows, "mods/copied.jar").is_some()
     })
     .await;
+}
+
+#[tokio::test]
+async fn installed_content_and_its_modpack_keep_their_names_offline() {
+    use sha1::Digest;
+
+    let dir = tempfile::tempdir().unwrap();
+    let jar = b"sodium";
+    let version = json!({
+        "id": "v", "project_id": "p", "author_id": "a", "name": "Sodium 1",
+        "version_number": "1.0.0", "version_type": "release", "status": "listed",
+        "featured": false, "date_published": "2026-01-01T00:00:00Z", "downloads": 0,
+        "loaders": ["fabric"], "game_versions": ["1.21.1"], "dependencies": [],
+        "files": [],
+    });
+    let project = json!({
+        "id": "p", "slug": "sodium", "project_type": "mod", "team": "t",
+        "title": "Sodium", "description": "", "body": "Long page",
+        "icon_url": "https://cdn.modrinth.com/data/p/icon.webp",
+        "status": "approved", "client_side": "required", "server_side": "unsupported",
+        "categories": [], "additional_categories": [], "loaders": [],
+        "game_versions": [], "versions": ["v"], "downloads": 0, "followers": 0,
+        "license": { "id": "MIT", "name": "MIT" }, "gallery": [],
+        "published": "2026-01-01T00:00:00Z", "updated": "2026-01-01T00:00:00Z",
+    });
+    let owner = json!({
+        "team_id": "t", "role": "Owner", "accepted": true, "ordering": 0,
+        "user": {
+            "id": "u", "username": "jelly", "avatar_url": null, "bio": null,
+            "created": "2026-01-01T00:00:00Z", "role": "developer",
+        },
+    });
+    let modrinth = FakeModrinth::default();
+    modrinth.answer(
+        "/v2/version_files",
+        200,
+        json!({ hex::encode(sha1::Sha1::digest(jar)): version }),
+    );
+    modrinth.answer("/v2/projects", 200, json!([project]));
+    modrinth.answer("/v2/versions", 200, json!([version]));
+    modrinth.answer("/v2/teams", 200, json!([[owner]]));
+    let mut config = config(dir.path().to_path_buf()).await;
+    config.modrinth_api = Some(modrinth.serve().await);
+    let page = config.persistence.clone();
+    let engine = Engine::new(config).await.unwrap();
+    add_instance(&engine, "mine", "mine").await;
+    let mods = mine(dir.path()).join("mods");
+    std::fs::create_dir_all(&mods).unwrap();
+    std::fs::write(mods.join("sodium.jar"), jar).unwrap();
+    engine
+        .modrinth_content
+        .list_content("mine", None, Freshness::Any)
+        .await
+        .unwrap();
+
+    // As after a restart, with no internet.
+    page.make("modrinth").clear().await.unwrap();
+    for path in ["/v2/projects", "/v2/versions", "/v3/versions", "/v2/teams"] {
+        modrinth.answer(path, 400, "{}");
+    }
+    let client = serve(Arc::clone(&engine), Arc::new(super::Host));
+    let mut rows = client.stream(watch("mine"));
+    let rows = list_until(&mut rows, |rows| !rows.is_empty()).await;
+    let names = row(&rows, "mods/sodium.jar")
+        .unwrap()
+        .saved
+        .clone()
+        .unwrap();
+    let project = names.project.unwrap();
+    assert_eq!(project.title, "Sodium");
+    assert_eq!(
+        project.icon_url.as_deref(),
+        Some("https://cdn.modrinth.com/data/p/icon.webp")
+    );
+    assert_eq!(names.version.unwrap().version_number, "1.0.0");
+    assert_eq!(names.owner.unwrap().name, "jelly");
+    // Pack syncing compares these.
+    let versions = engine.modrinth_content.installed_versions(&["v"]).await;
+    assert_eq!(versions.unwrap()[0].game_versions, ["1.21.1"]);
+
+    let link = EditInstance {
+        link: Some(InstanceLink::ModrinthModpack {
+            project_id: "p".into(),
+            version_id: "v".into(),
+        }),
+        ..Default::default()
+    };
+    engine.instances.edit("mine", link).await.unwrap();
+    let modpack = client
+        .call(GetLinkedModpack {
+            instance_id: "mine".into(),
+        })
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(modpack.project.title, "Sodium");
+    assert_eq!(modpack.owner.unwrap().name, "jelly");
 }
 
 #[tokio::test]
