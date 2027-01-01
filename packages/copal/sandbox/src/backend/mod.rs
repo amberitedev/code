@@ -2,7 +2,7 @@
 
 use std::{
     collections::{BTreeMap, HashSet},
-    ffi::{OsStr, OsString},
+    ffi::OsString,
     fmt::Debug,
     net::SocketAddr,
     path::{Path, PathBuf},
@@ -63,20 +63,6 @@ pub trait SandboxEnv: Debug + Send + Sync {
     /// Who forbids sandboxes, when `output` of a sandbox that failed says that.
     fn forbidden_by(&self, _output: &str) -> Option<ForbiddenBy> {
         None
-    }
-
-    /// See [`crate::SandboxEnv::this_computer_is_allowed`].
-    fn this_computer_is_allowed(&self, _name: &OsStr) -> Result<bool> {
-        Ok(true)
-    }
-
-    /// See [`crate::SandboxEnv::allow_this_computer`].
-    async fn allow_this_computer(
-        &self,
-        _name: &OsStr,
-        _description: &OsStr,
-    ) -> Result<()> {
-        Ok(())
     }
 }
 

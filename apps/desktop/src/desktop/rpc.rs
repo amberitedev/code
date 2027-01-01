@@ -28,7 +28,6 @@ rsfx::import!({
     Onboarding,
     Platform,
     Progress,
-    ThisComputerNotAllowed,
 } from "@amberite/contracts/host");
 rsfx::import!({ JavaVersion } from "@amberite/contracts/engine");
 
@@ -273,34 +272,6 @@ pub fn handlers(
                 async move {
                     let desktop = host.ready().await?;
                     Ok(engine::settings::sandbox_unavailable_reason(&desktop))
-                }
-            }
-        })
-        .handle({
-            let host = host.clone();
-            move |_: GetThisComputerNeedsAllowing, _| {
-                let host = host.clone();
-                async move {
-                    let desktop = host.ready().await?;
-                    engine::settings::this_computer_needs_allowing(&desktop)
-                        .map_err(die)
-                }
-            }
-        })
-        .handle({
-            let host = host.clone();
-            move |_: AllowThisComputer, _| {
-                let host = host.clone();
-                async move {
-                    let desktop = host.ready().await?;
-                    crate::sandbox::allow_this_computer(&desktop).await.map_err(
-                        |error| {
-                            ThisComputerNotAllowed {
-                                detail: format!("{error:#}"),
-                            }
-                            .into()
-                        },
-                    )
                 }
             }
         })

@@ -272,7 +272,7 @@ fn rows(fixture: &Fixture, port: u16) -> Vec<Row> {
             action: action("variable", "PATH"),
             works: true,
         },
-        // Windows needs a permission for it, which its own tests give.
+        // On Windows it is only for Java, which has its own tests.
         #[cfg(not(windows))]
         Row {
             rules: SandboxRules {
