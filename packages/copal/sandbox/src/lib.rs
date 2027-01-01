@@ -175,7 +175,7 @@ impl SandboxEnv {
 
     /// Runs `command` to its end, to see whether sandboxes work here. Use a program that ends at once,
     /// such as `java -version`, with the rules and paths of what you want to start. Never asks for an
-    /// administrator, and ends the program after a minute.
+    /// administrator, and ends the program after a minute. Another account can get another answer.
     ///
     /// # Errors
     ///
@@ -189,23 +189,31 @@ impl SandboxEnv {
         command.may_elevate = false;
         let mut child = self.spawn(command).await?;
         let stderr = child.stderr.take();
-        let mut read = tokio::task::spawn_blocking(move || {
+        let (tell, told) = tokio::sync::oneshot::channel();
+        // Something that the program started can keep this open for longer than it runs itself. A
+        // thread of tokio would then keep us from ending.
+        std::thread::spawn(move || {
             let mut output = Vec::new();
-            stderr.map_or(Ok(0), |mut it| it.read_to_end(&mut output))?;
-            std::io::Result::Ok(output)
+            _ = stderr.map(|mut it| it.read_to_end(&mut output));
+            _ = tell.send(output);
         });
         let limit = Duration::from_secs(60);
-        let output = match tokio::time::timeout(limit, &mut read).await {
-            Ok(output) => output,
-            Err(_) => {
-                child.kill().await?;
-                read.await
-            }
-        }??;
-        let output = String::from_utf8_lossy(&output).trim().to_owned();
-        let status = child.wait().await?;
-        if status.success() {
+        let (status, too_slow) =
+            match tokio::time::timeout(limit, child.wait()).await {
+                Ok(status) => (status?, false),
+                Err(_) => {
+                    child.kill().await?;
+                    (child.wait().await?, true)
+                }
+            };
+        if status.success() && !too_slow {
             return Ok(());
+        }
+        let told = tokio::time::timeout(Duration::from_secs(1), told).await;
+        let output = told.ok().and_then(Result::ok).unwrap_or_default();
+        let mut output = String::from_utf8_lossy(&output).trim().to_owned();
+        if too_slow {
+            output.push_str(" (ended by us, as it ran for a minute)");
         }
         Err(match self.imp.forbidden_by(&output) {
             Some(by) => SandboxError::Forbidden { by, output },

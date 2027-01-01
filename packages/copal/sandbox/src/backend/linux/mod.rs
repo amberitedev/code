@@ -53,7 +53,7 @@ fn forbidden_by(output: &str) -> Option<ForbiddenBy> {
     if in_container {
         return Some(ForbiddenBy::Container);
     }
-    let by_app_armor = refused == Refused::Setup
+    let by_app_armor = refused == Refused::FirstRight
         && std::fs::read_to_string(
             "/proc/sys/kernel/apparmor_restrict_unprivileged_userns",
         )
@@ -68,10 +68,11 @@ fn forbidden_by(output: &str) -> Option<ForbiddenBy> {
 /// What Bubblewrap was not allowed to do.
 #[derive(Debug, Eq, PartialEq)]
 enum Refused {
-    /// Make one at all. Ubuntu's AppArmor allows that.
-    Namespace,
-    /// Set up the one it made.
-    Setup,
+    /// The first thing that takes an administrator's rights inside the one it made. Ubuntu's AppArmor
+    /// lets anybody make one, but without those rights.
+    FirstRight,
+    /// Make one at all, or something later.
+    Other,
 }
 
 fn refused(output: &str) -> Option<Refused> {
@@ -84,7 +85,7 @@ fn refused(output: &str) -> Option<Refused> {
             "No permissions to creat",
             "Creating new namespace failed",
         ]) {
-            return Some(Refused::Namespace);
+            return Some(Refused::Other);
         }
         // Files and folders of the command, which only this user may not open
         let of_the_command = starts_with(&[
@@ -95,7 +96,13 @@ fn refused(output: &str) -> Option<Refused> {
         let denied = ["Permission denied", "Operation not permitted"]
             .iter()
             .any(|text| reason.contains(text));
-        (denied && !of_the_command).then_some(Refused::Setup)
+        // The second one when the sandbox has no network
+        let first = starts_with(&["setting up uid map", "loopback: "]);
+        (denied && !of_the_command).then_some(if first {
+            Refused::FirstRight
+        } else {
+            Refused::Other
+        })
     })
 }
 
@@ -212,13 +219,14 @@ mod tests {
     /// All of it is what Bubblewrap really said.
     #[test]
     fn a_refusal_is_told_from_a_mistake() {
-        let namespace = [
+        let first_right = [
+            "setting up uid map: Permission denied",
+            "loopback: Failed RTM_NEWADDR: Operation not permitted",
+        ];
+        let other = [
             "No permissions to creating new namespace, likely because the kernel does not",
             "No permissions to create new namespace, likely because the kernel does not",
             "No permissions to create a new namespace, likely because the kernel does not",
-        ];
-        let setup = [
-            "setting up uid map: Permission denied",
             "Failed to make / slave: Permission denied",
             "Can't mount proc on /newroot/proc: Operation not permitted",
             "pivot_root: Operation not permitted",
@@ -230,8 +238,8 @@ mod tests {
             "Unknown option --perms",
         ];
         for (reasons, expected) in [
-            (namespace.as_slice(), Some(Refused::Namespace)),
-            (setup.as_slice(), Some(Refused::Setup)),
+            (first_right.as_slice(), Some(Refused::FirstRight)),
+            (other.as_slice(), Some(Refused::Other)),
             (mistake.as_slice(), None),
         ] {
             for reason in reasons {
