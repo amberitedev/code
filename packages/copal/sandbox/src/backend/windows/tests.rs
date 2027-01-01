@@ -3,7 +3,7 @@
 use std::{
     ffi::OsStr,
     io::{BufReader, PipeReader, PipeWriter, Read, Write},
-    net::{Ipv4Addr, SocketAddr, TcpListener},
+    net::{Ipv4Addr, SocketAddr, TcpListener, UdpSocket},
     os::windows::{
         io::{AsRawHandle, OwnedHandle},
         process::CommandExt,
@@ -501,6 +501,22 @@ impl Asking {
     }
 }
 
+/// Says everything back over UDP.
+fn local_udp_program() -> SocketAddr {
+    let program = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    let address = program.local_addr().unwrap();
+    std::thread::spawn(move || {
+        let mut packet = [0; 100];
+        // An error is about somebody who did not wait for the answer.
+        loop {
+            if let Ok((length, from)) = program.recv_from(&mut packet) {
+                _ = program.send_to(&packet[..length], from);
+            }
+        }
+    });
+    address
+}
+
 /// This test program, in which [`helper`] is what an App does first.
 fn helper_command() -> Command {
     let mut command = Command::new(std::env::current_exe().unwrap());
@@ -545,6 +561,7 @@ async fn java_reaches_this_computer_for_as_long_as_the_sandbox_runs() {
     let fixture = Fixture::new();
     let mut java = Asking::start(&fixture, Vec::new()).await;
     let program = local_program("program").await;
+    let udp = local_udp_program();
     let nobody = {
         let free = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
         free.local_addr().unwrap()
@@ -554,7 +571,7 @@ async fn java_reaches_this_computer_for_as_long_as_the_sandbox_runs() {
         &format!("localhost:{}", program.port()),
         &format!("nio/{program}"),
         &format!("again/{program}"),
-        &format!("udp/{program}"),
+        &format!("udp/{udp}"),
         &format!("udp/{nobody}"),
         &nobody.to_string(),
         &format!("nio/{nobody}"),
@@ -566,8 +583,8 @@ async fn java_reaches_this_computer_for_as_long_as_the_sandbox_runs() {
         &heard,
         "connected",
         &heard,
-        "connected",
-        "connected",
+        "hello hello hello",
+        "SocketTimeoutException",
         "ConnectException",
         "ConnectException",
         "itself!",
@@ -599,7 +616,11 @@ async fn java_never_reaches_a_closed_program() {
     // Only now, like a launcher that starts again during a game.
     for _ in 0..2 {
         let address = local_program("launcher").await.to_string();
-        assert_eq!(java.ask([&address]), ["ConnectException"]);
+        let udp = format!("udp/{}", local_udp_program());
+        assert_eq!(
+            java.ask([&address, &udp]),
+            ["ConnectException", "SocketTimeoutException"]
+        );
         java.child = None;
     }
     assert_eq!(java.ask(["itself"]), ["itself!"]);

@@ -29,7 +29,7 @@ pub struct SandboxRules {
     /// Every program on this computer. Linux can't tell it from [`internet`](Self::internet), so a
     /// start with only one of them fails there.
     ///
-    /// On Windows this is for Java, over TCP, and needs a
+    /// On Windows this is for Java, and needs a
     /// [`helper_dir`](crate::SandboxCommand::helper_dir). All else needs
     /// [a permission](crate::SandboxEnv::allow_this_computer), and starts without it until then. Once
     /// given, it holds for every sandbox with the same `app_container_name`, also without this. Those

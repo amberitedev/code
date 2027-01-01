@@ -4,11 +4,13 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.lang.management.ManagementFactory;
+import java.net.DatagramPacket;
 import java.net.DatagramSocket;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
+import java.nio.ByteBuffer;
 import java.nio.channels.DatagramChannel;
 import java.nio.channels.SelectionKey;
 import java.nio.channels.Selector;
@@ -19,8 +21,7 @@ import java.util.List;
 /**
  * Says which pipe its agent opens first. Then, for each line it gets, says {@code SAY} to each address
  * it is given, several at once, and what comes back until the end. The addresses are those of the line,
- * or its arguments when that is empty. {@code itself} is a server of its own, {@code udp/} connects
- * without TCP, and {@code again/} asks from a second Java with the same options.
+ * or its arguments when that is empty. {@code itself} is a server of its own, {@code udp/} uses UDP, and {@code again/} asks from a second Java with the same options.
  */
 public class Connect {
     public static void main(String[] args) throws Exception {
@@ -53,7 +54,7 @@ public class Connect {
             return connectLikeMinecraft(address.substring(4));
         }
         if (address.startsWith("udp/")) {
-            return connectWithoutTcp(address.substring(4));
+            return talkWithoutTcp(address.substring(4));
         }
         if (address.startsWith("again/")) {
             return askAgain(address.substring(6));
@@ -84,13 +85,28 @@ public class Connect {
         }
     }
 
-    private static String connectWithoutTcp(String address) {
+    /** What each way to use UDP hears, or only the error when it is the same for all. */
+    private static String talkWithoutTcp(String address) {
         String[] parts = address.split(":");
         InetSocketAddress to = new InetSocketAddress(parts[0], Integer.parseInt(parts[1]));
-        try (DatagramChannel channel = DatagramChannel.open(); DatagramSocket socket = new DatagramSocket()) {
-            socket.connect(to);
-            channel.connect(to);
-            return to.equals(channel.getRemoteAddress()) ? "connected" : "not yet";
+        byte[] hello = System.getenv("SAY").getBytes();
+        StringBuilder heard = new StringBuilder();
+        try (DatagramSocket socket = new DatagramSocket(); DatagramChannel channel = DatagramChannel.open()) {
+            socket.setSoTimeout(2000);
+            for (boolean isConnected : new boolean[] {false, true}) {
+                if (isConnected) {
+                    socket.connect(to);
+                }
+                socket.send(new DatagramPacket(hello, hello.length, to));
+                DatagramPacket answer = new DatagramPacket(new byte[100], 100);
+                socket.receive(answer);
+                heard.append(new String(answer.getData(), 0, answer.getLength()));
+                heard.append(to.equals(answer.getSocketAddress()) ? " " : " from " + answer.getSocketAddress());
+            }
+            channel.send(ByteBuffer.wrap(hello), to);
+            ByteBuffer answer = ByteBuffer.allocate(100);
+            heard.append(to.equals(channel.receive(answer)) ? "" : "from another ");
+            return heard.append(new String(answer.array(), 0, answer.position())).toString();
         } catch (IOException e) {
             return e.getClass().getSimpleName();
         }

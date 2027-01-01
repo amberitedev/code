@@ -7,7 +7,7 @@
 //! to be trusted.
 
 use std::{
-    ffi::{OsStr, OsString},
+    ffi::{OsStr, OsString, c_void},
     io::{self, BufRead, Write},
     net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr},
     os::windows::{
@@ -16,7 +16,7 @@ use std::{
     },
     path::{Path, PathBuf},
     process::{ChildStdin, Stdio},
-    sync::Arc,
+    sync::{Arc, Mutex},
     time::{Duration, UNIX_EPOCH},
 };
 
@@ -24,20 +24,22 @@ use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 use tokio::{
     io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt},
-    net::TcpStream,
+    net::{TcpStream, UdpSocket},
     sync::Semaphore,
+    time::Instant,
 };
 use windows::{
     Win32::{
         Foundation::{ERROR_INSUFFICIENT_BUFFER, HANDLE, NO_ERROR},
         NetworkManagement::IpHelper::{
-            FreeMibTable, GetExtendedTcpTable, GetUnicastIpAddressTable,
-            MIB_TCP6ROW_OWNER_PID, MIB_TCP6TABLE_OWNER_PID,
-            MIB_TCPROW_OWNER_PID, MIB_TCPTABLE_OWNER_PID,
+            FreeMibTable, GetExtendedTcpTable, GetExtendedUdpTable,
+            GetUnicastIpAddressTable, MIB_TCP6ROW_OWNER_PID,
+            MIB_TCPROW_OWNER_PID, MIB_UDP6ROW_OWNER_PID, MIB_UDPROW_OWNER_PID,
             MIB_UNICASTIPADDRESS_ROW, TCP_TABLE_OWNER_PID_LISTENER,
+            UDP_TABLE_OWNER_PID,
         },
         Networking::WinSock::{
-            AF_INET, AF_INET6, AF_UNSPEC, IpDadStateDeprecated,
+            ADDRESS_FAMILY, AF_INET, AF_INET6, AF_UNSPEC, IpDadStateDeprecated,
             IpDadStatePreferred,
         },
         System::Threading::{
@@ -68,6 +70,17 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(2);
 
 /// Java reaches itself here also when another program has the same port at 127.0.0.1.
 const ITSELF: IpAddr = IpAddr::V4(Ipv4Addr::new(127, 0, 0, 2));
+
+/// A carried packet can go to a closed program that took the port for this long at most.
+const DECIDE_AGAIN: Duration = Duration::from_secs(1);
+/// Longer than anything waits that still uses its socket, such as voice chat.
+const QUIET: Duration = Duration::from_secs(60);
+const AFTER_AN_ERROR: Duration = Duration::from_millis(20);
+const LARGEST_PACKET: usize = u16::MAX as usize;
+
+// What the agent asks for.
+const TCP: u8 = 6;
+const UDP: u8 = 17;
 
 // What the agent is told.
 const REFUSED: u8 = 0;
@@ -215,30 +228,27 @@ pub(super) struct ThisComputer {
 }
 
 impl ThisComputer {
-    /// Answers one question of the agent, and carries the connection if that is the answer.
+    /// Answers one question of the agent, and carries what it asks for if that is the answer.
     pub(super) async fn answer(
         &self,
         mut sandbox: impl AsyncRead + AsyncWrite + Unpin,
     ) -> io::Result<()> {
-        let asked = tokio::time::timeout(
-            relay::PROVE_TIMEOUT,
-            read_address(&mut sandbox),
-        )
-        .await??;
+        let question = read_question(&mut sandbox);
+        let (protocol, asked) =
+            tokio::time::timeout(relay::PROVE_TIMEOUT, question).await??;
         // Looked up for each connection: a program can come back on another port.
-        let decision = self.decide(asked)?;
-        let to = match decision {
-            Decision::Refused => None,
-            Decision::ConnectYourself(ip) => {
-                sandbox.write_u8(CONNECT_YOURSELF).await?;
-                write_ip(&mut sandbox, ip).await?;
-                return sandbox.flush().await;
-            }
-            Decision::Carry(to) => Some(to),
-        };
+        let decision = self.decide(protocol, asked)?;
+        if let Decision::ConnectYourself(ip) = decision {
+            sandbox.write_u8(CONNECT_YOURSELF).await?;
+            write_ip(&mut sandbox, ip).await?;
+            return sandbox.flush().await;
+        }
         let permit = self.connections.try_acquire().ok();
-        let program = match (to, &permit) {
-            (Some(to), Some(_)) => {
+        if protocol == Protocol::Udp && permit.is_some() {
+            return self.carry_packets(asked, decision, sandbox).await;
+        }
+        let program = match (&decision, &permit) {
+            (Decision::Carry(to), Some(_)) => {
                 tokio::time::timeout(CONNECT_TIMEOUT, TcpStream::connect(to))
                     .await
                     .ok()
@@ -248,7 +258,9 @@ impl ThisComputer {
         };
         // A closed program can have taken the port since.
         let program = match program {
-            Some(program) if self.decide(asked)? == decision => Some(program),
+            Some(program) if self.decide(protocol, asked)? == decision => {
+                Some(program)
+            }
             _ => None,
         };
         let Some(program) = program else {
@@ -260,11 +272,94 @@ impl ThisComputer {
         relay::carry(sandbox, program).await
     }
 
-    fn decide(&self, asked: SocketAddr) -> io::Result<Decision> {
-        let listeners = listeners()?;
-        Ok(decide(asked, &listeners, is_ours, |process| {
-            self.owner(process)
-        }))
+    /// What one socket in the sandbox sends to one address, and the answers, until there are none for a
+    /// while. A packet that is refused is lost, which is all that UDP says about it. Each packet
+    /// on the pipe comes after its length.
+    async fn carry_packets(
+        &self,
+        asked: SocketAddr,
+        mut decision: Decision,
+        mut sandbox: impl AsyncRead + AsyncWrite + Unpin,
+    ) -> io::Result<()> {
+        let to = here(asked);
+        let program = UdpSocket::bind((here_like(asked.ip()), 0)).await?;
+        program.connect(to).await?;
+        sandbox.write_u8(CARRIED).await?;
+        sandbox.flush().await?;
+
+        let (mut from_sandbox, mut to_sandbox) = tokio::io::split(sandbox);
+        let last = Mutex::new(Instant::now());
+        let last_packet = || *last.lock().expect("nothing panics with it");
+        let is_used = || {
+            *last.lock().expect("nothing panics with it") = Instant::now();
+        };
+        let send = async {
+            let mut packet = vec![0; LARGEST_PACKET];
+            let mut decided = Instant::now();
+            loop {
+                let length = usize::from(from_sandbox.read_u16().await?);
+                from_sandbox.read_exact(&mut packet[..length]).await?;
+                is_used();
+                if decided.elapsed() > DECIDE_AGAIN {
+                    decision = self.decide(Protocol::Udp, asked)?;
+                    decided = Instant::now();
+                }
+                match decision {
+                    // An error is about an earlier packet.
+                    Decision::Carry(_) => {
+                        _ = program.send(&packet[..length]).await;
+                    }
+                    Decision::Refused => {}
+                    // The agent asks again, and hears it then.
+                    Decision::ConnectYourself(_) => break io::Result::Ok(()),
+                }
+            }
+        };
+        let answer = async {
+            let mut packet = vec![0; 2 + LARGEST_PACKET];
+            loop {
+                let Ok(length) = program.recv(&mut packet[2..]).await else {
+                    // Nobody listens there right now.
+                    tokio::time::sleep(AFTER_AN_ERROR).await;
+                    continue;
+                };
+                is_used();
+                packet[..2].copy_from_slice(&(length as u16).to_be_bytes());
+                to_sandbox.write_all(&packet[..2 + length]).await?;
+                to_sandbox.flush().await?;
+            }
+        };
+        let quiet = async {
+            while last_packet().elapsed() < QUIET {
+                tokio::time::sleep_until(last_packet() + QUIET).await;
+            }
+        };
+        tokio::select! {
+            ended = send => ended,
+            ended = answer => ended,
+            () = quiet => Ok(()),
+        }
+    }
+
+    fn decide(
+        &self,
+        protocol: Protocol,
+        asked: SocketAddr,
+    ) -> io::Result<Decision> {
+        let listeners = listeners(protocol)?;
+        let decide = |asked| {
+            decide(asked, &listeners, is_ours, |process| self.owner(process))
+        };
+        Ok(match (protocol, decide(asked)) {
+            // What `carry_packets` sends to.
+            (Protocol::Udp, Decision::Carry(to)) if to != here(asked) => {
+                match decide(here(asked)) {
+                    carry @ Decision::Carry(_) => carry,
+                    _ => Decision::Refused,
+                }
+            }
+            (_, decision) => decision,
+        })
     }
 
     fn owner(&self, process: u32) -> Owner {
@@ -290,6 +385,12 @@ impl ThisComputer {
         });
         if closed { Owner::Closed } else { Owner::Other }
     }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Protocol {
+    Tcp,
+    Udp,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -359,6 +460,22 @@ fn decide(
     }
 }
 
+/// The same port at an address that only this computer can reach. UDP is carried to no other, as the
+/// firewall can ask the player about a socket that has one.
+fn here(asked: SocketAddr) -> SocketAddr {
+    let ip = asked.ip().to_canonical();
+    let ip = if ip.is_loopback() { ip } else { here_like(ip) };
+    SocketAddr::new(ip, asked.port())
+}
+
+fn here_like(ip: IpAddr) -> IpAddr {
+    if ip.to_canonical().is_ipv4() {
+        Ipv4Addr::LOCALHOST.into()
+    } else {
+        Ipv6Addr::LOCALHOST.into()
+    }
+}
+
 /// Without short names and links, so that two paths can be compared.
 fn full_path(program: &Path) -> PathBuf {
     let full = program.canonicalize();
@@ -394,9 +511,14 @@ fn is_ours(ip: IpAddr) -> bool {
     }
 }
 
-async fn read_address(
+async fn read_question(
     from: &mut (impl AsyncRead + Unpin),
-) -> io::Result<SocketAddr> {
+) -> io::Result<(Protocol, SocketAddr)> {
+    let protocol = match from.read_u8().await? {
+        TCP => Protocol::Tcp,
+        UDP => Protocol::Udp,
+        _ => return Err(io::ErrorKind::InvalidData.into()),
+    };
     let ip = match from.read_u8().await? {
         4 => {
             let mut ip = [0; 4];
@@ -410,7 +532,7 @@ async fn read_address(
         }
         _ => return Err(io::ErrorKind::InvalidData.into()),
     };
-    Ok(SocketAddr::new(ip, from.read_u16().await?))
+    Ok((protocol, SocketAddr::new(ip, from.read_u16().await?)))
 }
 
 async fn write_ip(
@@ -429,56 +551,83 @@ async fn write_ip(
     }
 }
 
-fn listeners() -> io::Result<Vec<Listener>> {
-    let port = |port: u32| u16::from_be(port as u16);
-    let mut listeners = Vec::new();
-    let table = tcp_table(u32::from(AF_INET.0))?;
-    // SAFETY: Windows filled it with this table, and the buffer is aligned for more than it needs.
-    unsafe {
-        let table = table.as_ptr().cast::<MIB_TCPTABLE_OWNER_PID>();
-        let rows = (&raw const (*table).table).cast::<MIB_TCPROW_OWNER_PID>();
-        for row in
-            std::slice::from_raw_parts(rows, (*table).dwNumEntries as usize)
-        {
-            let ip = Ipv4Addr::from(row.dwLocalAddr.to_ne_bytes());
-            listeners.push(Listener {
-                address: (ip, port(row.dwLocalPort)).into(),
-                process: row.dwOwningPid,
-            });
+fn listeners(protocol: Protocol) -> io::Result<Vec<Listener>> {
+    let get = |family: ADDRESS_FAMILY| {
+        let family = u32::from(family.0);
+        table(|table, size| {
+            let table = Some(table);
+            // SAFETY: `size` is how much of `table` can be written to.
+            unsafe {
+                match protocol {
+                    Protocol::Tcp => GetExtendedTcpTable(
+                        table,
+                        size,
+                        false,
+                        family,
+                        TCP_TABLE_OWNER_PID_LISTENER,
+                        0,
+                    ),
+                    Protocol::Udp => GetExtendedUdpTable(
+                        table,
+                        size,
+                        false,
+                        family,
+                        UDP_TABLE_OWNER_PID,
+                        0,
+                    ),
+                }
+            }
+        })
+    };
+    let at = |ip: IpAddr, port: u32, process| Listener {
+        address: (ip, u16::from_be(port as u16)).into(),
+        process,
+    };
+    let v4 = |ip: u32, port, process| {
+        at(Ipv4Addr::from(ip.to_ne_bytes()).into(), port, process)
+    };
+    let v6 = |ip: [u8; 16], port, process| at(ip.into(), port, process);
+    let (four, six) = (get(AF_INET)?, get(AF_INET6)?);
+    // SAFETY: Windows filled the tables with these rows.
+    Ok(unsafe {
+        match protocol {
+            Protocol::Tcp => rows::<MIB_TCPROW_OWNER_PID>(&four)
+                .iter()
+                .map(|it| v4(it.dwLocalAddr, it.dwLocalPort, it.dwOwningPid))
+                .chain(rows::<MIB_TCP6ROW_OWNER_PID>(&six).iter().map(|it| {
+                    v6(it.ucLocalAddr, it.dwLocalPort, it.dwOwningPid)
+                }))
+                .collect(),
+            Protocol::Udp => rows::<MIB_UDPROW_OWNER_PID>(&four)
+                .iter()
+                .map(|it| v4(it.dwLocalAddr, it.dwLocalPort, it.dwOwningPid))
+                .chain(rows::<MIB_UDP6ROW_OWNER_PID>(&six).iter().map(|it| {
+                    v6(it.ucLocalAddr, it.dwLocalPort, it.dwOwningPid)
+                }))
+                .collect(),
         }
-    }
-    let table = tcp_table(u32::from(AF_INET6.0))?;
-    // SAFETY: as above.
-    unsafe {
-        let table = table.as_ptr().cast::<MIB_TCP6TABLE_OWNER_PID>();
-        let rows = (&raw const (*table).table).cast::<MIB_TCP6ROW_OWNER_PID>();
-        for row in
-            std::slice::from_raw_parts(rows, (*table).dwNumEntries as usize)
-        {
-            listeners.push(Listener {
-                address: (row.ucLocalAddr, port(row.dwLocalPort)).into(),
-                process: row.dwOwningPid,
-            });
-        }
-    }
-    Ok(listeners)
+    })
 }
 
-fn tcp_table(family: u32) -> io::Result<Vec<u64>> {
-    let mut table = vec![0_u64; 1024];
+/// # Safety
+///
+/// The table has to hold a number, and then that many of these rows.
+unsafe fn rows<T>(table: &[u32]) -> &[T] {
+    const { assert!(align_of::<T>() == align_of::<u32>()) };
+    // SAFETY: the caller says so.
+    unsafe {
+        std::slice::from_raw_parts(
+            table[1..].as_ptr().cast(),
+            table[0] as usize,
+        )
+    }
+}
+
+fn table(get: impl Fn(*mut c_void, &mut u32) -> u32) -> io::Result<Vec<u32>> {
+    let mut table = vec![0_u32; 2048];
     loop {
         let mut size = size_of_val(table.as_slice()) as u32;
-        // SAFETY: `size` is how much of `table` can be written to.
-        let result = unsafe {
-            GetExtendedTcpTable(
-                Some(table.as_mut_ptr().cast()),
-                &mut size,
-                false,
-                family,
-                TCP_TABLE_OWNER_PID_LISTENER,
-                0,
-            )
-        };
+        let result = get(table.as_mut_ptr().cast(), &mut size);
         if result == NO_ERROR.0 {
             return Ok(table);
         }
@@ -486,7 +635,7 @@ fn tcp_table(family: u32) -> io::Result<Vec<u64>> {
             return Err(io::Error::from_raw_os_error(result as i32));
         }
         // More can have come since.
-        table.resize((size as usize).div_ceil(size_of::<u64>()) + 256, 0);
+        table.resize((size as usize).div_ceil(size_of::<u32>()) + 512, 0);
     }
 }
 
@@ -629,15 +778,16 @@ mod tests {
 
     #[test]
     fn windows_says_who_listens() {
+        let us = |address: SocketAddr, protocol| {
+            let found = listeners(protocol).unwrap();
+            let found = found.iter().find(|it| it.address == address);
+            assert_eq!(found.unwrap().process, std::process::id());
+        };
         for address in ["127.0.0.1:0", "[::1]:0"] {
             let program = std::net::TcpListener::bind(address).unwrap();
-            let address = program.local_addr().unwrap();
-            let found = listeners()
-                .unwrap()
-                .into_iter()
-                .find(|listener| listener.address == address)
-                .unwrap();
-            assert_eq!(found.process, std::process::id());
+            us(program.local_addr().unwrap(), Protocol::Tcp);
+            let program = std::net::UdpSocket::bind(address).unwrap();
+            us(program.local_addr().unwrap(), Protocol::Udp);
         }
         assert!(is_ours(Ipv4Addr::LOCALHOST.into()));
         // Kept for examples in documents, so no computer has it.
