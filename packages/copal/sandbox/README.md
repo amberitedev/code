@@ -99,6 +99,8 @@ On Linux and macOS each process gets its own rules. On Windows every sandbox has
 - The process, its threads, its token and the processes it starts can be opened only by its label.
 - Home, app data and temporary files are in a folder of its own.
 
+Windows writes the right to a folder on every file in it, which takes seconds for a large server, and each start takes the rights of ended sandboxes back. For folders in `keep_access` they stay, and later starts only look for files without it. Such a folder gets a random label of its own in place of the sandbox's, and only the same label with the same folder at the same path gets that one again. So what is left after a server is deleted or its id is used again opens nothing. Something copied out of such a folder with its permissions, or moved out of it, stays open to that sandbox: call `SandboxEnv::take_back_access` on it before anything else uses it. That also takes the rights on the folder itself away.
+
 What every sandbox on Windows still shares:
 
 - The identity's own folder in `%LOCALAPPDATA%\Packages` and its registry. Nothing we set points there, but a program that asks Windows for its app data folder gets it.

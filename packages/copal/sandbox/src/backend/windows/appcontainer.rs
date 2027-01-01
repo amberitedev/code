@@ -101,6 +101,7 @@ use super::{
     },
     drag_intercept::DragInterceptHandle,
     home::link_into_sandbox_home,
+    keep,
     lock::ProcessLock,
     relay::SavedRelay,
     sid::{Sid, wide},
@@ -184,12 +185,23 @@ impl SandboxEnv for AppContainerEnv {
         tokio::task::spawn_blocking(move || run_elevated(make_helper, &changes))
             .await?
     }
+
+    async fn take_back_access(
+        &self,
+        name: &OsStr,
+        folder: &Path,
+    ) -> Result<()> {
+        let identity = app_container_sid(name)?.to_text()?;
+        let folder = folder.to_owned();
+        tokio::task::spawn_blocking(move || keep::take_back(&identity, &folder))
+            .await?
+    }
 }
 
 enum Started {
     Running(Box<crate::SandboxChild>),
     /// What in [`SandboxCommand::must_reach`] did not take the sandbox's access, with the command as
-    /// it came. All access is taken back.
+    /// it came. All access is taken back, except to what is in [`SandboxCommand::keep_access`].
     Refused(Box<SandboxCommand>, Vec<PathBuf>),
 }
 
@@ -339,19 +351,6 @@ fn spawn(
         }
     }
 
-    let mut security_capabilities = SECURITY_CAPABILITIES::default();
-    security_capabilities.CapabilityCount = capabilities.len() as u32;
-    security_capabilities.Capabilities = capabilities.as_mut_ptr();
-    security_capabilities.AppContainerSid = identity.as_psid();
-
-    let mut attribute_list = Vec::new();
-    attribute_list.push(super::ProcThreadAttribute {
-        attribute: PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES as usize,
-        value: &security_capabilities as *const SECURITY_CAPABILITIES
-            as *const _,
-        size: size_of::<SECURITY_CAPABILITIES>(),
-    });
-
     for path in &command.ensure_dirs_exist {
         std::fs::create_dir_all(path)
             .with_context(|| anyhow!("creating directory {path:?}"))?;
@@ -399,9 +398,30 @@ fn spawn(
         }
     }
 
+    // Held until the sandbox runs
+    let mut locked_acl_ledger = acl_ledger
+        .lock()
+        .context("locking AppContainer ACL ledger")?;
+    let keep_access = PathSet::from_paths(command.keep_access.clone());
+    let mut kept_grant = |path: &PathBuf, permission| {
+        if !keep_access.contains(path.clone()) || shared.contains(path.clone())
+        {
+            return Ok(None);
+        }
+        locked_acl_ledger
+            .keep(&label_text, path, permission)
+            .with_context(|| anyhow!("creating lasting grant for {path:?}"))
+    };
+    let mut kept_sids = Vec::new();
+
     // Read-only directories can contain a read-write, but not vice-versa. So we bind read then write
     let mut instance_grants = Vec::new();
     for path in path_set.iter_read_only() {
+        if let Some(grant) = kept_grant(path, PermissionType::Read)? {
+            kept_sids.push(Sid::parse(&grant.sid)?);
+            instance_grants.push(grant);
+            continue;
+        }
         let sid = if shared.contains(path.clone()) {
             &identity_text
         } else {
@@ -413,6 +433,11 @@ fn spawn(
         );
     }
     for path in path_set.iter_read_write() {
+        if let Some(grant) = kept_grant(path, PermissionType::Write)? {
+            kept_sids.push(Sid::parse(&grant.sid)?);
+            instance_grants.push(grant);
+            continue;
+        }
         instance_grants.extend(
             Grant::from_path(&label_text, path, PermissionType::Write)
                 .with_context(|| {
@@ -439,6 +464,23 @@ fn spawn(
             .filter_map(|key| Grant::from_registry_key(&identity_text, key)),
     );
 
+    capabilities.extend(kept_sids.iter().map(|sid| SID_AND_ATTRIBUTES {
+        Sid: sid.as_psid(),
+        Attributes: SE_GROUP_ENABLED as u32,
+    }));
+    let mut security_capabilities = SECURITY_CAPABILITIES::default();
+    security_capabilities.CapabilityCount = capabilities.len() as u32;
+    security_capabilities.Capabilities = capabilities.as_mut_ptr();
+    security_capabilities.AppContainerSid = identity.as_psid();
+
+    let mut attribute_list = Vec::new();
+    attribute_list.push(super::ProcThreadAttribute {
+        attribute: PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES as usize,
+        value: &security_capabilities as *const SECURITY_CAPABILITIES
+            as *const _,
+        size: size_of::<SECURITY_CAPABILITIES>(),
+    });
+
     let own_grants = instance_grants.clone();
     let must_reach: Vec<_> = command
         .must_reach
@@ -446,9 +488,6 @@ fn spawn(
         .filter_map(|path| path.canonicalize().ok())
         .collect();
     let mut refused = Vec::new();
-    let locked_acl_ledger = acl_ledger
-        .lock()
-        .context("locking AppContainer ACL ledger")?;
     let mut prepared = locked_acl_ledger
         .prepare(instance_grants)
         .context("preparing AppContainer ACL instance")?;
@@ -461,6 +500,9 @@ fn spawn(
     let mut closed_folders = vec![users_folder.clone()];
 
     for grant in prepared.old_effective() {
+        if grant.kind == GrantKind::Kept {
+            continue;
+        }
         // Giving less than before takes the old access from what is inside the folder too
         if prepared.desired_effective().iter().any(|desired| {
             desired.same_target(grant)
@@ -492,10 +534,32 @@ fn spawn(
             continue;
         }
         let path = PathBuf::from(&grant.path);
+        let must_reach_it =
+            must_reach.iter().any(|folder| path.starts_with(folder));
+        if grant.kind == GrantKind::Kept {
+            // The same label runs already, and could change the folder under our hands
+            if prepared.is_given(grant) {
+                continue;
+            }
+            let left = keep::give(grant, prepared.desired_effective())?;
+            if must_reach_it {
+                refused.extend(left);
+            } else if left.contains(&strip_verbatim_prefix(&path)) {
+                return Err(SandboxError::ElevationNeeded(
+                    strip_verbatim_prefix(&path),
+                )
+                .into());
+            } else if !left.is_empty() {
+                tracing::warn!(
+                    "the permissions of {left:?} can't be changed, so they stay as they are for sandboxes"
+                );
+            }
+            continue;
+        }
         if is_own
             && grant.kind == GrantKind::File
             && grant.permission != PermissionType::Traverse
-            && must_reach.iter().any(|folder| path.starts_with(folder))
+            && must_reach_it
         {
             refused.extend(apply_grant_to_all(grant)?);
             continue;
@@ -1291,7 +1355,7 @@ fn add_writeattributes_to_winsta(app_container: &PSID) -> Result<()> {
     Ok(())
 }
 
-fn access_rights(permission: PermissionType) -> u32 {
+pub(super) fn access_rights(permission: PermissionType) -> u32 {
     const TRAVERSE: u32 = FILE_GENERIC_READ.0 | FILE_TRAVERSE.0;
     const READ: u32 = TRAVERSE | FILE_GENERIC_EXECUTE.0;
     const WRITE: u32 = READ | FILE_GENERIC_WRITE.0 | DELETE.0;
@@ -1686,7 +1750,7 @@ pub(super) fn apply_grant(grant: &Grant) -> Result<()> {
     let sid = Sid::parse(&grant.sid)?;
     let path = Path::new(&grant.path);
     match grant.kind {
-        GrantKind::File => {
+        GrantKind::File | GrantKind::Kept => {
             set_acl(&sid.as_psid(), path, grant.permission, None)
         }
         GrantKind::RegistryKey => set_registry_acl(&sid.as_psid(), path),
@@ -1732,7 +1796,7 @@ pub(super) fn is_grant_listed(grant: &Grant) -> Result<bool> {
 
 fn object_type(kind: GrantKind) -> SE_OBJECT_TYPE {
     match kind {
-        GrantKind::File => SE_FILE_OBJECT,
+        GrantKind::File | GrantKind::Kept => SE_FILE_OBJECT,
         GrantKind::RegistryKey => SE_REGISTRY_KEY,
     }
 }

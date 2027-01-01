@@ -71,6 +71,15 @@ pub trait SandboxEnv: Debug + Send + Sync {
     ) -> Result<()> {
         Ok(())
     }
+
+    /// See [`crate::SandboxEnv::take_back_access`].
+    async fn take_back_access(
+        &self,
+        _name: &OsStr,
+        _folder: &Path,
+    ) -> Result<()> {
+        Ok(())
+    }
 }
 
 /// Does for a sandbox what the program that started it did, with the service at `api`.

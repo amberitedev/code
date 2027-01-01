@@ -193,6 +193,27 @@ impl SandboxEnv {
             .allow_this_computer(name.as_ref(), description.as_ref())
             .await
     }
+
+    /// Takes away what sandboxes with this name can do in `folder` and everything inside, also what
+    /// [`keep_access`](SandboxCommand::keep_access) left there. Only Windows leaves something.
+    ///
+    /// For a folder that no sandbox uses any more. Also for one that was copied out of a kept folder
+    /// with its permissions, or moved out of it, before anything else uses it: until this, or until
+    /// another sandbox starts that keeps it, the old sandbox can still use it. A plain copy doesn't
+    /// take permissions along, and a deleted folder needs nothing.
+    ///
+    /// # Errors
+    ///
+    /// Takes nothing away while a sandbox that was given the folder runs, or when it is inside of a
+    /// folder that a sandbox keeps. Also errors, after it did the rest, when the permissions of a file
+    /// can't be changed.
+    pub async fn take_back_access(
+        &self,
+        name: &str,
+        folder: &Path,
+    ) -> Result<()> {
+        self.imp.take_back_access(name.as_ref(), folder).await
+    }
 }
 
 /// Configuration for launching a sandboxed process using [`SandboxEnv::spawn`].
@@ -270,6 +291,15 @@ pub struct SandboxCommand {
     /// A file in here that turned inheriting off inherits its folder's permissions again, so never
     /// name a folder that a person chose, such as their documents.
     pub must_reach: Vec<PathBuf>,
+    /// (Windows only) Which of the paths above belong to this sandbox alone, such as the folder of a
+    /// server. It keeps its access to them after it has ended. So the next start only looks for files
+    /// that came without it, where it would otherwise change the permissions of every file again.
+    ///
+    /// Only this label can use what is kept, and only as long as the same folder is at the same path.
+    /// Each start takes away what other sandboxes could do in there. What is copied out of it with its
+    /// permissions, or moved out of it, stays open to this one until
+    /// [`SandboxEnv::take_back_access`] closes it.
+    pub keep_access: Vec<PathBuf>,
     /// (Windows only) Puts other files in place of those that would make the start fail with
     /// [`SandboxError::Unreachable`]. Then the start is tried again. It gets a folder without what is
     /// in it, because Windows looks in there only once the folder is good.
@@ -319,6 +349,7 @@ impl Default for SandboxCommand {
             label: SandboxArg::default(),
             may_elevate: true,
             must_reach: Vec::new(),
+            keep_access: Vec::new(),
             repair: None,
             app_container_name: SandboxArg::default(),
             app_container_description: SandboxArg::default(),

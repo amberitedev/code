@@ -57,6 +57,7 @@ mod acl;
 pub(crate) mod appcontainer;
 mod drag_intercept;
 mod home;
+mod keep;
 mod lock;
 mod relay;
 pub(crate) mod runas;
