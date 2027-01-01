@@ -494,6 +494,7 @@ impl<'a> InstanceContent<'a> {
             &self.content.pool,
         )
         .await?;
+        crate::util::io::before_change();
         let result = self
             .content
             .pool
