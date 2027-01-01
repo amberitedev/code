@@ -98,8 +98,8 @@ public final class LocalUdp {
      * it is used, without holding up the packets.
      */
     private static final class Way {
-        /** The helper did not answer in time, so nobody waits for it until it does. */
-        private static volatile boolean isStuck;
+        /** The helper did not answer this one in time, so nobody waits for it until it does. */
+        private static volatile Future<?> stuck;
 
         private final InetSocketAddress asked;
         private FutureTask<?> question;
@@ -116,12 +116,13 @@ public final class LocalUdp {
 
         /** @param isForGood Java keeps to this answer, so it may not be an old one. */
         InetSocketAddress to(boolean isForGood) {
-            Future<?> newest = ask();
-            if ((isForGood || !isKnown) && !isStuck) {
+            Future<?> newest = ask(isForGood);
+            Future<?> late = stuck;
+            if ((isForGood || !isKnown) && (late == null || late.isDone())) {
                 try {
                     newest.get(ANSWER_MILLIS, TimeUnit.MILLISECONDS);
                 } catch (TimeoutException e) {
-                    isStuck = true;
+                    stuck = newest;
                 } catch (InterruptedException e) {
                     Thread.currentThread().interrupt();
                 } catch (ExecutionException e) {
@@ -131,10 +132,12 @@ public final class LocalUdp {
             return to;
         }
 
-        private synchronized Future<?> ask() {
-            if (question == null || question.isDone() && System.nanoTime() - askAt >= 0) {
-                question = new FutureTask<>(this::answer, null);
-                new Ours(question).start();
+        private synchronized Future<?> ask(boolean isForGood) {
+            if (question == null || question.isDone() && (isForGood || System.nanoTime() - askAt >= 0)) {
+                FutureTask<?> next = new FutureTask<>(this::answer, null);
+                new Ours(next).start();
+                // Only now, as one that could not start never ends
+                question = next;
             }
             return question;
         }
@@ -155,10 +158,8 @@ public final class LocalUdp {
                     PROGRAMS.put(answer, asked);
                 }
                 to = isItself ? null : answer;
-                isStuck = false;
             } catch (ConnectException nobodyListens) {
                 to = null;
-                isStuck = false;
             } catch (IOException | GeneralSecurityException e) {
                 // What it knows can still be right
             } finally {

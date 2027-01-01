@@ -16,10 +16,7 @@ use std::{
     },
     path::{Path, PathBuf},
     process::{ChildStdin, Stdio},
-    sync::{
-        Arc,
-        atomic::{AtomicBool, Ordering::Relaxed},
-    },
+    sync::{Arc, Mutex},
     time::{Duration, UNIX_EPOCH},
 };
 
@@ -338,27 +335,30 @@ async fn carry_packets(
 
     let (mut from_sandbox, mut to_sandbox) = tokio::io::split(sandbox);
     let used = Notify::new();
-    let is_carried = AtomicBool::new(true);
+    let decided = Mutex::new((Instant::now(), true));
+    // Asked for both ways: a closed program can go on talking to a sandbox that only listens.
+    let is_carried = || {
+        let mut decided = decided.lock().unwrap();
+        if decided.0.elapsed() > DECIDE_AGAIN {
+            let carries = match decide()? {
+                Decision::Carry(_) => true,
+                Decision::Refused => false,
+                // The agent asks again, and hears it then.
+                Decision::ConnectYourself(_) => {
+                    return Err(ErrorKind::ConnectionAborted.into());
+                }
+            };
+            *decided = (Instant::now(), carries);
+        }
+        io::Result::Ok(decided.1)
+    };
     let send = async {
         let mut packet = vec![0; LARGEST_PACKET];
-        let mut decided = Instant::now();
         loop {
             let length = usize::from(from_sandbox.read_u16().await?);
             from_sandbox.read_exact(&mut packet[..length]).await?;
             used.notify_one();
-            if decided.elapsed() > DECIDE_AGAIN {
-                let carries = match decide()? {
-                    Decision::Carry(_) => true,
-                    Decision::Refused => false,
-                    // The agent asks again, and hears it then.
-                    Decision::ConnectYourself(_) => {
-                        break io::Result::Ok(());
-                    }
-                };
-                is_carried.store(carries, Relaxed);
-                decided = Instant::now();
-            }
-            if is_carried.load(Relaxed) {
+            if is_carried()? {
                 // An error is about an earlier packet.
                 _ = program.send(&packet[..length]).await;
             }
@@ -375,7 +375,7 @@ async fn carry_packets(
                 }
                 Err(err) => break Err(err),
             };
-            if !is_carried.load(Relaxed) {
+            if !is_carried()? {
                 continue;
             }
             used.notify_one();
@@ -880,17 +880,22 @@ mod tests {
                 for closed in [false, true, false] {
                     is_closed.set(closed);
                     tokio::time::sleep(DECIDE_AGAIN.mul_f32(1.1)).await;
+                    let wait = Duration::from_millis(500);
+                    if closed {
+                        // While Java says nothing itself.
+                        program.send_to(b"late", sender.unwrap()).await?;
+                        let heard = java.read_u8();
+                        let heard = tokio::time::timeout(wait, heard).await;
+                        assert!(heard.is_err());
+                    }
                     let sent = vec![7; length];
                     java.write_u16(length as u16).await?;
                     java.write_all(&sent).await?;
                     let mut packet = vec![0; LARGEST_PACKET];
                     let heard = program.recv_from(&mut packet);
                     if closed {
-                        let wait = Duration::from_millis(500);
                         let heard = tokio::time::timeout(wait, heard).await;
                         assert!(heard.is_err());
-                        // Java would hear it below.
-                        program.send_to(b"late", sender.unwrap()).await?;
                         continue;
                     }
                     let (heard, from) = heard.await?;
@@ -907,6 +912,28 @@ mod tests {
         tokio::select! {
             ended = carry_packets(to, decide, sandbox) => panic!("{ended:?}"),
             talked = talk => talked.unwrap(),
+        }
+    }
+
+    #[tokio::test]
+    async fn a_full_helper_says_nothing_about_an_open_program() {
+        let program = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        let port = program.local_addr().unwrap().port();
+        let ourselves = full_path(&std::env::current_exe().unwrap());
+        for (closed_programs, expected) in
+            [(vec![], None), (vec![ourselves], Some(REFUSED))]
+        {
+            let computer = ThisComputer {
+                run: String::new(),
+                closed_programs,
+                tcp: Semaphore::new(1),
+                udp: Semaphore::new(0),
+            };
+            let (mut java, sandbox) = tokio::io::duplex(64);
+            java.write_all(&[UDP, 4, 127, 0, 0, 1]).await.unwrap();
+            java.write_u16(port).await.unwrap();
+            _ = computer.answer(sandbox).await;
+            assert_eq!(java.read_u8().await.ok(), expected);
         }
     }
 
