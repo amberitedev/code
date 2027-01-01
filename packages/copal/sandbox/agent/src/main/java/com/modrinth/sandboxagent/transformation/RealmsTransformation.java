@@ -39,15 +39,12 @@ public class RealmsTransformation {
     }
 
     private static boolean transform(ListIterator<AbstractInsnNode> it, boolean isStatic) {
-        final LabelNode after = new LabelNode();
         it.add(new VarInsnNode(Opcodes.ALOAD, isStatic ? 0 : 1));
         it.add(new VarInsnNode(Opcodes.ALOAD, isStatic ? 1 : 2));
         it.add(new MethodInsnNode(Opcodes.INVOKESTATIC, "com/modrinth/sandboxagent/transformation/RealmsTransformation",
                 "createUrl", "(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;"));
-        it.add(new InsnNode(Opcodes.DUP));
-        it.add(new JumpInsnNode(Opcodes.IFNULL, after)); // If null, jump to after to skip early return
         it.add(new InsnNode(Opcodes.ARETURN));
-        it.add(after);
+        Transformation.addFrame(it);
         return true;
     }
 

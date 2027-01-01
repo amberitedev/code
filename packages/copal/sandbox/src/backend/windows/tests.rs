@@ -624,6 +624,24 @@ async fn java_never_reaches_a_closed_program() {
     wait_for_the_end_of(&helper);
 }
 
+#[test]
+fn the_agent_opens_links_for_a_game_with_its_own_class_loader() {
+    let dir = tempfile::tempdir().unwrap();
+    let agent = crate::minecraft::create_sandbox_agent(dir.path()).unwrap();
+    let folder = dir.path().join("net/minecraft/client/gui");
+    std::fs::create_dir_all(&folder).unwrap();
+    let program = folder.join("GuiScreen.java");
+    std::fs::write(&program, include_str!("tests/GuiScreen.java")).unwrap();
+    let java = PathBuf::from(std::env::var_os("JAVA_HOME").unwrap());
+    let output = Command::new(java.join("bin").join("java.exe"))
+        .arg(format!("-javaagent:{}", agent.display()))
+        .arg("-Dmodrinth.sandboxagent.transform.openuri=true")
+        .arg(program)
+        .output()
+        .unwrap();
+    assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), "taken");
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn java_reaches_only_the_service_of_the_next_run() {
     let fixture = Fixture::new();

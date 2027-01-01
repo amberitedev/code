@@ -35,6 +35,8 @@ public class OpenUriTransformation {
         transformerMap.registerMethod("net/minecraft/client/gui/GuiScreen", "func_175282_a", "(Ljava/net/URI;)V", OpenUriTransformation::transform);
         // Old MCP (Unobfuscated, before 1.13)
         transformerMap.registerMethod("net/minecraft/client/gui/GuiScreen", "openWebLink", "(Ljava/net/URI;)V", OpenUriTransformation::transform);
+        // Old MCP (Intermediary, 1.7)
+        transformerMap.registerMethod("net/minecraft/client/gui/GuiChat", "func_146407_a", "(Ljava/net/URI;)V", OpenUriTransformation::transform);
 
         // Util$OS#openUri
         Transformation.registerObfuscated(transformerMap, OpenUriTransformation::transform,
@@ -52,6 +54,7 @@ public class OpenUriTransformation {
         it.add(new JumpInsnNode(Opcodes.IFEQ, after)); // If false, jump to after to skip early return
         it.add(new InsnNode(Opcodes.RETURN));
         it.add(after);
+        Transformation.addFrame(it);
         return true;
     }
 

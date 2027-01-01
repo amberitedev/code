@@ -96,6 +96,7 @@ public class Transformation {
         loadArguments(it, isStatic, methodType);
         it.add(new MethodInsnNode(Opcodes.INVOKESTATIC, ownerName, name, descriptor));
         it.add(new InsnNode(methodType.getReturnType().getOpcode(Opcodes.IRETURN)));
+        addFrame(it);
     }
 
     // Conditionally overwrite method by inserting an early return depending on the handler's result
@@ -105,15 +106,18 @@ public class Transformation {
         Type methodType = Type.getMethodType(descriptor);
         Type returnType = methodType.getReturnType();
         String ownerName = owner.getName().replace('.', '/');
-        final LabelNode after = new LabelNode();
 
         if (returnType == Type.VOID_TYPE) {
             String handlerDescriptor = Type.getMethodDescriptor(Type.BOOLEAN_TYPE, methodType.getArgumentTypes());
+
+            final LabelNode after = new LabelNode();
 
             loadArguments(it, isStatic, methodType);
             it.add(new MethodInsnNode(Opcodes.INVOKESTATIC, ownerName, name, handlerDescriptor));
             it.add(new JumpInsnNode(Opcodes.IFEQ, after));
             it.add(new InsnNode(Opcodes.RETURN));
+            it.add(after);
+            addFrame(it);
         } else if (returnType == Type.INT_TYPE) {
             String optionalInt = "java/util/OptionalInt";
             String handlerDescriptor = Type.getMethodDescriptor(Type.getObjectType(optionalInt), methodType.getArgumentTypes());
@@ -127,12 +131,18 @@ public class Transformation {
             it.add(new MethodInsnNode(Opcodes.INVOKEVIRTUAL, optionalInt, "getAsInt", "()I"));
             it.add(new InsnNode(Opcodes.IRETURN));
             it.add(empty);
+            addFrame(it, optionalInt);
             it.add(new InsnNode(Opcodes.POP));
         } else {
             throw new RuntimeException("overwriteConditional can only be used with void or int methods");
         }
+    }
 
-        it.add(after);
+    // Java wants to know which variables there are, and what is on the stack, where a jump ends and after a return.
+    // The variables are those of the frame before. ASM could find out by itself, but loads the game's own classes for
+    // that, by names that old Forge only gives them later
+    public static void addFrame(ListIterator<AbstractInsnNode> it, Object... stack) {
+        it.add(new FrameNode(stack.length == 0 ? Opcodes.F_SAME : Opcodes.F_SAME1, 0, null, stack.length, stack));
     }
 
     // Creates an instance of the handler, which must be public and have a public constructor without arguments
