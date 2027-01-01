@@ -99,17 +99,12 @@ impl StepRunner {
         tokio::fs::create_dir_all(&work).await?;
         tokio::fs::create_dir_all(&libraries).await?;
         let folder = tempfile::tempdir_in(dunce::canonicalize(work)?)?;
-        let ended = self
-            .start(StepProgram {
-                args: vec!["-version".to_owned()],
-                reads: vec![dunce::canonicalize(libraries)?],
-                folder: folder.path().to_owned(),
-            })
-            .await?;
-        if !ended.success {
-            bail!("Java did not start in it: {}", ended.errors.trim());
-        }
-        Ok(())
+        let command = self.command(StepProgram {
+            args: vec!["-version".to_owned()],
+            reads: vec![dunce::canonicalize(libraries)?],
+            folder: folder.path().to_owned(),
+        })?;
+        Ok(self.env.check(command).await?)
     }
 
     async fn start(&self, step: StepProgram) -> crate::Result<Ended> {
