@@ -697,7 +697,7 @@ export const TabbedModal = Html.component({
 										.class(
 											'tabbed-modal-scrollbar absolute inset-0 overflow-y-auto overscroll-contain',
 										)
-										.onMount(ScrollFadesMount({}))
+										.onMount(ScrollFadesMount({ page: selected }))
 										.children(
 											h.div
 												.class(

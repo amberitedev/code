@@ -104,10 +104,10 @@ export const SCREENS: ReadonlyArray<Screen> = [
 		act: async (page, side) => {
 			if (side === 'modrinth') return
 			const only = page.locator('.app-viewport').getByText('Weekend adventure').last()
-			// Hidden already when this ran before.
+			// Archived already when this ran before.
 			if (!(await only.isVisible())) return
 			await only.click({ button: 'right', force: true })
-			await page.getByRole('menuitem', { name: /hide from library/i }).click()
+			await page.getByRole('menuitem', { name: /^archive$/i }).click()
 		},
 	},
 	{ name: 'library-cloud', path: '/', shows: 'Plain vanilla', act: cloudTab },

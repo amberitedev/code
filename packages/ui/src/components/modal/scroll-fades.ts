@@ -6,11 +6,12 @@ import { Component, Mount } from 'effect/ui'
 /**
  * The old `useScrollIndicator`: sets `data-fade-top` and `data-fade-bottom` on the scroller's
  * parent while content is hidden past that edge, for fades the parent's `group` styles show.
- * `selected` names the `aria-current` or `aria-selected` entry to keep in view as it changes.
+ * `selected` names the `aria-current` or `aria-selected` entry to keep in view as it changes, and
+ * `page` what the scroller shows, which starts at its top when that changes.
  */
 export const ScrollFadesMount = Mount.make(
 	'ScrollFades',
-	{ args: { selected: Schema.optional(Schema.String) } },
+	{ args: { selected: Schema.optional(Schema.String), page: Schema.optional(Schema.String) } },
 	(element: HTMLElement, args, changes) =>
 		Effect.gen(function* () {
 			const parent = element.parentElement
@@ -54,11 +55,13 @@ export const ScrollFadesMount = Mount.make(
 				}),
 				(release) => Effect.sync(release),
 			)
-			let selected = args.selected
+			let { selected, page } = args
 			yield* Stream.runForEach(changes, (next) =>
 				Effect.sync(() => {
 					if (next.selected !== selected && next.selected !== undefined) reveal()
+					if (next.page !== page) element.scrollTop = 0
 					selected = next.selected
+					page = next.page
 				}),
 			)
 			return Component.noop

@@ -26,7 +26,7 @@ it.effect('picking a tab asks the parent to select it', () =>
 		scene
 			.shared(I18n, makeVIntl(FALLBACK_LOCALE, {}))
 			.expectMount(ScrollFadesMount({ selected: 'one' }))
-			.expectMount(ScrollFadesMount({}))
+			.expectMount(ScrollFadesMount({ page: 'one' }))
 			.mounted(ViewportWidth, 1200)
 			.expect(HtmlLocator.role('button', { name: 'One' }))
 			.toHaveAttributes({ 'aria-current': 'page' })
@@ -53,7 +53,7 @@ it.effect('searching lists what it finds, and Enter picks the one the arrows are
 			return scene
 				.shared(I18n, makeVIntl(FALLBACK_LOCALE, {}))
 				.expectMount(ScrollFadesMount({ selected: 'one' }))
-				.expectMount(ScrollFadesMount({}))
+				.expectMount(ScrollFadesMount({ page: 'one' }))
 				.expectMount(FocusInputOnClick({}))
 				.mounted(ViewportWidth, 1200)
 				.type(field, 'memo')
