@@ -711,11 +711,14 @@ async fn a_pipe_is_for_one_sandbox() {
         copal_run::Pipe::listen(&name, &label.to_text().unwrap()).unwrap();
     let open = action("open-pipe", &name);
     let make = action("make-pipe", format!("{name}-next"));
+    let add = action("add-pipe", &name);
     for (label, expected) in [("b", DENIED), ("a", OK)] {
-        let command = fixture.command(label, &[open.clone(), make.clone()]);
+        let command =
+            fixture.command(label, &[open.clone(), make.clone(), add.clone()]);
         let mut sandbox = fixture.start(command).await;
         assert_eq!(sandbox.next(), expected, "{label}");
         assert_eq!(sandbox.next(), DENIED, "{label} makes one");
+        assert_eq!(sandbox.next(), DENIED, "{label} makes one by that name");
         sandbox.finish().await;
     }
 }
@@ -898,10 +901,15 @@ pub(in crate::backend) fn act(action: &str) -> std::io::Result<String> {
             "open-pipe" => {
                 std::fs::File::open(format!(r"\\.\pipe\{argument}-in"))?;
             }
-            "make-pipe" => {
+            "make-pipe" | "add-pipe" => {
                 let runtime = tokio::runtime::Runtime::new()?;
                 let _runtime = runtime.enter();
-                copal_run::Pipe::listen(argument, "S-1-15-3-1")?;
+                let listen = if name == "make-pipe" {
+                    copal_run::Pipe::listen
+                } else {
+                    copal_run::Pipe::listen_again
+                };
+                listen(argument, "S-1-15-3-1")?;
             }
             "end-console" => {
                 GenerateConsoleCtrlEvent(CTRL_BREAK_EVENT, 0)

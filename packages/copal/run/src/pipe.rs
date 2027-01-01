@@ -96,8 +96,9 @@ impl Pipe {
             }
         };
         Ok(Self {
-            to_them: listen("in", true)?,
+            // Java opens this one second, so it is there once the other one is.
             from_them: listen("out", false)?,
+            to_them: listen("in", true)?,
         })
     }
 

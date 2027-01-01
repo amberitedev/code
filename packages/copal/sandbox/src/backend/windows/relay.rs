@@ -39,7 +39,7 @@ pub struct SavedRelay {
 
 /// Runs for as long as what it returns is kept. The options are for Java.
 pub(super) fn start(
-    label: &str,
+    run: &str,
     programs: &LocalPrograms,
 ) -> Result<(JoinSet<()>, SavedRelay, Vec<OsString>)> {
     let saved = SavedRelay::new();
@@ -54,12 +54,10 @@ pub(super) fn start(
         format!("-Dmodrinth.sandboxagent.relay.addresses={addresses}").into(),
     );
 
-    let first = saved
-        .listen(label)
-        .context("making a pipe for the sandbox")?;
+    let first = saved.listen(run).context("making a pipe for the sandbox")?;
     let relay = Relay {
         saved: saved.clone(),
-        label: label.to_owned(),
+        run: run.to_owned(),
         target: Target::Programs(programs.programs.clone()),
     };
     let mut task = JoinSet::new();
@@ -70,13 +68,13 @@ pub(super) fn start(
 /// Brings a sandbox that an earlier run started to one program, which it knows as `port`.
 pub(super) fn resume(
     saved: SavedRelay,
-    label: &str,
+    run: &str,
     port: u16,
     program: SocketAddr,
 ) -> JoinSet<()> {
     let relay = Relay {
         saved,
-        label: label.to_owned(),
+        run: run.to_owned(),
         target: Target::Programs(vec![LocalProgram {
             real: program,
             inside: (Ipv4Addr::LOCALHOST, port).into(),
@@ -102,8 +100,8 @@ impl SavedRelay {
         }
     }
 
-    pub(super) fn listen(&self, label: &str) -> io::Result<Pipe> {
-        Pipe::listen(&self.name, label)
+    pub(super) fn listen(&self, run: &str) -> io::Result<Pipe> {
+        Pipe::listen(&self.name, run)
     }
 
     /// For Java. `kind` is which part of the agent uses it.
@@ -117,7 +115,8 @@ impl SavedRelay {
 #[derive(Clone)]
 pub(super) struct Relay {
     pub(super) saved: SavedRelay,
-    pub(super) label: String,
+    /// The capability of this one sandbox, which opens its pipes.
+    pub(super) run: String,
     pub(super) target: Target,
 }
 
@@ -135,7 +134,14 @@ impl Relay {
         loop {
             let opened = async {
                 let sandbox = pipe.opened().await?;
-                let next = Pipe::listen_again(&self.saved.name, &self.label)?;
+                // The name can't be taken anew before all connections are gone, so never let go of it.
+                let next = loop {
+                    match Pipe::listen_again(&self.saved.name, &self.run) {
+                        Ok(next) => break next,
+                        Err(err) => tracing::debug!("no next pipe: {err}"),
+                    }
+                    tokio::time::sleep(LISTEN_AGAIN).await;
+                };
                 io::Result::Ok((sandbox, next))
             };
             let sandbox = match opened.await {
@@ -167,7 +173,7 @@ impl Relay {
     /// It can take a moment before Windows has let go of the ones before.
     async fn take_name(&self) -> Pipe {
         loop {
-            match self.saved.listen(&self.label) {
+            match self.saved.listen(&self.run) {
                 Ok(pipe) => return pipe,
                 Err(err) => tracing::debug!("a pipe is still there: {err}"),
             }

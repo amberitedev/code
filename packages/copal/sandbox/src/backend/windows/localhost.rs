@@ -36,7 +36,10 @@ use windows::{
             MIB_TCPROW_OWNER_PID, MIB_TCPTABLE_OWNER_PID,
             MIB_UNICASTIPADDRESS_ROW, TCP_TABLE_OWNER_PID_LISTENER,
         },
-        Networking::WinSock::{AF_INET, AF_INET6, AF_UNSPEC},
+        Networking::WinSock::{
+            AF_INET, AF_INET6, AF_UNSPEC, IpDadStateDeprecated,
+            IpDadStatePreferred,
+        },
         System::Threading::{
             CREATE_BREAKAWAY_FROM_JOB, CREATE_NO_WINDOW, INFINITE, OpenProcess,
             PROCESS_CREATION_FLAGS, PROCESS_NAME_WIN32,
@@ -74,7 +77,6 @@ const CARRIED: u8 = 2;
 #[derive(Deserialize, Serialize)]
 struct Setup {
     relay: SavedRelay,
-    label: String,
     run: String,
     closed_programs: Vec<PathBuf>,
 }
@@ -89,13 +91,11 @@ pub(super) struct Helper {
 pub(super) fn start(
     make_helper: MakeHelper,
     folder: &Path,
-    label: &str,
     run: &str,
     closed_programs: &[PathBuf],
 ) -> Result<(Helper, Vec<OsString>)> {
     let setup = Setup {
         relay: SavedRelay::new(),
-        label: label.to_owned(),
         run: run.to_owned(),
         closed_programs: closed_programs
             .iter()
@@ -178,10 +178,10 @@ pub(super) fn run_helper() -> Result<()> {
         .enable_all()
         .build()?;
     runtime.block_on(async {
-        let first = setup.relay.listen(&setup.label)?;
+        let first = setup.relay.listen(&setup.run)?;
         let relay = Relay {
             saved: setup.relay,
-            label: setup.label,
+            run: setup.run.clone(),
             target: Target::ThisComputer(Arc::new(ThisComputer {
                 run: setup.run,
                 closed_programs: setup.closed_programs,
@@ -381,6 +381,11 @@ fn is_ours(ip: IpAddr) -> bool {
             (&raw const (**table).Table).cast::<MIB_UNICASTIPADDRESS_ROW>();
         std::slice::from_raw_parts(rows, (**table).NumEntries as usize)
             .iter()
+            // Others can belong to another computer, such as those of a cable that is not plugged in.
+            .filter(|row| {
+                [IpDadStatePreferred, IpDadStateDeprecated]
+                    .contains(&row.DadState)
+            })
             .any(|row| match row.Address.si_family {
                 AF_INET => ip == Ipv4Addr::from(row.Address.Ipv4.sin_addr),
                 AF_INET6 => ip == Ipv6Addr::from(row.Address.Ipv6.sin6_addr),

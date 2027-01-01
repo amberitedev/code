@@ -233,6 +233,7 @@ fn spawn(
     let label_text = label.to_text()?;
     // No folder is given to it. It tells this run from another one with the same label.
     let run = Sid::of_capability(format!("sandbox.run.{}", Uuid::now_v7()))?;
+    let run_text = run.to_text()?;
     let acl_ledger = AppliedAclLedger::open(&identity_text)
         .context("opening AppContainer ACL ledger")?;
 
@@ -585,7 +586,7 @@ fn spawn(
         let mut relay_options = Vec::new();
         if !command.local_programs.programs.is_empty() {
             let (task, saved, options) =
-                super::relay::start(&label_text, &command.local_programs)?;
+                super::relay::start(&run_text, &command.local_programs)?;
             relay = Some((task, saved));
             relay_options = options;
         }
@@ -598,8 +599,7 @@ fn spawn(
                 localhost::start(
                     env.make_helper,
                     folder,
-                    &label_text,
-                    &run.to_text()?,
+                    &run_text,
                     &command.closed_programs,
                 )
             });
@@ -708,7 +708,7 @@ fn spawn(
             name: name.into_owned(),
             identity: identity_text,
             label: label_text,
-            run: run.to_text()?,
+            run: run_text,
             acl_instance_id,
             users_folder,
             relay: saved_relay,
@@ -757,13 +757,13 @@ pub(crate) fn resume(
     api: Option<SocketAddr>,
 ) -> Result<(SandboxHandle, Helpers)> {
     let SavedAppContainer {
-        name, label, relay, ..
+        name, run, relay, ..
     } = &saved.windows;
     let running = saved.windows.open()?.context("the sandbox has ended")?;
     let handle = WindowsSandboxHandle::of(saved);
     let relay = match (relay, &saved.api, api) {
         (Some(relay), Some(known), Some(api)) => {
-            Some(super::relay::resume(relay.clone(), label, known.port, api))
+            Some(super::relay::resume(relay.clone(), run, known.port, api))
         }
         _ => None,
     };
