@@ -19,8 +19,6 @@ pub const OUTPUT: &str = "output.log";
 /// What `OUTPUT` held before it started over.
 pub const EARLIER: &str = "output.earlier.log";
 
-/// The longest line kept. The rest of a longer one is dropped.
-const LINE_BYTES: usize = 64 * 1024;
 const PART_BYTES: u64 = 256 * 1024;
 /// Enough to recognize the place where we stopped reading.
 const MARK_BYTES: usize = 256;
@@ -40,6 +38,9 @@ pub struct Output {
 }
 
 impl Output {
+    /// The longest line kept. The rest of a longer one is dropped.
+    pub const LINE_BYTES: usize = 64 * 1024;
+
     /// The file with everything the server in `run_folder` prints.
     pub fn file(run_folder: &Path) -> PathBuf {
         run_folder.join(JAVA_FOLDER).join(OUTPUT)
@@ -112,7 +113,7 @@ impl Output {
             return Ok(false);
         }
         for piece in part.split_inclusive(|byte| *byte == b'\n') {
-            let room = LINE_BYTES.saturating_sub(self.unfinished.len());
+            let room = Self::LINE_BYTES.saturating_sub(self.unfinished.len());
             self.unfinished
                 .extend_from_slice(&piece[..piece.len().min(room)]);
             if piece.ends_with(b"\n") {

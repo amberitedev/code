@@ -117,30 +117,6 @@ impl LogBuffers {
     }
 }
 
-/// Adds to an instance's play time, answering whether it saved any.
-async fn save_playtime(
-    pool: &SqliteClient,
-    instance_id: &str,
-    seconds: u64,
-) -> bool {
-    if let Err(e) =
-        crate::state::instances::commands::add_instance_recent_playtime(
-            instance_id,
-            seconds,
-            pool,
-        )
-        .await
-    {
-        tracing::warn!(
-            "Failed to update playtime for instance {}: {}",
-            instance_id,
-            e
-        );
-        return false;
-    }
-    seconds > 0
-}
-
 /// A game joining a server, as its log reports it.
 #[derive(Debug, PartialEq)]
 pub(crate) struct ServerJoin {
@@ -303,6 +279,9 @@ impl GameLog {
                 }
                 None => printed.extend(self.rest()),
             }
+        } else if line.len() >= Output::LINE_BYTES {
+            // Cut off there, and the end of the message with it.
+            printed.extend(self.rest());
         }
         printed
     }
@@ -628,10 +607,39 @@ impl ProcessManager {
         uuid: Uuid,
         unsaved_seconds: u64,
     ) {
-        GameRow::remove(&self.pool, instance_id).await;
-        save_playtime(&self.pool, instance_id, unsaved_seconds).await;
+        if let Err(error) = self.finish(instance_id, unsaved_seconds).await {
+            tracing::warn!(
+                "Failed to save the last play time of {instance_id}: {error}"
+            );
+        }
         self.remove(uuid);
         changes::play(&self.pool);
+    }
+
+    /// Saves the last play time of a game that ended and forgets the game. Both or none, so that the
+    /// next start of this program counts what is not saved.
+    async fn finish(
+        &self,
+        instance_id: &str,
+        unsaved_seconds: u64,
+    ) -> crate::Result<()> {
+        self.pool
+            .with_transaction(async |tx| {
+                crate::state::instances::commands::add_instance_recent_playtime(
+                    instance_id,
+                    unsaved_seconds,
+                    &mut *tx,
+                )
+                .await?;
+                sqlx::query!(
+                    "DELETE FROM running_games WHERE instance_id = ?",
+                    instance_id,
+                )
+                .execute(&mut *tx)
+                .await?;
+                Ok::<_, crate::Error>(())
+            })
+            .await
     }
 
     async fn show(
@@ -815,8 +823,7 @@ impl ProcessManager {
                 Err(error) => Err(IOError::from(error).into()),
             },
             Ok(None) if row.launched => {
-                self.count_ended(&row, &run_folder, engine).await;
-                Ok(())
+                self.count_ended(&row, &run_folder, engine).await
             }
             Ok(None) => {
                 GameRow::remove(&self.pool, &instance_id).await;
@@ -838,8 +845,7 @@ impl ProcessManager {
         row: &GameRow,
         run_folder: &Path,
         engine: &Weak<Engine>,
-    ) {
-        GameRow::remove(&self.pool, &row.instance_id).await;
+    ) -> crate::Result<()> {
         // At least until it last printed something. Nobody was there to see it end.
         let last_printed = tokio::fs::metadata(Output::file(run_folder))
             .await
@@ -848,12 +854,10 @@ impl ProcessManager {
                 DateTime::<Utc>::from(at).timestamp()
             });
         let seconds = u64::try_from(last_printed - row.counted_until);
-        if save_playtime(&self.pool, &row.instance_id, seconds.unwrap_or(0))
-            .await
-        {
-            changes::play(&self.pool);
-        }
+        self.finish(&row.instance_id, seconds.unwrap_or(0)).await?;
+        changes::play(&self.pool);
         tokio::spawn(submit_play_time(engine.clone(), row.instance_id.clone()));
+        Ok(())
     }
 
     async fn go_on(
@@ -1353,6 +1357,11 @@ impl ProcessManager {
                 (process.metadata.clone(), Arc::clone(&process.server))
             });
         let Some((metadata, server)) = running else {
+            if self.unsure.contains(instance_id) {
+                bail!(ErrorKind::LauncherError(format!(
+                    "the game of {instance_id} cannot be stopped yet, as it is still starting or nobody can tell whether it runs"
+                )));
+            }
             return Ok(());
         };
         let id = metadata.uuid;
@@ -1710,6 +1719,17 @@ mod tests {
                 ),
             })
             .collect()
+    }
+
+    #[test]
+    fn a_message_whose_end_was_cut_off_holds_up_nothing() {
+        let mut log = GameLog::new(true);
+        let start = "  <log4j:Message><![CDATA[";
+        let long = start.to_owned()
+            + &"a".repeat(copal_run::Output::LINE_BYTES - start.len());
+        log.push("<log4j:Event level=\"INFO\">");
+        assert_eq!(log.push(&long).len(), 2);
+        assert_eq!(read(&mut log, "a plain line"), ["line a plain line"]);
     }
 
     #[test]

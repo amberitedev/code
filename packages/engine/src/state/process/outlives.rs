@@ -332,6 +332,37 @@ async fn a_game_that_ended_meanwhile_still_counts() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn play_time_that_cannot_be_saved_is_counted_later() {
+    let dir = tempfile::tempdir().unwrap();
+    let dir = dir.path();
+    leave_a_game(dir, false).await;
+    move_back(dir, 3600).await;
+    let run_folder = crate::state::dirs::run_folder(dir, "local:a");
+    let server = copal_run::Server::find(&run_folder).await.unwrap().unwrap();
+    say(dir, "quit");
+    ended(server.pid()).await;
+    sqlx::query(
+        "CREATE TRIGGER full BEFORE UPDATE OF recent_time_played ON instances BEGIN SELECT RAISE(ABORT, 'full'); END",
+    )
+    .execute(crate::state::db::open_in(dir).await.pool())
+    .await
+    .unwrap();
+
+    let engine = engine(dir.to_owned()).await;
+    assert_eq!(GameRow::all(&engine.pool).await.unwrap().len(), 1);
+    assert_eq!(seconds_played(&engine).await, 0);
+
+    sqlx::query("DROP TRIGGER full")
+        .execute(engine.pool.pool())
+        .await
+        .unwrap();
+    let manager = &engine.process_manager;
+    manager.pick_up(&Arc::downgrade(&engine)).await.unwrap();
+    assert_an_hour(&engine).await;
+    assert!(GameRow::all(&engine.pool).await.unwrap().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_java_whose_owner_is_gone_before_the_game_starts_ends() {
     let dir = tempfile::tempdir().unwrap();
     let dir = dir.path();
@@ -434,6 +465,7 @@ async fn a_launch_goes_on_when_nobody_waits_for_it() {
 
     launch.handle().interrupt();
     assert!(engine.process_manager.is_running("local:a"));
+    assert!(engine.process_manager.stop("local:a", true).await.is_err());
     go.send(()).unwrap();
     printed(&engine, "game started").await;
     games(&engine, |games| games.len() == 1).await;
