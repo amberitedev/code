@@ -9,6 +9,7 @@
 
 pub mod adapters;
 pub mod addon_files;
+pub mod apply;
 pub mod changes;
 pub mod commands;
 pub mod content;
