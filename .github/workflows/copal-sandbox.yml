@@ -9,10 +9,8 @@ on:
     branches: [main]
     paths: &paths
       - packages/copal/sandbox/**
-      # The pipes of copal-run, both sides.
-      - packages/copal/run/src/pipe.rs
-      - packages/copal/run/src/dial.rs
-      - packages/copal/run/agent/src/main/java/copal/run/agent/P*.java
+      # Its servers run in a sandbox here, as nowhere else.
+      - packages/copal/run/**
       # Which files and network a sandboxed game gets.
       - packages/engine/src/launcher/sandbox.rs
       - packages/engine/src/state/process/outlives.rs
@@ -67,6 +65,19 @@ jobs:
           bus="unix:path=$RUNNER_TEMP/runtime/bus"
           dbus-daemon --session --fork --address="$bus"
           echo "DBUS_SESSION_BUS_ADDRESS=$bus" >> "$GITHUB_ENV"
+      # The oldest Minecraft and Java that we run, and the newest way to start mods.
+      - if: runner.os == 'Windows'
+        uses: actions/setup-java@b843ebf9b913146b38da2eaa7aeddf76074ae1ad # v6.1.0
+        with:
+          distribution: zulu
+          java-version: |
+            8
+            21
+      - if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          packages/copal/run/tests/get.sh "$RUNNER_TEMP/servers" vanilla-1.8.9 neoforge-21.1
+          echo "COPAL_RUN_SERVERS=$RUNNER_TEMP\\servers" >> "$GITHUB_ENV"
       - run: cargo test -p copal-sandbox --all-features --locked --no-fail-fast -- --include-ignored
       - if: ${{ !cancelled() && runner.os == 'Linux' }}
         run: |
