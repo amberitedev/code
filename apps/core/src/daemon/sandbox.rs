@@ -102,7 +102,7 @@ impl Sandboxes {
         command.private_dir = self.paths.sandbox(label);
         command.helper_dir = self.paths.sandbox_helper();
         command.rules = SandboxRules::server();
-        command.label = label.into();
+        command.label = label.to_owned().into();
         // Nobody is there to answer Windows.
         command.may_elevate = false;
         command.app_container_name = "dev.amberite.core".into();

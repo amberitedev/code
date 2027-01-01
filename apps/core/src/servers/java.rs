@@ -188,7 +188,7 @@ async fn start_in_sandbox(
 fn for_the_sandbox(command: &mut SandboxCommand, own: &Path) -> Vec<String> {
     #[cfg(unix)]
     {
-        let mut folder = |name: &str, variable: &str| {
+        let mut folder = |name: &str, variable: &'static str| {
             let folder = own.join(name);
             command
                 .extra_environment
