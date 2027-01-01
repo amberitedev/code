@@ -1,15 +1,17 @@
 //! Real sandboxes, started from this test program, that say what the system let them do.
 
 use std::{
-    io::{BufRead, BufReader, PipeReader, PipeWriter, Read},
-    net::{Ipv4Addr, TcpListener, TcpStream},
+    io::{BufRead, BufReader, PipeReader, PipeWriter, Read, Write},
+    net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream},
     path::{Path, PathBuf},
     sync::{Mutex, MutexGuard, PoisonError},
 };
 
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
 use crate::{
-    PathRule, SandboxChild, SandboxCommand, SandboxEnv, SandboxError,
-    SandboxRules, SandboxStdio,
+    LocalPrograms, PathRule, SandboxChild, SandboxCommand, SandboxEnv,
+    SandboxError, SandboxRules, SandboxStdio,
 };
 
 /// The test that a sandbox runs. Outside of one it does nothing.
@@ -220,12 +222,34 @@ fn act(action: &str) -> std::io::Result<String> {
             let path = address.strip_prefix("unix:path=").unwrap();
             _ = std::os::unix::net::UnixStream::connect(path)?;
         }
+        #[cfg(target_os = "macos")]
+        "read-arguments" => read_arguments(argument.parse().unwrap())?,
         #[cfg(windows)]
         _ => return super::windows::tests::act(action),
         #[cfg(not(windows))]
         _ => panic!("unknown action {action}"),
     }
     Ok(OK.into())
+}
+
+/// How `ps` gets the command line of a process.
+#[cfg(target_os = "macos")]
+fn read_arguments(process: libc::c_int) -> std::io::Result<()> {
+    let mut name = [libc::CTL_KERN, libc::KERN_PROCARGS2, process];
+    let mut arguments = vec![0_u8; 1 << 20];
+    let mut length = arguments.len();
+    // SAFETY: both lengths are those of what the pointers are to, and nothing is set.
+    super::unix::cvt(unsafe {
+        libc::sysctl(
+            name.as_mut_ptr(),
+            name.len() as _,
+            arguments.as_mut_ptr().cast(),
+            &raw mut length,
+            std::ptr::null_mut(),
+            0,
+        )
+    })?;
+    Ok(())
 }
 
 /// A rule, what a sandbox does with it, and whether that works with the rule alone.
@@ -603,23 +627,96 @@ async fn it_reaches_the_desktop_when_its_starter_is_gone() {
     saved.clean_up().unwrap();
 }
 
+/// The secret that a game asks the launcher with is in there.
 #[cfg(target_os = "macos")]
 #[tokio::test]
-async fn a_local_program_can_be_reached_without_the_rest_of_this_computer() {
+async fn it_cannot_read_the_command_line_of_another_program() {
+    let another = std::process::id().cast_signed();
+    read_arguments(another).unwrap();
+    let results = Fixture::new()
+        .results(
+            SandboxRules {
+                internet: true,
+                this_computer: true,
+                desktop: true,
+                ..Default::default()
+            },
+            &[action("read-arguments", another)],
+        )
+        .await;
+    assert_ne!(results, [OK]);
+}
+
+/// Makes an answer several times longer than what a pipe holds.
+pub(super) const LONG: usize = 20_000;
+
+/// A program on this computer that answers with its name and what it was told until the end.
+pub(super) async fn local_program(name: &'static str) -> SocketAddr {
+    let listener = tokio::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
+        .await
+        .unwrap();
+    let address = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        while let Ok((mut stream, _)) = listener.accept().await {
+            tokio::spawn(async move {
+                stream.write_all(name.as_bytes()).await.unwrap();
+                let mut heard = String::new();
+                stream.read_to_string(&mut heard).await.unwrap();
+                let answer = format!(" heard {heard}").repeat(LONG);
+                stream.write_all(answer.as_bytes()).await.unwrap();
+            });
+        }
+    });
+    address
+}
+
+/// With the internet as a game has it, and without. Linux then has no network at all.
+#[cfg(unix)]
+#[cfg_attr(target_os = "linux", ignore = "needs `bwrap` and `xdg-dbus-proxy`")]
+#[tokio::test(flavor = "multi_thread")]
+async fn java_reaches_only_the_local_programs_it_is_given() {
     let fixture = Fixture::new();
-    let [given, other] =
-        [(); 2].map(|()| TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap());
-    let [given, other] = [&given, &other].map(|it| it.local_addr().unwrap());
-    let actions = [given, other].map(|it| action("connect", it.port()));
+    let java = PathBuf::from(std::env::var_os("JAVA_HOME").unwrap());
+    let folder = fixture.folder("Game");
+    let program = folder.join("Connect.java");
+    std::fs::write(&program, include_str!("windows/tests/Connect.java"))
+        .unwrap();
+    let programs =
+        [local_program("first").await, local_program("second").await];
+    let other = local_program("other").await;
     for internet in [true, false] {
-        let mut command = fixture.command("a", &actions);
+        let mut local_programs = LocalPrograms::default();
+        let [first, second] =
+            programs.map(|program| local_programs.allow(program).to_string());
+        let again = format!("again/{first}");
+        let mut command = fixture.command("a", &[]);
+        command.is_jvm = true;
+        command.executable = java.join("bin").join("java");
+        command.args = [first, second, again, other.to_string()]
+            .map(Into::into)
+            .into();
+        command.args.insert(0, program.clone().into());
+        command.shared_read_only_paths.push(java.clone());
+        command.read_write_paths.push(folder.clone());
+        command.local_programs = local_programs;
+        command.extra_environment = [
+            ("SAY".into(), "hello".into()),
+            ("PROGRAM".into(), program.clone().into()),
+        ]
+        .into();
         command.rules.internet = internet;
-        // As a game has it.
         command.rules.desktop = internet;
-        command.local_programs.allow(given);
+        // Linux can't tell them apart.
+        command.rules.this_computer = internet && cfg!(target_os = "linux");
+        let reaches_all = command.rules.this_computer;
         let mut sandbox = fixture.start(command).await;
-        assert_eq!(sandbox.next(), OK, "with the internet: {internet}");
-        assert_ne!(sandbox.next(), OK);
+        _ = sandbox.next();
+        sandbox.stdin.as_mut().unwrap().write_all(b"\n").unwrap();
+        for name in ["first", "second", "first"] {
+            let answer = format!("{name}{}", " heard hello".repeat(LONG));
+            assert!(sandbox.next() == answer, "all of what {name} says");
+        }
+        assert_eq!(sandbox.next().starts_with("other"), reaches_all);
         sandbox.finish().await;
     }
 }

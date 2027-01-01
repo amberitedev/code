@@ -372,7 +372,7 @@ pub(crate) mod tests {
     pub(crate) fn command_for(
         directories: &DirectoryInfo,
         (instance_id, instance_path): (&str, PathBuf),
-        java: PathBuf,
+        (java, java_version): (PathBuf, u32),
         main_class: &str,
         rpc_server: &RpcServer,
         sandboxed: bool,
@@ -420,8 +420,8 @@ pub(crate) mod tests {
                 instance_id,
                 directories,
                 java: &JavaVersion {
-                    parsed_version: 21,
-                    version: "21".to_owned(),
+                    parsed_version: java_version,
+                    version: java_version.to_string(),
                     architecture: "test".to_owned(),
                     path: java.to_string_lossy().into_owned(),
                 },

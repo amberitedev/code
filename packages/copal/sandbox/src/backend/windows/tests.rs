@@ -3,7 +3,7 @@
 use std::{
     ffi::OsStr,
     io::{BufReader, PipeReader, PipeWriter, Read, Write},
-    net::{Ipv4Addr, SocketAddr, TcpListener},
+    net::{Ipv4Addr, TcpListener},
     os::windows::{
         io::{AsRawHandle, OwnedHandle},
         process::CommandExt,
@@ -12,7 +12,6 @@ use std::{
     process::{Command, Stdio},
 };
 
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use windows::{
     Win32::{
         Foundation::{
@@ -60,7 +59,8 @@ use crate::{
     SandboxStdio, SavedSandbox,
     api::service::tests::{request_that_says_nothing, service},
     backend::tests::{
-        ACTIONS, DENIED, Fixture, INSIDE, OK, action, next_result, read, write,
+        ACTIONS, DENIED, Fixture, INSIDE, LONG, OK, action, local_program,
+        next_result, read, write,
     },
 };
 
@@ -376,29 +376,6 @@ async fn java_finds_its_files_below_a_folder_of_an_administrator() {
         assert_eq!(sandbox.next(), "AccessDeniedException", "{what} Closed");
     }
     sandbox.finish().await;
-}
-
-/// Makes an answer several times longer than what a pipe holds.
-const LONG: usize = 20_000;
-
-/// A program on this computer that answers with its name and what it was told until the end.
-async fn local_program(name: &'static str) -> SocketAddr {
-    let listener = tokio::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
-        .await
-        .unwrap();
-    let address = listener.local_addr().unwrap();
-    tokio::spawn(async move {
-        while let Ok((mut stream, _)) = listener.accept().await {
-            tokio::spawn(async move {
-                stream.write_all(name.as_bytes()).await.unwrap();
-                let mut heard = String::new();
-                stream.read_to_string(&mut heard).await.unwrap();
-                let answer = format!(" heard {heard}").repeat(LONG);
-                stream.write_all(answer.as_bytes()).await.unwrap();
-            });
-        }
-    });
-    address
 }
 
 // Several threads, because these tests wait for a sandbox while the pipes have to go on.

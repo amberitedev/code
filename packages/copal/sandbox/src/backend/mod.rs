@@ -21,12 +21,15 @@ use crate::{
     util::{SandboxArg, resolve_path},
 };
 
+mod carry;
 #[cfg(all(target_os = "linux", feature = "os-sandbox"))]
 mod linux;
 #[cfg(all(target_os = "macos", feature = "os-sandbox"))]
 mod macos;
 pub mod noop;
 pub(super) mod pathset;
+#[cfg(unix)]
+mod relay;
 #[cfg(all(test, feature = "os-sandbox"))]
 mod tests;
 #[cfg(unix)]
@@ -39,10 +42,15 @@ pub(crate) use windows::{
     Helpers, SavedAppContainer, appcontainer::sid, lock::create_private,
 };
 
+#[cfg(unix)]
+pub(crate) use relay::SavedRelay;
+
 /// What runs in this program for a sandbox.
-#[cfg(not(windows))]
+#[cfg(unix)]
 #[derive(Debug)]
-pub(crate) struct Helpers;
+pub(crate) struct Helpers {
+    _relay: Option<tokio::task::JoinSet<()>>,
+}
 
 /// See [`crate::SandboxEnv::new`].
 #[async_trait]
@@ -88,17 +96,24 @@ pub(crate) fn resume(
     #[cfg(windows)]
     return windows::appcontainer::resume(saved, api);
 
-    // Nothing else has to run on these.
-    #[cfg(not(windows))]
-    let _ = api;
-    #[cfg(all(target_os = "linux", feature = "os-sandbox"))]
-    return Ok((linux::bubblewrap::resume(saved), Helpers));
-    #[cfg(all(target_os = "macos", feature = "os-sandbox"))]
-    return Ok((macos::resume(saved), Helpers));
-    #[cfg(all(unix, not(feature = "os-sandbox")))]
+    #[cfg(unix)]
     {
-        let _ = saved;
-        anyhow::bail!("this build has no OS sandbox")
+        let relay = match (&saved.relay, &saved.api, api) {
+            (Some(relay), Some(known), Some(api)) => {
+                Some(relay::resume(relay, known.port, api)?)
+            }
+            _ => None,
+        };
+        let helpers = Helpers { _relay: relay };
+        #[cfg(all(target_os = "linux", feature = "os-sandbox"))]
+        return Ok((linux::bubblewrap::resume(saved), helpers));
+        #[cfg(all(target_os = "macos", feature = "os-sandbox"))]
+        return Ok((macos::resume(saved), helpers));
+        #[cfg(not(feature = "os-sandbox"))]
+        {
+            drop(helpers);
+            anyhow::bail!("this build has no OS sandbox")
+        }
     }
 }
 
@@ -112,6 +127,11 @@ pub(crate) fn create_private(path: &Path) -> Result<std::fs::File> {
         .create_new(true)
         .mode(0o600)
         .open(path)?)
+}
+
+/// A Flatpak starts its sandboxes in another way. There they use the addresses of this computer.
+pub(crate) fn in_flatpak() -> bool {
+    cfg!(target_os = "linux") && Path::new("/.flatpak-info").exists()
 }
 
 /// Where the program that starts sandboxes runs.
@@ -143,15 +163,7 @@ pub async fn create_env(
 
     #[cfg(all(target_os = "linux", feature = "os-sandbox"))]
     {
-        const FLATPAK_INFO_PATH: &str = "/.flatpak-info";
-
-        if tokio::fs::try_exists(FLATPAK_INFO_PATH)
-            .await
-            .map_err(|err| {
-                anyhow::anyhow!(err)
-                    .context("checking if `{FLATPAK_INFO_PATH}` exists")
-            })?
-        {
+        if in_flatpak() {
             linux::flatpak::Flatpak::init(make_helper).await
         } else {
             linux::bubblewrap::init(surroundings).await

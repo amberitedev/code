@@ -16,12 +16,13 @@ use copal_run::{Pipe, prove};
 use rand::RngExt;
 use serde::{Deserialize, Serialize};
 use tokio::{
-    io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt},
+    io::{AsyncRead, AsyncReadExt, AsyncWrite},
     net::TcpStream,
     task::JoinSet,
 };
 
 use super::localhost::ThisComputer;
+pub(super) use crate::backend::carry::carry;
 use crate::{LocalPrograms, local_programs::LocalProgram};
 
 /// More than a game needs, and few enough to leave the others some of what this program can open.
@@ -204,28 +205,5 @@ impl Relay {
             .find(|program| program.inside.port() == port)
             .ok_or(io::ErrorKind::PermissionDenied)?;
         carry(sandbox, TcpStream::connect(program.real).await?).await
-    }
-}
-
-pub(super) async fn carry(
-    sandbox: impl AsyncRead + AsyncWrite + Unpin,
-    program: TcpStream,
-) -> io::Result<()> {
-    program.set_nodelay(true)?;
-    let (mut from_program, mut to_program) = program.into_split();
-    let (mut from_sandbox, mut to_sandbox) = tokio::io::split(sandbox);
-    let ask = async {
-        _ = tokio::io::copy(&mut from_sandbox, &mut to_program).await;
-        _ = to_program.shutdown().await;
-    };
-    let answer = async {
-        tokio::io::copy(&mut from_program, &mut to_sandbox).await?;
-        to_sandbox.flush().await
-    };
-    // The sandbox sees the end only once the whole pipe is dropped, so the program decides it.
-    tokio::pin!(answer);
-    tokio::select! {
-        ended = &mut answer => ended,
-        () = ask => answer.await,
     }
 }
