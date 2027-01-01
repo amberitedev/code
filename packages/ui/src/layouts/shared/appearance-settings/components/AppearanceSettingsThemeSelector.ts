@@ -55,7 +55,7 @@ export const AppearanceSettingsThemeSelector = <M, T extends ThemeName>(
 ) =>
 	h.div
 		.attrs({ role: 'group', 'aria-label': label })
-		.class('grid grid-cols-[repeat(auto-fit,minmax(9rem,1fr))] gap-[var(--gap-lg)]')
+		.class('grid grid-cols-3 gap-[var(--gap-lg)]')
 		.children(
 			options.map((option) => {
 				const selected = option === value

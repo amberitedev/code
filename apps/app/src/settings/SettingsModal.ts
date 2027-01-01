@@ -464,7 +464,6 @@ export const SettingsModalNoDeps = Html.component({
 				systemTheme: h.reads.theme.system,
 				preferredDarkTheme: h.reads.theme.preferredDark,
 				signedIn: userId !== null,
-				developerMode,
 				macos,
 				sliding: model.sliding,
 			}

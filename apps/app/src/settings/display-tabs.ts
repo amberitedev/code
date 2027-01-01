@@ -28,7 +28,6 @@ export interface DisplayContext {
 	/** The dark theme last picked. */
 	readonly preferredDarkTheme: Exclude<AppTheme, 'system'>
 	readonly signedIn: boolean
-	readonly developerMode: boolean
 	readonly macos: boolean
 	readonly sliding: SlidingValues
 }
@@ -150,10 +149,7 @@ export const AppearanceTab = (
 						intl,
 						label: t(m.colorThemeTitle),
 						value: theme,
-						// Retro is a developer's theme, kept for whoever already picked it.
-						options: THEMES.filter(
-							(option) => option !== 'retro' || context.developerMode || theme === 'retro',
-						),
+						options: THEMES,
 						systemTheme: context.systemTheme,
 						preferredDarkTheme: context.preferredDarkTheme,
 						onPick: (picked) => SettingsMessage.PickedTheme({ theme: picked }),
