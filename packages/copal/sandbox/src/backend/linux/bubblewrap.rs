@@ -363,6 +363,7 @@ fn spawn(
         internet,
         // The same as `internet`, or the command isn't valid
         this_computer: _,
+        never_listen: _,
         desktop,
         portals,
         requests: _,

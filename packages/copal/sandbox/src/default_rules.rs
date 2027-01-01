@@ -37,6 +37,7 @@ impl SandboxRules {
             internet: true,
             // A server for testing, a database, and programs that show what a game does
             this_computer: true,
+            never_listen: BTreeSet::new(),
             desktop: false,
             portals: Vec::new(),
             requests: Requests::default(),

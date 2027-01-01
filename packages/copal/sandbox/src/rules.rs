@@ -34,6 +34,15 @@ pub struct SandboxRules {
     /// reach each other, and [`SandboxCommand::local_programs`](crate::SandboxCommand::local_programs),
     /// also without this.
     pub this_computer: bool,
+    /// (macOS only) Ports that it may not listen on, over TCP or UDP and at any address.
+    ///
+    /// macOS lets programs of the same account share a port, and the one with the more exact address
+    /// gets the visitors. So name the ports of the launcher and of every other server here, also those
+    /// that another server may get later: a running sandbox keeps the rules it started with.
+    ///
+    /// It can still hold such a port without listening. Visitors then reach nobody, and it can read what
+    /// they send over UDP.
+    pub never_listen: BTreeSet<u16>,
     /// A window, the graphics card, sound, the microphone, controllers and the services of the
     /// desktop, such as notifications. Windows gives these to every sandbox.
     pub desktop: bool,
