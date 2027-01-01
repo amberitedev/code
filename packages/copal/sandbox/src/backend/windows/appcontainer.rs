@@ -1121,7 +1121,7 @@ pub(super) fn create_app_container(
 }
 
 /// The identity with this name, whether it exists yet or not.
-pub(super) fn app_container_sid(name: &OsStr) -> Result<Sid> {
+fn app_container_sid(name: &OsStr) -> Result<Sid> {
     let name = wide(name);
     let sid = unsafe {
         DeriveAppContainerSidFromAppContainerName(PCWSTR(name.as_ptr()))

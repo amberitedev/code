@@ -401,9 +401,8 @@ async fn java_reaches_only_the_local_programs_it_is_given() {
     command.read_write_paths.push(folder);
     command.local_programs = local_programs;
     command.extra_environment = [("SAY".into(), "hello".into())].into();
-    // Nobody gave the permission for this, so it starts without it.
+    // Without a folder for the helper it starts without this.
     command.rules.this_computer = true;
-    let env = SandboxEnv::new().await.unwrap();
     let mut sandbox = fixture.start(command).await;
 
     // Outside of a sandbox a program can be first, but gets nothing and does not keep the game out.
@@ -455,6 +454,8 @@ impl Asking {
             ("PROGRAM".into(), program.into()),
         ]
         .into();
+        // Games have both.
+        command.rules.internet = true;
         command.rules.this_computer = true;
         command.die_with_parent = false;
         let env = SandboxEnv::with_helper(helper_command).await.unwrap();

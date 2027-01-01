@@ -2,7 +2,7 @@
 
 use std::{
     collections::{BTreeMap, HashSet},
-    ffi::{OsStr, OsString},
+    ffi::OsString,
     fmt::Debug,
     net::SocketAddr,
     path::{Path, PathBuf},
