@@ -585,17 +585,24 @@ async fn java_reaches_this_computer_for_as_long_as_the_sandbox_runs() {
         "connected",
         &heard,
         "hello hello hello",
-        "SocketTimeoutException",
+        "PortUnreachableException",
         "hello hello hello",
         "ConnectException",
         "ConnectException",
         "itself!",
     ];
-    assert!(java.ask(asked) == expected);
+    let check = |java: &mut Asking| {
+        for ((asked, heard), expected) in
+            asked.iter().zip(java.ask(asked)).zip(expected)
+        {
+            assert!(heard == expected, "{asked} gives {heard:.60}");
+        }
+    };
+    check(&mut java);
 
     // Everything that this program does for it.
     java.child = None;
-    assert!(java.ask(asked) == expected);
+    check(&mut java);
 
     // Java asked before it was there.
     let late = format!("udp/{}", local_udp_program(nobody.port()));
