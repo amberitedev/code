@@ -1,3 +1,4 @@
+import { isCallFailed } from '@amberite/client-runtime/calls'
 import { Cores } from '@amberite/client-runtime/core'
 import { defineMessages, type VIntl } from '@amberite/ui/composables/i18n'
 import * as Effect from 'effect/Effect'
@@ -8,6 +9,10 @@ const messages = defineMessages({
 	coreOffline: {
 		id: 'instance.linked-servers.push-failed.offline',
 		defaultMessage: 'Check that your Core is running, then try again.',
+	},
+	backendUnreached: {
+		id: 'instance.linked-servers.push-failed.backend-unreached',
+		defaultMessage: 'Could not reach Amberite. Check your connection and try again.',
 	},
 	coreSignedOut: {
 		id: 'instance.linked-servers.push-failed.signed-out',
@@ -20,14 +25,20 @@ const messages = defineMessages({
 })
 
 /** Why a Core would not do what was asked. */
-export const FollowProblem = Schema.Literals(['coreOffline', 'coreSignedOut', 'coreProblem'])
+export const FollowProblem = Schema.Literals([
+	'coreOffline',
+	'backendUnreached',
+	'coreSignedOut',
+	'coreProblem',
+])
 
-export const followProblem = (tag: string): typeof FollowProblem.Type =>
-	tag === 'RpcClientError'
-		? 'coreOffline'
-		: tag === 'SessionEnded' || tag === 'Forbidden'
-			? 'coreSignedOut'
-			: 'coreProblem'
+export const followProblem = (error: { readonly _tag: string }): typeof FollowProblem.Type => {
+	if (isCallFailed(error) && error.unreached)
+		return error.callee === 'backend' ? 'backendUnreached' : 'coreOffline'
+	return error._tag === 'SessionEnded' || error._tag === 'Forbidden'
+		? 'coreSignedOut'
+		: 'coreProblem'
+}
 
 /** Has each server apply the share's latest version. Answers the ones that would not. */
 export class FollowServers extends Command.Service<FollowServers>()('sharing/FollowServers', {
@@ -58,7 +69,7 @@ export class FollowServers extends Command.Service<FollowServers>()('sharing/Fol
 							Effect.as([]),
 							Effect.catch((error) =>
 								Effect.as(Effect.logWarning(`Could not push to server ${serverId}`, error), [
-									{ name, problem: followProblem(error._tag) },
+									{ name, problem: followProblem(error) },
 								]),
 							),
 						),

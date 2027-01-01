@@ -5,7 +5,7 @@ import * as Effect from 'effect/Effect'
 import * as Schema from 'effect/Schema'
 import { Query, UiSchema } from 'effect/ui'
 
-import { coreCauseMessage } from '../../../causeMessage.ts'
+import { causeMessage } from '../../../causeMessage.ts'
 import { onCore } from '../../onCore.ts'
 
 /** What each settings page is given. */
@@ -44,8 +44,8 @@ class SettingUnread extends Schema.TaggedError<SettingUnread>()('SettingUnread',
 	message: Schema.String,
 }) {}
 
-const unread = Effect.catchCause((cause: Parameters<typeof coreCauseMessage>[0]) =>
-	Effect.fail(new SettingUnread({ message: coreCauseMessage(cause) })),
+const unread = Effect.catchCause((cause: Parameters<typeof causeMessage>[0]) =>
+	Effect.fail(new SettingUnread({ message: causeMessage(cause) })),
 )
 
 /** The server's `server.properties`. */

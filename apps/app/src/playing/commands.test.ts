@@ -1,3 +1,4 @@
+import { explaining } from '@amberite/client-runtime/calls'
 import { Engine } from '@amberite/client-runtime/engine'
 import { InstanceGroups } from '@amberite/client-runtime/queries/playing/InstanceGroups'
 import { expect, it } from '@effect/vitest'
@@ -85,12 +86,12 @@ it.effect('a delete the engine refuses fails with its reason, not as a crash', (
 		Effect.provide(
 			RemoveInstance.layer.pipe(
 				Layer.provide(
-					Layer.mock(Engine)({
-						RemoveInstance: (() =>
-							Effect.die(
-								'Stop this instance before you delete it.',
-							)) as Engine['Service']['RemoveInstance'],
-					}),
+					Layer.succeed(
+						Engine,
+						explaining('app', {
+							RemoveInstance: () => Effect.die('Stop this instance before you delete it.'),
+						} as Partial<Engine['Service']> as Engine['Service']),
+					),
 				),
 			),
 		),

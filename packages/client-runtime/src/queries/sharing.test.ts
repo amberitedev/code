@@ -19,7 +19,6 @@ import { Backend } from '../backend.ts'
 import { Cores } from '../core.ts'
 import { Desktop } from '../desktop.ts'
 import { Engine } from '../engine.ts'
-import { CoreOffline } from '../instances.ts'
 import { Modrinth } from '../modrinth.ts'
 import { knownAccount } from './account.testing.ts'
 import { AccessibleShares, NotInstalledContent, ShareHistory, ShareJoinPreview } from './sharing.ts'
@@ -85,9 +84,7 @@ it.effect(
 				Stream.runHead,
 				Effect.flatMap(Effect.fromOption),
 			)
-			expect(Cause.findErrorOption(failure.cause)).toEqual(
-				Option.some(new CoreOffline({ coreId: 'home' })),
-			)
+			expect(Cause.findErrorOption(failure.cause)).toEqual(Option.some(off))
 		}).pipe(
 			Effect.provide(
 				Layer.merge(ShareHistory.layer, Query.layer()).pipe(

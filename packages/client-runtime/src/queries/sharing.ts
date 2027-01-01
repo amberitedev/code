@@ -22,18 +22,23 @@ import {
 } from '@amberite/contracts/engine'
 import * as Effect from 'effect/Effect'
 import * as Option from 'effect/Option'
+import * as Schedule from 'effect/Schedule'
 import * as Schema from 'effect/Schema'
 import * as Stream from 'effect/Stream'
 import * as Struct from 'effect/Struct'
+import { RpcClientError } from 'effect/rpc'
 import { Query } from 'effect/ui'
 
 import { Backend } from '../backend.ts'
 import { Cores } from '../core.ts'
 import { Desktop } from '../desktop.ts'
 import { Engine } from '../engine.ts'
-import { CoreOffline, engineAt, feedKeys, Where } from '../instances.ts'
+import { engineAt, feedKeys, Where } from '../instances.ts'
 import { Modrinth } from '../modrinth.ts'
 import { ManagedContentItem } from './content/InstanceContent.ts'
+
+/** What reading about a share fails with. */
+const ReadError = Schema.Union([EngineError, RpcClientError.RpcClientError])
 
 /** A share the account can install, and whether it owns it. */
 export const AccessibleShare = Schema.Struct({
@@ -66,7 +71,14 @@ export class AccessibleShares extends Query.StreamService<AccessibleShares>()(
 		Effect.map(
 			Desktop,
 			(desktop) => () =>
-				desktop.WatchAccount().pipe(Stream.map(accessibleShares), Stream.changes, Stream.orDie),
+				desktop
+					.WatchAccount()
+					.pipe(
+						Stream.map(accessibleShares),
+						Stream.changes,
+						Stream.retry(Schedule.spaced('2 seconds')),
+						Stream.orDie,
+					),
 		),
 	)
 }
@@ -117,7 +129,7 @@ export class ShareJoinPreview extends Query.Service<ShareJoinPreview>()(
 	{
 		args: { source: JoinSource },
 		success: JoinPreview,
-		error: EngineError,
+		error: ReadError,
 		staleTime: '0 millis',
 		// A kept one would miss that the share was installed since.
 		idleTimeToLive: 0,
@@ -194,7 +206,6 @@ export class ShareJoinPreview extends Query.Service<ShareJoinPreview>()(
 						})
 						const instances = yield* Stream.runHead(engine.WatchInstances()).pipe(
 							Effect.map(Option.getOrElse(() => [])),
-							Effect.orDie,
 						)
 						const installed = instances.find(
 							(instance) => instance.sharedInstance?.id === preview.sharedInstanceId,
@@ -219,7 +230,7 @@ export class ShareJoinPreview extends Query.Service<ShareJoinPreview>()(
 							instanceIconConfig: preview.instanceIconConfig,
 							installed: installed ? { id: installed.id, name: installed.name } : null,
 						}
-					}).pipe(Effect.catchTags({ RpcClientError: Effect.die })),
+					}),
 		),
 	)
 }
@@ -302,6 +313,7 @@ export const ShareError = Schema.Union([
 	SharedInstanceUnavailable,
 	BackendRefused,
 	NotShareOwner,
+	RpcClientError.RpcClientError,
 ])
 
 /** One instance of this machine, live. `null` once it is gone. */
@@ -317,6 +329,7 @@ export class WatchInstance extends Query.StreamService<WatchInstance>()('sharing
 					engine.WatchInstances().pipe(
 						Stream.map((instances) => instances.find((each) => each.id === instanceId) ?? null),
 						Stream.changes,
+						Stream.retry(Schedule.spaced('2 seconds')),
 						Stream.orDie,
 					),
 		),
@@ -350,6 +363,7 @@ export class InstalledShares extends Query.StreamService<InstalledShares>()(
 				engine.WatchInstances().pipe(
 					Stream.map((instances) => instances.flatMap((each) => each.sharedInstance?.id ?? [])),
 					Stream.changesWith((a, b) => a.join() === b.join()),
+					Stream.retry(Schedule.spaced('2 seconds')),
 					Stream.orDie,
 				),
 		),
@@ -382,7 +396,6 @@ export class ShareMembers extends Query.StreamService<ShareMembers>()('sharing/S
 			(engine) =>
 				({ instanceId }) =>
 					engine.WatchSharedInstanceUsers({ instanceId }).pipe(
-						Stream.catchTags({ RpcClientError: Stream.die }),
 						Stream.map(({ users }) =>
 							users.map((user) => ({
 								id: user.id,
@@ -413,9 +426,7 @@ export class ShareInviteLinks extends Query.StreamService<ShareInviteLinks>()(
 			Engine,
 			(engine) =>
 				({ instanceId }) =>
-					engine
-						.WatchSharedInstanceInvites({ instanceId })
-						.pipe(Stream.catchTags({ RpcClientError: Stream.die })),
+					engine.WatchSharedInstanceInvites({ instanceId }),
 		),
 	)
 }
@@ -439,7 +450,7 @@ export class PublishPreview extends Query.Service<PublishPreview>()('sharing/Pub
 						Effect.flatMap(engineAt(where), (engine) =>
 							engine.GetSharedInstancePublishPreview({ instanceId }),
 						),
-					).pipe(Effect.catchTags({ RpcClientError: Effect.die }), Effect.provideContext(context)),
+					).pipe(Effect.provideContext(context)),
 		),
 	)
 }
@@ -453,7 +464,7 @@ export class ShareUpdatePreview extends Query.StreamService<ShareUpdatePreview>(
 	{
 		args: { instanceId: Schema.String },
 		success: Schema.NullOr(SharedInstanceUpdatePreview),
-		error: EngineError,
+		error: ReadError,
 	},
 ) {
 	static readonly layer = this.toLayer(
@@ -461,9 +472,7 @@ export class ShareUpdatePreview extends Query.StreamService<ShareUpdatePreview>(
 			Engine,
 			(engine) =>
 				({ instanceId }) =>
-					engine
-						.WatchSharedInstanceUpdatePreview({ instanceId })
-						.pipe(Stream.catchTags({ RpcClientError: Stream.die })),
+					engine.WatchSharedInstanceUpdatePreview({ instanceId }),
 		),
 	)
 }
@@ -475,26 +484,18 @@ export class ShareHistory extends Query.StreamService<ShareHistory>()('sharing/S
 	args: { where: Where, instanceId: Schema.String },
 	reactivityKeys: ({ where }) => feedKeys(where),
 	success: Schema.Array(SharedInstanceHistoryEntry),
-	error: Schema.Union([EngineError, CoreOffline]),
+	error: ReadError,
 }) {
 	static readonly layer = this.toLayer(
 		Effect.map(
-			Effect.all([Engine, Cores]),
-			([engine, cores]) =>
+			Effect.context<Engine | Cores>(),
+			(context) =>
 				({ where, instanceId }) =>
-					where._tag === 'Local'
-						? engine
-								.WatchSharedInstanceHistory({ instanceId })
-								.pipe(Stream.catchTags({ RpcClientError: Stream.die }))
-						: Stream.unwrap(
-								Effect.map(cores.client(where.coreId), (core) =>
-									core.WatchSharedInstanceHistory({ instanceId }),
-								),
-							).pipe(
-								Stream.catchTags({
-									RpcClientError: () => Stream.fail(new CoreOffline({ coreId: where.coreId })),
-								}),
-							),
+					Stream.unwrap(
+						Effect.map(engineAt(where), (engine) =>
+							engine.WatchSharedInstanceHistory({ instanceId }),
+						),
+					).pipe(Stream.provideContext(context)),
 		),
 	)
 }

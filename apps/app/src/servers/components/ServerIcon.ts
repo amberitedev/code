@@ -18,6 +18,7 @@ class ServerIconImage extends Query.Service<ServerIconImage>()('servers/ServerIc
 		hash: Schema.String,
 	},
 	success: Schema.String,
+	error: Schema.String,
 	staleTime: 'Infinity',
 }) {
 	static readonly layer = this.toLayer(
@@ -28,7 +29,7 @@ class ServerIconImage extends Query.Service<ServerIconImage>()('servers/ServerIc
 				Effect.map((bytes) =>
 					URL.createObjectURL(new Blob([bytes as BlobPart], { type: 'image/png' })),
 				),
-				Effect.orDie,
+				Effect.mapError((error) => error.message),
 			),
 		),
 	)

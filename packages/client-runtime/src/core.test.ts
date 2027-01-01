@@ -1,13 +1,16 @@
 import * as Effect from 'effect/Effect'
+import * as Fiber from 'effect/Fiber'
 import * as Layer from 'effect/Layer'
 import * as Option from 'effect/Option'
 import * as Reactivity from 'effect/reactivity/Reactivity'
 import * as Stream from 'effect/Stream'
 import * as TestClock from 'effect/testing/TestClock'
+import { RpcClientError } from 'effect/rpc'
 import { Socket } from 'effect/socket'
 import { it } from '@effect/vitest'
 import { expect } from 'vite-plus/test'
 
+import { CallFailed } from './calls.ts'
 import { CoreNotOnAccount, CoreSocket, Cores, renewing } from './core.ts'
 
 /** A `CoreSocket` that records each open under `name` and carries nothing. */
@@ -103,6 +106,46 @@ it.effect(
 			const unwatched = yield* triesInAnHour(new Error('offline'), false)
 			expect(unwatched).toEqual({ tries: 4, again: 4, reach: 'offline' })
 		}),
+)
+
+it.effect('a call on a Core that needed the backend to open says the backend was not reached', () =>
+	Effect.gen(function* () {
+		const backendOff = CallFailed.unreached(
+			'backend',
+			new RpcClientError.RpcClientDefect({ message: 'No account yet', cause: null }),
+		)
+		const failing = CoreSocket.of({
+			open: () =>
+				Effect.succeed(
+					Socket.make({
+						reader: Effect.fail(
+							new Socket.SocketError({
+								reason: new Socket.SocketOpenError({ kind: 'Unknown', cause: backendOff }),
+							}),
+						),
+						writer: Effect.succeed({ write: () => Effect.void, writeAll: () => Effect.void }),
+					}),
+				),
+			ended: () => Effect.void,
+		})
+		const error = yield* Effect.scoped(
+			Effect.gen(function* () {
+				const core = yield* (yield* Cores).client('core-1')
+				const call = yield* Effect.forkScoped(Effect.flip(core.CheckHealth()))
+				// The first try can end before the client listens, so the call hears of the second.
+				yield* TestClock.adjust('2 seconds')
+				return yield* Fiber.join(call)
+			}),
+		).pipe(
+			Effect.provide(
+				Cores.layer.pipe(
+					Layer.provide(Reactivity.layer),
+					Layer.provide(Layer.succeed(CoreSocket)(failing)),
+				),
+			),
+		)
+		expect(error.message).toBe('Could not reach Amberite. Check your connection and try again.')
+	}),
 )
 
 interface Fake {
