@@ -1,5 +1,5 @@
 use crate::state::Engine;
-use crate::util::io;
+use ::instances::io;
 use std::path::PathBuf;
 
 #[tracing::instrument(skip(state))]
@@ -8,7 +8,7 @@ pub async fn get_full_path(
     instance_id: &str,
 ) -> crate::Result<PathBuf> {
     let path =
-        crate::state::instances::adapters::sqlite::instance_rows::get_instance_path_by_id(
+        ::instances::adapters::sqlite::instance_rows::get_instance_path_by_id(
             instance_id,
             &state.pool,
         )

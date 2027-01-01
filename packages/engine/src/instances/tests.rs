@@ -2,14 +2,12 @@
 
 use crate::Engine;
 use crate::access::BoxFuture;
-use crate::instances::{
-    CreateInstance, EditInstance, Lookups, ServerConfigPatch,
-};
-use crate::state::instances::adapters::sqlite::instance_rows;
 use crate::state::tests::{add_instance, add_server, config, engine, link_dir};
-use crate::state::{
-    ClientConfig, EngineConfig, InstanceHooks, InstanceInstallStage,
-    InstanceKind, InstanceLink, InstanceMetadata, ModLoader,
+use crate::state::{EngineConfig, InstanceHooks};
+use ::instances::{
+    ClientConfig, CreateInstance, EditInstance, InstanceInstallStage,
+    InstanceKind, InstanceLink, InstanceMetadata, Lookups, ModLoader,
+    ServerConfigPatch, adapters::sqlite::instance_rows,
 };
 use std::sync::Arc;
 use tokio::sync::Notify;
@@ -138,6 +136,8 @@ async fn the_folders_stay_until_the_removing_hook_lets_go() {
     std::fs::create_dir_all(&folder).unwrap();
     let private = engine.directories.instance_private_dir("local:a");
     std::fs::create_dir_all(&private).unwrap();
+    let run = engine.directories.run_folder("local:a");
+    std::fs::create_dir_all(&run).unwrap();
     // The sandbox links folders of the person into a game's home, such as Documents.
     let outside = tempfile::tempdir().unwrap();
     let document = outside.path().join("file.txt");
@@ -154,6 +154,7 @@ async fn the_folders_stay_until_the_removing_hook_lets_go() {
     removal.await.unwrap().unwrap();
     assert!(!folder.exists());
     assert!(!private.exists());
+    assert!(!run.exists());
     assert_eq!(std::fs::read_to_string(document).unwrap(), "mine");
 }
 

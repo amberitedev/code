@@ -2,17 +2,17 @@ use std::{
     collections::HashMap,
     net::SocketAddr,
     path::{Path, PathBuf},
-    sync::{Arc, LazyLock},
+    sync::{Arc, LazyLock, Weak},
 };
 
-use crate::state::instances::adapters::sqlite::content_rows;
-use crate::state::{
-    DirectoryInfo, Engine, JavaVersion, SandboxMode, SandboxSettings,
+use crate::state::{DirectoryInfo, Engine, JavaVersion};
+use ::instances::{
+    SandboxMode, SandboxSettings, adapters::sqlite::content_rows,
 };
 use copal_install::meta::minecraft::{LoggingConfiguration, LoggingSide};
 use copal_install::version::ResolvedVersion as VersionInfo;
 use copal_sandbox::{
-    LocalPrograms, PathRule, SandboxStdio,
+    LocalPrograms, PathRule, ResumedSandbox, SandboxStdio, SavedSandbox,
     api::{SandboxApiChild, SandboxApiLauncher, SandboxApiService},
     minecraft::{MinecraftCommand, MinecraftLoggingConfig},
 };
@@ -23,8 +23,8 @@ use uuid::Uuid;
 
 const THESEUS_MINECRAFT_LAUNCHER_MAIN_CLASS: &str =
     "com.modrinth.theseus.MinecraftLaunch";
-/// The one Windows identity of every sandbox. Changing it asks each person for an administrator again.
-pub(crate) const SANDBOX_NAME: &str = "AmberiteMinecraftSandbox";
+/// The one Windows identity of every sandbox, because two can't connect to each other.
+const SANDBOX_NAME: &str = "AmberiteMinecraftSandbox";
 
 static LOGIN_HANDLER: LazyLock<Arc<SimpleLoginHandler>> =
     LazyLock::new(Default::default);
@@ -71,6 +71,64 @@ pub(super) fn prepare_session(
         access_token: child.get_dummy_access_token().to_string(),
         child: Some(child),
     })
+}
+
+/// Keeps what the next start of this program needs to look after the sandbox of a game.
+pub(crate) async fn keep(
+    saved: &SavedSandbox,
+    file: PathBuf,
+) -> crate::Result<()> {
+    let saved = saved.clone();
+    tokio::task::spawn_blocking(move || saved.save(&file)).await?
+}
+
+/// Looks after the sandbox of a game that an earlier start of this program left running, for as long as
+/// the result is kept. `None` for a game without a sandbox.
+pub(crate) async fn resume(
+    file: PathBuf,
+    engine: &Weak<Engine>,
+) -> crate::Result<Option<ResumedSandbox>> {
+    let saved = tokio::task::spawn_blocking(move || SavedSandbox::load(&file))
+        .await??;
+    let Some(saved) = saved else {
+        return Ok(None);
+    };
+    let resumed = saved.resume(SERVICE.clone())?;
+    if let Some(account) = saved.account()
+        && let Some(engine) = engine.upgrade()
+    {
+        match engine.hooks().minecraft_token(account).await {
+            Ok(Some(token)) => {
+                LOGIN_HANDLER.sessions.lock().insert(account, token.into());
+            }
+            Ok(None) => tracing::warn!(
+                "The account of a running game is no longer signed in"
+            ),
+            Err(error) => tracing::warn!(
+                "Failed to sign in the account of a running game: {error:#}"
+            ),
+        }
+    }
+    Ok(Some(resumed))
+}
+
+/// Cleans up after the sandbox of a game that has ended. Fails when the game turns out to still run,
+/// and keeps what the next try needs.
+pub(crate) async fn forget(file: PathBuf) -> crate::Result<()> {
+    tokio::task::spawn_blocking(move || {
+        match SavedSandbox::load(&file) {
+            Ok(Some(saved)) => saved.clean_up()?,
+            Ok(None) => return Ok(()),
+            Err(error) => {
+                tracing::warn!("Cannot read {}: {error:#}", file.display());
+            }
+        }
+        if let Err(error) = std::fs::remove_file(&file) {
+            tracing::warn!("Failed to delete {}: {error}", file.display());
+        }
+        Ok(())
+    })
+    .await?
 }
 
 /// Whether a launch should run in the sandbox under `settings`.
@@ -269,19 +327,10 @@ pub(super) fn prepare_command(
     command.rules.internet = input.allow_network;
     command.rules.this_computer = input.allow_network;
     command.local_programs = local_programs;
-    command.rules.paths.extend([
-        // Holds, unless the data directory was moved, the host's database
-        PathRule::HardBlock(input.directories.config_dir.clone()),
-        // These are inside of the data directory, we need to downgrade the hard
-        // block into a soft block so our binds are accepted
-        PathRule::SoftBlock(input.directories.metadata_dir()),
-        PathRule::SoftBlock(input.directories.instance_data_dir()),
-        PathRule::SoftBlock(input.directories.synced_options_dir()),
-        PathRule::SoftBlock(input.directories.instances_dir()),
-        // We might want to drag-and-drop a resourcepack from one instance to another,
-        // so we unblock the other instance directories
-        PathRule::UnblockRead(input.directories.instances_dir()),
-    ]);
+    command
+        .rules
+        .paths
+        .extend(path_rules(input.directories, input.instance_id));
     command.jvm_args = jvm_args.into_iter().map(Into::into).collect();
     command.main_class = THESEUS_MINECRAFT_LAUNCHER_MAIN_CLASS.into();
     command.main_class_args = launcher_args;
@@ -291,7 +340,106 @@ pub(super) fn prepare_command(
         .map(|(key, value)| (key.into(), value.into()))
         .collect();
     command.stdin = SandboxStdio::Null;
-    command.stdout = SandboxStdio::Pipe;
-    command.stderr = SandboxStdio::Pipe;
+    command.die_with_parent = false;
     Ok(command)
+}
+
+/// What a game in the sandbox may be given of the data folder.
+fn path_rules(directories: &DirectoryInfo, instance_id: &str) -> [PathRule; 7] {
+    [
+        // Holds, unless the data directory was moved, the host's database
+        PathRule::HardBlock(directories.config_dir.clone()),
+        // These are inside of the data directory, we need to downgrade the hard
+        // block into a soft block so our binds are accepted
+        PathRule::SoftBlock(directories.metadata_dir()),
+        PathRule::SoftBlock(directories.instance_data_dir()),
+        PathRule::SoftBlock(directories.synced_options_dir()),
+        PathRule::SoftBlock(directories.instances_dir()),
+        // Java's two folders in there
+        PathRule::SoftBlock(directories.run_folder(instance_id)),
+        // We might want to drag-and-drop a resourcepack from one instance to another,
+        // so we unblock the other instance directories
+        PathRule::UnblockRead(directories.instances_dir()),
+    ]
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use super::*;
+    use crate::util::rpc::RpcServer;
+
+    /// What a launch of the instance runs, with `main_class` in its folder as Minecraft.
+    pub(crate) fn command_for(
+        directories: &DirectoryInfo,
+        (instance_id, instance_path): (&str, PathBuf),
+        java: PathBuf,
+        main_class: &str,
+        rpc_server: &RpcServer,
+        sandboxed: bool,
+    ) -> MinecraftCommand {
+        let nothing = serde_json::json!({
+            "sha1": "da39a3ee5e6b4b0d3255bfef95601890afd80709",
+            "size": 0,
+            "totalSize": 0,
+            "id": "test",
+            "url": "https://example.com",
+        });
+        let version_info = serde_json::from_value(serde_json::json!({
+            "id": "test",
+            "type": "release",
+            "assets": "test",
+            "assetIndex": nothing,
+            "downloads": {},
+            "libraries": [],
+            "mainClass": main_class,
+            "minimumLauncherVersion": 21,
+            "releaseTime": "2024-01-01T00:00:00Z",
+            "time": "2024-01-01T00:00:00Z",
+        }))
+        .unwrap();
+        let java_agent = directories.launcher_files_dir().join("theseus.jar");
+        for folder in [
+            directories.launcher_files_dir(),
+            directories.libraries_dir(),
+            directories.version_natives_dir("test"),
+            directories.assets_dir(),
+        ] {
+            std::fs::create_dir_all(folder).unwrap();
+        }
+        std::fs::write(
+            &java_agent,
+            include_bytes!(concat!(env!("JAVA_JARS_DIR"), "/theseus.jar")),
+        )
+        .unwrap();
+        let session =
+            prepare_session(Uuid::nil(), "token".to_owned(), sandboxed)
+                .unwrap();
+        prepare_command(
+            session,
+            CommandInput {
+                instance_id,
+                directories,
+                java: &JavaVersion {
+                    parsed_version: 21,
+                    version: "21".to_owned(),
+                    architecture: "test".to_owned(),
+                    path: java.to_string_lossy().into_owned(),
+                },
+                version_info: &version_info,
+                version_jar: "test",
+                java_agent,
+                classpath: vec![instance_path.clone()],
+                rpc_address: rpc_server.address(),
+                rpc_token: rpc_server.token(),
+                instance_path,
+                jvm_args: Vec::new(),
+                game_args: Vec::new(),
+                granted_paths: GrantedPaths::default(),
+                // Only Windows can ask a game without it to close.
+                allow_network: !cfg!(windows),
+            },
+            &[],
+        )
+        .unwrap()
+    }
 }

@@ -22,20 +22,21 @@ use crate::install::plan::{
 use crate::install::{
     InstallPhaseDetails, InstallPhaseId, InstallProgressReporter,
 };
-use crate::instances::content::names_client_only;
 use crate::modrinth::environment;
 use crate::pack::install_from::{EnvType, PackFile, PackFileHash};
 use crate::saved::Freshness;
-use crate::state::instances::ContentSourceKind;
-use crate::state::instances::adapters::sqlite::content_rows::{
-    self, ServerOn, SkippedFile, TrackedFile,
-};
-use crate::state::{InstanceLink, InstanceMetadata, ModLoader};
 use crate::util::disk_room::{self, LIMITS, NoRoom};
 use crate::util::fetch::{PackHash, fetch_pack_file};
-use crate::util::io;
 use crate::util::pack_hosts;
-use crate::util::server_files::{self, PROPERTIES};
+use ::instances::{
+    ContentSourceKind, InstanceLink, InstanceMetadata, ModLoader,
+    adapters::sqlite::content_rows::{
+        self, ServerOn, SkippedFile, TrackedFile,
+    },
+    content::names_client_only,
+    io,
+    server_files::{self, PROPERTIES},
+};
 use copal_files::{
     Folder, PathError,
     archive::{self, ArchiveError},
@@ -560,7 +561,7 @@ pub(crate) async fn repair_server_pack(
                     ..
                 }
         ) {
-            return Err(crate::state::ContentProblem::NoPack.into());
+            return Err(::instances::ContentProblem::NoPack.into());
         }
         state
             .instance_locks
@@ -638,7 +639,7 @@ async fn read_kept_pack(
 ) -> crate::Result<(PackFormat, Split)> {
     let path = kept_pack(state, &metadata.instance.id);
     if !path.exists() {
-        return Err(crate::state::ContentProblem::NoPack.into());
+        return Err(::instances::ContentProblem::NoPack.into());
     }
     let room = disk_room::room(&instance_dir(state, metadata))?;
     let loader = metadata.applied_content_set.loader;
@@ -1063,11 +1064,12 @@ mod server_pack_tests {
     };
     use crate::modrinth_content::DownloadedProjectVersion;
     use crate::saved::Freshness;
-    use crate::state::instances::ContentSourceKind;
-    use crate::state::instances::adapters::sqlite::content_rows;
     use crate::state::tests::{add_server, config};
-    use crate::state::{EditInstance, InstanceLink, ProjectType};
     use crate::util::fetch::DownloadedFile;
+    use ::instances::{
+        ContentSourceKind, EditInstance, InstanceLink, ProjectType,
+        adapters::sqlite::content_rows,
+    };
 
     const ID: &str = "s";
 

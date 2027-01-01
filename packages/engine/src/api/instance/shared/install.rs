@@ -70,13 +70,13 @@ pub async fn dismiss_shared_instance_restored_notice(
     state: &Engine,
     instance_id: &str,
 ) -> crate::Result<()> {
-    crate::state::set_shared_instance_restored_from_remote(
+    ::instances::commands::set_shared_instance_restored_from_remote(
         instance_id,
         false,
         &state.pool,
     )
     .await?;
-    crate::changes::instance(&state.pool, instance_id);
+    ::instances::changes::instance(&state.pool, instance_id);
 
     Ok(())
 }
@@ -269,9 +269,11 @@ async fn get_shared_instance_update_preview_inner(
     state: &Engine,
     instance_id: &str,
 ) -> crate::Result<Option<SharedInstanceUpdatePreview>> {
-    let metadata = crate::state::get_instance(instance_id, &state.pool)
+    let metadata = ::instances::get_instance(instance_id, &state.pool)
         .await?
-        .ok_or(crate::ErrorKind::InputError("unknown instance".to_string()))?;
+        .ok_or(crate::ErrorKind::InputError(
+        "unknown instance".to_string(),
+    ))?;
     let Some(attachment) = metadata.shared_instance.clone() else {
         return Ok(None);
     };
@@ -354,9 +356,11 @@ pub(crate) async fn check_shared_instance_availability_before_launch(
     instance_id: &str,
     state: &Engine,
 ) -> crate::Result<()> {
-    let metadata = crate::state::get_instance(instance_id, &state.pool)
+    let metadata = ::instances::get_instance(instance_id, &state.pool)
         .await?
-        .ok_or(crate::ErrorKind::InputError("unknown instance".to_string()))?;
+        .ok_or(crate::ErrorKind::InputError(
+        "unknown instance".to_string(),
+    ))?;
     let Some(attachment) = metadata.shared_instance else {
         return Ok(());
     };
@@ -399,13 +403,13 @@ pub(crate) async fn check_shared_instance_availability_before_launch(
     };
 
     if metadata.quarantined {
-        crate::state::set_shared_instance_quarantined(
+        ::instances::commands::set_shared_instance_quarantined(
             instance_id,
             false,
             &state.pool,
         )
         .await?;
-        crate::changes::instance(&state.pool, instance_id);
+        ::instances::changes::instance(&state.pool, instance_id);
     }
 
     if let Some(share) = &read.share
@@ -431,7 +435,7 @@ pub(crate) async fn check_shared_instance_availability_before_launch(
 }
 
 fn member_attachment(
-    metadata: &crate::state::InstanceMetadata,
+    metadata: &::instances::InstanceMetadata,
 ) -> crate::Result<SharedInstanceAttachment> {
     let attachment = metadata.shared_instance.clone().ok_or(
         crate::ErrorKind::InputError(
@@ -453,9 +457,11 @@ pub(crate) async fn shared_instance_update_data(
     instance_id: &str,
     state: &Engine,
 ) -> crate::Result<SharedInstanceInstallData> {
-    let metadata = crate::state::get_instance(instance_id, &state.pool)
+    let metadata = ::instances::get_instance(instance_id, &state.pool)
         .await?
-        .ok_or(crate::ErrorKind::InputError("unknown instance".to_string()))?;
+        .ok_or(crate::ErrorKind::InputError(
+        "unknown instance".to_string(),
+    ))?;
     let attachment = member_attachment(&metadata)?;
 
     let read =
@@ -572,7 +578,7 @@ pub(super) async fn handle_unavailable_shared_instance_if_current_user(
 
     if reason != SharedInstanceUnavailableReason::Quarantined
         && (!shared_attachment_matches_current_user(attachment, state).await?
-            || crate::state::get_instance(instance_id, &state.pool)
+            || ::instances::get_instance(instance_id, &state.pool)
                 .await?
                 .is_some_and(|metadata| metadata.quarantined))
     {
@@ -581,7 +587,7 @@ pub(super) async fn handle_unavailable_shared_instance_if_current_user(
 
     match reason {
         SharedInstanceUnavailableReason::Quarantined => {
-            crate::state::set_shared_instance_quarantined(
+            ::instances::commands::set_shared_instance_quarantined(
                 instance_id,
                 true,
                 &state.pool,
@@ -589,8 +595,11 @@ pub(super) async fn handle_unavailable_shared_instance_if_current_user(
             .await?;
         }
         _ => {
-            crate::state::clear_shared_instance(instance_id, &state.pool)
-                .await?;
+            ::instances::commands::clear_shared_instance(
+                instance_id,
+                &state.pool,
+            )
+            .await?;
             if attachment.server_manager_name.is_some() {
                 state
                     .worlds
@@ -600,7 +609,7 @@ pub(super) async fn handle_unavailable_shared_instance_if_current_user(
             }
         }
     }
-    crate::changes::instance(&state.pool, instance_id);
+    ::instances::changes::instance(&state.pool, instance_id);
 
     Ok(())
 }

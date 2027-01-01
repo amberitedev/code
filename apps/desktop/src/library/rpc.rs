@@ -4,8 +4,8 @@ use engine::ErrorKind;
 use engine::instance::QuickPlayType;
 use engine::pack::import;
 use engine::server_address::ServerAddress;
-use engine::state::SyncedOption;
 use futures::{Stream, StreamExt as _, stream};
+use instances::SyncedOption;
 use rsfx::rpc::{Failure, RpcServerBuilder};
 
 use crate::engine_handle::EngineHandle;
@@ -286,7 +286,7 @@ pub fn handlers(
             let ready = ready();
             async move {
                 let desktop = ready.await.map_err(Failure::die)?;
-                if engine::state::get_instance(&instance_id, desktop.pool())
+                if instances::get_instance(&instance_id, desktop.pool())
                     .await
                     .map_err(die)?
                     .is_none()
@@ -307,10 +307,9 @@ async fn play(
     instance_id: String,
     quick_play: QuickPlay,
 ) -> Result<(), Failure<PlayInstanceError>> {
-    let Some(instance) =
-        engine::state::get_instance(&instance_id, desktop.pool())
-            .await
-            .map_err(die)?
+    let Some(instance) = instances::get_instance(&instance_id, desktop.pool())
+        .await
+        .map_err(die)?
     else {
         return Err(Failure::Fail(InstanceNotFound { instance_id }.into()));
     };
@@ -411,7 +410,7 @@ where
     let reader = desktop.clone();
     desktop
         .pool()
-        .reactive([engine::keys::RECENT_WORLDS], move || {
+        .reactive([instances::changes::keys::RECENT_WORLDS], move || {
             let desktop = reader.clone();
             async move { recent_worlds(&desktop, limit).await }
         })

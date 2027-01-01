@@ -8,7 +8,7 @@ mod storage;
 use super::catalog::{is_never_sync_key, setting_by_file_key};
 use super::options_file::{GameOptionsDocument, options_path, read_document};
 use crate::state::SyncedOptions;
-use engine::state::InstanceMetadata;
+use instances::InstanceMetadata;
 use serde::{Deserialize, Serialize};
 use sources::{ArchiveSource, Snapshot};
 use std::collections::BTreeMap;
@@ -156,7 +156,7 @@ async fn index_installed_sources(state: &SyncedOptions) -> engine::Result<()> {
             Err(error)
                 if error.chain().any(|cause| {
                     cause
-                        .downcast_ref::<engine::util::io::IOError>()
+                        .downcast_ref::<instances::io::IOError>()
                         .map(|error| error.kind())
                         .or_else(|| {
                             cause

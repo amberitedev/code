@@ -73,7 +73,7 @@ pub async fn create_screenshot_group(
     set_group_members(&id, normalize_screenshot_ids(screenshot_ids)?, &mut tx)
         .await?;
     tx.commit().await?;
-    engine::changes::screenshots(state.pool());
+    instances::changes::screenshots(state.pool());
 
     Ok(ScreenshotGroup {
         id,
@@ -100,7 +100,7 @@ pub async fn rename_screenshot_group(
         )));
     }
 
-    engine::changes::screenshots(state.pool());
+    instances::changes::screenshots(state.pool());
     Ok(ScreenshotGroup {
         id,
         name: new_name.to_string(),
@@ -120,7 +120,7 @@ pub async fn delete_screenshot_group(
             "unknown screenshot group {id}"
         )));
     }
-    engine::changes::screenshots(state.pool());
+    instances::changes::screenshots(state.pool());
     Ok(())
 }
 
@@ -161,7 +161,7 @@ pub async fn set_screenshot_group_memberships(
         }
     }
     tx.commit().await?;
-    engine::changes::screenshots(state.pool());
+    instances::changes::screenshots(state.pool());
     Ok(())
 }
 

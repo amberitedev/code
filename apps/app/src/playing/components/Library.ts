@@ -595,7 +595,8 @@ export const LibraryNoDeps = Html.component({
 			const view = { ...before, jumpCount }
 			return $.evolve({ view }).run(SaveLibraryView.make({ view }))
 		},
-		ClickedStop: ($, { instanceId }) => $.run(StopInstance.make({ instanceId }).pipe(finished)),
+		ClickedStop: ($, { instanceId, force }) =>
+			$.run(StopInstance.make({ instanceId, force }).pipe(finished)),
 		UsedFolder: ($, { instanceId, use }) =>
 			$.run(UseInstanceFolder.make({ instanceId, use }).pipe(finished)),
 		ClickedDuplicate: ($, { instanceId }) =>

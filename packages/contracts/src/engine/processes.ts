@@ -5,12 +5,20 @@ import * as RpcGroup from 'effect/rpc/RpcGroup'
 
 import { Forbidden, InstanceNotFound, SessionEnded } from './shared'
 
+/**
+ * What stopping a game does now: `ask` has it save its world and close. After that it is `asked`, and
+ * after 10 seconds `force`, which ends it without saving. A game that can't be asked starts as `force`.
+ */
+export const ProcessStop = Schema.Literals(['ask', 'asked', 'force'])
+export type ProcessStop = typeof ProcessStop.Type
+
 export const Process = Schema.Struct({
 	processId: Schema.String,
 	instanceId: Schema.String,
 	instancePath: Schema.String,
 	instanceName: Schema.String,
 	startTime: Schema.DateTimeUtc,
+	stop: ProcessStop,
 })
 export type Process = typeof Process.Type
 
@@ -21,15 +29,6 @@ export const GameCrash = Schema.Struct({
 	at: Schema.DateTimeUtc,
 })
 export type GameCrash = typeof GameCrash.Type
-
-/** The id is not the UUID a running game is named by. */
-export class InvalidProcessId extends Schema.TaggedError<InvalidProcessId>()('InvalidProcessId', {
-	processId: Schema.String,
-}) {
-	override get message(): string {
-		return `"${this.processId}" is not the id of a running game.`
-	}
-}
 
 /** Every instance call can be refused by the host's access check. */
 const access = [SessionEnded, Forbidden, InstanceNotFound] as const
@@ -69,10 +68,5 @@ export const ProcessRpcs = RpcGroup.make(
 	Rpc.make('DismissCrash', {
 		payload: { instanceId: Schema.String },
 		error: Schema.Union(access),
-	}),
-	/** A game that already exited is not an error. */
-	Rpc.make('KillProcess', {
-		payload: { processId: Schema.String },
-		error: Schema.Union([...access, InvalidProcessId]),
 	}),
 )

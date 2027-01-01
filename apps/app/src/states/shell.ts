@@ -23,6 +23,7 @@ const game = (instanceId: string, instanceName: string, seconds: number) => ({
 	instancePath: instanceId,
 	instanceName,
 	startTime: DateTime.subtract(DateTime.nowUnsafe(), { seconds }),
+	stop: 'ask' as const,
 })
 const running = (...games: ReadonlyArray<ReturnType<typeof game>>): Fields => ({
 	engine: { WatchProcesses: () => still(games) },

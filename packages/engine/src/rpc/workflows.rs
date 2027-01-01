@@ -126,11 +126,7 @@ where
     async fn before_start(&self, payload: &K) -> Result<(), Failure<E>> {
         let List(engine) = &self.0;
         let instance_id = payload.instance_id().to_owned();
-        let running = engine
-            .process_manager
-            .is_running(&instance_id)
-            .await
-            .map_err(|error| die(format!("{error:#}")))?;
+        let running = engine.process_manager.is_running(&instance_id);
         if running {
             return Err(fail(InstanceRunning { instance_id }));
         }

@@ -1,19 +1,22 @@
 //! What Modrinth says about installed content, saved so people still have its names offline.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::future::Future;
 use std::marker::PhantomData;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use rsfx::Never;
 use rsfx::persistence::{Persistable, Persistence, PrimaryKey};
+use rsfx::sql_sqlite::SqliteClient;
+use rsfx::{Never, clock};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
 use super::list::{ResolvedMetadata, resolve_owner};
 use crate::modrinth::Modrinth;
 use crate::saved::{Dated, Freshness, Saved};
+use ::instances::changes;
 
 rsfx::import!({
     Organization, Project, TeamMember, Version, VersionV3
@@ -26,6 +29,8 @@ const FRESH_FOR: Duration = Duration::from_secs(24 * 60 * 60);
 const KEPT_FOR: Duration = Duration::from_secs(37 * 24 * 60 * 60);
 /// That Modrinth has no such thing can change with who is signed in.
 const MISSING_KEPT_FOR: Duration = Duration::from_secs(5 * 60);
+/// Until names that could not be asked for are asked for again, while a list is open.
+const RETRY_AFTER: Duration = Duration::from_secs(60);
 
 /// The `T` that Modrinth has under an id.
 struct ById<T> {
@@ -103,8 +108,9 @@ where
         Self { kind, saved }
     }
 
+    /// Each id once, always in the same order, so two answers compare.
     fn keys<'a>(&self, ids: impl IntoIterator<Item = &'a str>) -> Vec<ById<T>> {
-        let ids: HashSet<_> = ids.into_iter().collect();
+        let ids: BTreeSet<_> = ids.into_iter().collect();
         ids.into_iter()
             .map(|id| ById {
                 kind: self.kind,
@@ -118,12 +124,28 @@ where
     async fn get<'a>(
         &self,
         ids: impl IntoIterator<Item = &'a str>,
-        from: Source,
+        from: Source<'_>,
     ) -> crate::Result<Vec<T>> {
         let keys = self.keys(ids);
         let answers = match from {
             Source::Saved => self.saved.stored(&keys).await?,
             Source::Modrinth => self.saved.get(keys, Freshness::Any).await?,
+            Source::Fresh { lacking } => {
+                match self.saved.get(keys.clone(), Freshness::Fresh).await {
+                    Ok(answers) => answers,
+                    Err(error) => {
+                        tracing::warn!(
+                            "Could not ask for a {} of installed content: {error:#}",
+                            self.kind
+                        );
+                        let saved = self.saved.stored(&keys).await?;
+                        if saved.iter().any(Option::is_none) {
+                            lacking.store(true, Ordering::Relaxed);
+                        }
+                        saved
+                    }
+                }
+            }
         };
         Ok(answers.into_iter().flatten().flatten().collect())
     }
@@ -144,11 +166,14 @@ where
 
 /// Where an answer may come from.
 #[derive(Clone, Copy)]
-enum Source {
+enum Source<'a> {
     /// Only what is saved, so it comes at once.
     Saved,
     /// Also Modrinth, for what is not saved.
     Modrinth,
+    /// Also Modrinth, for what is not saved or old. What is saved when it cannot be reached, and
+    /// then `lacking` tells whether that leaves something out.
+    Fresh { lacking: &'a AtomicBool },
 }
 
 /// Modrinth's answers about installed content. An old one still answers, and is asked for again
@@ -161,6 +186,9 @@ pub(crate) struct Installed {
     organizations: Answers<Organization>,
     /// What to ask for once the running refresh ends. `None` when none runs.
     next: Mutex<Option<Ids>>,
+    /// Whether the open lists are going to read again for names they lack.
+    retrying: AtomicBool,
+    pool: SqliteClient,
 }
 
 #[derive(Default)]
@@ -184,7 +212,11 @@ macro_rules! ask {
 }
 
 impl Installed {
-    pub(crate) fn new(saved: &Persistence, modrinth: &Modrinth) -> Arc<Self> {
+    pub(crate) fn new(
+        saved: &Persistence,
+        modrinth: &Modrinth,
+        pool: SqliteClient,
+    ) -> Arc<Self> {
         let projects = {
             let ask = ask!(modrinth.projects);
             move |ids| {
@@ -237,6 +269,8 @@ impl Installed {
                 ask!(modrinth.organizations),
             ),
             next: Mutex::default(),
+            retrying: AtomicBool::new(false),
+            pool,
         })
     }
 
@@ -278,11 +312,11 @@ impl Installed {
         projects: &HashSet<String>,
         versions: &HashSet<String>,
     ) -> crate::Result<ResolvedMetadata> {
-        self.get(projects, versions, Source::Modrinth).await
+        self.ask(projects, versions, Source::Modrinth).await
     }
 
     /// What is saved of these projects and versions. Never waits for Modrinth: what is old or not
-    /// saved yet is asked for behind it.
+    /// saved yet is asked for behind it, and a new answer tells the content lists to read again.
     pub(super) async fn saved_metadata(
         self: &Arc<Self>,
         projects: HashSet<String>,
@@ -307,15 +341,51 @@ impl Installed {
         let installed = Arc::clone(self);
         tokio::spawn(async move {
             while let Some(ids) = installed.take_next() {
-                if let Err(error) =
-                    installed.metadata(&ids.projects, &ids.versions).await
-                {
+                let lacking = AtomicBool::new(false);
+                let from = Source::Fresh { lacking: &lacking };
+                let asked =
+                    installed.ask(&ids.projects, &ids.versions, from).await;
+                if let Err(error) = asked {
                     tracing::warn!(
                         "Could not save the names of installed content: {error:#}"
                     );
                 }
+                if lacking.into_inner() {
+                    installed.retry();
+                }
             }
         });
+    }
+
+    /// Has the open lists read again in a while, which asks for what they lack. With none open,
+    /// that is the end of it.
+    fn retry(self: &Arc<Self>) {
+        if self.retrying.swap(true, Ordering::Relaxed) {
+            return;
+        }
+        let installed = Arc::downgrade(self);
+        tokio::spawn(async move {
+            clock::sleep(RETRY_AFTER).await;
+            if let Some(installed) = installed.upgrade() {
+                installed.retrying.store(false, Ordering::Relaxed);
+                changes::content_names(&installed.pool);
+            }
+        });
+    }
+
+    /// Like [`get`](Self::get), and a new answer tells the content lists to read again.
+    async fn ask(
+        &self,
+        projects: &HashSet<String>,
+        versions: &HashSet<String>,
+        from: Source<'_>,
+    ) -> crate::Result<ResolvedMetadata> {
+        let before = self.get(projects, versions, Source::Saved).await?;
+        let after = self.get(projects, versions, from).await?;
+        if after != before {
+            changes::content_names(&self.pool);
+        }
+        Ok(after)
     }
 
     /// What was asked for since the last call. Nothing ends the refresh.
@@ -332,7 +402,7 @@ impl Installed {
         &self,
         projects: &HashSet<String>,
         versions: &HashSet<String>,
-        from: Source,
+        from: Source<'_>,
     ) -> crate::Result<ResolvedMetadata> {
         let versions = || versions.iter().map(String::as_str);
         let (projects, versions, versions_v3) = tokio::try_join!(
@@ -354,7 +424,7 @@ impl Installed {
     async fn owners(
         &self,
         projects: &[Project],
-        from: Source,
+        from: Source<'_>,
     ) -> crate::Result<(Vec<Vec<TeamMember>>, Vec<Organization>)> {
         let organization =
             |project: &Project| project.organization.clone().flatten();

@@ -15,7 +15,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use engine::util::io::sync_dir;
+use instances::io::sync_dir;
 use serde::{Deserialize, Serialize};
 
 use crate::{

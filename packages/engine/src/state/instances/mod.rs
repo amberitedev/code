@@ -1,13 +1,3 @@
-pub use ::instances::*;
-
-pub mod commands;
-pub(crate) use self::commands::{
-    attach_shared_instance, clear_shared_instance,
-    set_shared_instance_pushed_version, set_shared_instance_quarantined,
-    set_shared_instance_restored_from_remote, set_shared_instance_sync_status,
-    shared_instance_pushed_version,
-};
-pub(crate) use self::commands::{
-    get_instances_metadata, refresh_all_instances,
-};
+mod refresh_instances;
+pub(crate) use self::refresh_instances::*;
 pub(crate) mod watcher;

@@ -13,6 +13,7 @@ use tokio::fs;
 pub const CACHES_FOLDER_NAME: &str = "caches";
 pub const INSTANCES_FOLDER_NAME: &str = "profiles";
 pub const INSTANCE_DATA_FOLDER_NAME: &str = "instance-data";
+pub const RUNS_FOLDER_NAME: &str = "runs";
 pub const METADATA_FOLDER_NAME: &str = "meta";
 /// Has to sort after `profiles`. Its files can be hard links in there, and Windows leaves such a file
 /// with the access of the folder that the sandbox was given last.
@@ -77,6 +78,7 @@ impl DirectoryInfo {
             synced_options: self.synced_options_dir(),
             staging: self.caches_dir().join("staging"),
             private: self.instance_data_dir(),
+            runs: self.config_dir.join(RUNS_FOLDER_NAME),
         }
     }
 
@@ -215,6 +217,18 @@ impl DirectoryInfo {
         self.instance_folders().private(instance_id)
     }
 
+    /// See [`InstanceFolders::run`].
+    pub fn run_folder(&self, instance_id: &str) -> PathBuf {
+        run_folder(&self.config_dir, instance_id)
+    }
+
+    /// What the next start of this program needs for the sandbox of the instance's game. Not in the run
+    /// folder, as the game gets parts of that.
+    pub fn sandbox_file(&self, instance_id: &str) -> PathBuf {
+        self.run_folder(instance_id)
+            .with_added_extension("sandbox.json")
+    }
+
     #[inline]
     pub fn synced_options_dir(&self) -> PathBuf {
         self.config_dir.join(SYNCED_OPTIONS_FOLDER_NAME)
@@ -274,7 +288,7 @@ impl DirectoryInfo {
             .as_ref()
             .is_some_and(|root| root != &destination_root);
         let pending_move =
-            super::content_store::setting(pool, "store_directory_move")
+            ::instances::content_store::setting(pool, "store_directory_move")
                 .await?
                 .filter(|checkpoint| !checkpoint.is_empty())
                 .map(|checkpoint| {
@@ -296,8 +310,10 @@ impl DirectoryInfo {
             let root = fs::canonicalize(root).await?;
             if locked_roots.insert(root.clone()) {
                 move_locks.push(
-                    super::content_store::ContentStore::lock_process(&root)
-                        .await?,
+                    ::instances::content_store::ContentStore::lock_process(
+                        &root,
+                    )
+                    .await?,
                 );
             }
         }
@@ -329,4 +345,11 @@ impl DirectoryInfo {
         drop(move_locks);
         Ok(())
     }
+}
+
+/// See [`DirectoryInfo::run_folder`].
+pub(super) fn run_folder(config_dir: &Path, instance_id: &str) -> PathBuf {
+    config_dir
+        .join(RUNS_FOLDER_NAME)
+        .join(::instances::folder_name(instance_id))
 }

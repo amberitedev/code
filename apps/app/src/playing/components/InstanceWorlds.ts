@@ -91,6 +91,7 @@ import { LaunchErrorModal } from './LaunchErrorModal.ts'
 import { MinecraftRequiredModal } from './MinecraftRequiredModal.ts'
 import { managedByProject, worldCard, type WorldLink } from './WorldCard.ts'
 import { WorldDialog, WorldDialogs } from './WorldDialogs.ts'
+import { stopOf } from '../stop.ts'
 
 const messages = defineMessages({
 	tabs: { id: 'app.instance.worlds.tabs-label', defaultMessage: 'Quickplay types' },
@@ -167,7 +168,7 @@ const Message = UiSchema.TaggedEnum({
 	RefreshedServer: { address: Schema.String },
 	ToggledMenu: { id: Schema.String, open: Schema.Boolean },
 	ClickedPlay: { target: Target },
-	ClickedStop: {},
+	ClickedStop: { force: Schema.Boolean },
 	Played: {},
 	FailedPlay: { failure: ActionFailed },
 	NeededMinecraftAccount: {},
@@ -384,7 +385,8 @@ export const InstanceWorldsNoDeps = Html.component({
 			$.evolve({ started: { key, seen: false } }).run(
 				start($.props.instanceId, world, projectServerOf($.queries.project)),
 			),
-		ClickedStop: ($) => $.run(StopInstance.make({ instanceId: $.props.instanceId }).pipe(finished)),
+		ClickedStop: ($, { force }) =>
+			$.run(StopInstance.make({ instanceId: $.props.instanceId, force }).pipe(finished)),
 		Played: ($) => $.model,
 		FailedPlay: ($, { failure }) => $.evolve({ started: null, failure: () => failure }),
 		NeededMinecraftAccount: ($) => $.evolve({ started: null, minecraftRequired: true }),
@@ -587,7 +589,9 @@ export const InstanceWorldsNoDeps = Html.component({
 					: saved.map((world) => ({ world, managed: false, linked: undefined }))
 			const count = tab === 'servers' ? servers.length : saved.length
 			const canCreateServer = !instance.quarantined && instance.installStage === 'installed'
-			const running = isPlaying(heldOr(queries.processes, []), instanceId)
+			const stop = stopOf(intl, heldOr(queries.processes, []), instanceId, (force) =>
+				Message.ClickedStop({ force }),
+			)
 			const starting =
 				isListed(queries.launching, instanceId) ||
 				h.isRunning(PlayInstance) ||
@@ -652,13 +656,12 @@ export const InstanceWorldsNoDeps = Html.component({
 													play: {
 														instance,
 														gameVersions,
-														running,
 														starting,
 														started: model.started?.key === row.world.key,
 														play: Message.ClickedPlay({
 															target: { key: row.world.key, world: row.world.kind },
 														}),
-														stop: Message.ClickedStop(),
+														stop,
 													},
 													href:
 														row.linked &&

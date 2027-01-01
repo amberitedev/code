@@ -15,8 +15,8 @@ use crate::install::recovery::{
     restore_instance_update, restore_to_its_end,
 };
 use crate::install::runner::lock_instance;
-use crate::state::InstanceMetadata;
 use crate::{Engine, ErrorKind};
+use ::instances::InstanceMetadata;
 
 rsfx::import!({ InstallFailed, WorkflowStatus } from "@amberite/contracts/engine");
 
@@ -74,15 +74,15 @@ pub(super) async fn begin(
             None => {}
         }
     }
-    crate::util::io::create_dir_all(engine.directories.install_backups_dir())
+    ::instances::io::create_dir_all(engine.directories.install_backups_dir())
         .await?;
-    crate::util::io::write(mark, []).await?;
+    ::instances::io::write(mark, []).await?;
     Ok(None)
 }
 
 /// Lets another run begin on the instance: `owner` finished, or put back what it changed.
 pub(super) async fn end(engine: &Engine, owner: &str) -> crate::Result<()> {
-    crate::util::io::before_change();
+    ::instances::io::before_change();
     match tokio::fs::remove_file(begun(owner, engine)).await {
         Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
             Err(error.into())
@@ -115,7 +115,7 @@ pub(super) async fn start_change(
     if tokio::fs::try_exists(&started).await? {
         restore_to_its_end(staging, metadata, engine).await?;
     }
-    crate::util::io::write(&started, []).await?;
+    ::instances::io::write(&started, []).await?;
     lock_instance(&metadata.instance.id, engine).await
 }
 
@@ -156,14 +156,12 @@ async fn put_back(
 ) -> crate::Result<()> {
     let id = &metadata.instance.id;
     let staging = instance_update_backup_dir(owner, &engine.directories);
-    let exists = crate::state::get_instance(id, &engine.pool)
-        .await?
-        .is_some();
+    let exists = ::instances::get_instance(id, &engine.pool).await?.is_some();
     if exists {
         if instance_update_backup_is_complete(&staging).await? {
             restore_instance_update(&staging, metadata, engine).await?;
         } else {
-            crate::state::instances::commands::set_instance_install_stage(
+            ::instances::commands::set_instance_install_stage(
                 id,
                 metadata.instance.install_stage,
                 &engine.pool,
@@ -173,7 +171,7 @@ async fn put_back(
     }
     discard_instance_update_backup(&staging, id, engine).await?;
     if exists {
-        crate::changes::instance(&engine.pool, id);
+        ::instances::changes::instance(&engine.pool, id);
     }
     Ok(())
 }

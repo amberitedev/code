@@ -262,8 +262,8 @@ impl Access for AppAccess {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use engine::data::InstanceSyncedOption;
     use engine::install::stub::{self, Install};
+    use instances::InstanceSyncedOption;
     use rsfx::rpc::RpcClient;
 
     rsfx::import!({ CopyInstance } from "@amberite/contracts/engine");

@@ -70,11 +70,7 @@ export class ShareAction extends Command.Service<ShareAction>()('sharing/ShareAc
 				Unlink: () => engine.UnlinkSharedInstance({ instanceId }),
 				UnlinkModpack: () => engine.UnlinkModpack({ instanceId }),
 			})
-			return run.pipe(
-				Effect.catchTags({ RpcClientError: Effect.die }),
-				Effect.mapError(shareFailed),
-				Effect.asVoid,
-			)
+			return run.pipe(Effect.mapError(shareFailed), Effect.asVoid)
 		}),
 	)
 }

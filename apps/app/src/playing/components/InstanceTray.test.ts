@@ -16,6 +16,17 @@ const scene = (steps: (scene: HtmlScene.Steps<typeof InstanceTrayNoDeps>) => voi
 		steps(scene.shared(I18n, englishIntl)),
 	)
 
+const running = (stop: 'ask' | 'asked' | 'force') => [
+	{
+		processId: 'p1',
+		instanceId: 'local:survival',
+		instancePath: 'survival',
+		instanceName: 'Survival',
+		startTime: DateTime.makeUnsafe('2026-01-01T11:00:00Z'),
+		stop,
+	},
+]
+
 it.effect('says when no instance is running', () =>
 	scene((s) =>
 		s
@@ -29,15 +40,7 @@ it.effect('says when no instance is running', () =>
 it.effect('shows the newest game and stops it, then a crash made primary and dismisses it', () =>
 	scene((s) =>
 		s
-			.loaded('processes', [
-				{
-					processId: 'p1',
-					instanceId: 'local:survival',
-					instancePath: 'survival',
-					instanceName: 'Survival',
-					startTime: DateTime.makeUnsafe('2026-01-01T11:00:00Z'),
-				},
-			])
+			.loaded('processes', running('ask'))
 			.loaded('crashes', [
 				{
 					instanceId: 'local:creative',
@@ -47,7 +50,7 @@ it.effect('shows the newest game and stops it, then a crash made primary and dis
 			])
 			.expect(HtmlLocator.role('link', { name: 'Survival' }))
 			.toExist()
-			.click(HtmlLocator.role('button', { name: 'Stop instance' }))
+			.click(HtmlLocator.role('button', { name: 'Stop' }))
 			.expectExact(StopInstance)
 			.resolve(StopInstance, Component.noop)
 			.childEmit(Popover, 'more', {
@@ -62,5 +65,19 @@ it.effect('shows the newest game and stops it, then a crash made primary and dis
 			.click(HtmlLocator.role('button', { name: 'Dismiss' }))
 			.expectExact(DismissCrash)
 			.resolve(DismissCrash, Component.noop),
+	),
+)
+
+it.effect('waits for a game that was asked to stop, and only then can end it by force', () =>
+	scene((s) =>
+		s
+			.loaded('crashes', [])
+			.loaded('processes', running('asked'))
+			.expect(HtmlLocator.role('button', { name: 'Stopping...' }))
+			.toBeDisabled()
+			.loaded('processes', running('force'))
+			.click(HtmlLocator.role('button', { name: 'Force stop' }))
+			.expectExact(StopInstance.make({ instanceId: 'local:survival', force: true }))
+			.resolve(StopInstance, Component.noop),
 	),
 )

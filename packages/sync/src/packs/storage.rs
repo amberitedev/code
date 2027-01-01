@@ -3,12 +3,13 @@ use crate::state::SyncedOptions;
 use anyhow::bail;
 use bytes::Bytes;
 use engine::ErrorKind;
-use engine::state::content_store::{
-    StoredFileHandle, content_file_path, hash_file, validate_instance_path,
-    validate_relative,
+use instances::{
+    adapters::sqlite::{content_rows, instance_rows},
+    content_hash::hash_file,
+    content_store::StoredFileHandle,
+    io,
+    paths::{content_file_path, validate_instance_path, validate_relative},
 };
-use engine::state::instances::adapters::sqlite::{content_rows, instance_rows};
-use engine::util::io;
 use std::path::PathBuf;
 
 fn directory(state: &SyncedOptions) -> PathBuf {
@@ -99,7 +100,7 @@ pub(super) async fn write_library(
 			state.own.packs.revision
 				.fetch_add(1, std::sync::atomic::Ordering::Release);
 		}
-		engine::state::content_store::sync_directory(&directory(state)).await?;
+		instances::content_store::sync_directory(&directory(state)).await?;
 		for id in previous.packs.keys().filter(|id| !library.packs.contains_key(*id)) {
 			state.content_store.release("synced-pack", id).await?;
 		}
@@ -116,7 +117,7 @@ pub(super) async fn write_library(
         let repair: engine::Result<()> = async {
             // Keep both versions retained until the renamed library is durable.
             if renamed {
-                engine::state::content_store::sync_directory(&directory(state))
+                instances::content_store::sync_directory(&directory(state))
                     .await?;
             }
             let durable = read_library(state).await?;
@@ -223,14 +224,12 @@ pub(crate) async fn reconcile_retention(
 ) -> engine::Result<()> {
     let _guard = state.lock().await;
     if tokio::fs::try_exists(directory(state)).await? {
-        engine::state::content_store::sync_directory(&directory(state)).await?;
+        instances::content_store::sync_directory(&directory(state)).await?;
     }
     let library = read_library(state).await?;
-    for owner in engine::state::content_store::retained_owners(
-        state.pool(),
-        "synced-pack",
-    )
-    .await?
+    for owner in
+        instances::content_store::retained_owners(state.pool(), "synced-pack")
+            .await?
     {
         let hashes = library
             .packs
@@ -243,11 +242,9 @@ pub(crate) async fn reconcile_retention(
             .replace_retained("synced-pack", &owner, &hashes)
             .await?;
     }
-    for owner in engine::state::content_store::retained_owners(
-        state.pool(),
-        "synced-cache",
-    )
-    .await?
+    for owner in
+        instances::content_store::retained_owners(state.pool(), "synced-cache")
+            .await?
     {
         if !library.packs.values().any(|pack| pack.blob_sha512 == owner) {
             state.content_store.release("synced-cache", &owner).await?;
@@ -276,11 +273,10 @@ async fn recover_pack_from_instances(
             && !placement.path.is_empty()
             && validate_relative(&placement.path).is_ok()
         {
-            let source =
-                base.join(engine::state::content_store::file_path_on_disk(
-                    &placement.path,
-                    placement.enabled,
-                ));
+            let source = base.join(instances::paths::file_path_on_disk(
+                &placement.path,
+                placement.enabled,
+            ));
             if let Some(stored_file) =
                 import_matching_pack(&source, pack, state).await?
             {
@@ -314,7 +310,7 @@ async fn import_matching_pack(
     pack: &SyncedPack,
     state: &SyncedOptions,
 ) -> engine::Result<Option<StoredFileHandle>> {
-    let Ok(engine::state::content_store::FileHashes { sha512, .. }) =
+    let Ok(instances::content_hash::FileHashes { sha512, .. }) =
         hash_file(source).await
     else {
         return Ok(None);

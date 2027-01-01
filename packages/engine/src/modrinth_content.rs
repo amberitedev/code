@@ -1,5 +1,5 @@
 //! What Modrinth knows about an instance's content: what to install, what has an update, and what
-//! each file is. [`crate::instances::content`] changes the files.
+//! each file is. [`instances::content`] changes the files.
 
 mod apply_updates;
 mod install;
@@ -21,14 +21,13 @@ pub(crate) use self::list::{
     get_instance_install_candidates, list_content_sets,
 };
 use crate::Host;
-use crate::instances::content::ContentFiles;
 use crate::modrinth::Modrinth;
-use crate::state::content_store::ContentStore;
 use crate::state::{InstanceHooks, Sessions};
 use crate::util::fetch::{
     DownloadMeta, DownloadedFile, FetchProgressFn, FetchSemaphore,
     download_to_store,
 };
+use ::instances::{content::ContentFiles, content_store::ContentStore};
 
 rsfx::import!({ Version } from "@amberite/contracts/modrinth");
 

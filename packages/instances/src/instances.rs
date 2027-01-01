@@ -23,7 +23,7 @@ use crate::{Instance, InstanceFolders};
 /// Which instances run now, in or outside this program.
 pub trait RunningInstances: Send + Sync {
     /// Whether the instance runs. Where that cannot be found out, it may, so the answer is yes.
-    fn is_running<'a>(&'a self, instance_id: &'a str) -> BoxFuture<'a, bool>;
+    fn is_running(&self, instance_id: &str) -> bool;
 }
 
 /// What the program does around its instances' changes.

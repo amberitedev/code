@@ -21,7 +21,7 @@ use crate::instances::worlds::WorldsError;
 use crate::launcher::read_protocol_version_from_jar;
 use crate::server_address::{parse_server_address, resolve_server_address};
 use crate::server_list::{self, ServerListError};
-use crate::state::{InstanceMetadata, ModLoader};
+use ::instances::{InstanceMetadata, ModLoader};
 
 import!({
     DesyncServerMode, InstanceNotFound, InstanceNotSyncing, InstanceWorld, InvalidServerAddress,

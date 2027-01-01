@@ -7,8 +7,10 @@ use crate::state::SyncedInstance;
 use crate::state::SyncedOptions;
 use anyhow::{Context, bail};
 use engine::ErrorKind;
-use engine::state::InstanceMetadata;
-use engine::state::instances::adapters::{filesystem, sqlite::content_rows};
+use instances::{
+    InstanceMetadata,
+    adapters::{filesystem, sqlite::content_rows},
+};
 use parking_lot::Mutex;
 use rsfx::persistence::PrimaryKey;
 use std::collections::{BTreeMap, BTreeSet};
@@ -301,13 +303,13 @@ async fn fingerprint(
     ));
     files.push((
         "running".to_owned(),
-        instance_is_running(metadata, state).await?.to_string(),
+        instance_is_running(metadata, state).to_string(),
     ));
     files.push((
         "pending".to_owned(),
         super::super::options::pending::contains(
             &metadata.instance.id,
-            engine::state::SyncedOption::ResourcePacks,
+            instances::SyncedOption::ResourcePacks,
             state,
         )
         .await?

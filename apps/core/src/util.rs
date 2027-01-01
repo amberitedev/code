@@ -7,7 +7,7 @@ use std::{
 };
 
 use copal_files::patient;
-use engine::util::io::sync_dir;
+use instances::io::sync_dir;
 use serde::Serialize;
 
 /// Write a JSON file whole and wait until it is on disk: readers, and a Core started after a power

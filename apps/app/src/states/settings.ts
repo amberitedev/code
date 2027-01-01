@@ -1,6 +1,5 @@
 import { Forbidden as BackendForbidden, type UserPreferences } from '@amberite/contracts/backend'
 import { Forbidden } from '@amberite/contracts/engine'
-import { ThisComputerNotAllowed } from '@amberite/contracts/host'
 import * as Effect from 'effect/Effect'
 import * as Stream from 'effect/Stream'
 
@@ -162,15 +161,6 @@ export const SETTINGS_STATES: Readonly<Record<string, State>> = {
 	'settings-one-account': page({
 		account: accountOf(['ui-dev']),
 		desktop: { WatchFriends: () => still(people([])) },
-	}),
-	'settings-sandbox-refused': page({
-		settings: { sandbox: { ...clientSettings.sandbox, mode: 'always' } },
-		desktop: {
-			GetSandboxUnavailableReason: () => Effect.succeed(null),
-			GetThisComputerNeedsAllowing: () => Effect.succeed(true),
-			AllowThisComputer: () =>
-				Effect.fail(new ThisComputerNotAllowed({ detail: 'The prompt was closed.' })),
-		},
 	}),
 	'settings-moving': page({
 		settings: { customDir: 'D:\\Games\\Amberite' },

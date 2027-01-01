@@ -7,7 +7,7 @@ use crate::state::SyncedInstance;
 use crate::state::SyncedOptions;
 use anyhow::bail;
 use engine::ErrorKind;
-use engine::state::{InstanceMetadata, SyncedOption};
+use instances::{InstanceMetadata, SyncedOption};
 use quartz_nbt::NbtCompound;
 use uuid::Uuid;
 
@@ -821,9 +821,9 @@ pub(super) async fn compose_instance(
     .await?;
     let generated = generated_path(state, &metadata.instance.id);
     if let Some(parent) = generated.parent() {
-        engine::util::io::create_dir_all(parent).await?;
+        instances::io::create_dir_all(parent).await?;
     }
-    engine::util::io::write(&generated, &bytes).await?;
+    instances::io::write(&generated, &bytes).await?;
     let target = instance_dir(metadata, state).join(SERVERS_FILE);
     let mode = ensure_link(&generated, &target).await?;
     finish_checkpoint(
@@ -894,7 +894,7 @@ pub(super) async fn effective(
     state: &SyncedOptions,
 ) -> engine::Result<bool> {
     if sync_files_are_protected(metadata)
-        || instance_is_running(metadata, state).await?
+        || instance_is_running(metadata, state)
     {
         return Ok(false);
     }

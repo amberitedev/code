@@ -1,4 +1,5 @@
-use crate::state::{JavaVersion, MemorySettings};
+use crate::state::JavaVersion;
+use ::instances::MemorySettings;
 use regex::{Captures, Regex};
 use std::collections::BTreeMap;
 use std::sync::LazyLock;

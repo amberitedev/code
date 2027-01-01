@@ -8,7 +8,7 @@ use async_tungstenite::tungstenite::{self, Message};
 use async_tungstenite::{WebSocketReceiver, WebSocketSender, WebSocketStream};
 use bytes::Bytes;
 use chrono::Utc;
-use engine::changes::ShareChange;
+use engine::share_changes::ShareChange;
 use futures::{SinkExt, StreamExt};
 use rand::RngExt;
 use reqwest::header::{AUTHORIZATION, HeaderValue, USER_AGENT};
@@ -145,7 +145,7 @@ impl MainSocket {
                     *self.read.lock().expect("not poisoned") = Some(opened);
                     self.live.connected(true);
                     // Changes to shares made while the socket was closed were never told.
-                    engine::changes::shares(state.engine());
+                    engine::share_changes::shares(state.engine());
                     // A game that started or ended while it opened.
                     let now_playing = self::playing(state);
                     if now_playing != playing {
@@ -261,7 +261,7 @@ impl MainSocket {
                                 } else {
                                     live.connected(false);
                                 }
-                                engine::changes::shares_untold(&engine);
+                                engine::share_changes::shares_untold(&engine);
                             }
                         }
                     });
@@ -440,7 +440,9 @@ fn playing(state: &Desktop) -> Option<String> {
 
 /// Tells the pages of `share` what the backend said changed of it.
 async fn tell(engine: &engine::Engine, share: &str, change: ShareChange) {
-    if let Err(error) = engine::changes::shared(engine, share, change).await {
+    if let Err(error) =
+        engine::share_changes::shared(engine, share, change).await
+    {
         tracing::warn!(
             "Could not tell the share's pages it changed: {error:#}"
         );

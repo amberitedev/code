@@ -127,6 +127,7 @@ dependencies = [
  "hyper",
  "hyper-util",
  "image",
+ "instances",
  "itertools 0.15.0",
  "keyring",
  "modrinth-skin-rendering",
@@ -177,6 +178,7 @@ dependencies = [
 name = "amberite-core"
 version = "0.1.0"
 dependencies = [
+ "anyhow",
  "axum",
  "base64 0.23.1",
  "bytes",
@@ -189,6 +191,7 @@ dependencies = [
  "console",
  "copal-files",
  "copal-run",
+ "copal-sandbox",
  "dunce",
  "engine",
  "fs4",
@@ -197,6 +200,7 @@ dependencies = [
  "http-body-util",
  "hyper",
  "hyper-util",
+ "instances",
  "md-5",
  "minisign-verify",
  "nix 0.30.1",
@@ -8361,6 +8365,7 @@ dependencies = [
  "copal-install",
  "encoding_rs",
  "engine",
+ "instances",
  "parking_lot",
  "phf 0.14.0",
  "quartz_nbt",

@@ -4,7 +4,7 @@ use futures::future::BoxFuture;
 
 use super::{BadPath, FileGuard, Kind, Refusal};
 use crate::instances::files::ManagedPaths;
-use crate::state::content_store::validate_relative;
+use ::instances::paths::validate_relative;
 use copal_files::Folder;
 use rsfx::sql_sqlite::SqliteClient;
 

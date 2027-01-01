@@ -28,14 +28,12 @@ use crate::{
     failure::{cause, die, fail},
     install::recovery::{Placed, UpdateBackups},
     kinds::{self, FileGuard, Kind, Refusal},
-    state::{
-        InstanceFolders, InstanceLocks,
-        content_store::{
-            ContentStore, PathError, validate_instance_path,
-            validate_parent_directories, validate_relative,
-        },
-        instances::adapters::sqlite::instance_rows,
-    },
+};
+use ::instances::{
+    InstanceFolders, InstanceLocks,
+    adapters::sqlite::instance_rows,
+    content_store::{ContentStore, validate_parent_directories},
+    paths::{PathError, validate_instance_path, validate_relative},
 };
 use copal_files::{
     Folder,

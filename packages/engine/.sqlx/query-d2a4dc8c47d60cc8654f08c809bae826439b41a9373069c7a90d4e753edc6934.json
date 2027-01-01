@@ -1,0 +1,110 @@
+{
+  "db_name": "SQLite",
+  "query": "\n\t\t\tSELECT instance_id, started_at, counted_until,\n\t\t\t\tlaunched AS \"launched: bool\", xml_logging AS \"xml_logging: bool\",\n\t\t\t\tcan_ask AS \"can_ask: bool\", post_exit_command, post_exit_env\n\t\t\tFROM running_games\n\t\t\t",
+  "describe": {
+    "columns": [
+      {
+        "name": "instance_id",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "running_games",
+            "name": "instance_id"
+          }
+        }
+      },
+      {
+        "name": "started_at",
+        "ordinal": 1,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "running_games",
+            "name": "started_at"
+          }
+        }
+      },
+      {
+        "name": "counted_until",
+        "ordinal": 2,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "running_games",
+            "name": "counted_until"
+          }
+        }
+      },
+      {
+        "name": "launched: bool",
+        "ordinal": 3,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "running_games",
+            "name": "launched"
+          }
+        }
+      },
+      {
+        "name": "xml_logging: bool",
+        "ordinal": 4,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "running_games",
+            "name": "xml_logging"
+          }
+        }
+      },
+      {
+        "name": "can_ask: bool",
+        "ordinal": 5,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "running_games",
+            "name": "can_ask"
+          }
+        }
+      },
+      {
+        "name": "post_exit_command",
+        "ordinal": 6,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "running_games",
+            "name": "post_exit_command"
+          }
+        }
+      },
+      {
+        "name": "post_exit_env",
+        "ordinal": 7,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "running_games",
+            "name": "post_exit_env"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      false
+    ]
+  },
+  "hash": "d2a4dc8c47d60cc8654f08c809bae826439b41a9373069c7a90d4e753edc6934"
+}

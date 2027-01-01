@@ -1,10 +1,9 @@
 use crate::ErrorKind;
-use crate::state::content_store;
-use crate::state::content_store::{
-    FileStorageKind, content_file_path, validate_instance_path,
-    validate_parent_directories, validate_relative,
+use ::instances::{
+    adapters::sqlite::{content_rows, instance_rows},
+    content_store::{self, FileStorageKind, validate_parent_directories},
+    paths::{content_file_path, validate_instance_path, validate_relative},
 };
-use crate::state::instances::adapters::sqlite::{content_rows, instance_rows};
 use anyhow::bail;
 use rsfx::sql_sqlite::SqliteClient;
 use serde::{Deserialize, Serialize};

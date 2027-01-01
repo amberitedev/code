@@ -1,3 +1,4 @@
+import { isCallFailed } from '@amberite/client-runtime/calls'
 import {
 	EngineFailure,
 	PublishFailed,
@@ -107,6 +108,8 @@ export class ShareFailed extends Schema.TaggedError<ShareFailed>()('ShareFailed'
 		'limitReached',
 		/** It has unknown files its preview did not show, which `reason` names. */
 		'unknownFiles',
+		/** The engine or the Core did not answer, or refused for a reason `reason` says. */
+		'callFailed',
 		'other',
 	]),
 	reason: Schema.String,
@@ -119,6 +122,7 @@ const isPublishFailed = Schema.is(PublishFailed)
 const isEngineFailure = Schema.is(EngineFailure)
 
 const kindOf = (error: Error): ShareFailed['kind'] => {
+	if (isCallFailed(error)) return 'callFailed'
 	if (isUnavailable(error)) return error.reason
 	if (isUnreachable(error)) return 'network'
 	if (isPublishFailed(error)) {
@@ -203,6 +207,7 @@ export const shareFailedText = (
 			return { title: t(messages.fileNotAllowedTitle), text: reason }
 		case 'tooLarge':
 			return { title: t(messages.tooLargeTitle), text: reason }
+		case 'callFailed':
 		case 'other':
 			return { title: t(messages.errorTitle), text: reason }
 	}

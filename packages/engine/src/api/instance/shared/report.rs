@@ -1,7 +1,7 @@
 use crate::install::diagnostics::{
     write_environment_details, write_latest_log,
 };
-use crate::util::io::format_bytes;
+use ::instances::io::format_bytes;
 use chrono::{DateTime, Utc};
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;

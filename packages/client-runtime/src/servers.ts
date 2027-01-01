@@ -15,7 +15,6 @@ import * as Option from 'effect/Option'
 import * as Result from 'effect/Result'
 import * as Schema from 'effect/Schema'
 import * as Stream from 'effect/Stream'
-import { RpcClientError } from 'effect/rpc'
 import { Query } from 'effect/ui'
 
 import { Backend } from './backend.ts'
@@ -98,15 +97,7 @@ export class CoreReachable extends Query.StreamService<CoreReachable>()('servers
 	)
 }
 
-const isUnreached = Schema.is(RpcClientError.RpcClientError)
-
-const lost = (error: unknown) =>
-	new ServerFeedLost({
-		message:
-			typeof error === 'object' && error !== null && 'message' in error && !isUnreached(error)
-				? String(error.message)
-				: 'The Core stopped answering.',
-	})
+const lost = ({ message }: { readonly message: string }) => new ServerFeedLost({ message })
 
 /** A server's backups, its schedule and what is queued, after each change. */
 export class ServerBackups extends Query.StreamService<ServerBackups>()('servers/ServerBackups', {

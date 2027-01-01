@@ -4,8 +4,7 @@ use engine::ErrorKind;
 pub(crate) use engine::server_list::{
     nbt_from_bytes, nbt_to_bytes, read_nbt_file,
 };
-use engine::state::{InstanceMetadata, SyncedOption};
-use engine::util::io;
+use instances::{InstanceMetadata, SyncedOption, io};
 use sha1_smol::Sha1;
 use std::path::{Path, PathBuf};
 
@@ -71,14 +70,11 @@ pub(crate) fn sync_files_are_protected(metadata: &InstanceMetadata) -> bool {
     metadata.instance.install_stage.is_installing()
 }
 
-pub(crate) async fn instance_is_running(
+pub(crate) fn instance_is_running(
     metadata: &InstanceMetadata,
     state: &SyncedOptions,
-) -> engine::Result<bool> {
-    state
-        .process_manager
-        .is_running(&metadata.instance.id)
-        .await
+) -> bool {
+    state.process_manager.is_running(&metadata.instance.id)
 }
 
 pub(crate) fn option_can_apply_while_running(option: SyncedOption) -> bool {

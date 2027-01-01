@@ -168,6 +168,7 @@ public class ClosedFolderTransformation {
     private static boolean transformNameMax(ListIterator<AbstractInsnNode> it) {
         it.add(new IntInsnNode(Opcodes.SIPUSH, LONGEST_NAME));
         it.add(new InsnNode(Opcodes.IRETURN));
+        Transformation.addFrame(it);
         return true;
     }
 
@@ -194,6 +195,7 @@ public class ClosedFolderTransformation {
             it.add(new TypeInsnNode(Opcodes.CHECKCAST, "java/lang/Long"));
             it.add(new MethodInsnNode(Opcodes.INVOKEVIRTUAL, "java/lang/Long", "longValue", "()J"));
             it.add(isKnown);
+            Transformation.addFrame(it, Opcodes.LONG);
             it.next();
             isChanged = true;
         }
