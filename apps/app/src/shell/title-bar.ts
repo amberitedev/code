@@ -101,10 +101,10 @@ export const TitleBar = <M>(
 							.attr('aria-pressed', sidebarToggle.open ? 'true' : 'false')
 							.on('click', sidebarToggle.onToggle)
 							.children(RightArrowIcon(h)),
-					DownloadManager(h, { key: 'downloads' }),
-					ActiveDownloads(h, { key: 'active' }),
 					OfflineIndicator(h, { key: 'offline' }),
 					UpdateButton(h, { key: 'update' }),
+					DownloadManager(h, { key: 'downloads' }),
+					ActiveDownloads(h, { key: 'active' }),
 					InstanceTray(h, { key: 'tray' }),
 				),
 		)

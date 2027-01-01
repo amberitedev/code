@@ -1,0 +1,14 @@
+/* The bar keeps its label for a screen reader only: the line below already shows the same text. */
+.task-progress [role='progressbar'] > :first-child {
+	display: none;
+}
+
+/* ProgressBar only comes in accent colors, and a task's progress is neutral. */
+.task-progress :has(> .progress-bar) {
+	height: 0.375rem;
+	background: var(--surface-2);
+}
+
+.task-progress .progress-bar {
+	background: color-mix(in srgb, var(--color-contrast) 62%, transparent);
+}

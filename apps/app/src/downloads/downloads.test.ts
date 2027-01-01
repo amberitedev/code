@@ -6,6 +6,7 @@ import * as DateTime from 'effect/DateTime'
 import * as Effect from 'effect/Effect'
 import { Component } from 'effect/ui'
 import { Popover } from 'effect/ui/kit'
+import { HtmlMount } from 'effect/ui/html'
 import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing'
 import { Locator } from 'effect/ui/testing'
 
@@ -13,6 +14,7 @@ import { englishIntl } from '../i18n.ts'
 import { clientSettings } from '../settings/fixtures.ts'
 import { DismissedUpload, Pushes } from '../sharing/pushes.ts'
 import { DebugExports } from '../troubleshooting/debug-exports.ts'
+import { announcementOf, see } from './announce.ts'
 import { CancelRun, DownloadManagerNoDeps } from './DownloadManager.ts'
 import { track, type TrackedRun } from './tracked-runs.ts'
 
@@ -128,6 +130,7 @@ it.effect(
 				.expect(HtmlLocator.role('button'))
 				.toBeAbsent()
 				.loaded('runs', local, [tracked(run({}))])
+				.expectMount(HtmlMount.Size())
 				.childEmit(Popover, 'tasks', {
 					_tag: 'RequestedOpen',
 					triggerId: null,
@@ -168,6 +171,7 @@ it.effect('keeps a finished run until it is removed, with a link to its instance
 			.loaded('cores', [])
 			.loaded('runs', local, [tracked(run({ instanceId: 'survival' }), { finishedAt: 1 })])
 			.loaded('instances', { ...local, instanceId: 'survival' }, instance)
+			.expectMount(HtmlMount.Size())
 			.childEmit(Popover, 'tasks', {
 				_tag: 'RequestedOpen',
 				triggerId: null,
@@ -193,6 +197,7 @@ it.effect('shows two running downloads with pictures side by side', () =>
 				tracked(run({ executionId: 'a', title: 'Survival', icon: 'a.png' })),
 				tracked(run({ executionId: 'b', title: 'Creative', icon: 'b.png' })),
 			])
+			.expectMount(HtmlMount.Size())
 			.childEmit(Popover, 'tasks', {
 				_tag: 'RequestedOpen',
 				triggerId: null,
@@ -201,6 +206,30 @@ it.effect('shows two running downloads with pictures side by side', () =>
 			.expect(Locator.text('Creative'))
 			.toExist(),
 	),
+)
+
+it.effect('shows how far an import is while it copies, and no bar before that', () =>
+	Effect.map(HtmlScene.make(DownloadManagerNoDeps, {}), (scene) => {
+		const copying = { workflow: 'ImportInstance', phase: 'preparing_instance' } as const
+		scene
+			.shared(I18n, englishIntl)
+			.shared(DebugExports, { exports: [], choosing: [] })
+			.shared(Pushes, { ongoing: [], uploads: [] })
+			.loaded('settings', clientSettings)
+			.loaded('cores', [])
+			.loaded('runs', local, [tracked(run({ ...copying, progress: null }))])
+			.expectMount(HtmlMount.Size())
+			.childEmit(Popover, 'tasks', {
+				_tag: 'RequestedOpen',
+				triggerId: null,
+				reason: 'trigger-press',
+			})
+			.expect(HtmlLocator.role('progressbar'))
+			.toBeAbsent()
+			.loaded('runs', local, [tracked(run({ ...copying, progress: { current: 1, total: 4 } }))])
+			.expect(HtmlLocator.role('progressbar'))
+			.toExist()
+	}),
 )
 
 it.effect('shows a push from its start until its row is removed', () =>
@@ -215,6 +244,7 @@ it.effect('shows a push from its start until its row is removed', () =>
 			.loaded('runs', local, [])
 			.keepPending('instances')
 			.keepPending('bars')
+			.expectMount(HtmlMount.Size())
 			.childEmit(Popover, 'tasks', {
 				_tag: 'RequestedOpen',
 				triggerId: null,
@@ -237,9 +267,23 @@ it.effect('shows a push from its start until its row is removed', () =>
 				ongoing: [],
 				uploads: [{ ...upload, ended: { at: 0, error: null, details: null } }],
 			})
-			.expect(Locator.text('Update pushed'))
+			.expect(Locator.text('Update pushed', { exact: false }))
 			.toExist()
 			.click(HtmlLocator.role('button', { name: 'Remove from history' }))
 			.sent(Pushes, DismissedUpload({ id: 'push-0' }))
 	}),
 )
+
+it('announces what changed, but not what a list held when it loaded', () => {
+	const list = (section: 'active' | 'attention' | 'complete', canceling = false) => [
+		{ list: 'local', tasks: [{ id: 'run', section, canceling }] },
+	]
+	const empty = { lists: ['local'], sections: {} }
+	const active = see(empty, list('active'))
+	expect(announcementOf({ lists: [], sections: {} }, list('active'))).toBeNull()
+	expect(announcementOf(empty, list('active'))).toEqual({ kind: 'started', id: 'run' })
+	expect(announcementOf(active, list('active'))).toBeNull()
+	expect(announcementOf(active, list('complete'))).toEqual({ kind: 'finished', id: 'run' })
+	expect(announcementOf(active, list('attention'))).toEqual({ kind: 'failed', id: 'run' })
+	expect(announcementOf(active, list('complete', true))).toBeNull()
+})

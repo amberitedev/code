@@ -1,7 +1,7 @@
 import type { GameCrash, Process } from '@amberite/contracts/engine'
 import * as DateTime from 'effect/DateTime'
 
-/** One row of the title bar's tray: a running game, or a crash until it is dismissed. */
+/** One key in the title bar's tray: a running game, or a crash until it is dismissed. */
 export interface TrayKey {
 	readonly id: string
 	readonly instanceId: string
@@ -32,7 +32,7 @@ export const trayKeys = (
 		})),
 	].sort((a, b) => b.at - a.at)
 
-/** What the user made primary, and when the newest game had started then. */
+/** What the user chose to lead, and when the newest game had started then. */
 export interface Chosen {
 	readonly id: string
 	readonly latestStart: number
@@ -42,9 +42,12 @@ export interface Chosen {
 export const latestStart = (keys: ReadonlyArray<TrayKey>) =>
 	Math.max(0, ...keys.filter(({ crashed }) => !crashed).map(({ at }) => at))
 
-/**
- * The key the bar shows: the one the user made primary, until it goes or another game starts, else
- * the newest.
- */
-export const primaryKey = (keys: ReadonlyArray<TrayKey>, chosen: Chosen | null) =>
+/** The key that leads: the one the user chose, until it goes or another game starts, else the newest. */
+export const leadKey = (keys: ReadonlyArray<TrayKey>, chosen: Chosen | null) =>
 	keys.find(({ id }) => id === chosen?.id && latestStart(keys) <= chosen.latestStart) ?? keys[0]
+
+/** Whole hours and minutes from `start` to `now`. */
+export const playtime = (start: number, now: number) => {
+	const minutes = Math.max(0, Math.floor((now - start) / 60_000))
+	return { hours: Math.floor(minutes / 60), minutes: minutes % 60 }
+}

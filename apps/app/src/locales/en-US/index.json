@@ -119,6 +119,9 @@
   "app.action-bar.show-instance": {
     "message": "Show {name}"
   },
+  "app.action-bar.stop-instance": {
+    "message": "Stop instance"
+  },
   "app.action-bar.update": {
     "message": "Update"
   },
@@ -370,6 +373,12 @@
   },
   "app.download-manager.open": {
     "message": "Open"
+  },
+  "app.download-manager.open-in-folder-label": {
+    "message": "Open in folder: {title}"
+  },
+  "app.download-manager.open-instance-label": {
+    "message": "Open instance: {title}"
   },
   "app.download-manager.pause": {
     "message": "Pause installation"
