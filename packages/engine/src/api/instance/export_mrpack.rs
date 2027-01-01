@@ -32,6 +32,7 @@ use std::collections::{HashMap, HashSet};
 use std::io::{Read, Seek, Write};
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
+use tokio::io::AsyncReadExt;
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipWriter};
 
@@ -615,7 +616,9 @@ async fn export_content(
     if let Some(file) = file {
         match state.content_store.file_content(file).await? {
             FileContent::Stored { stored_file, .. } => {
-                if file.missing || !has_hash(local, &stored_file.sha512).await?
+                if file.missing
+                    || !has_hash(local, &stored_file.sha512, stored_file.size())
+                        .await?
                 {
                     bail!(ErrorKind::InputError(format!(
                         "{} was changed outside the app; resolve it before exporting",
@@ -636,15 +639,16 @@ async fn export_content(
     Ok((!is_symlink).then_some(local))
 }
 
-/// Whether `content` is a plain file with this hash. A game or server that puts a pipe in its
-/// place cannot make this wait.
+/// Whether `content` is a plain file with this hash, which is `size` bytes long. A game or server
+/// that puts a pipe or an endless file in its place cannot make this wait.
 async fn has_hash(
     content: ReadableContent,
     sha512: &str,
+    size: u64,
 ) -> std::io::Result<bool> {
     let file = match tokio::task::spawn_blocking(move || content.open()).await?
     {
-        Ok(file) => tokio::fs::File::from_std(file),
+        Ok(file) => tokio::fs::File::from_std(file).take(size + 1),
         Err(error)
             if matches!(
                 error.kind(),
@@ -986,7 +990,7 @@ mod tests {
                 path: path.into(),
             };
             assert_eq!(
-                has_hash(content, &hash).await.unwrap(),
+                has_hash(content, &hash, 1).await.unwrap(),
                 expected,
                 "{path}"
             );
