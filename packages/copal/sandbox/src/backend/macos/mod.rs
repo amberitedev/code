@@ -378,6 +378,15 @@ static BASE_PROFILE: &str = r#"
   (subpath "/sbin")
   (subpath "/usr/bin")
   (subpath "/usr/sbin"))
+; Programs from Homebrew, such as the `ffmpeg` that ReplayMod looks for. Not its `etc` and `var`, which
+; hold the passwords and data of databases
+(allow file-read* file-map-executable process-exec
+  (subpath "/opt/homebrew/bin")
+  (subpath "/opt/homebrew/Cellar")
+  (subpath "/opt/homebrew/opt")
+  (subpath "/usr/local/bin")
+  (subpath "/usr/local/Cellar")
+  (subpath "/usr/local/opt"))
 (allow file-read* file-write*
   (subpath "/dev/fd"))
 

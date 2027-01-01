@@ -14,7 +14,11 @@ impl SandboxRules {
         Self {
             folders: signalrgb_effects_dir().into_iter().collect(),
             registry_keys: vec![SIGNALRGB_REGISTRY_KEY.to_owned()],
-            environment: names(&[SYSTEM_ENVIRONMENT, DESKTOP_ENVIRONMENT]),
+            environment: names(&[
+                SYSTEM_ENVIRONMENT,
+                DESKTOP_ENVIRONMENT,
+                CONTROLLER_ENVIRONMENT,
+            ]),
             desktop: true,
             portals: GAME_PORTALS.iter().copied().map(Into::into).collect(),
             requests: Requests {
@@ -183,6 +187,17 @@ const SYSTEM_ENVIRONMENT: &[&str] = &[
     "TZ",
 ];
 
+/// Steam sets these for what it starts. Without them SDL, which mods for controllers use, ignores the
+/// controller that Steam makes out of the real one.
+const CONTROLLER_ENVIRONMENT: &[&str] = &[
+    // Tells the Controlify mod that Steam started the game
+    "SteamGameId",
+    "SDL_GAMECONTROLLERCONFIG",
+    "SDL_GAMECONTROLLER_ALLOW_STEAM_VIRTUAL_GAMEPAD",
+    "SDL_GAMECONTROLLER_IGNORE_DEVICES",
+    "SDL_GAMECONTROLLER_IGNORE_DEVICES_EXCEPT",
+];
+
 #[cfg(not(target_os = "linux"))]
 const DESKTOP_ENVIRONMENT: &[&str] = &[];
 
@@ -192,6 +207,9 @@ const DESKTOP_ENVIRONMENT: &[&str] = &[
     "DESKTOP_SESSION",
     "DISPLAY",
     "WAYLAND_DISPLAY",
+    // The mouse pointer that the player chose
+    "XCURSOR_SIZE",
+    "XCURSOR_THEME",
     "XDG_RUNTIME_DIR",
     "XAUTHORITY",
     "XDG_SESSION_TYPE",
