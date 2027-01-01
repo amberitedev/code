@@ -48,6 +48,13 @@ const preferences: UserPreferences = {
 	},
 }
 
+const java = (version: number) => ({
+	parsedVersion: version,
+	version: `${version}.0.9`,
+	architecture: 'amd64',
+	path: `C:\\Users\\ui-dev\\AppData\\Roaming\\Amberite\\meta\\java_versions\\zulu${version}-jre-win_x64\\bin\\javaw.exe`,
+})
+
 const person = (username: string, displayName: string | null) => ({
 	userId: username,
 	username,
@@ -107,6 +114,7 @@ const page = (
 							envVars: [],
 							hooks: { preLaunch: null, wrapper: null, postExit: null },
 						}),
+					GetJavaAt: () => Effect.succeed(java(21)),
 					WatchAppDirectory: () =>
 						still({ current: 'C:\\Users\\ui-dev\\AppData\\Roaming\\Amberite', movingTo: null }),
 					WatchFriends: () =>
@@ -114,6 +122,7 @@ const page = (
 					...over.desktop,
 				},
 				engine: {
+					GetJavaVersions: () => Effect.succeed([java(21)]),
 					GetStoreUsage: () =>
 						Effect.succeed({
 							uniqueBytes: 6 * GIB,

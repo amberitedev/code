@@ -173,7 +173,8 @@ export const SearchableCombobox = Html.component({
 												return combobox
 													.item({ element: h.div.key(item.value), value: item.value })
 													.class(
-														'flex cursor-pointer items-center gap-2.5 px-4 py-3 text-left font-semibold leading-tight transition-all duration-150',
+														'flex cursor-pointer items-center gap-2.5 px-4 text-left font-semibold leading-tight transition-all duration-150',
+														option?.detail === undefined ? 'py-3' : 'py-2',
 														picked
 															? 'bg-button-bgSelected text-button-textSelected'
 															: 'bg-surface-4 text-primary hover:brightness-115 data-[highlighted]:brightness-115',
@@ -183,11 +184,15 @@ export const SearchableCombobox = Html.component({
 															h.img
 																.attrs({ src: option.image, alt: '', loading: 'lazy' })
 																.class('h-4 w-6 shrink-0 rounded-sm object-cover'),
-														h.span.class('min-w-0 truncate').children(item.label),
-														option?.detail !== undefined &&
-															h.span
-																.class('min-w-0 truncate font-normal text-secondary')
-																.children(option.detail),
+														h.span
+															.class('flex min-w-0 flex-col')
+															.children(
+																h.span.class('truncate').children(item.label),
+																option?.detail !== undefined &&
+																	h.span
+																		.class('truncate text-sm font-normal text-secondary')
+																		.children(option.detail),
+															),
 														PaperChannelBadge(h, { intl, channel: option?.channel }),
 														option?.trailing !== undefined &&
 															Tooltip(h, {

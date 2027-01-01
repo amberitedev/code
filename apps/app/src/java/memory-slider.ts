@@ -70,7 +70,7 @@ const Message = UiSchema.TaggedEnum({
 	ClickedRefresh: {},
 })
 
-const MemorySliderEvents = UiSchema.TaggedEnum({
+export const MemorySliderEvents = UiSchema.TaggedEnum({
 	/** The memory while it drags. */
 	Slid: { value: Schema.Number },
 	/** The memory it came to rest on, to save. */

@@ -544,12 +544,15 @@ export const HiddenInstancesSettingsNoDeps = Html.component({
 			entries.length > 0 &&
 				h.p.class('m-0 px-1 leading-snug text-secondary').children(t(messages.description)),
 			entries.length === 0
-				? EmptyState(h, {
-						icon: ArchiveIcon,
-						heading: t(messages.empty),
-						description: t(messages.emptyHint),
-						hidePattern: true,
-					})
+				? // In the middle of the page, and never so tall that an empty page scrolls.
+					h.div.class('grid min-h-[min(66vh,52rem)] place-items-center').children(
+						EmptyState(h, {
+							icon: ArchiveIcon,
+							heading: t(messages.empty),
+							description: t(messages.emptyHint),
+							hidePattern: true,
+						}),
+					)
 				: h.div
 						.class('mt-4 flex flex-col gap-2')
 						.children(

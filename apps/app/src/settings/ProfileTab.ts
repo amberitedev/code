@@ -291,7 +291,9 @@ export const ProfileTabNoDeps = Html.component({
 							displayName.trim() !== user.username &&
 							h.div.class('truncate text-secondary').children(user.username),
 						bio.trim() !== '' &&
-							h.p.class('m-0 mt-3 break-words whitespace-pre-line text-primary').children(bio),
+							h.p
+								.class('m-0 mt-3 break-words whitespace-pre-line leading-snug text-primary')
+								.children(bio),
 					),
 			)
 		return h.section.class('flex flex-col gap-2.5').children(
