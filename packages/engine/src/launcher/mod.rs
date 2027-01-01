@@ -22,6 +22,8 @@ use std::sync::Arc;
 
 mod args;
 pub(crate) mod hooks;
+#[cfg(windows)]
+pub(crate) mod repair;
 
 mod sandbox;
 pub(crate) use sandbox::SANDBOX_NAME;
@@ -360,6 +362,8 @@ pub async fn launch_minecraft(
         }
         state.content_store.with_files(async {
         let _store_lease = state.content_store.lease().await;
+        #[cfg(windows)]
+        repair::undo_unfinished(&state.directories).await?;
         state
             .content_store
             .recover(Some(&instance.id))

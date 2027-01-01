@@ -361,7 +361,8 @@ pub async fn write(
 }
 
 /// Renames `made`, which is beside `path` and on disk, over it.
-pub(crate) async fn place(made: TempPath, path: &Path) -> Result<(), IOError> {
+#[expect(clippy::disallowed_methods, reason = "`made` is on disk")]
+pub async fn place(made: TempPath, path: &Path) -> Result<(), IOError> {
     before_change();
     let mut made = Some(made);
     patient(&path.to_string_lossy(), || {

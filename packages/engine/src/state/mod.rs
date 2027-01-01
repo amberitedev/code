@@ -551,11 +551,23 @@ impl Engine {
             }
         });
 
-        state.content_store.recover(None).await?;
-        state
-            .content_store
-            .recover_abandoned(&state.directories.install_backups_dir())
-            .await?;
+        // Before anything looks at an instance. A launch tries again, and fails if this does.
+        #[cfg(windows)]
+        let in_place =
+            crate::launcher::repair::undo_unfinished(&state.directories)
+                .await
+                .inspect_err(|error| tracing::error!("{error}"))
+                .is_ok();
+        #[cfg(not(windows))]
+        let in_place = true;
+        // Else a file that is not back yet looks deleted. Each change of an instance recovers it too.
+        if in_place {
+            state.content_store.recover(None).await?;
+            state
+                .content_store
+                .recover_abandoned(&state.directories.install_backups_dir())
+                .await?;
+        }
         Ok((state, watcher_events))
     }
 

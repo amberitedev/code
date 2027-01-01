@@ -351,7 +351,9 @@ impl Cores {
         }
         engine::util::io::finish(&mut file).await.map_err(broken)?;
         drop(file);
-        partial.persist(&path).map_err(|error| broken(error.error))
+        engine::util::io::place(partial, path.as_ref())
+            .await
+            .map_err(|error| Failure::die(format!("{error:#}")))
     }
 
     async fn upload(
