@@ -39,8 +39,8 @@ pub struct Pipe {
 
 impl Pipe {
     /// `sandbox` is the SID that only the program we want has: that of its AppContainer, or of a
-    /// capability when more programs share that. Nobody else may know `name` before, and a sandbox
-    /// cannot make a pipe by such a name itself.
+    /// capability when more programs share that. Nobody else may know `name` before. A sandbox cannot
+    /// make a pipe by such a name, except one more by this one, as Windows counts that as writing.
     pub fn listen(name: &str, sandbox: &str) -> io::Result<Self> {
         Self::make(name, sandbox, true)
     }
