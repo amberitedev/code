@@ -427,8 +427,8 @@ impl ContentFiles {
             &instance.path,
         )?;
         let mut renames = Vec::new();
-        // A game can make thousands of files as large as the one it removed, and everything waits
-        // while we read them.
+        // For all of them together: a game can make thousands of files as large as the one it
+        // removed, and everything waits while we read them.
         let mut may_read = missing.len() * READ_PER_MISSING;
         for candidate in &scanned {
             if candidate.is_symlink

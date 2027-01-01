@@ -77,7 +77,7 @@ pub async fn open_plain_file(path: &Path) -> std::io::Result<tokio::fs::File> {
     if !file.metadata().await?.is_file() {
         return Err(std::io::Error::new(
             ErrorKind::InvalidInput,
-            "not a plain file",
+            format!("{} is not a plain file", path.display()),
         ));
     }
     Ok(file)
