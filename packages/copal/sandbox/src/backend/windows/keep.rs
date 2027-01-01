@@ -687,13 +687,17 @@ mod tests {
             .collect()
     }
 
-    /// A copy of an empty folder, with its permissions. On a Dev Drive, `robocopy` needs an
-    /// administrator for those.
+    /// A copy of a folder of the fixture, with the permissions of it and its file. On a Dev Drive,
+    /// `robocopy` needs an administrator for those.
     fn copy_with_access(from: &Path, to: &Path) {
-        let access = Descriptor::read(&open(from, READ_CONTROL.0).unwrap());
+        let files = [from, to].map(|folder| folder.join("file.txt"));
         fs::create_dir(to).unwrap();
-        let to = open(to, WRITE_DAC.0).unwrap();
-        access.unwrap().write(&to).unwrap();
+        fs::copy(&files[0], &files[1]).unwrap();
+        for (from, to) in [(from, to), (&files[0], &files[1])] {
+            let access = Descriptor::read(&open(from, READ_CONTROL.0).unwrap());
+            let to = open(to, WRITE_DAC.0).unwrap();
+            access.unwrap().write(&to).unwrap();
+        }
     }
 
     /// When Windows last changed anything about it, its permissions too.
