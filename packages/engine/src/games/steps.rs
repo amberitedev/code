@@ -224,7 +224,10 @@ mod tests {
         std::fs::write(&java, "").unwrap();
         let elsewhere = root.join("etc");
         std::fs::create_dir(&elsewhere).unwrap();
-        crate::state::tests::link_dir(&elsewhere, &root.join("java/conf"));
+        crate::state::tests::link_dir(
+            &elsewhere,
+            &root.join("java").join("conf"),
+        );
         let directories = DirectoryInfo::init(
             root.join("data"),
             root.join("data/profiles"),
