@@ -688,13 +688,15 @@ async fn a_clean_up_ends_what_the_sandbox_started() {
 
     let saved = sandbox.child.saved().unwrap().clone();
     let first = saved.windows.open().unwrap().unwrap();
+    saved.clean_up().unwrap_err();
+    assert!(sandbox.child.try_wait().unwrap().is_none());
     // Closes its input, which ends the first process and not the one it started.
     drop(sandbox);
     wait_for_the_end_of(&first);
     let still_runs =
         unsafe { WaitForSingleObject(HANDLE(started.as_raw_handle()), 0) };
     assert_eq!(still_runs, WAIT_TIMEOUT);
-    saved.clean_up();
+    saved.clean_up().unwrap();
     let has_ended =
         unsafe { WaitForSingleObject(HANDLE(started.as_raw_handle()), 0) };
     assert_eq!(has_ended, WAIT_OBJECT_0);
@@ -762,6 +764,31 @@ fn windows_lets_every_sandbox_read_program_files() {
             .unwrap()
             .unwrap();
     assert!(appcontainer::is_already_granted(&grant).unwrap());
+}
+
+/// Not even in a folder that is its own.
+#[tokio::test]
+async fn a_sandbox_cannot_read_what_is_saved_of_it() {
+    let fixture = Fixture::new();
+    let folder = fixture.folder("a");
+    let file = folder.join("saved.json");
+    let mut command = fixture.command(
+        "a",
+        &["hold".into(), action("read", file.display()), read(&folder)],
+    );
+    command.die_with_parent = false;
+    command.read_write_paths.push(folder);
+    let mut sandbox = fixture.start(command).await;
+    assert_eq!(sandbox.next(), "holding");
+    let saved = sandbox.child.saved().unwrap();
+    std::fs::write(&file, "of an earlier one").unwrap();
+    saved.save(&file).unwrap();
+    assert!(SavedSandbox::load(&file).unwrap().is_some());
+
+    drop(sandbox.stdin.take());
+    assert_eq!(sandbox.next(), DENIED);
+    assert_eq!(sandbox.next(), OK);
+    sandbox.finish().await;
 }
 
 /// How the program that started a sandbox goes away.

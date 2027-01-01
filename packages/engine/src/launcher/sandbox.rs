@@ -2,7 +2,7 @@ use std::{
     collections::HashMap,
     net::SocketAddr,
     path::{Path, PathBuf},
-    sync::{Arc, LazyLock},
+    sync::{Arc, LazyLock, Weak},
 };
 
 use crate::state::instances::adapters::sqlite::content_rows;
@@ -12,7 +12,7 @@ use crate::state::{
 use copal_install::meta::minecraft::{LoggingConfiguration, LoggingSide};
 use copal_install::version::ResolvedVersion as VersionInfo;
 use copal_sandbox::{
-    LocalPrograms, PathRule, SandboxStdio,
+    LocalPrograms, PathRule, ResumedSandbox, SandboxStdio, SavedSandbox,
     api::{SandboxApiChild, SandboxApiLauncher, SandboxApiService},
     minecraft::{MinecraftCommand, MinecraftLoggingConfig},
 };
@@ -71,6 +71,64 @@ pub(super) fn prepare_session(
         access_token: child.get_dummy_access_token().to_string(),
         child: Some(child),
     })
+}
+
+/// Keeps what the next start of this program needs to look after the sandbox of a game.
+pub(crate) async fn keep(
+    saved: &SavedSandbox,
+    file: PathBuf,
+) -> crate::Result<()> {
+    let saved = saved.clone();
+    tokio::task::spawn_blocking(move || saved.save(&file)).await?
+}
+
+/// Looks after the sandbox of a game that an earlier start of this program left running, for as long as
+/// the result is kept. `None` for a game without a sandbox.
+pub(crate) async fn resume(
+    file: PathBuf,
+    engine: &Weak<Engine>,
+) -> crate::Result<Option<ResumedSandbox>> {
+    let saved = tokio::task::spawn_blocking(move || SavedSandbox::load(&file))
+        .await??;
+    let Some(saved) = saved else {
+        return Ok(None);
+    };
+    let resumed = saved.resume(SERVICE.clone())?;
+    if let Some(account) = saved.account()
+        && let Some(engine) = engine.upgrade()
+    {
+        match engine.hooks().minecraft_token(account).await {
+            Ok(Some(token)) => {
+                LOGIN_HANDLER.sessions.lock().insert(account, token.into());
+            }
+            Ok(None) => tracing::warn!(
+                "The account of a running game is no longer signed in"
+            ),
+            Err(error) => tracing::warn!(
+                "Failed to sign in the account of a running game: {error:#}"
+            ),
+        }
+    }
+    Ok(Some(resumed))
+}
+
+/// Cleans up after the sandbox of a game that has ended. Fails when the game turns out to still run,
+/// and keeps what the next try needs.
+pub(crate) async fn forget(file: PathBuf) -> crate::Result<()> {
+    tokio::task::spawn_blocking(move || {
+        match SavedSandbox::load(&file) {
+            Ok(Some(saved)) => saved.clean_up()?,
+            Ok(None) => return Ok(()),
+            Err(error) => {
+                tracing::warn!("Cannot read {}: {error:#}", file.display());
+            }
+        }
+        if let Err(error) = std::fs::remove_file(&file) {
+            tracing::warn!("Failed to delete {}: {error}", file.display());
+        }
+        Ok(())
+    })
+    .await?
 }
 
 /// Whether a launch should run in the sandbox under `settings`.
@@ -282,6 +340,7 @@ pub(super) fn prepare_command(
         .map(|(key, value)| (key.into(), value.into()))
         .collect();
     command.stdin = SandboxStdio::Null;
+    command.die_with_parent = false;
     Ok(command)
 }
 
@@ -376,7 +435,8 @@ pub(crate) mod tests {
                 jvm_args: Vec::new(),
                 game_args: Vec::new(),
                 granted_paths: GrantedPaths::default(),
-                allow_network: false,
+                // Only Windows can ask a game without it to close.
+                allow_network: !cfg!(windows),
             },
             &[],
         )

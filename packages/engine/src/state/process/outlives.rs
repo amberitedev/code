@@ -1,6 +1,7 @@
 //! Games that go on when the program that started them ends. A small Java program is the game, and
 //! this test program, started once more, is the one that ends.
 
+use std::io;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Arc;
@@ -8,21 +9,27 @@ use std::time::Duration;
 
 use futures::StreamExt;
 use rsfx::Fiber;
-use tokio::sync::oneshot;
+use tokio::sync::{mpsc, oneshot};
+use uuid::Uuid;
 
 use super::{GameRow, ProcessMetadata, Stop};
+use crate::access::BoxFuture;
 use crate::launcher::command_for;
-use crate::state::Engine;
 use crate::state::tests::{add_instance, config, engine};
+use crate::state::{Engine, InstanceHooks};
 use crate::util::rpc::{RpcServer, RpcServerBuilder};
 
 /// The data folder of the program that ends.
 const OWNER: &str = "AMBERITE_TEST_GAME_OWNER";
 /// Has that program end before it tells Java to start the game.
 const EARLY: &str = "AMBERITE_TEST_ENDS_EARLY";
+/// Has the game run in the sandbox.
+const SANDBOXED: &str = "AMBERITE_TEST_SANDBOXED";
 
-/// Prints what a test puts in `say`, and takes a moment to save when it is asked to close.
+/// Does what a test puts in `say`, or prints it, and takes a moment to save when it is asked to close.
 const GAME: &str = r#"
+import java.io.*;
+import java.net.*;
 import java.nio.file.*;
 
 public class Game {
@@ -44,10 +51,33 @@ public class Game {
                 if (text.equals("quit")) System.exit(0);
                 if (!text.isEmpty()) {
                     Files.delete(say);
-                    System.out.println(text);
+                    System.out.println(answer(text));
                 }
             }
             Thread.sleep(20);
+        }
+    }
+
+    static String answer(String text) {
+        try {
+            if (text.startsWith("read ")) {
+                Files.readAllBytes(Paths.get(text.substring(5)));
+                return "could read it";
+            }
+            return text.equals("ask the launcher") ? "launcher: " + ask() : text;
+        } catch (IOException error) {
+            return "failed: " + text;
+        }
+    }
+
+    /// A request without content, which only who knows this game finds wrong.
+    static String ask() throws IOException {
+        URI launcher = URI.create("http://" + System.getProperty("modrinth.sandboxagent.address"));
+        String request = "POST /sandboxapi/open-uri HTTP/1.1\r\nAuthorization: Bearer "
+            + System.getProperty("modrinth.sandboxagent.secret") + "\r\n\r\n";
+        try (Socket socket = new Socket(launcher.getHost(), launcher.getPort())) {
+            socket.getOutputStream().write(request.getBytes());
+            return new BufferedReader(new InputStreamReader(socket.getInputStream())).readLine();
         }
     }
 }
@@ -126,7 +156,8 @@ async fn owner() {
     let engine = engine(PathBuf::from(dir)).await;
     add_instance(&engine, "local:a", "a").await;
     let early = std::env::var_os(EARLY).is_some();
-    start(&engine, false, async |_, rpc_server| {
+    let sandboxed = std::env::var_os(SANDBOXED).is_some();
+    start(&engine, sandboxed, async |_, rpc_server| {
         if early {
             // Java has connected once it answers, and waits for us from then on.
             rpc_server
@@ -144,13 +175,21 @@ async fn owner() {
 /// Has another program start a game in `dir`, and returns when that program has ended and nobody
 /// writes to its output anymore.
 async fn leave_a_game(dir: &Path, early: bool) {
+    leave(dir, early.then_some(EARLY)).await;
+}
+
+async fn leave_a_sandboxed_game(dir: &Path) {
+    leave(dir, Some(SANDBOXED)).await;
+}
+
+async fn leave(dir: &Path, how: Option<&str>) {
     let mut owner =
         tokio::process::Command::new(std::env::current_exe().unwrap());
     owner
         .args(["--exact", "state::process::outlives::owner", "--nocapture"])
         .env(OWNER, dir);
-    if early {
-        owner.env(EARLY, "1");
+    if let Some(how) = how {
+        owner.env(how, "1");
     }
     let ended = tokio::time::timeout(Duration::from_secs(60), owner.output())
         .await
@@ -495,15 +534,191 @@ async fn a_launch_goes_on_when_nobody_waits_for_it() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn closing_every_game_waits_until_they_have_saved() {
+    let dir = tempfile::tempdir().unwrap();
+    let dir = dir.path();
+    let engine = engine(dir.to_owned()).await;
+    add_instance(&engine, "local:a", "a").await;
+    start(&engine, false, async |_, _| Ok(())).await.unwrap();
+    printed(&engine, "game started").await;
+
+    let closed = engine.process_manager.close_all();
+    tokio::time::timeout(Duration::from_secs(60), closed)
+        .await
+        .expect("the game never closed");
+    assert!(instance(dir).join("saved").exists());
+    assert!(!engine.process_manager.is_running("local:a"));
+}
+
+/// Bubblewrap cannot give a sandbox something in `/tmp`.
+fn sandbox_dir() -> tempfile::TempDir {
+    if cfg!(target_os = "linux") {
+        let program = std::env::current_exe().unwrap();
+        tempfile::tempdir_in(program.parent().unwrap()).unwrap()
+    } else {
+        tempfile::tempdir().unwrap()
+    }
+}
+
+/// The App with its accounts, which says which one it was asked for.
+struct Accounts(mpsc::UnboundedSender<Uuid>);
+
+impl InstanceHooks for Accounts {
+    fn minecraft_token<'a>(
+        &'a self,
+        account: Uuid,
+    ) -> BoxFuture<'a, crate::Result<Option<String>>> {
+        self.0.send(account).unwrap();
+        Box::pin(async { Ok(Some("token".to_owned())) })
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
 #[cfg_attr(target_os = "linux", ignore = "needs Bubblewrap")]
 async fn a_sandboxed_game_starts() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = sandbox_dir();
     let engine = engine(dir.path().to_owned()).await;
     add_instance(&engine, "local:a", "a").await;
     start(&engine, true, async |_, _| Ok(())).await.unwrap();
     printed(&engine, "game started").await;
     assert!(engine.process_manager.is_running("local:a"));
+    let kept = engine.directories.sandbox_file("local:a");
+    assert!(kept.exists());
 
     engine.process_manager.stop("local:a", true).await.unwrap();
     games(&engine, <[_]>::is_empty).await;
+    assert!(!kept.exists());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[cfg_attr(target_os = "linux", ignore = "needs Bubblewrap")]
+async fn a_sandboxed_game_that_cannot_start_leaves_nothing() {
+    let dir = sandbox_dir();
+    let engine = engine(dir.path().to_owned()).await;
+    add_instance(&engine, "local:a", "a").await;
+    let kept = engine.directories.sandbox_file("local:a");
+    start(&engine, true, async |_, _| {
+        assert!(kept.exists());
+        anyhow::bail!("no luck")
+    })
+    .await
+    .unwrap_err();
+    assert!(!kept.exists());
+    assert!(!engine.process_manager.is_running("local:a"));
+    assert!(GameRow::all(&engine.pool).await.unwrap().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[cfg_attr(target_os = "linux", ignore = "needs Bubblewrap")]
+async fn a_sandboxed_game_that_kept_running_is_a_normal_one_again() {
+    let dir = sandbox_dir();
+    let dir = dir.path();
+    leave_a_sandboxed_game(dir).await;
+
+    let (asked, mut accounts) = mpsc::unbounded_channel();
+    let mut config = config(dir.to_owned()).await;
+    config.hooks = Some(Arc::new(Accounts(asked)));
+    let engine = Engine::new(config).await.unwrap();
+    let game = games(&engine, |games| games.len() == 1).await.remove(0);
+    assert_eq!(game.stop, Stop::Ask);
+    printed(&engine, "game started").await;
+
+    // It is asked for once the sandbox can ask us again.
+    let account =
+        tokio::time::timeout(Duration::from_secs(60), accounts.recv());
+    assert_eq!(account.await.unwrap(), Some(Uuid::nil()));
+    say(dir, "ask the launcher");
+    printed(&engine, "launcher: HTTP/1.1 400").await;
+    let kept = engine.directories.sandbox_file("local:a");
+    say(
+        dir,
+        &format!("read {}", instance(dir).join("Game.java").display()),
+    );
+    printed(&engine, "could read it").await;
+    let of_another = engine.directories.sandbox_file("local:b");
+    std::fs::copy(&kept, &of_another).unwrap();
+    for file in [&kept, &of_another] {
+        let read = format!("read {}", file.display());
+        say(dir, &read);
+        printed(&engine, &format!("failed: {read}")).await;
+    }
+
+    engine.process_manager.stop("local:a", false).await.unwrap();
+    games(&engine, <[_]>::is_empty).await;
+    assert!(instance(dir).join("saved").exists());
+    assert!(!kept.exists());
+    assert!(GameRow::all(&engine.pool).await.unwrap().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[cfg_attr(target_os = "linux", ignore = "needs Bubblewrap")]
+async fn a_sandboxed_game_that_ended_meanwhile_is_cleaned_up() {
+    let dir = sandbox_dir();
+    let dir = dir.path();
+    leave_a_sandboxed_game(dir).await;
+    let run_folder = crate::state::dirs::run_folder(dir, "local:a");
+    let server = copal_run::Server::find(&run_folder).await.unwrap().unwrap();
+    let kept = run_folder.with_added_extension("sandbox.json");
+    let saved: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&kept).unwrap()).unwrap();
+    // Windows leaves no files behind, and elsewhere a game always does.
+    let leftovers: Vec<PathBuf> =
+        serde_json::from_value(saved["leftovers"].clone()).unwrap();
+    assert_eq!(leftovers.is_empty(), cfg!(windows));
+    say(dir, "quit");
+    ended(server.pid()).await;
+
+    let engine = engine(dir.to_owned()).await;
+    assert!(!engine.process_manager.is_running("local:a"));
+    for path in leftovers.iter().chain([&kept]) {
+        let gone = std::fs::symlink_metadata(path).unwrap_err();
+        assert_eq!(gone.kind(), io::ErrorKind::NotFound, "{path:?}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[cfg_attr(target_os = "linux", ignore = "needs Bubblewrap")]
+async fn a_sandboxed_game_goes_on_when_its_file_is_broken() {
+    let dir = sandbox_dir();
+    let dir = dir.path();
+    leave_a_sandboxed_game(dir).await;
+    let run_folder = crate::state::dirs::run_folder(dir, "local:a");
+    let kept = run_folder.with_added_extension("sandbox.json");
+    assert!(kept.exists());
+    std::fs::write(&kept, "broken").unwrap();
+
+    let engine = engine(dir.to_owned()).await;
+    games(&engine, |games| games.len() == 1).await;
+    say(dir, "printed now");
+    printed(&engine, "printed now").await;
+
+    engine.process_manager.stop("local:a", false).await.unwrap();
+    games(&engine, <[_]>::is_empty).await;
+    assert!(instance(dir).join("saved").exists());
+    assert!(!kept.exists());
+}
+
+/// On other systems its leftovers go, and nothing happens to the game.
+#[cfg(windows)]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_sandboxed_game_that_seems_to_have_ended_is_not_killed() {
+    let dir = sandbox_dir();
+    let dir = dir.path();
+    leave_a_sandboxed_game(dir).await;
+    let run_folder = crate::state::dirs::run_folder(dir, "local:a");
+    let server = copal_run::Server::find(&run_folder).await.unwrap().unwrap();
+    let process = run_folder.join("process");
+    let hidden = run_folder.join("hidden");
+    std::fs::rename(&process, &hidden).unwrap();
+
+    let engine = engine(dir.to_owned()).await;
+    assert!(engine.process_manager.get_all().is_empty());
+    assert!(engine.process_manager.is_running("local:a"));
+    assert!(server.is_running().unwrap());
+
+    std::fs::rename(&hidden, &process).unwrap();
+    games(&engine, |games| games.len() == 1).await;
+    engine.process_manager.stop("local:a", false).await.unwrap();
+    games(&engine, <[_]>::is_empty).await;
+    assert!(instance(dir).join("saved").exists());
 }

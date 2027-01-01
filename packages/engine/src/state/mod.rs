@@ -22,6 +22,7 @@ use copal_sandbox::SandboxEnv;
 use std::path::PathBuf;
 use std::sync::Arc;
 use tokio::sync::{Mutex, Semaphore};
+use uuid::Uuid;
 
 use crate::self_hosted::accounts::AccountEndpoints;
 use crate::state::instances::watcher::FileWatcher;
@@ -131,6 +132,15 @@ pub trait InstanceHooks: Send + Sync {
         _engine: &'a Engine,
     ) -> BoxFuture<'a, ()> {
         Box::pin(async {})
+    }
+
+    /// The access token of a Minecraft account, for a game in the sandbox that an earlier start of this
+    /// program left running.
+    fn minecraft_token<'a>(
+        &'a self,
+        _account: Uuid,
+    ) -> BoxFuture<'a, crate::Result<Option<String>>> {
+        Box::pin(async { Ok(None) })
     }
 
     /// `copy` was made as a duplicate of `source`, whose files it gets next. A copy that stopped

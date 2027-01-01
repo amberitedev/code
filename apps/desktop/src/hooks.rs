@@ -16,7 +16,9 @@ use engine::{
 };
 use quartz_nbt::NbtCompound;
 use sync::SyncedOptions;
+use uuid::Uuid;
 
+use crate::accounts::state::Credentials;
 use crate::state::DesktopState;
 
 rsfx::import!({ ContentRow } from "@amberite/contracts/engine");
@@ -73,6 +75,17 @@ impl InstanceHooks for DesktopHooks {
         engine: &'a Engine,
     ) -> BoxFuture<'a, ()> {
         Box::pin(crate::sandbox::ask_for_this_computer(engine))
+    }
+
+    fn minecraft_token<'a>(
+        &'a self,
+        account: Uuid,
+    ) -> BoxFuture<'a, engine::Result<Option<String>>> {
+        Box::pin(async move {
+            let account =
+                Credentials::renewed(account, &self.state.accounts).await?;
+            Ok(account.map(|account| account.access_token))
+        })
     }
 
     fn after_pack_update<'a>(

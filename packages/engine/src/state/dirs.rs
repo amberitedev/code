@@ -222,6 +222,13 @@ impl DirectoryInfo {
         run_folder(&self.config_dir, instance_id)
     }
 
+    /// What the next start of this program needs for the sandbox of the instance's game. Not in the run
+    /// folder, as the game gets parts of that.
+    pub fn sandbox_file(&self, instance_id: &str) -> PathBuf {
+        self.run_folder(instance_id)
+            .with_added_extension("sandbox.json")
+    }
+
     #[inline]
     pub fn synced_options_dir(&self) -> PathBuf {
         self.config_dir.join(SYNCED_OPTIONS_FOLDER_NAME)

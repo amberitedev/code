@@ -387,6 +387,15 @@ impl Default for SandboxCommand {
     }
 }
 
+impl SandboxCommand {
+    /// (Windows only) The SID that only sandboxes with its [`label`](Self::label) have, such as for a
+    /// pipe that no other one may open.
+    #[cfg(windows)]
+    pub fn sid(&self) -> Result<String> {
+        backend::sid(self)
+    }
+}
+
 /// See [`SandboxCommand::repair`].
 pub type Repair =
     Box<dyn Fn(Vec<PathBuf>) -> BoxFuture<'static, Result<()>> + Send + Sync>;

@@ -35,7 +35,9 @@ mod unix;
 mod windows;
 
 #[cfg(windows)]
-pub(crate) use windows::{Helpers, SavedAppContainer};
+pub(crate) use windows::{
+    Helpers, SavedAppContainer, appcontainer::sid, lock::create_private,
+};
 
 /// What runs in this program for a sandbox.
 #[cfg(not(windows))]
@@ -98,6 +100,18 @@ pub(crate) fn resume(
         let _ = saved;
         anyhow::bail!("this build has no OS sandbox")
     }
+}
+
+/// A new file that only the person running this program can open, and no sandbox.
+#[cfg(unix)]
+pub(crate) fn create_private(path: &Path) -> Result<std::fs::File> {
+    use std::os::unix::fs::OpenOptionsExt;
+
+    Ok(std::fs::File::options()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(path)?)
 }
 
 /// Where the program that starts sandboxes runs.

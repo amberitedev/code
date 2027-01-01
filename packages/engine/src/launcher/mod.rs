@@ -25,7 +25,7 @@ pub(crate) mod hooks;
 #[cfg(windows)]
 pub(crate) mod repair;
 
-mod sandbox;
+pub(crate) mod sandbox;
 pub(crate) use sandbox::SANDBOX_NAME;
 #[cfg(test)]
 pub(crate) use sandbox::tests::command_for;
