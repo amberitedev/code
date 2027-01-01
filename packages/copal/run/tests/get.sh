@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Downloads servers for tests/servers.rs on Linux and macOS, and a game for tests/game.rs on Linux:
+# Downloads servers for tests/servers.rs, and a game for tests/game.rs on Linux:
 #   tests/get.sh <folder> vanilla-1.21.11 paper-1.21.1 fabric-1.21.1 neoforge-21.1 forge-1.7.10 game-1.21.1
 # Running them means that you accept https://aka.ms/MinecraftEULA. Finds Java in the JAVA_HOME_21_X64
 # and such that actions/setup-java sets.
@@ -9,6 +9,9 @@ folder=$1
 shift
 
 get() { curl -fsSL --retry 3 -A copal-run-tests "$@"; }
+
+# On Windows it ends its lines with a CR too.
+jq() { command jq "$@" | tr -d '\r'; }
 
 java_for() {
   local home
@@ -62,7 +65,9 @@ for name in "$@"; do
     full=$(get "$versions" | jq -er --arg start "$version." '[.versions[] | select(startswith($start))] | last')
     get -o installer.jar "https://maven.neoforged.net/releases/net/neoforged/neoforge/$full/neoforge-$full-installer.jar"
     "$(java_for 21)" -jar installer.jar --installServer >installer.txt
-    launch 21 -Xmx1G "@libraries/net/neoforged/neoforge/$full/unix_args.txt" nogui
+    system=unix
+    [ "${OS:-}" != Windows_NT ] || system=win
+    launch 21 -Xmx1G "@libraries/net/neoforged/neoforge/$full/${system}_args.txt" nogui
   elif [ "$kind" = forge ]; then
     # Up to 1.12.2, which starts from one jar.
     full=$version-$(get https://files.minecraftforge.net/net/minecraftforge/forge/promotions_slim.json |

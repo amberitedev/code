@@ -3,15 +3,18 @@
 use std::{
     ffi::OsStr,
     io::{BufReader, Read, Write},
-    net::{Ipv4Addr, SocketAddr, TcpListener},
+    net::{Ipv4Addr, SocketAddr, SocketAddrV4, TcpListener},
     os::windows::{
         io::{AsRawHandle, OwnedHandle},
         process::CommandExt,
     },
     path::{Path, PathBuf},
     process::{Command, Stdio},
+    time::Duration,
 };
 
+use copal_run::{End, Event, Server, Start, State, ping::Ping};
+use futures::StreamExt;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use windows::{
     Win32::{
@@ -511,6 +514,120 @@ async fn java_reaches_only_the_service_of_the_next_run() {
     wait_for_the_end_of(&process);
     drop(resumed);
     saved.resume(service()).unwrap_err();
+}
+
+/// What we give a server is all it needs, and nothing of it reaches us over 127.0.0.1. Each folder in
+/// `COPAL_RUN_SERVERS` is a server, as copal-run's `tests/get.sh` makes them.
+#[cfg_attr(windows, ignore = "needs Minecraft servers")]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_minecraft_server_runs_in_one() {
+    let servers = std::env::var_os("COPAL_RUN_SERVERS")
+        .expect("COPAL_RUN_SERVERS is set");
+    let mut tried = 0;
+    for folder in std::fs::read_dir(servers).unwrap() {
+        let folder = folder.unwrap().path();
+        println!("{}", folder.display());
+        let plays = minecraft_server(&folder);
+        tokio::time::timeout(Duration::from_mins(5), plays)
+            .await
+            .unwrap();
+        tried += 1;
+    }
+    assert_ne!(tried, 0);
+}
+
+async fn minecraft_server(folder: &Path) {
+    let fixture = Fixture::new();
+    let run_folder = fixture.dir.path().join("run");
+    // Not 127.0.0.1, which the relay has with the same port when a player has to find it.
+    let here = Ipv4Addr::new(127, 0, 0, 2);
+    let free = TcpListener::bind((here, 0)).unwrap();
+    let port = free.local_addr().unwrap().port();
+    drop(free);
+    std::fs::write(folder.join("eula.txt"), "eula=true\n").unwrap();
+    std::fs::write(
+        folder.join("server.properties"),
+        format!(
+            "server-ip={here}\nserver-port={port}\nonline-mode=false\n\
+             level-type=flat\nview-distance=3\n"
+        ),
+    )
+    .unwrap();
+    let launch = std::fs::read_to_string(folder.join("launch.txt")).unwrap();
+    let mut launch = launch.lines();
+    let java = PathBuf::from(launch.next().unwrap()).with_extension("exe");
+
+    let mut command = fixture.command("server", &[]);
+    command.rules = SandboxRules::server();
+    command.extra_environment.clear();
+    command.is_jvm = true;
+    command.shared_read_only_paths =
+        vec![java.parent().unwrap().parent().unwrap().to_owned()];
+    command.stdin = SandboxStdio::Null;
+    let start = Start::new(&java, folder, &run_folder)
+        .args(launch)
+        .sandbox(command.sid().unwrap());
+    let env = SandboxEnv::without_desktop(None).await.unwrap();
+    let runtime = tokio::runtime::Handle::current();
+    let (give, child) = std::sync::mpsc::channel();
+    let server = start
+        .start_with(move |launch| {
+            command.executable = launch.java;
+            command.args = launch.args.into_iter().map(Into::into).collect();
+            command.read_only_paths.push(launch.agent_folder);
+            command.read_write_paths =
+                vec![launch.folder.clone(), launch.java_folder];
+            command.working_directory = Some(launch.folder);
+            command.stdout = SandboxStdio::File(launch.output.try_clone()?);
+            command.stderr = SandboxStdio::File(launch.output);
+            let child = runtime
+                .block_on(env.spawn(command))
+                .map_err(|err| std::io::Error::other(format!("{err:#}")))?;
+            let process = child.id().unwrap();
+            give.send(child).unwrap();
+            Ok(process)
+        })
+        .await
+        .unwrap();
+    // Dropping it ends the server, also when something below fails.
+    let mut child = child.recv().unwrap();
+
+    let said = || std::fs::read_to_string(server.output()).unwrap();
+    let mut events = loop {
+        // Gives it some seconds each time.
+        match server.events().await {
+            Ok(events) => break events,
+            Err(err) => {
+                assert!(server.is_running().unwrap(), "{err}: {}", said());
+            }
+        }
+    };
+    if server.state().await.unwrap() != State::Ready {
+        while let Some(event) = events.next().await
+            && event != Event::State(State::Ready)
+        {}
+    }
+    let players = server.run("list").await;
+    let players = players.unwrap_or_else(|err| panic!("{err}: {}", said()));
+    assert!(players.contains("There are 0"), "{players}");
+
+    // A player of this computer, who cannot reach a sandbox by themselves.
+    let public = tokio::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0));
+    let public = public.await.unwrap();
+    let ping = Ping::new("127.0.0.1", public.local_addr().unwrap().port());
+    let bring_in = async {
+        let (player, real) = public.accept().await.unwrap();
+        let minecraft = SocketAddrV4::new(here, port);
+        server.bring_in(player, real.ip(), minecraft, b"key").await
+    };
+    let (status, _) = tokio::join!(ping.send(), bring_in);
+    assert!(status.unwrap().version.is_some());
+
+    server.stop().await.unwrap();
+    child.wait().await.unwrap();
+    let end = Server::ended(&run_folder).await.unwrap();
+    assert_eq!(end, Some(End::Stopped), "{}", said());
+    assert!(folder.join("world").join("level.dat").exists());
 }
 
 fn wait_for_the_end_of(process: &OwnedHandle) {
