@@ -581,7 +581,7 @@ async fn keep_in_backup(
     on_disk(staging_dir, moved).await?;
     if !recorded.is_empty() || !gone.is_empty() || !added.is_empty() {
         for (id, path) in recorded {
-            let hashes = crate::state::content_store::hash_file(
+            let hashes = crate::state::content_store::hash_changed_file(
                 &backup_path.join(&path),
             )
             .await?;
@@ -612,7 +612,7 @@ enum Held {
     Stored(String),
 }
 
-/// The files at `path` in the instance: itself, or those in it when it is a folder.
+/// The files and links at `path` in the instance: itself, or those in it when it is a folder.
 async fn files_at(
     instance_path: &Path,
     path: &str,
@@ -620,16 +620,18 @@ async fn files_at(
     let root = instance_path.join(path);
     match symlink_metadata(&root).await? {
         None => return Ok(Vec::new()),
-        Some(metadata) if !metadata.is_dir() => {
+        Some(metadata) if metadata.is_dir() => {}
+        Some(metadata) if metadata.is_file() || metadata.is_symlink() => {
             return Ok(vec![path.to_owned()]);
         }
-        Some(_) => {}
+        Some(_) => return Ok(Vec::new()),
     }
     let mut files = Vec::new();
     let mut walker = WalkDir::new(&root);
     while let Some(entry) = walker.next().await {
         let entry = entry.map_err(std::io::Error::other)?;
-        if entry.file_type().await?.is_dir() {
+        let file_type = entry.file_type().await?;
+        if !file_type.is_file() && !file_type.is_symlink() {
             continue;
         }
         let inner = entry
@@ -776,7 +778,9 @@ pub(crate) async fn restore_instance_update(
                 ))?;
             let path = backup_path
                 .join(crate::state::content_store::content_file_path(file));
-            if crate::state::content_store::hash_file(&path).await?.sha512
+            if crate::state::content_store::hash_changed_file(&path)
+                .await?
+                .sha512
                 != *sha512
             {
                 bail!(ErrorKind::InputError(
@@ -1172,7 +1176,7 @@ async fn remove_path(path: &Path) -> crate::Result<()> {
     Ok(())
 }
 
-/// Copies a file, folder or symlink. Missing paths are skipped.
+/// Copies a file, folder or symlink. Missing paths are skipped, and so is a pipe.
 async fn copy_path(
     source: &Path,
     target: &Path,
@@ -1186,16 +1190,22 @@ async fn copy_path(
         Some(metadata) if metadata.is_dir() => {
             copy_directory(source, target, skipped, io_semaphore).await
         }
-        Some(metadata) => {
-            // A server can leave one that takes no room on disk, until it is copied.
-            copal_files::can_be_hashed(
-                metadata.len(),
-                &source.to_string_lossy(),
-            )?;
-            crate::util::fetch::copy(source, target, io_semaphore).await
+        Some(metadata) if metadata.is_file() => {
+            copy_file(source, target, &metadata, io_semaphore).await
         }
-        None => Ok(()),
+        Some(_) | None => Ok(()),
     }
+}
+
+/// A server can leave a file that takes no room on disk until it is copied, so a huge one is refused.
+async fn copy_file(
+    source: &Path,
+    target: &Path,
+    metadata: &std::fs::Metadata,
+    io_semaphore: &IoSemaphore,
+) -> crate::Result<()> {
+    copal_files::can_be_hashed(metadata.len(), &source.to_string_lossy())?;
+    crate::util::fetch::copy(source, target, io_semaphore).await
 }
 
 async fn copy_directory(
@@ -1225,7 +1235,8 @@ async fn copy_directory(
         if file_type.is_dir() {
             create_directory_like(&entry_path, &target_path).await?;
         } else if file_type.is_file() {
-            crate::util::fetch::copy(&entry_path, &target_path, io_semaphore)
+            let metadata = entry.metadata().await?;
+            copy_file(&entry_path, &target_path, &metadata, io_semaphore)
                 .await?;
         } else if file_type.is_symlink() {
             copy_symlink(&entry_path, &target_path).await?;
