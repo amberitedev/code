@@ -90,6 +90,7 @@ The backends only translate the rules. Each one names every rule, so a new one d
 
 - Windows can't keep a sandbox from the `desktop`, and `this_computer` needs a permission. See below.
 - Linux can't tell `internet` from `this_computer`, so a start with only one of them fails.
+- macOS can't keep a program with `internet` from `this_computer` when it writes the address as `::ffff:127.0.0.1`, as Java does. Only a rule against all of IPv6 would.
 
 # One sandbox cannot reach another
 

@@ -664,9 +664,8 @@ async fn java_reaches_only_the_local_programs_it_is_given() {
         .into();
         command.rules.internet = internet;
         command.rules.desktop = internet;
-        // Linux can't tell them apart.
-        command.rules.this_computer = internet && cfg!(target_os = "linux");
-        let reaches_all = command.rules.this_computer;
+        // As a game has it. No system but Windows really keeps them apart for Java.
+        command.rules.this_computer = internet;
         let mut sandbox = fixture.start(command).await;
         _ = sandbox.next();
         std::io::Write::write_all(sandbox.stdin.as_mut().unwrap(), b"\n")
@@ -675,7 +674,7 @@ async fn java_reaches_only_the_local_programs_it_is_given() {
             let answer = format!("{name}{}", " heard hello".repeat(LONG));
             assert!(sandbox.next() == answer, "all of what {name} says");
         }
-        assert_eq!(sandbox.next().starts_with("other"), reaches_all);
+        assert_eq!(sandbox.next().starts_with("other"), internet);
         sandbox.finish().await;
     }
 }

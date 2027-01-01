@@ -101,6 +101,12 @@ fn spawn(
         let mut java_temp_argument = OsString::from("-Djava.io.tmpdir=");
         java_temp_argument.push(&temp_path);
         command.args.insert(0, java_temp_argument.into());
+        if !internet {
+            // Java says `::ffff:127.0.0.1` otherwise, which `localhost` in a rule is not.
+            command
+                .args
+                .insert(0, "-Djava.net.preferIPv4Stack=true".into());
+        }
     }
 
     let environment = command.take_environment();
