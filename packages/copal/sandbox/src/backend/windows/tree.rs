@@ -210,8 +210,12 @@ mod tests {
             .output()
             .unwrap();
         assert!(linked.status.success(), "{linked:?}");
-        let found = unreachable(command(&fixture, &instance, &[])).await;
-        assert_eq!(found, plain(&[options, world]));
+        for keep_access in [vec![], vec![instance.clone()]] {
+            let mut command = command(&fixture, &instance, &[]);
+            command.keep_access = keep_access;
+            let found = unreachable(command).await;
+            assert_eq!(found, plain(&[options.clone(), world.clone()]));
+        }
 
         // Also when it is what was asked for itself, and once for one that no repair helped.
         let asked = Arc::new(Mutex::new(Vec::new()));
@@ -230,6 +234,15 @@ mod tests {
 
     #[tokio::test]
     async fn a_sandbox_uses_the_files_that_were_renewed_for_it() {
+        use_renewed_files(false).await;
+    }
+
+    #[tokio::test]
+    async fn a_sandbox_that_keeps_its_access_uses_renewed_files_too() {
+        use_renewed_files(true).await;
+    }
+
+    async fn use_renewed_files(keeps_access: bool) {
         let fixture = Fixture::new();
         let (instance, [world, level, region]) = instance(&fixture);
         let chunk = region.join("r.0.0.mca");
@@ -253,6 +266,9 @@ mod tests {
             .read_only_paths
             .append(&mut command.read_write_paths);
         command.read_write_paths.push(instance.join("saves"));
+        if keeps_access {
+            command.keep_access.push(instance.clone());
+        }
         let root = strip_verbatim_prefix(&instance.canonicalize().unwrap());
         command.repair = Some(Box::new(move |paths| {
             let root = root.clone();

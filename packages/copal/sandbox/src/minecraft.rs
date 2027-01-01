@@ -441,6 +441,7 @@ pub async fn setup_minecraft_command(
         label: minecraft.label,
         may_elevate: true,
         must_reach: Vec::new(),
+        keep_access: Vec::new(),
         repair: None,
         app_container_name: minecraft.app_container_name,
         app_container_description: "Sandbox for Minecraft".into(),

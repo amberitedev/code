@@ -59,6 +59,7 @@ pub(crate) mod appcontainer;
 mod desktop;
 mod drag_intercept;
 mod home;
+mod keep;
 mod localhost;
 mod lock;
 mod relay;
