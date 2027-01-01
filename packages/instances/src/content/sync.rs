@@ -15,6 +15,9 @@ use uuid::Uuid;
 
 use super::change::{ContentChange, ContentChangeResult, InstanceContent};
 
+/// How many files are read to find where one that is gone went. Mostly it is the first.
+const READ_PER_MISSING: usize = 4;
+
 impl ContentFiles {
     pub async fn sync_content_files(
         &self,
@@ -424,6 +427,9 @@ impl ContentFiles {
             &instance.path,
         )?;
         let mut renames = Vec::new();
+        // A game can make thousands of files as large as the one it removed, and everything waits
+        // while we read them.
+        let mut may_read = missing.len() * READ_PER_MISSING;
         for candidate in &scanned {
             if candidate.is_symlink
                 || candidate.has_linked_parent
@@ -439,7 +445,10 @@ impl ContentFiles {
                 file.relative_path == canonical
                     || file.relative_path == candidate.relative_path
             });
-            if target.is_some_and(|file| file.relative_path != canonical) {
+            if target.is_some_and(|file| {
+                file.relative_path != canonical
+                    || bindings.contains_key(&file.id)
+            }) {
                 continue;
             }
             let possible = missing
@@ -456,6 +465,10 @@ impl ContentFiles {
             if possible.is_empty() {
                 continue;
             }
+            let Some(left) = may_read.checked_sub(1) else {
+                break;
+            };
+            may_read = left;
             let place = self
                 .content_store
                 .instance_place(&instance.path, &candidate.relative_path)
@@ -472,9 +485,6 @@ impl ContentFiles {
                 continue;
             }
             let (source, binding) = *matches[0];
-            if target.is_some_and(|target| bindings.contains_key(&target.id)) {
-                continue;
-            }
             renames.push((source, binding, candidate));
         }
         let mut changed = false;
@@ -724,8 +734,8 @@ impl ContentFiles {
                                     ..file.clone()
                                 },
                                 None => {
-                                    // Without a hash it came or changed since, which starts
-                                    // another sync, or it cannot be read.
+                                    // Without a hash it came or changed since, which the next
+                                    // sync sees, or it cannot be read.
                                     let Some((_, sha1)) = hashes
                                         .get(&addon.on_disk())
                                         .filter(|(size, _)| {

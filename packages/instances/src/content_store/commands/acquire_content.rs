@@ -63,7 +63,9 @@ impl ContentStore {
         if let Some(stored_file) = self.find_file_by_path(source).await? {
             return Ok(stored_file);
         }
-        self.store_open_file(File::open(source).await?).await
+        let file = File::open(source).await?;
+        let size = file.metadata().await?.len();
+        self.store_open_file(file, size).await
     }
 
     /// Like [`store_file`](Self::store_file), for a file of an instance.
@@ -72,15 +74,17 @@ impl ContentStore {
         place: &InstancePlace,
     ) -> Result<StoredFileHandle, StoreError> {
         let file = place.open().await?;
-        can_be_hashed(file.metadata()?.len(), &place.path)?;
-        self.store_open_file(File::from_std(file)).await
+        let size = file.metadata()?.len();
+        can_be_hashed(size, &place.path)?;
+        self.store_open_file(File::from_std(file), size).await
     }
 
     async fn store_open_file(
         &self,
         mut file: File,
+        size: u64,
     ) -> Result<StoredFileHandle, StoreError> {
-        let hashes = hash_open_file(&mut file).await?;
+        let hashes = hash_open_file(&mut file, size).await?;
         if let Some(stored_file) = self.lookup_replaceable(&hashes.sha512).await
         {
             return Ok(stored_file);
@@ -95,7 +99,8 @@ impl ContentStore {
         source: &Path,
     ) -> Result<StoredFileHandle, StoreError> {
         let mut file = File::open(source).await?;
-        let hashes = hash_open_file(&mut file).await?;
+        let size = file.metadata().await?.len();
+        let hashes = hash_open_file(&mut file, size).await?;
         self.add_file(file, &hashes).await
     }
 
@@ -144,9 +149,11 @@ impl ContentStore {
     }
 }
 
-/// Hashes the file as large as it is now, and goes back to its start.
-async fn hash_open_file(file: &mut File) -> std::io::Result<FileHashes> {
-    let size = file.metadata().await?.len();
+/// Hashes the file as large as it was when it was checked, and goes back to its start.
+async fn hash_open_file(
+    file: &mut File,
+    size: u64,
+) -> std::io::Result<FileHashes> {
     let now = (&mut *file).take(size);
     let hashes = copy_and_hash(now, &mut tokio::io::sink(), &|_| {}).await?;
     file.rewind().await?;
