@@ -31,7 +31,7 @@ import { Backend } from '../backend.ts'
 import { Cores } from '../core.ts'
 import { Desktop } from '../desktop.ts'
 import { Engine } from '../engine.ts'
-import { engineAt, feedKeys, Where } from '../instances.ts'
+import { CoreOffline, engineAt, feedKeys, Where } from '../instances.ts'
 import { Modrinth } from '../modrinth.ts'
 import { ManagedContentItem } from './content/InstanceContent.ts'
 
@@ -475,21 +475,26 @@ export class ShareHistory extends Query.StreamService<ShareHistory>()('sharing/S
 	args: { where: Where, instanceId: Schema.String },
 	reactivityKeys: ({ where }) => feedKeys(where),
 	success: Schema.Array(SharedInstanceHistoryEntry),
-	error: EngineError,
+	error: Schema.Union([EngineError, CoreOffline]),
 }) {
 	static readonly layer = this.toLayer(
 		Effect.map(
 			Effect.all([Engine, Cores]),
 			([engine, cores]) =>
 				({ where, instanceId }) =>
-					(where._tag === 'Local'
-						? engine.WatchSharedInstanceHistory({ instanceId })
+					where._tag === 'Local'
+						? engine
+								.WatchSharedInstanceHistory({ instanceId })
+								.pipe(Stream.catchTags({ RpcClientError: Stream.die }))
 						: Stream.unwrap(
 								Effect.map(cores.client(where.coreId), (core) =>
 									core.WatchSharedInstanceHistory({ instanceId }),
 								),
-							)
-					).pipe(Stream.catchTags({ RpcClientError: Stream.die })),
+							).pipe(
+								Stream.catchTags({
+									RpcClientError: () => Stream.fail(new CoreOffline({ coreId: where.coreId })),
+								}),
+							),
 		),
 	)
 }

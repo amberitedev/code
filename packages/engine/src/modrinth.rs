@@ -65,7 +65,7 @@ impl Modrinth {
             saved,
             "modrinth_files",
             FILES_FRESH_FOR,
-            Some(FILES_KEPT_FOR),
+            |_| Some(FILES_KEPT_FOR),
             {
                 let api = api.clone();
                 move |files| versions_of_files(api.clone(), files)

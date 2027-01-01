@@ -1,12 +1,18 @@
+import { Cores } from '@amberite/client-runtime/core'
+import { Engine } from '@amberite/client-runtime/engine'
+import { FileBusy } from '@amberite/contracts/engine'
 import { ProjectNotFound, type Version } from '@amberite/contracts/modrinth'
 import { FocusInputOnClick } from '@amberite/ui/components/base/inputs/Input'
 import { I18n } from '@amberite/ui/providers/i18n'
 import { NotificationChange, Notifications } from '@amberite/ui/providers/notifications'
+import * as Context from 'effect/Context'
 import * as DateTime from 'effect/DateTime'
 import * as Effect from 'effect/Effect'
+import * as Layer from 'effect/Layer'
+import type { Command } from 'effect/ui'
 import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing'
 import { Locator } from 'effect/ui/testing'
-import { it } from '@effect/vitest'
+import { expect, it } from '@effect/vitest'
 
 import { englishIntl } from '../../i18n.ts'
 import {
@@ -68,6 +74,35 @@ it.effect('switching a mod closes at the click, and the switch ends after the mo
 			.props((current) => ({ ...current, target: null }))
 			.resolve(SwitchVersion, { _tag: 'Switched' })
 			.emitted(SwitchVersionModalEvents.Settled({ paths: ['mods/sodium-2.jar'] })),
+	),
+)
+
+it.effect('a file the game on this computer holds asks to close Minecraft', () =>
+	Effect.gen(function* () {
+		const change = yield* SwitchVersion
+		const file = { projectPath: 'mods/sodium-2.jar', versionId: 'v1', title: 'Sodium' }
+		expect(yield* change({ ...at, ...file })).toEqual({
+			_tag: 'Failed',
+			reason: 'Close Minecraft to change Sodium.',
+		})
+	}).pipe(
+		Effect.provide(
+			SwitchVersion.layer.pipe(
+				Layer.provide(
+					Layer.mergeAll(
+						Layer.mock(Cores)({}),
+						Layer.mock(Engine)({
+							SwitchProjectVersion: (({ projectPath }: { readonly projectPath: string }) =>
+								Effect.fail(
+									new FileBusy({ path: projectPath, cause: 'held' }),
+								)) as Engine['Service']['SwitchProjectVersion'],
+						}),
+					),
+				),
+			),
+		),
+		// The handler uses none of the services a running App adds.
+		Effect.provideContext(Context.empty() as Context.Context<Command.FrameworkService>),
 	),
 )
 

@@ -1,3 +1,5 @@
+mod stopped;
+
 use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader};
 use std::process::{Command, Stdio};
@@ -20,12 +22,15 @@ use super::super::engine_rpcs::{
 };
 use super::{Ended, FakeModrinth, Host, config, failed, serve};
 use crate::Engine;
+use crate::api::metadata::GameVersions;
 use crate::api::pack::sandboxed_install::repair_server_pack;
 use crate::saved::Freshness;
 use crate::self_hosted::accounts::AccountEndpoints;
 use crate::state::instances::adapters::sqlite::instance_rows;
 use crate::state::tests::{add_instance, add_server, engine};
-use crate::state::{BackendSession, BackendSessionKind, ContentSourceKind};
+use crate::state::{
+    BackendSession, BackendSessionKind, ContentSourceKind, EngineConfig,
+};
 use crate::workflows::stub::{self, Install};
 use sharing::backend::fake::FakeBackend;
 
@@ -93,9 +98,8 @@ async fn watch_until(
             }
         }
     };
-    tokio::time::timeout(Duration::from_secs(30), wait)
-        .await
-        .expect("the runs reached the state in time");
+    let in_time = tokio::time::timeout(Duration::from_secs(30), wait).await;
+    assert!(in_time.is_ok(), "the runs still wait: {rows:#?}");
     rows
 }
 
@@ -928,10 +932,11 @@ async fn played_instance(engine: &Engine) -> std::path::PathBuf {
 async fn a_copy_that_did_not_finish_has_no_worlds_yet() {
     crate::install_crypto_provider();
     let dir = tempfile::tempdir().unwrap();
-    let engine = engine(dir.path().to_path_buf()).await;
-    let client = serve(Arc::clone(&engine), Arc::new(Host));
+    let config = config(dir.path().to_path_buf()).await;
     let api = FakeModrinth::default().serve().await;
-    minecraft_never_downloads(&engine, &api).await;
+    minecraft_never_downloads(&config, &api).await;
+    let engine = Engine::new(config).await.unwrap();
+    let client = serve(Arc::clone(&engine), Arc::new(Host));
     let world = played_instance(&engine).await;
 
     let copy = CopyInstance {
@@ -966,10 +971,12 @@ async fn a_finished_copy_has_its_worlds() {
 
     crate::install_crypto_provider();
     let dir = tempfile::tempdir().unwrap();
-    let engine = engine(dir.path().to_path_buf()).await;
-    let client = serve(Arc::clone(&engine), Arc::new(Host));
+    let config = config(dir.path().to_path_buf()).await;
     let files = FakeModrinth::default();
     let api = files.serve().await;
+    minecraft_at(&config, format!("{api}version")).await;
+    let engine = Engine::new(config).await.unwrap();
+    let client = serve(Arc::clone(&engine), Arc::new(Host));
     played_instance(&engine).await;
 
     // Another process writes it: a test that starts a program meanwhile would hold it open.
@@ -1010,7 +1017,6 @@ printf '%s\n' 'java.specification.version = 1.8' 'java.version = 1.8.0' 'os.arch
         "time": "2026-01-01T00:00:00Z", "releaseTime": "2026-01-01T00:00:00Z",
     });
     files.answer("/v2/version", 200, version);
-    minecraft_at(&engine, format!("{api}version")).await;
 
     let copy = CopyInstance {
         instance_id: "local:copied".into(),
@@ -1324,12 +1330,12 @@ fn pack_with(overrides: &[(&str, &str)]) -> Vec<u8> {
 }
 
 /// Installs of Minecraft 1.21.1 fail: `api` has no file for it.
-async fn minecraft_never_downloads(engine: &Engine, api: &str) {
-    minecraft_at(engine, format!("{api}none")).await;
+async fn minecraft_never_downloads(config: &EngineConfig, api: &str) {
+    minecraft_at(config, format!("{api}none")).await;
 }
 
 /// The only Minecraft is 1.21.1, whose version info is at `url`.
-async fn minecraft_at(engine: &Engine, url: String) {
+async fn minecraft_at(config: &EngineConfig, url: String) {
     let catalog = serde_json::from_value(serde_json::json!({
         "latest": { "release": "1.21.1", "snapshot": "1.21.1" },
         "versions": [{
@@ -1339,7 +1345,7 @@ async fn minecraft_at(engine: &Engine, url: String) {
         }],
     }))
     .unwrap();
-    engine.games.versions.save_minecraft(catalog).await;
+    GameVersions::save_minecraft_in(&config.db, catalog).await;
 }
 
 /// Modrinth at `api` has these packs, by version id.
@@ -1373,8 +1379,8 @@ async fn a_shares_new_pack_leaves_the_configs_the_share_has_its_own_of() {
     let api = modrinth.serve().await;
     let mut config = config(dir.path().to_path_buf()).await;
     config.modrinth_api = Some(api.clone());
+    minecraft_never_downloads(&config, &api).await;
     let engine = Engine::new(config).await.unwrap();
-    minecraft_never_downloads(&engine, &api).await;
     let pack =
         pack_with(&[("config/own.txt", "pack"), ("config/pack.txt", "pack")]);
     has_packs(&modrinth, &api, [("v2", pack)]);
@@ -1427,9 +1433,9 @@ async fn a_pack_update_its_retry_and_its_cancel_leave_played_worlds_alone() {
     let api = modrinth.serve().await;
     let mut config = config(dir.path().to_path_buf()).await;
     config.modrinth_api = Some(api.clone());
+    minecraft_never_downloads(&config, &api).await;
     let engine = Engine::new(config).await.unwrap();
     let client = serve(Arc::clone(&engine), Arc::new(Host));
-    minecraft_never_downloads(&engine, &api).await;
 
     let packs = [
         (
@@ -1561,10 +1567,11 @@ fn is_link(path: &std::path::Path) -> bool {
 async fn an_update_changes_nothing_behind_a_link() {
     crate::install_crypto_provider();
     let dir = tempfile::tempdir().unwrap();
-    let engine = engine(dir.path().to_path_buf()).await;
-    let client = serve(Arc::clone(&engine), Arc::new(Host));
+    let config = config(dir.path().to_path_buf()).await;
     let api = FakeModrinth::default().serve().await;
-    minecraft_never_downloads(&engine, &api).await;
+    minecraft_never_downloads(&config, &api).await;
+    let engine = Engine::new(config).await.unwrap();
+    let client = serve(Arc::clone(&engine), Arc::new(Host));
     let over = PackOver::new(&engine, dir.path(), "local:linked").await;
     let pack = pack_with(&[("config/pack.txt", "pack"), ("new.txt", "pack")]);
     std::fs::write(dir.path().join("New.mrpack"), pack).unwrap();
@@ -1632,10 +1639,11 @@ async fn an_update_changes_nothing_behind_a_link() {
 async fn an_update_a_file_is_in_the_way_of_is_cancelled() {
     crate::install_crypto_provider();
     let dir = tempfile::tempdir().unwrap();
-    let engine = engine(dir.path().to_path_buf()).await;
-    let client = serve(Arc::clone(&engine), Arc::new(Host));
+    let config = config(dir.path().to_path_buf()).await;
     let api = FakeModrinth::default().serve().await;
-    minecraft_never_downloads(&engine, &api).await;
+    minecraft_never_downloads(&config, &api).await;
+    let engine = Engine::new(config).await.unwrap();
+    let client = serve(Arc::clone(&engine), Arc::new(Host));
     let over = PackOver::new(&engine, dir.path(), "local:in-the-way").await;
     let pack = pack_with(&[("notes/pack.txt", "pack")]);
     std::fs::write(dir.path().join("New.mrpack"), pack).unwrap();

@@ -329,6 +329,23 @@ async fn access_decides_what_a_caller_sees() {
 }
 
 #[tokio::test]
+async fn an_instance_whose_files_stay_leaves_the_list() {
+    let dir = tempfile::tempdir().unwrap();
+    let (engine, client) = host(dir.path(), Side::Client).await;
+    let mut instances = client.stream(WatchInstances);
+    let rows = instances.next().await.unwrap().unwrap();
+    // A file in the folder's place cannot be removed as one.
+    let folder = engine.directories.instances_dir().join(&rows[0].path);
+    std::fs::remove_dir_all(&folder).ok();
+    std::fs::write(&folder, "").unwrap();
+
+    crate::api::instance::remove(&engine, "mine")
+        .await
+        .unwrap_err();
+    list_until(&mut instances, |rows| rows.is_empty()).await;
+}
+
+#[tokio::test]
 async fn the_instance_list_shows_a_game_s_play_time_once_it_exits() {
     let dir = tempfile::tempdir().unwrap();
     let (engine, client) = host(dir.path(), Side::Client).await;

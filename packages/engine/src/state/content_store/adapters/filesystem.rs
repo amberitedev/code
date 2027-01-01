@@ -74,6 +74,7 @@ pub(in crate::state::content_store) async fn move_instance_file(
         return Err(StoreError::DestinationExists);
     }
     // On this task: after a cancel another thread would still do it, while the undo runs.
+    crate::util::io::before_change();
     std::fs::rename(source, target)?;
     if let Some(source_parent) = source.parent() {
         sync_directory(source_parent).await?;
@@ -102,6 +103,7 @@ pub(crate) async fn remove_instance_file(
             "refusing to remove a directory as content",
         ));
     }
+    crate::util::io::before_change();
     #[cfg(windows)]
     if metadata.is_file() && metadata.permissions().readonly() {
         use std::os::windows::fs::OpenOptionsExt;

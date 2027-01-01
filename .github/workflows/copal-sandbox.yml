@@ -43,11 +43,20 @@ jobs:
         with:
           submodules: true
           persist-credentials: false
-      # Ubuntu keeps programs without a profile from making the namespaces that Bubblewrap needs.
+      # Ubuntu keeps programs without a profile from making the namespaces that Bubblewrap needs. From
+      # 26.04 its own Bubblewrap has one. First the test that we say so, with a copy that has none, then
+      # it is allowed for the other ones.
       - if: runner.os == 'Linux'
+        env:
+          COPAL_SANDBOX_TEST_FORBIDDEN_BY: AppArmor
         run: |
           sudo apt-get update
           sudo apt-get install -y bubblewrap xdg-dbus-proxy libseccomp-dev
+          sudo sysctl kernel.apparmor_restrict_unprivileged_userns=1
+          mkdir "$RUNNER_TEMP/copy" && cp "$(command -v bwrap)" "$RUNNER_TEMP/copy"
+          PATH="$RUNNER_TEMP/copy:$PATH" cargo test -p copal-sandbox --all-features --locked a_check_says_what_is_wrong -- --include-ignored
+      - if: runner.os == 'Linux'
+        run: |
           sudo sysctl kernel.apparmor_restrict_unprivileged_userns=0
           mkdir -m 700 "$RUNNER_TEMP/runtime"
           echo "XDG_RUNTIME_DIR=$RUNNER_TEMP/runtime" >> "$GITHUB_ENV"
