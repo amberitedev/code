@@ -140,7 +140,7 @@ public class Transformation {
 
     // Java wants to know which variables there are, and what is on the stack, where a jump ends and after a return.
     // The variables are those of the frame before. ASM could find out by itself, but loads the game's own classes for
-    // that, by names that old Forge only gives them later. Classes older than Java 6 can't have it, and Minecraft has none
+    // that, by names that old Forge only gives them later. Classes older than Java 6 can't have it, and we change none
     public static void addFrame(ListIterator<AbstractInsnNode> it, Object... stack) {
         it.add(new FrameNode(stack.length == 0 ? Opcodes.F_SAME : Opcodes.F_SAME1, 0, null, stack.length, stack));
     }
