@@ -281,6 +281,13 @@ pub struct SandboxCommand {
     /// (Windows only) Directory for the program's own home, app data and temporary
     /// files. Created if missing, and has to be this sandbox's alone.
     pub private_dir: PathBuf,
+    /// (Windows only) Where a copy of [the helper](helper) goes, which looks after the connections to
+    /// this computer until the sandbox ends. Other programs in it are deleted, and the sandbox may not
+    /// write there. Without it, a sandbox starts without [`SandboxRules::this_computer`].
+    pub helper_dir: PathBuf,
+    /// (Windows only) Programs that [`SandboxRules::this_computer`] does not open, wherever they listen,
+    /// such as the launcher itself.
+    pub closed_programs: Vec<PathBuf>,
     /// What it may do besides that.
     pub rules: SandboxRules,
     /// What directory the executable is ran from.
@@ -360,6 +367,8 @@ impl Default for SandboxCommand {
             shared_read_only_paths: Vec::new(),
             read_write_paths: Vec::new(),
             private_dir: PathBuf::new(),
+            helper_dir: PathBuf::new(),
+            closed_programs: Vec::new(),
             rules: SandboxRules::default(),
             working_directory: None,
             extra_environment: BTreeMap::new(),

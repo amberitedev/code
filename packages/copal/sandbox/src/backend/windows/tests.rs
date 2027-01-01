@@ -2,7 +2,7 @@
 
 use std::{
     ffi::OsStr,
-    io::{BufReader, Read, Write},
+    io::{BufReader, PipeReader, PipeWriter, Read, Write},
     net::{Ipv4Addr, SocketAddr, SocketAddrV4, TcpListener},
     os::windows::{
         io::{AsRawHandle, OwnedHandle},
@@ -68,11 +68,12 @@ use super::{
     acl::{AppliedAclLedger, Grant, PermissionType},
     appcontainer,
     desktop::name_of,
+    localhost,
     sid::{Sid, wide},
 };
 use crate::{
-    LocalPrograms, SandboxCommand, SandboxEnv, SandboxRules, SandboxStdio,
-    SavedSandbox,
+    LocalPrograms, SandboxChild, SandboxCommand, SandboxEnv, SandboxRules,
+    SandboxStdio, SavedSandbox,
     api::service::tests::{request_that_says_nothing, service},
     backend::tests::{
         ACTIONS, DENIED, Fixture, INSIDE, OK, action, next_result, read, write,
@@ -470,6 +471,163 @@ async fn java_reaches_only_the_local_programs_it_is_given() {
     sandbox.finish().await;
 }
 
+/// Java in a sandbox that may reach this computer, with our helper beside it.
+struct Asking {
+    child: Option<SandboxChild>,
+    input: PipeWriter,
+    output: BufReader<PipeReader>,
+}
+
+impl Asking {
+    async fn start(fixture: &Fixture, closed_programs: Vec<PathBuf>) -> Self {
+        let java = PathBuf::from(std::env::var_os("JAVA_HOME").unwrap());
+        let folder = fixture.folder("Game");
+        let program = folder.join("Connect.java");
+        std::fs::write(&program, include_str!("tests/Connect.java")).unwrap();
+        let mut command = fixture.command("a", &[]);
+        command.is_jvm = true;
+        command.executable = java.join("bin").join("java.exe");
+        command.args = vec![program.clone().into()];
+        command.shared_read_only_paths.push(java);
+        command.read_write_paths.push(folder);
+        command.helper_dir = fixture.dir.path().join("helper");
+        command.closed_programs = closed_programs;
+        command.extra_environment = [
+            ("SAY".into(), "hello".into()),
+            ("PROGRAM".into(), program.into()),
+        ]
+        .into();
+        command.rules.this_computer = true;
+        command.die_with_parent = false;
+        let env = SandboxEnv::with_helper(helper_command).await.unwrap();
+        assert!(!env.this_computer_is_allowed(&fixture.identity).unwrap());
+        let mut child = env.spawn(command).await.unwrap();
+        let mut asking = Self {
+            input: child.stdin.take().unwrap(),
+            output: BufReader::new(child.stdout.take().unwrap()),
+            child: Some(child),
+        };
+        next_result(&mut asking.output);
+        asking
+    }
+
+    fn ask<const N: usize>(&mut self, addresses: [&str; N]) -> [String; N] {
+        writeln!(self.input, "{}", addresses.join(" ")).unwrap();
+        addresses.map(|_| next_result(&mut self.output))
+    }
+}
+
+/// This test program, in which [`helper`] is what an App does first.
+fn helper_command() -> Command {
+    let mut command = Command::new(std::env::current_exe().unwrap());
+    command.args(["--exact", "backend::windows::tests::helper"]);
+    command
+}
+
+/// Async, like the `main` of some programs.
+#[tokio::test]
+async fn helper() {
+    if std::env::args().next_back().as_deref() == Some(localhost::HELPER) {
+        let ours = crate::helper::run_with_args([localhost::HELPER.into()]);
+        assert!(ours.unwrap());
+    }
+}
+
+fn helpers_of(fixture: &Fixture) -> Vec<u32> {
+    let folder = fixture.dir.path().join("helper");
+    let folder = appcontainer::strip_verbatim_prefix(&folder);
+    super::lock::processes()
+        .unwrap()
+        .into_iter()
+        .filter(|process| {
+            localhost::look_at(*process).is_some_and(|process| {
+                localhost::program_of(HANDLE(process.as_raw_handle()))
+                    .is_ok_and(|program| {
+                        Path::new(&program).starts_with(&folder)
+                    })
+            })
+        })
+        .collect()
+}
+
+fn open_to_end(process: u32) -> OwnedHandle {
+    let access = PROCESS_TERMINATE | PROCESS_SYNCHRONIZE;
+    let process = unsafe { OpenProcess(access, false, process) }.unwrap();
+    super::to_owned_handle(process).unwrap()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn java_reaches_this_computer_for_as_long_as_the_sandbox_runs() {
+    let fixture = Fixture::new();
+    let mut java = Asking::start(&fixture, Vec::new()).await;
+    let program = local_program("program").await;
+    let nobody = {
+        let free = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        free.local_addr().unwrap()
+    };
+    let asked = [
+        &program.to_string(),
+        &format!("localhost:{}", program.port()),
+        &format!("nio/{program}"),
+        &format!("again/{program}"),
+        &format!("udp/{program}"),
+        &format!("udp/{nobody}"),
+        &nobody.to_string(),
+        &format!("nio/{nobody}"),
+        "itself",
+    ];
+    let heard = format!("program{}", " heard hello".repeat(LONG));
+    let expected = [
+        heard.as_str(),
+        &heard,
+        "connected",
+        &heard,
+        "connected",
+        "connected",
+        "ConnectException",
+        "ConnectException",
+        "itself!",
+    ];
+    assert!(java.ask(asked) == expected);
+
+    // Everything that this program does for it.
+    java.child = None;
+    assert!(java.ask(asked) == expected);
+
+    let helpers = helpers_of(&fixture);
+    let [helper] = helpers[..] else {
+        panic!("one helper, not {helpers:?}")
+    };
+    let process = open_to_end(helper);
+    unsafe { TerminateProcess(HANDLE(process.as_raw_handle()), 1) }.unwrap();
+    wait_for_the_end_of(&process);
+    assert_eq!(
+        java.ask([&program.to_string(), "itself"]),
+        ["ConnectException", "itself!"]
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn java_never_reaches_a_closed_program() {
+    let fixture = Fixture::new();
+    let ourselves = std::env::current_exe().unwrap();
+    let mut java = Asking::start(&fixture, vec![ourselves]).await;
+    // Only now, like a launcher that starts again during a game.
+    for _ in 0..2 {
+        let address = local_program("launcher").await.to_string();
+        assert_eq!(java.ask([&address]), ["ConnectException"]);
+        java.child = None;
+    }
+    assert_eq!(java.ask(["itself"]), ["itself!"]);
+
+    let [helper] = helpers_of(&fixture)[..] else {
+        panic!("one helper")
+    };
+    let helper = open_to_end(helper);
+    drop(java);
+    wait_for_the_end_of(&helper);
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn java_reaches_only_the_service_of_the_next_run() {
     let fixture = Fixture::new();
@@ -694,11 +852,15 @@ async fn a_pipe_is_for_one_sandbox() {
         copal_run::Pipe::listen(&name, &label.to_text().unwrap()).unwrap();
     let open = action("open-pipe", &name);
     let make = action("make-pipe", format!("{name}-next"));
+    let add = action("add-pipe", &name);
     for (label, expected) in [("b", DENIED), ("a", OK)] {
-        let command = fixture.command(label, &[open.clone(), make.clone()]);
+        let command =
+            fixture.command(label, &[open.clone(), make.clone(), add.clone()]);
         let mut sandbox = fixture.start(command).await;
         assert_eq!(sandbox.next(), expected, "{label}");
         assert_eq!(sandbox.next(), DENIED, "{label} makes one");
+        // Windows counts it as writing, so who may open it can, and only fools itself with it.
+        assert_eq!(sandbox.next(), expected, "{label} makes one by that name");
         sandbox.finish().await;
     }
 }
@@ -1018,10 +1180,15 @@ pub(in crate::backend) fn act(action: &str) -> std::io::Result<String> {
             "open-pipe" => {
                 std::fs::File::open(format!(r"\\.\pipe\{argument}-in"))?;
             }
-            "make-pipe" => {
+            "make-pipe" | "add-pipe" => {
                 let runtime = tokio::runtime::Runtime::new()?;
                 let _runtime = runtime.enter();
-                copal_run::Pipe::listen(argument, "S-1-15-3-1")?;
+                let listen = if name == "make-pipe" {
+                    copal_run::Pipe::listen
+                } else {
+                    copal_run::Pipe::listen_again
+                };
+                listen(argument, "S-1-15-3-1")?;
             }
             "desktop" => {
                 let desktop =
