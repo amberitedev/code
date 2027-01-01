@@ -17,7 +17,7 @@ use crate::download::{
 };
 use crate::folders::Folders;
 use crate::library::{canonical, class_path_of, path_of};
-use crate::meta::minecraft::DownloadType;
+use crate::meta::minecraft::{Download, DownloadType};
 use crate::meta::profile::{Processor, SidedDataEntry};
 use crate::meta::util::get_path_from_artifact;
 use crate::version::ResolvedVersion;
@@ -69,8 +69,8 @@ pub struct Steps<'a, D, R> {
 }
 
 impl<D: Downloads, R: RunsSteps> Steps<'_, D, R> {
-    /// Runs them one after the other, and then puts the files they are there to make with the
-    /// libraries. `progress` gets how many are done and how many there are; a version without steps
+    /// Runs them one after the other, without those whose files are there already, and then puts
+    /// the files they are there to make with the libraries. `progress` gets how many are done and how many there are; a version without steps
     /// never calls it. The step that runs when the future is dropped goes on to its end, and
     /// nothing it made is kept.
     pub async fn run(
@@ -115,7 +115,7 @@ impl<D: Downloads, R: RunsSteps> Steps<'_, D, R> {
         Ok(Files {
             libraries: canonical(&self.folders.libraries())?.into(),
             jar: canonical(&jar)?,
-            downloaded: self
+            ready: self
                 .version
                 .libraries
                 .iter()
@@ -167,14 +167,30 @@ impl<D: Downloads, R: RunsSteps> Steps<'_, D, R> {
         files: &mut Files,
         folder: &Arc<TempDir>,
     ) -> Result<(), InstallError> {
-        match value_of(&step.args, "--task") {
-            Some("DOWNLOAD_MOJMAPS") => {
-                let step_args = arguments(&step.args, data, files)?;
-                return self.download_mappings(step, &step_args).await;
-            }
-            // Only Forge for 1.14.3 has it. It makes a library that the game never looks for.
-            Some("DEOBF_REALMS") => return Ok(()),
-            _ => {}
+        let task = value_of(&step.args, "--task");
+        // Only Forge for 1.14.3 has it. It makes a library that the game never looks for.
+        if task == Some("DEOBF_REALMS") {
+            return Ok(());
+        }
+        // No step gets the internet, and this one only downloads Mojang's mappings.
+        let mappings = match task {
+            Some("DOWNLOAD_MOJMAPS") => Some(self.mappings()?),
+            _ => None,
+        };
+        let outputs = match mappings {
+            // The hash in the step is of a copy that the tool cleaned up.
+            Some(mappings) => value_of(&step.args, "--output")
+                .and_then(|output| library_in(output, data))
+                .map(|library| vec![(library, mappings.sha1.to_string())])
+                .unwrap_or_default(),
+            None => outputs(step, data),
+        };
+        if files.are_right(outputs).await? {
+            return Ok(());
+        }
+        if let Some(mappings) = mappings {
+            let args = arguments(&step.args, data, files)?;
+            return self.download_mappings(mappings, step, &args).await;
         }
         let mut class_path = step.classpath.clone();
         class_path.push(step.jar.clone());
@@ -213,9 +229,16 @@ impl<D: Downloads, R: RunsSteps> Steps<'_, D, R> {
         Ok(())
     }
 
-    /// Does a step that only downloads Mojang's mappings, so that no step needs the internet.
+    fn mappings(&self) -> Result<&Download, InstallError> {
+        self.version.file(match self.side {
+            Side::Client => DownloadType::ClientMappings,
+            Side::Server => DownloadType::ServerMappings,
+        })
+    }
+
     async fn download_mappings(
         &self,
+        mappings: &Download,
         step: &Processor,
         args: &[String],
     ) -> Result<(), InstallError> {
@@ -224,10 +247,6 @@ impl<D: Downloads, R: RunsSteps> Steps<'_, D, R> {
                 jar: step.jar.clone(),
                 output: "it does not say where the mappings go".to_owned(),
             }
-        })?;
-        let mappings = self.version.file(match self.side {
-            Side::Client => DownloadType::ClientMappings,
-            Side::Server => DownloadType::ServerMappings,
         })?;
         let source = Source {
             url: mappings.url.to_string(),
@@ -267,8 +286,9 @@ impl<D: Downloads, R: RunsSteps> Steps<'_, D, R> {
 struct Files {
     libraries: PathBuf,
     jar: String,
-    /// The libraries that steps only read, by their path.
-    downloaded: HashSet<String>,
+    /// The libraries that steps only read, by their path: those that were downloaded, and those
+    /// that are there from before.
+    ready: HashSet<String>,
     /// The one folder that steps write to.
     folder: PathBuf,
     /// The name in `folder` of each library that steps make, by its path in the libraries.
@@ -278,7 +298,7 @@ struct Files {
 impl Files {
     fn library(&mut self, name: &str) -> Result<String, InstallError> {
         let path = get_path_from_artifact(name)?;
-        if self.downloaded.contains(&path) {
+        if self.ready.contains(&path) {
             return path_of(&self.libraries, name);
         }
         let file = path.replace('/', "-");
@@ -287,17 +307,84 @@ impl Files {
         Ok(in_folder.to_string_lossy().into_owned())
     }
 
-    /// `value`, or the path of the library that it names, such as
-    /// `[net.neoforged:neoform:1.21.10-20251010.172816:mappings@tsrg.lzma]`.
+    /// `value`, or the path of the library that it names.
     fn resolve(&mut self, value: &str) -> Result<String, InstallError> {
-        let name = value
-            .strip_prefix('[')
-            .and_then(|value| value.strip_suffix(']'));
-        match name {
+        match library_named(value) {
             Some(name) => self.library(name),
             None => Ok(value.to_owned()),
         }
     }
+
+    /// Whether `outputs`, names of libraries with their SHA-1, are all in the libraries already.
+    /// Later steps then read them from there. None at all means that the step does not say.
+    async fn are_right(
+        &mut self,
+        outputs: Vec<(&str, String)>,
+    ) -> Result<bool, InstallError> {
+        if outputs.is_empty() {
+            return Ok(false);
+        }
+        let outputs: Vec<_> = outputs
+            .into_iter()
+            .map(|(name, sha1)| Ok((get_path_from_artifact(name)?, sha1)))
+            .collect::<Result<_, InstallError>>()?;
+        let libraries = self.libraries.clone();
+        let right = blocking(&self.libraries, move || {
+            let libraries = Folder::open(&libraries)?;
+            for (path, sha1) in &outputs {
+                if libraries.sha1(path)?.as_ref() != Some(sha1) {
+                    return Ok(None);
+                }
+            }
+            Ok(Some(outputs))
+        })
+        .await?;
+        let Some(outputs) = right else {
+            return Ok(false);
+        };
+        for (path, _) in outputs {
+            self.made.remove(&path);
+            self.ready.insert(path);
+        }
+        Ok(true)
+    }
+}
+
+/// The library that `value` names, such as
+/// `net.neoforged:neoform:1.21.10-20251010.172816:mappings@tsrg.lzma` in `[]`.
+fn library_named(value: &str) -> Option<&str> {
+    value.strip_prefix('[')?.strip_suffix(']')
+}
+
+/// What `text` stands for, when it is a `{KEY}` from `data` and nothing else.
+fn value_in<'a>(text: &'a str, data: &'a IndexMap<String, String>) -> &'a str {
+    text.strip_prefix('{')
+        .and_then(|text| text.strip_suffix('}'))
+        .and_then(|key| data.get(key))
+        .map_or(text, String::as_str)
+}
+
+fn library_in<'a>(
+    text: &'a str,
+    data: &'a IndexMap<String, String>,
+) -> Option<&'a str> {
+    library_named(value_in(text, data))
+}
+
+/// The libraries that `step` says it makes, with their SHA-1. Empty when it does not say.
+fn outputs<'a>(
+    step: &'a Processor,
+    data: &'a IndexMap<String, String>,
+) -> Vec<(&'a str, String)> {
+    step.outputs
+        .iter()
+        .flatten()
+        .map(|(file, sha1)| {
+            let sha1 = value_in(sha1, data).trim_matches('\'');
+            Some((library_in(file, data)?, sha1.to_owned()))
+        })
+        .collect::<Option<_>>()
+        .unwrap_or_default()
 }
 
 /// What follows `name` in `args`.

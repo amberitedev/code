@@ -7,6 +7,7 @@
 use std::fs;
 use std::io::{Cursor, Write};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use copal_install::download::{
@@ -24,8 +25,9 @@ const MAPPINGS: &str = "https://mojang.test/client.txt";
 const MADE: &str = "org/made/1/made-1.jar";
 const MAPPED: &str = "org/mappings/1/mappings-1.txt";
 
-/// Has Mojang's mappings and nothing else.
-struct Mojang;
+/// Has Mojang's mappings and nothing else, and counts how often they were downloaded.
+#[derive(Default)]
+struct Mojang(AtomicUsize);
 
 impl Downloads for Mojang {
     async fn fetch(
@@ -35,6 +37,7 @@ impl Downloads for Mojang {
         _: &(dyn Fn(u64) + Send + Sync),
     ) -> Result<TempPath, DownloadError> {
         assert_eq!(source.url, MAPPINGS);
+        self.0.fetch_add(1, Ordering::Relaxed);
         assert!(matches!(source.hash, Hash::Sha1(_)));
         let mut file = tempfile::NamedTempFile::new_in(folder).unwrap();
         file.write_all(b"mappings").unwrap();
@@ -81,6 +84,7 @@ struct Loader {
     home: TempDir,
     folders: Folders,
     version: ResolvedVersion,
+    mojang: Mojang,
 }
 
 impl Loader {
@@ -131,6 +135,7 @@ impl Loader {
             home,
             folders,
             version,
+            mojang: Mojang::default(),
         };
         let jar = loader.folders.client_jar("1.0-9");
         fs::create_dir_all(jar.parent().unwrap()).unwrap();
@@ -171,7 +176,7 @@ impl Loader {
             java_arch: "x86_64",
             work: &self.work(),
             existing,
-            downloads: &Mojang,
+            downloads: &self.mojang,
             runner,
         }
         .run(&|_, _| ())
@@ -245,6 +250,50 @@ async fn what_another_instance_uses_changes_only_in_a_repair() {
         loader.install(java, existing).await.unwrap();
         assert_eq!(loader.library(MADE).as_deref(), Some(expected));
     }
+}
+
+#[tokio::test]
+async fn a_step_does_not_run_while_its_files_are_there_and_right() {
+    // The SHA-1 of "made", and of "mappings".
+    let made = "e572f95f9d1fad1088e43936931f12bbbbdbbb06";
+    let mappings = "f5b465b16b24ffb0fcef00b86b8635439206dbb5";
+    let mut loader = Loader::downloaded();
+    let quoted = format!("'{made}'");
+    let mut value = serde_json::to_value(&loader.version).unwrap();
+    value["downloads"]["client_mappings"]["sha1"] = json!(mappings);
+    value["data"]["MADE_SHA"] = json!({"client": quoted, "server": quoted});
+    let steps = value["processors"].as_array_mut().unwrap();
+    // As in Forge, this is the hash of another file than Mojang's.
+    steps[0]["outputs"] = json!({"{MAPPINGS}": "{MADE_SHA}"});
+    steps[1]["outputs"] = json!({"{MADE}": "{MADE_SHA}"});
+    steps.push(json!({
+        "jar": "org:tool:1",
+        "classpath": [],
+        "args": ["{MADE}", "[org:last:1]"],
+    }));
+    loader.version = serde_json::from_value(value).unwrap();
+
+    let install = async |existing| {
+        let java = java(|step: &StepProgram| {
+            fs::write(output(step), "made").unwrap();
+            ended(true)
+        });
+        loader.install(Arc::clone(&java), existing).await.unwrap();
+        let asked = java.asked.lock().unwrap();
+        // It does not say what it makes, so it always runs.
+        let last = asked.last().unwrap();
+        let from_libraries =
+            !Path::new(&last.args[3]).starts_with(&last.folder);
+        let downloads = loader.mojang.0.swap(0, Ordering::Relaxed);
+        (asked.len(), from_libraries, downloads)
+    };
+    assert_eq!(install(Existing::Keep).await, (2, false, 1));
+    assert_eq!(install(Existing::Keep).await, (1, true, 0));
+    assert_eq!(install(Existing::Replace).await, (1, true, 0));
+
+    loader.add(MADE, b"broken");
+    assert_eq!(install(Existing::Replace).await, (2, false, 0));
+    assert_eq!(loader.library(MADE).as_deref(), Some("made"));
 }
 
 #[tokio::test]
