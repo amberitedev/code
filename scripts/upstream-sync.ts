@@ -18,8 +18,9 @@ const MODRINTH = 'https://github.com/modrinth/code.git'
 // do are named. The longest path wins.
 const MOVED = {
 	'packages/app-lib': 'packages/engine',
+	'packages/app-lib/src/state/content_store': 'packages/instances/src/content_store',
 	'packages/app-lib/src/state/content_store/domain/paths.rs': 'packages/instances/src/paths.rs',
-	'packages/app-lib/src/state/instances/adapters/sqlite': 'packages/instances/src/adapters/sqlite',
+	'packages/app-lib/src/state/instances/adapters': 'packages/instances/src/adapters',
 	'packages/app-lib/src/state/instances/model': 'packages/instances/src/model',
 	'packages/app-lib/src/state/settings.rs': 'packages/instances/src/settings.rs',
 	'packages/app-lib/src/util/content_hash.rs': 'packages/instances/src/content_hash.rs',

@@ -101,6 +101,7 @@ use super::{
     },
     drag_intercept::DragInterceptHandle,
     home::link_into_sandbox_home,
+    localhost,
     lock::ProcessLock,
     relay::SavedRelay,
     sid::{Sid, wide},
@@ -212,8 +213,8 @@ fn spawn(
         registry_keys,
         environment: _,
         internet,
-        // Belongs to the identity: `allow_this_computer`
-        this_computer: _,
+        // Only for Java. Everything else needs `allow_this_computer`, which is for the identity
+        this_computer,
         // Every AppContainer has these
         desktop: _,
         portals: _,
@@ -232,6 +233,7 @@ fn spawn(
     let label_text = label.to_text()?;
     // No folder is given to it. It tells this run from another one with the same label.
     let run = Sid::of_capability(format!("sandbox.run.{}", Uuid::now_v7()))?;
+    let run_text = run.to_text()?;
     let acl_ledger = AppliedAclLedger::open(&identity_text)
         .context("opening AppContainer ACL ledger")?;
 
@@ -575,6 +577,7 @@ fn spawn(
     }
 
     let mut relay = None;
+    let mut localhost = None;
     ensure!(
         command.is_jvm || command.local_programs.programs.is_empty(),
         "only our Java agent can bring a sandbox to a local program"
@@ -583,9 +586,33 @@ fn spawn(
         let mut relay_options = Vec::new();
         if !command.local_programs.programs.is_empty() {
             let (task, saved, options) =
-                super::relay::start(&label_text, &command.local_programs)?;
+                super::relay::start(&run_text, &command.local_programs)?;
             relay = Some((task, saved));
             relay_options = options;
+        }
+        if this_computer {
+            let folder = &command.helper_dir;
+            let started = localhost::check_folder(folder, |path| {
+                path_set.can_write(path)
+            })
+            .and_then(|()| {
+                localhost::start(
+                    env.make_helper,
+                    folder,
+                    &run_text,
+                    &command.closed_programs,
+                )
+            });
+            match started {
+                Ok((helper, options)) => {
+                    localhost = Some(helper);
+                    relay_options.extend(options);
+                }
+                // It only misses these connections.
+                Err(err) => tracing::error!(
+                    "a sandbox can't reach this computer: {err:#}"
+                ),
+            }
         }
         // The program can change this copy, but only for itself
         let agent = create_sandbox_agent(&private_dir)
@@ -663,6 +690,11 @@ fn spawn(
         }
     };
     drop(prepared);
+    if let Some(helper) = localhost
+        && let Err(err) = helper.look_after(process)
+    {
+        tracing::error!("a sandbox can't reach this computer: {err:#}");
+    }
 
     let (relay, saved_relay) = relay.unzip();
     let name = command.app_container_name.as_os_str().to_string_lossy();
@@ -676,7 +708,7 @@ fn spawn(
             name: name.into_owned(),
             identity: identity_text,
             label: label_text,
-            run: run.to_text()?,
+            run: run_text,
             acl_instance_id,
             users_folder,
             relay: saved_relay,
@@ -725,13 +757,13 @@ pub(crate) fn resume(
     api: Option<SocketAddr>,
 ) -> Result<(SandboxHandle, Helpers)> {
     let SavedAppContainer {
-        name, label, relay, ..
+        name, run, relay, ..
     } = &saved.windows;
     let running = saved.windows.open()?.context("the sandbox has ended")?;
     let handle = WindowsSandboxHandle::of(saved);
     let relay = match (relay, &saved.api, api) {
         (Some(relay), Some(known), Some(api)) => {
-            Some(super::relay::resume(relay.clone(), label, known.port, api))
+            Some(super::relay::resume(relay.clone(), run, known.port, api))
         }
         _ => None,
     };
@@ -1911,8 +1943,15 @@ fn is_app_container(sid: &str) -> bool {
 pub fn run_helper(
     args: impl IntoIterator<Item = OsString>,
 ) -> anyhow::Result<bool> {
-    let mut args = args.into_iter();
-    let (Some(changes), None) = (args.next(), args.next()) else {
+    let args = args.into_iter().collect::<Vec<_>>();
+    if localhost::is_for_us(&args) {
+        // A program that calls this from its async `main` has a runtime on this thread already.
+        return std::thread::spawn(localhost::run_helper)
+            .join()
+            .map_err(|_| anyhow::anyhow!("the helper stopped by a bug"))?
+            .map(|()| true);
+    }
+    let [changes] = args.as_slice() else {
         bail!("invalid arguments");
     };
     let changes: ElevatedChanges =

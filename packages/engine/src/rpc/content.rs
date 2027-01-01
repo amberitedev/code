@@ -675,7 +675,7 @@ impl Handlers {
                     Ok(None) => Err(fail(InstanceNotFound {
                         instance_id: instance_id.clone(),
                     })),
-                    Err(error) => Err(other(&error)),
+                    Err(error) => Err(other(&error.into())),
                 },
             ))
         })

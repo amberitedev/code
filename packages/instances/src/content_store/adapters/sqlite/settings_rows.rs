@@ -1,0 +1,19 @@
+use rsfx::sql_sqlite::SqliteClient;
+
+pub async fn setting(
+    pool: &SqliteClient,
+    key: &str,
+) -> sqlx::Result<Option<String>> {
+    sqlx::query_scalar!("SELECT value FROM engine_metadata WHERE key = ?", key)
+        .fetch_optional(pool)
+        .await
+}
+
+pub async fn set_setting(
+    exec: impl sqlx::Executor<'_, Database = sqlx::Sqlite>,
+    key: &str,
+    value: &str,
+) -> sqlx::Result<()> {
+    sqlx::query!("INSERT INTO engine_metadata (key, value, updated_at) VALUES (?, ?, unixepoch()) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at", key, value).execute(exec).await?;
+    Ok(())
+}
