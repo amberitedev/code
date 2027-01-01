@@ -5,7 +5,7 @@
 //! can be tricked into making files outside. `core-cli setup` names it once, in an AppArmor
 //! profile for its path, and the Core replaces the file itself when an update brings a newer one.
 
-use std::{io, path::Path};
+use std::{fs::File, io, path::Path};
 
 use color_eyre::eyre::{Result, eyre};
 use copal_sandbox::{
@@ -24,19 +24,25 @@ pub fn prepare(paths: &Paths) -> io::Result<()> {
     let Some(ours) = BUBBLEWRAP else {
         return Ok(());
     };
-    let path = paths.bubblewrap();
-    if std::fs::read(&path).is_ok_and(|there| there == ours) {
-        return Ok(());
-    }
     // Only for the Core's account: whoever can run it may do what the system forbids others.
-    crate::util::write_private(&path, ours, |_file| {
-        #[cfg(unix)]
-        _file.set_permissions(std::os::unix::fs::PermissionsExt::from_mode(
-            0o700,
-        ))?;
-        Ok(())
-    })
+    crate::util::write_private(&paths.bubblewrap(), ours, mode(0o700))
 }
+
+/// Gives a new file this mode, whatever the umask says.
+fn mode(mode: u32) -> impl FnOnce(&File) -> io::Result<()> {
+    move |file| {
+        #[cfg(unix)]
+        file.set_permissions(std::os::unix::fs::PermissionsExt::from_mode(
+            mode,
+        ))?;
+        #[cfg(not(unix))]
+        let _ = (file, mode);
+        Ok(())
+    }
+}
+
+/// What `doctor` says a sandbox is, next to a warning about it.
+pub const MEANING: &str = "keeps servers away from the rest of this computer. They still run without one for now";
 
 /// Why servers cannot have a sandbox on this computer. Ready to print.
 #[derive(Debug, PartialEq, Eq)]
@@ -49,7 +55,7 @@ pub struct Problem {
 
 /// Start this program in a sandbox with a server's rules, to see whether that works here.
 pub async fn check(paths: &Paths) -> Result<(), Problem> {
-    try_it(paths).await.map_err(|error| explain(&error))
+    try_it(paths).await.map_err(|error| explain(&error, paths))
 }
 
 async fn try_it(paths: &Paths) -> anyhow::Result<()> {
@@ -69,80 +75,142 @@ async fn try_it(paths: &Paths) -> anyhow::Result<()> {
     env.check(command).await
 }
 
-fn explain(error: &anyhow::Error) -> Problem {
-    let problem = |what: &str, fix: &[&str], output: Option<&String>| Problem {
-        what: what.into(),
-        fix: fix.iter().map(|&line| line.into()).collect(),
-        output: output.filter(|output| !output.is_empty()).cloned(),
-    };
+fn explain(error: &anyhow::Error, paths: &Paths) -> Problem {
+    let problem =
+        |what: &str, fix: Vec<String>, output: Option<&String>| Problem {
+            what: what.into(),
+            fix,
+            output: output.filter(|output| !output.is_empty()).cloned(),
+        };
     match error.downcast_ref() {
-        Some(SandboxError::NoBubblewrap) => problem(
-            "Bubblewrap is not installed, and servers need it to run apart from this computer",
-            &["Install the package bubblewrap."],
+        Some(SandboxError::NoBubblewrap) if BUBBLEWRAP.is_some() => problem(
+            "Amberite Core's own copy of Bubblewrap is gone, and servers need it to run in a sandbox",
+            vec!["Restart Amberite Core, which puts it back.".into()],
             None,
         ),
-        Some(SandboxError::Forbidden { by, output }) => match by {
-            ForbiddenBy::AppArmor => problem(
-                "this computer does not let Amberite Core keep servers apart from it",
-                &["Allow it with: sudo core-cli doctor fix"],
-                Some(output),
-            ),
-            ForbiddenBy::Container => problem(
-                "the container that Amberite Core is in does not let it keep servers apart",
-                &[
-                    "Docker: start it with --security-opt seccomp=unconfined --security-opt apparmor=unconfined --security-opt systempaths=unconfined",
-                    "LXC: set security.nesting=true",
-                ],
-                Some(output),
-            ),
-            ForbiddenBy::System => problem(
-                "this computer does not let programs make a sandbox, which keeps servers apart from it",
-                &[
-                    "Let programs that are not root make user namespaces. How depends on the system.",
-                ],
-                Some(output),
-            ),
-        },
+        Some(SandboxError::NoBubblewrap) => problem(
+            "Bubblewrap is not installed, and servers need it to run in a sandbox",
+            vec!["Install the package bubblewrap.".into()],
+            None,
+        ),
+        Some(SandboxError::Forbidden { by, output }) => {
+            let (what, fix) = match by {
+                ForbiddenBy::AppArmor if BUBBLEWRAP.is_some() => (
+                    FORBIDDEN,
+                    vec!["Allow it with: sudo core-cli doctor fix".into()],
+                ),
+                ForbiddenBy::AppArmor => (
+                    FORBIDDEN,
+                    vec![
+                        "This build uses the Bubblewrap of this computer, which needs an AppArmor profile that allows userns.".into(),
+                    ],
+                ),
+                ForbiddenBy::Container => (
+                    "the container that Amberite Core is in does not let it run servers in a sandbox",
+                    in_a_container(paths),
+                ),
+                ForbiddenBy::System => (
+                    "this computer does not let programs make a sandbox",
+                    vec![
+                        "Let programs that are not root make user namespaces. Often one of these is off: sysctl kernel.unprivileged_userns_clone (should be 1) or user.max_user_namespaces (should be more than 0).".into(),
+                    ],
+                ),
+            };
+            problem(what, fix, Some(output))
+        }
         Some(SandboxError::ProgramFailed { status, output }) => problem(
             &format!("a program did not start in the sandbox ({status})"),
-            &[],
+            vec![],
             Some(output),
         ),
         _ => problem(
             "the sandbox for servers does not start",
-            &[],
+            vec![],
             Some(&format!("{error:#}")),
         ),
     }
 }
 
+/// What lets a Core in a container make a sandbox.
+fn in_a_container(paths: &Paths) -> Vec<String> {
+    let mut fix = vec![
+        "Docker: start it with --security-opt seccomp=unconfined --security-opt apparmor=unconfined --security-opt systempaths=unconfined".to_owned(),
+    ];
+    // The block of the computer around it counts in the container too, for the path in there.
+    if restricted() {
+        let name = "amberite-core-container";
+        let profile = profile(name, &paths.bubblewrap());
+        fix.push(format!(
+            "Docker on Ubuntu: also run this once on the computer itself: echo '{profile}' | sudo tee /etc/apparmor.d/{name} && sudo apparmor_parser --replace /etc/apparmor.d/{name}"
+        ));
+    }
+    fix.push("LXC: set security.nesting=true".to_owned());
+    fix
+}
+
+pub const FORBIDDEN: &str =
+    "this computer does not let Amberite Core run servers in a sandbox yet";
+
+const NAME: &str = "amberite-core";
 /// The AppArmor profile that lets our Bubblewrap make sandboxes, and nothing else.
 const PROFILE: &str = "/etc/apparmor.d/amberite-core";
 
-fn profile(paths: &Paths) -> String {
+/// A profile named `name` for the program at `path`.
+fn profile(name: &str, path: &Path) -> String {
     format!(
-        "# Made by `core-cli setup`. Lets Amberite Core run its servers in a sandbox.\n\
-         abi <abi/4.0>,\n\
-         include <tunables/global>\n\
-         profile amberite-core \"{}\" flags=(unconfined) {{\n  userns,\n}}\n",
-        paths.bubblewrap().display()
+        "abi <abi/4.0>, profile {name} \"{}\" flags=(unconfined) {{ userns, }}",
+        path.display()
     )
 }
 
-/// Whether this computer wants a profile for our Bubblewrap: Ubuntu, and not in a container, which
-/// has no AppArmor of its own.
-fn wants_profile() -> bool {
-    let setting = "/proc/sys/kernel/apparmor_restrict_unprivileged_userns";
-    BUBBLEWRAP.is_some()
-        && Path::new(setting).exists()
-        && Path::new("/etc/apparmor.d/abi/4.0").exists()
+fn our_profile(paths: &Paths) -> String {
+    // AppArmor goes by where a file really is, and the data folder can be a link to a bigger
+    // disk. The file itself is the Core's, who must not choose what the profile is for.
+    let path = paths.root().canonicalize().map_or_else(
+        |_| paths.bubblewrap(),
+        |root| Paths::new(root).bubblewrap(),
+    );
+    format!(
+        "# Made by `core-cli setup`. Lets Amberite Core run its servers in a sandbox.\n{}\n",
+        profile(NAME, &path)
+    )
 }
 
-/// Whether [`allow`] would change something here. Anyone can ask.
+/// Whether AppArmor keeps programs without a profile from making a sandbox: Ubuntu.
+fn restricted() -> bool {
+    std::fs::read_to_string(
+        "/proc/sys/kernel/apparmor_restrict_unprivileged_userns",
+    )
+    .is_ok_and(|value| value.trim() == "1")
+}
+
+/// Whether this computer wants a profile for our Bubblewrap. Not a container, where it is the
+/// computer around it that wants one.
+fn wants_profile() -> bool {
+    BUBBLEWRAP.is_some()
+        && restricted()
+        && Path::new("/etc/apparmor.d/abi/4.0").exists()
+        && !Path::new("/run/systemd/container").exists()
+}
+
+/// Whether [`allow`] would change something here. Anyone can ask, and only root sees whether the
+/// profile is also loaded.
 pub fn needs_permission(paths: &Paths) -> bool {
-    wants_profile()
-        && std::fs::read_to_string(PROFILE)
-            .map_or(true, |there| there != profile(paths))
+    if !wants_profile() {
+        return false;
+    }
+    let right = match std::fs::read_to_string(PROFILE) {
+        Ok(there) => there == our_profile(paths),
+        Err(error) => error.kind() != io::ErrorKind::NotFound,
+    };
+    let loaded =
+        std::fs::read_to_string("/sys/kernel/security/apparmor/profiles")
+            .map_or(true, |profiles| {
+                profiles
+                    .lines()
+                    .any(|line| line.split(' ').next() == Some(NAME))
+            });
+    !(right && loaded)
 }
 
 /// Let our Bubblewrap make sandboxes where the system asks for that. Needs an admin. Whether it
@@ -151,7 +219,12 @@ pub fn allow(paths: &Paths) -> Result<bool> {
     if !wants_profile() {
         return Ok(false);
     }
-    crate::util::write_whole(PROFILE.as_ref(), profile(paths).as_bytes())?;
+    // Everyone may read it, as `doctor` does.
+    crate::util::write_private(
+        PROFILE.as_ref(),
+        our_profile(paths).as_bytes(),
+        mode(0o644),
+    )?;
     if let Err(error) = parser("--replace") {
         let _ = std::fs::remove_file(PROFILE);
         return Err(error);
@@ -159,18 +232,17 @@ pub fn allow(paths: &Paths) -> Result<bool> {
     Ok(true)
 }
 
-/// Take back what [`allow`] gave. Whether there was something.
-pub fn forbid() -> Result<bool> {
-    if !Path::new(PROFILE).exists() {
-        return Ok(false);
-    }
+/// Whether there is something for [`forbid`] to take back.
+pub fn is_allowed() -> bool {
+    Path::new(PROFILE).exists()
+}
+
+/// Take back what [`allow`] gave.
+pub fn forbid() -> Result<()> {
     // AppArmor may be gone or off by now, and then only the file is left.
-    let unloaded = parser("--remove");
+    let _ = parser("--remove");
     std::fs::remove_file(PROFILE)?;
-    if let Err(error) = unloaded {
-        tracing::warn!(%error, "could not unload the AppArmor profile");
-    }
-    Ok(true)
+    Ok(())
 }
 
 fn parser(what: &str) -> Result<()> {

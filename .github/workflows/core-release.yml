@@ -74,6 +74,9 @@ jobs:
           sudo apt-get install -y -q libseccomp-dev
           apps/core/scripts/build-bubblewrap.sh "$RUNNER_TEMP/bubblewrap"
           echo "CORE_BUBBLEWRAP=$RUNNER_TEMP/bubblewrap/bwrap" >> "$GITHUB_ENV"
+          # Inside the Core, which would not start at all on a system without this library.
+          echo "LIBSECCOMP_LINK_TYPE=static" >> "$GITHUB_ENV"
+          echo "LIBSECCOMP_LIB_PATH=/usr/lib/$(uname -m)-linux-gnu" >> "$GITHUB_ENV"
       - run: cargo build -p amberite-core --release --locked
       - name: Stage the binary
         shell: bash

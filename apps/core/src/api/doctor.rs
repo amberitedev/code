@@ -354,7 +354,7 @@ async fn sandbox(state: &CoreState) -> DoctorCheck {
         Ok(()) => check(
             "sandbox",
             CheckState::Ok,
-            "works on this computer",
+            "servers can run in one on this computer",
             vec![],
             vec![],
         ),
@@ -362,11 +362,16 @@ async fn sandbox(state: &CoreState) -> DoctorCheck {
             "sandbox",
             CheckState::Warn,
             problem.what,
-            problem
-                .output
-                .map(|output| detail("The system said", output))
-                .into_iter()
-                .collect(),
+            std::iter::once(detail(
+                "A sandbox",
+                crate::daemon::sandbox::MEANING,
+            ))
+            .chain(
+                problem
+                    .output
+                    .map(|output| detail("The system said", output)),
+            )
+            .collect(),
             problem.fix,
         ),
     }

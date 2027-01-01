@@ -1682,9 +1682,13 @@ async fn the_doctor_and_disk_usage_are_the_owners() {
         .iter()
         .map(|check| check.name.as_str())
         .collect();
-    assert_eq!(names, ["pairing", "backend", "router", "ports", "java"]);
-    // No backend is set and the network is off in tests.
-    for check in &doctor.checks {
+    assert_eq!(
+        names,
+        ["pairing", "backend", "router", "ports", "java", "sandbox"]
+    );
+    // No backend is set and the network is off in tests. Whether a sandbox works depends on the
+    // computer.
+    for check in &doctor.checks[..5] {
         let expected = if check.name == "java" {
             CheckState::Ok
         } else {

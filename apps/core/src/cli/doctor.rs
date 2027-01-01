@@ -716,17 +716,26 @@ fn checks(
             }));
         }
     }
-    // Core sees only that it does not work. This also answers root, which Core does not.
-    if sandbox_forbidden && !never_set_up {
-        checks.retain(|check| check.check.name != "sandbox");
-        checks.push(own(
+    // Core, which tries it, is right when it says that it works. It does not answer root, who can
+    // repair it.
+    let sandbox = checks.iter_mut().find(|check| {
+        check.check.name == "sandbox" && check.check.state != CheckState::Ok
+    });
+    if let Some(sandbox) = sandbox
+        && sandbox_forbidden
+        && !never_set_up
+    {
+        *sandbox = own(
             "sandbox",
             CheckState::Warn,
-            "this computer does not let Amberite Core run servers in a sandbox yet"
-                .into(),
+            sandbox::FORBIDDEN.into(),
             vec![fix_with("Allow")],
             Some(Repair::AllowSandbox),
-        ));
+        );
+        sandbox.check.details = vec![CheckDetail {
+            label: "A sandbox".into(),
+            value: sandbox::MEANING.into(),
+        }];
     }
     // Stable, so a group keeps the order its checks came in.
     checks.sort_by_key(|check| {
@@ -859,8 +868,12 @@ fn show(ui: &Ui, checks: &[Check]) {
 
 /// The checks a Core that did not answer left out, and why, in one line for all of them.
 fn unanswered(checks: &[Check]) -> Option<String> {
-    let why = &checks.iter().find(|check| check.unanswered)?.check.summary;
-    Some(format!("Skipped: {}. {why}.", CORE_CHECKS.join(", ")))
+    let unanswered = || checks.iter().filter(|check| check.unanswered);
+    let why = &unanswered().next()?.check.summary;
+    let names: Vec<&str> = unanswered()
+        .map(|check| check.check.name.as_str())
+        .collect();
+    Some(format!("Skipped: {}. {why}.", names.join(", ")))
 }
 
 /// The summary as plain lines, each check once: what is wrong, then the rest by group.
@@ -1312,11 +1325,17 @@ mod tests {
         );
     }
 
-    /// Core says that it does not work, and root, whom Core does not answer, can repair it.
+    /// Core says that it does not work, and root, whom Core does not answer, can repair it. When
+    /// Core says that it works, it does.
     #[test]
     fn a_sandbox_the_system_forbids_is_one_warning_that_fix_repairs() {
-        let said = check("sandbox", CheckState::Warn, "it does not work");
-        for core in [Ok(core(vec![said])), Err(Silent::Root)] {
+        let said = |state| Ok(core(vec![check("sandbox", state, "said")]));
+        let repair = [("sandbox".to_owned(), Repair::AllowSandbox)];
+        for (core, expected) in [
+            (said(CheckState::Warn), repair.as_slice()),
+            (Err(Silent::Root), repair.as_slice()),
+            (said(CheckState::Ok), [].as_slice()),
+        ] {
             let checks = checks(
                 service::State::Running,
                 core,
@@ -1327,13 +1346,10 @@ mod tests {
                 false,
                 true,
             );
-            assert_eq!(
-                repairs(&checks),
-                [("sandbox".to_owned(), Repair::AllowSandbox)]
-            );
-            let named =
-                checks.iter().filter(|check| check.check.name == "sandbox");
-            assert_eq!(named.count(), 1);
+            assert_eq!(repairs(&checks), expected);
+            assert_eq!(plain(&checks).matches("sandbox:").count(), 1);
+            let skipped = unanswered(&checks).unwrap_or_default();
+            assert!(!skipped.contains("sandbox"), "{skipped}");
         }
     }
 
