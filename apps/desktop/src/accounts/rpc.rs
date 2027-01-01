@@ -388,7 +388,8 @@ where
         .await
         .map_err(minecraft_failed)?;
     let app = app.wait().await;
-    if let Some(window) = app.get_webview_window("signin") {
+    // Again when the wait ended early, as it can for a window that was closing already.
+    while let Some(window) = app.get_webview_window("signin") {
         close(&window)
             .await
             .map_err(|error| window_failed(error.to_string()))?;
@@ -432,7 +433,7 @@ async fn close(window: &WebviewWindow) -> tauri::Result<()> {
         }
     });
     window.close()?;
-    // It also ends when the window was gone before: Tauri then drops the handler.
+    // It also ends when the window was closing before: Tauri then drops the handler.
     is_gone.recv().await;
     Ok(())
 }
