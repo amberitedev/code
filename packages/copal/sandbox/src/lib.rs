@@ -284,6 +284,9 @@ pub struct SandboxCommand {
     /// Whether the spawned child should terminate when the parent process
     /// terminates. macOS has nothing for this, so there it runs on.
     pub die_with_parent: bool,
+    /// (Windows only) How many bytes of memory everything in the sandbox may use together. What
+    /// asks for more does not get it, and Java ends by that. It needs more than its heap.
+    pub memory_limit: Option<u64>,
     /// Default io behaviour for stdin.
     pub stdin: SandboxStdio,
     /// Default io behaviour for stdout.
@@ -350,6 +353,7 @@ impl Default for SandboxCommand {
             local_programs: LocalPrograms::default(),
             is_jvm: false,
             die_with_parent: false,
+            memory_limit: None,
             stdin: SandboxStdio::Null,
             stdout: SandboxStdio::Inherit,
             stderr: SandboxStdio::Inherit,

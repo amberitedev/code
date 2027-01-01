@@ -3,27 +3,36 @@
 use std::{
     ffi::OsStr,
     io::{BufReader, PipeReader, PipeWriter, Read, Write},
-    net::{Ipv4Addr, SocketAddr, TcpListener, UdpSocket},
+    net::{Ipv4Addr, SocketAddr, SocketAddrV4, TcpListener, UdpSocket},
     os::windows::{
         io::{AsRawHandle, OwnedHandle},
         process::CommandExt,
     },
+    panic::{AssertUnwindSafe, resume_unwind},
     path::{Path, PathBuf},
     process::{Command, Stdio},
+    time::Duration,
 };
 
+use copal_run::{End, Event, Server, Start, State, ping::Ping};
+use futures::FutureExt;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use windows::{
     Win32::{
         Foundation::{
-            CloseHandle, HANDLE, WAIT_OBJECT_0, WAIT_TIMEOUT, WIN32_ERROR,
+            CloseHandle, GENERIC_ALL, HANDLE, WAIT_OBJECT_0, WAIT_TIMEOUT,
+            WIN32_ERROR,
         },
         Security::{
             Isolation::DeleteAppContainerProfile, SECURITY_CAPABILITIES,
             SID_AND_ATTRIBUTES,
         },
+        Storage::FileSystem::WRITE_DAC,
         System::{
-            Console::{CTRL_BREAK_EVENT, GenerateConsoleCtrlEvent},
+            Console::{
+                CTRL_BREAK_EVENT, GenerateConsoleCtrlEvent, GetStdHandle,
+                STD_ERROR_HANDLE, STD_OUTPUT_HANDLE,
+            },
             JobObjects::{
                 AssignProcessToJobObject, CreateJobObjectW,
                 JOB_OBJECT_LIMIT_BREAKAWAY_OK,
@@ -31,28 +40,35 @@ use windows::{
                 JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
                 JobObjectExtendedLimitInformation, SetInformationJobObject,
             },
+            StationsAndDesktops::{
+                CreateDesktopW, CreateWindowStationW, DESKTOP_READOBJECTS,
+                GetProcessWindowStation, GetThreadDesktop, OpenDesktopW,
+                OpenWindowStationW, SetProcessWindowStation,
+            },
             SystemServices::SE_GROUP_ENABLED,
             Threading::{
                 CREATE_NO_WINDOW, CREATE_SUSPENDED, CreateProcessW,
-                EXTENDED_STARTUPINFO_PRESENT, GetExitCodeProcess, INFINITE,
-                OpenProcess, OpenThread,
+                EXTENDED_STARTUPINFO_PRESENT, GetCurrentThreadId,
+                GetExitCodeProcess, INFINITE, OpenProcess, OpenThread,
                 PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES,
                 PROCESS_DUP_HANDLE, PROCESS_INFORMATION,
                 PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE,
-                PROCESS_TERMINATE, PROCESS_VM_READ, STARTUPINFOEXW,
-                STARTUPINFOW, THREAD_GET_CONTEXT, TerminateProcess,
-                WaitForSingleObject,
+                PROCESS_TERMINATE, PROCESS_VM_READ, STARTF_USESTDHANDLES,
+                STARTUPINFOEXW, STARTUPINFOW, THREAD_GET_CONTEXT,
+                TerminateProcess, WaitForSingleObject,
             },
         },
     },
-    core::PCWSTR,
+    core::{PCWSTR, PWSTR, w},
 };
 use winreg::{RegKey, enums::HKEY_CURRENT_USER};
 
 use super::{
     AttributeList, ProcThreadAttribute,
     acl::{AppliedAclLedger, Grant, GrantKind, PermissionType},
-    appcontainer, localhost,
+    appcontainer,
+    desktop::name_of,
+    localhost,
     sid::{Sid, wide},
 };
 use crate::{
@@ -677,6 +693,131 @@ async fn java_reaches_only_the_service_of_the_next_run() {
     saved.resume(service()).unwrap_err();
 }
 
+/// Started by a service, as on an installed Core. What we give a server is all it needs, and nothing of
+/// it reaches us over 127.0.0.1. Each folder in `COPAL_RUN_SERVERS` is a server, as copal-run's
+/// `tests/get.sh` makes them.
+#[cfg_attr(windows, ignore = "needs Minecraft servers")]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_service_runs_a_minecraft_server_in_one() {
+    if !is_a_service(
+        "backend::windows::tests::a_service_runs_a_minecraft_server_in_one",
+    ) {
+        return;
+    }
+    let servers = std::env::var_os("COPAL_RUN_SERVERS")
+        .expect("COPAL_RUN_SERVERS is set");
+    let mut tried = 0;
+    for folder in std::fs::read_dir(servers).unwrap() {
+        let folder = folder.unwrap().path();
+        println!("{}", folder.display());
+        minecraft_server(&folder).await;
+        tried += 1;
+    }
+    assert_ne!(tried, 0);
+}
+
+async fn minecraft_server(folder: &Path) {
+    let fixture = Fixture::new();
+    let run_folder = fixture.dir.path().join("run");
+    // Not 127.0.0.1, which a relay needs with this same port.
+    let here = Ipv4Addr::new(127, 0, 0, 2);
+    let free = TcpListener::bind((here, 0)).unwrap();
+    let port = free.local_addr().unwrap().port();
+    drop(free);
+    std::fs::write(folder.join("eula.txt"), "eula=true\n").unwrap();
+    std::fs::write(
+        folder.join("server.properties"),
+        format!(
+            "server-ip={here}\nserver-port={port}\nonline-mode=false\n\
+             level-type=flat\nview-distance=3\n"
+        ),
+    )
+    .unwrap();
+    let launch = std::fs::read_to_string(folder.join("launch.txt")).unwrap();
+    let mut launch = launch.lines();
+    let java = PathBuf::from(launch.next().unwrap()).with_extension("exe");
+
+    let mut command = fixture.command("server", &[]);
+    command.rules = SandboxRules::server();
+    command.extra_environment.clear();
+    command.is_jvm = true;
+    command.die_with_parent = false;
+    command.shared_read_only_paths =
+        vec![java.parent().unwrap().parent().unwrap().to_owned()];
+    command.stdin = SandboxStdio::Null;
+    let start = Start::new(&java, folder, &run_folder)
+        .args(launch)
+        .sandbox(command.sid().unwrap());
+    let env = SandboxEnv::without_desktop(None).await.unwrap();
+    let runtime = tokio::runtime::Handle::current();
+    let (give, child) = std::sync::mpsc::channel();
+    let server = start
+        .start_with(move |launch| {
+            command.executable = launch.java;
+            command.args = launch.args.into_iter().map(Into::into).collect();
+            command.read_only_paths.push(launch.agent_folder);
+            command.read_write_paths =
+                vec![launch.folder.clone(), launch.java_folder];
+            command.working_directory = Some(launch.folder);
+            command.stdout = SandboxStdio::File(launch.output.try_clone()?);
+            command.stderr = SandboxStdio::File(launch.output);
+            let child = runtime
+                .block_on(env.spawn(command))
+                .map_err(|err| std::io::Error::other(format!("{err:#}")))?;
+            let process = child.id().unwrap();
+            give.send(child).unwrap();
+            Ok(process)
+        })
+        .await
+        .unwrap();
+    let mut child = child.recv().unwrap();
+
+    let plays = plays_and_stops(&server, SocketAddrV4::new(here, port));
+    let plays = tokio::time::timeout(Duration::from_mins(5), plays);
+    let played = AssertUnwindSafe(plays).catch_unwind().await;
+    if !matches!(played, Ok(Ok(()))) {
+        child.kill().await.unwrap();
+        let said = std::fs::read(server.output()).unwrap_or_default();
+        println!("{}", String::from_utf8_lossy(&said));
+    }
+    played.unwrap_or_else(|panic| resume_unwind(panic)).unwrap();
+    child.wait().await.unwrap();
+    let end = Server::ended(&run_folder).await.unwrap();
+    assert_eq!(end, Some(End::Stopped));
+    assert!(folder.join("world").join("level.dat").exists());
+}
+
+async fn plays_and_stops(server: &Server, minecraft: SocketAddrV4) {
+    // Until Java has loaded, which it does not announce.
+    let mut again = tokio::time::interval(Duration::from_millis(200));
+    let mut events = loop {
+        again.tick().await;
+        match server.events().await {
+            Ok(events) => break events,
+            Err(err) => assert!(server.is_running().unwrap(), "{err}"),
+        }
+    };
+    if server.state().await.unwrap() != State::Ready {
+        while let Some(event) = events.next().await
+            && event != Event::State(State::Ready)
+        {}
+    }
+    let players = server.run("list").await.unwrap();
+    assert!(players.contains("There are 0"), "{players}");
+
+    // A player of this computer, who cannot reach a sandbox by themselves.
+    let public = tokio::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0));
+    let public = public.await.unwrap();
+    let ping = Ping::new("127.0.0.1", public.local_addr().unwrap().port());
+    let bring_in = async {
+        let (player, real) = public.accept().await.unwrap();
+        server.bring_in(player, real.ip(), minecraft, b"key").await
+    };
+    let (status, _) = tokio::join!(ping.send(), bring_in);
+    assert!(status.unwrap().version.is_some());
+    server.stop().await.unwrap();
+}
+
 fn wait_for_the_end_of(process: &OwnedHandle) {
     let process = HANDLE(process.as_raw_handle());
     let ended = unsafe { WaitForSingleObject(process, INFINITE) };
@@ -832,6 +973,143 @@ async fn a_sandbox_cannot_read_what_is_saved_of_it() {
     sandbox.finish().await;
 }
 
+#[tokio::test]
+async fn a_service_gives_each_one_a_desktop_of_its_own() {
+    if !is_a_service(
+        "backend::windows::tests::a_service_gives_each_one_a_desktop_of_its_own",
+    ) {
+        return;
+    }
+    let fixture = Fixture::new();
+    let actions = ["desktop", "change-station", "change-desktop", "hold"];
+    let mut first = fixture
+        .start(fixture.command("a", &actions.map(Into::into)))
+        .await;
+    let desktop = first.next();
+    assert_eq!(first.next(), DENIED, "the station's permissions");
+    assert_eq!(first.next(), DENIED, "its own desktop's permissions");
+    assert_eq!(first.next(), "holding");
+    // The same label shows that this works when it is allowed.
+    for (label, expected) in [("b", DENIED), ("a", OK)] {
+        let command =
+            fixture.command(label, &[action("open-desktop", &desktop)]);
+        let mut sandbox = fixture.start(command).await;
+        assert_eq!(sandbox.next(), expected, "{label}");
+        sandbox.finish().await;
+    }
+    first.finish().await;
+
+    let java = PathBuf::from(std::env::var_os("JAVA_HOME").unwrap());
+    let folder = fixture.folder("Game");
+    let program = folder.join("Window.java");
+    std::fs::write(&program, include_str!("tests/Window.java")).unwrap();
+    let mut command = fixture.command("a", &[]);
+    command.is_jvm = true;
+    command.executable = java.join("bin").join("java.exe");
+    command.args = vec![program.into()];
+    command.shared_read_only_paths.push(java);
+    command.read_write_paths.push(folder);
+    let mut sandbox = fixture.start(command).await;
+    assert_eq!(sandbox.next(), "true", "a window of Java");
+    sandbox.finish().await;
+}
+
+/// Runs the test with this name again as a service has it: on a hidden desktop. `true` in there, and
+/// everywhere else `false` once that one has passed.
+fn is_a_service(test: &str) -> bool {
+    const STAGE: &str = "COPAL_SANDBOX_TEST_STAGE";
+    let program = std::env::current_exe().unwrap();
+    let args = ["--exact", test, "--nocapture", "--include-ignored"];
+    match std::env::var(STAGE).as_deref() {
+        Ok("desktop") => {
+            // For the next one, which starts with what this one has
+            unsafe { std::env::set_var(STAGE, "service") };
+            let command =
+                format!("\"{}\" {}", program.display(), args.join(" "));
+            std::process::exit(run_on_a_hidden_desktop(&command));
+        }
+        Ok(_) => true,
+        Err(_) => {
+            // So that no other test changes the same folders
+            let _turn = Fixture::new();
+            let done = Command::new(program)
+                .args(args)
+                .env(STAGE, "desktop")
+                .output()
+                .unwrap();
+            let [said, errors] = [done.stdout, done.stderr]
+                .map(|said| String::from_utf8_lossy(&said).into_owned());
+            println!("{said}{errors}");
+            assert!(done.status.success(), "{}", done.status);
+            assert!(said.contains("1 passed"), "it did not run");
+            false
+        }
+    }
+}
+
+/// Waits for its end, and tells how it ended. Moves this whole program to that desktop.
+fn run_on_a_hidden_desktop(command: &str) -> i32 {
+    const ALL: u32 = GENERIC_ALL.0;
+    unsafe {
+        let station =
+            CreateWindowStationW(PCWSTR::null(), 0, ALL, None).unwrap();
+        SetProcessWindowStation(station).unwrap();
+        CreateDesktopW(
+            w!("Default"),
+            PCWSTR::null(),
+            None,
+            Default::default(),
+            ALL,
+            None,
+        )
+        .unwrap();
+        let name = name_of(HANDLE(station.0)).unwrap();
+        let mut desktop = wide(format!(r"{name}\Default"));
+        let startup = STARTUPINFOW {
+            cb: size_of::<STARTUPINFOW>() as u32,
+            lpDesktop: PWSTR(desktop.as_mut_ptr()),
+            dwFlags: STARTF_USESTDHANDLES,
+            hStdOutput: GetStdHandle(STD_OUTPUT_HANDLE).unwrap(),
+            hStdError: GetStdHandle(STD_ERROR_HANDLE).unwrap(),
+            ..Default::default()
+        };
+        let mut process = PROCESS_INFORMATION::default();
+        CreateProcessW(
+            PCWSTR::null(),
+            Some(PWSTR(wide(command).as_mut_ptr())),
+            None,
+            None,
+            true,
+            CREATE_NO_WINDOW,
+            None,
+            PCWSTR::null(),
+            &startup,
+            &mut process,
+        )
+        .unwrap();
+        WaitForSingleObject(process.hProcess, INFINITE);
+        let mut code = 0;
+        GetExitCodeProcess(process.hProcess, &mut code).unwrap();
+        code as i32
+    }
+}
+
+#[tokio::test]
+async fn a_sandbox_gets_no_more_memory_than_its_limit() {
+    const MIB: u64 = 1024 * 1024;
+    let fixture = Fixture::new();
+    let mut command = fixture.command(
+        "a",
+        &[action("allocate", 64 * MIB), action("allocate", 512 * MIB)],
+    );
+    command.memory_limit = Some(256 * MIB);
+    let mut sandbox = fixture.start(command).await;
+    assert_eq!(sandbox.next(), OK);
+    let refused = sandbox.next();
+    assert!(refused.contains("out of memory"), "{refused}");
+    sandbox.finish().await;
+}
+
 /// How the program that started a sandbox goes away.
 #[derive(Clone, Copy, Debug)]
 enum Ending {
@@ -980,6 +1258,48 @@ pub(in crate::backend) fn act(action: &str) -> std::io::Result<String> {
                 };
                 listen(argument, "S-1-15-3-1")?;
             }
+            "desktop" => {
+                let desktop =
+                    GetThreadDesktop(GetCurrentThreadId()).map_err(io_error)?;
+                return Ok(name_of(HANDLE(desktop.0)).unwrap());
+            }
+            "open-desktop" => {
+                OpenDesktopW(
+                    PCWSTR(wide(argument).as_ptr()),
+                    Default::default(),
+                    false,
+                    DESKTOP_READOBJECTS.0,
+                )
+                .map_err(io_error)?;
+            }
+            "change-desktop" => {
+                let desktop =
+                    GetThreadDesktop(GetCurrentThreadId()).map_err(io_error)?;
+                let name = name_of(HANDLE(desktop.0)).unwrap();
+                OpenDesktopW(
+                    PCWSTR(wide(name).as_ptr()),
+                    Default::default(),
+                    false,
+                    WRITE_DAC.0,
+                )
+                .map_err(io_error)?;
+            }
+            "change-station" => {
+                let station = GetProcessWindowStation().map_err(io_error)?;
+                let name = name_of(HANDLE(station.0)).unwrap();
+                OpenWindowStationW(
+                    PCWSTR(wide(name).as_ptr()),
+                    false,
+                    WRITE_DAC.0,
+                )
+                .map_err(io_error)?;
+            }
+            "allocate" => {
+                let size = argument.parse().unwrap();
+                Vec::<u8>::new()
+                    .try_reserve_exact(size)
+                    .map_err(|_| std::io::ErrorKind::OutOfMemory)?;
+            }
             "end-console" => {
                 GenerateConsoleCtrlEvent(CTRL_BREAK_EVENT, 0)
                     .map_err(io_error)?;
@@ -991,11 +1311,7 @@ pub(in crate::backend) fn act(action: &str) -> std::io::Result<String> {
                 // A thread made later, which Windows guards with the token's default.
                 let (sender, receiver) = std::sync::mpsc::channel();
                 std::thread::spawn(move || {
-                    sender
-                        .send(
-                            windows::Win32::System::Threading::GetCurrentThreadId(),
-                        )
-                        .unwrap();
+                    sender.send(GetCurrentThreadId()).unwrap();
                     loop {
                         std::thread::park();
                     }

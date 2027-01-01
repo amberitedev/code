@@ -434,6 +434,7 @@ pub async fn setup_minecraft_command(
         local_programs,
         is_jvm: true,
         die_with_parent: minecraft.die_with_parent,
+        memory_limit: None,
         stdin: minecraft.stdin,
         stdout: minecraft.stdout,
         stderr: minecraft.stderr,
