@@ -8,7 +8,8 @@
 
 use std::{
     ffi::{CString, OsString},
-    fs, io,
+    fs,
+    io::{self, Read, Write},
     net::{Shutdown, SocketAddr},
     os::unix::{ffi::OsStrExt, fs::PermissionsExt},
     path::{Path, PathBuf},
@@ -269,14 +270,28 @@ fn carry(
 ) {
     std::thread::scope(|scope| {
         scope.spawn(|| {
-            _ = io::copy(&mut &from_sandbox, &mut &program);
+            _ = copy(&from_sandbox, &program);
             _ = program.shutdown(Shutdown::Write);
         });
         // The agent closes the other pipe once this one ends.
         let to_sandbox = to_sandbox;
-        _ = io::copy(&mut &program, &mut &to_sandbox);
+        _ = copy(&program, &to_sandbox);
         _ = program.shutdown(Shutdown::Both);
     });
+}
+
+/// Not [`io::copy`]: on Linux that has the kernel do it, which locks the pipe while it waits for the
+/// program. Java then can't read what is in there already.
+fn copy(mut from: impl Read, mut to: impl Write) -> io::Result<()> {
+    let mut chunk = [0; 8192];
+    loop {
+        match from.read(&mut chunk) {
+            Ok(0) => return Ok(()),
+            Ok(read) => to.write_all(&chunk[..read])?,
+            Err(err) if err.kind() == io::ErrorKind::Interrupted => {}
+            Err(err) => return Err(err),
+        }
+    }
 }
 
 /// Two pipes for one connection.
