@@ -107,7 +107,7 @@ impl StepRunner {
             reads: vec![dunce::canonicalize(libraries)?],
             folder: folder.path().to_owned(),
         })?;
-        Ok(self.env.check(command).await?)
+        self.env.check(command).await
     }
 
     async fn start(&self, step: StepProgram) -> crate::Result<Ended> {
