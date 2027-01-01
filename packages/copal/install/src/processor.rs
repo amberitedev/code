@@ -70,9 +70,9 @@ pub struct Steps<'a, D, R> {
 
 impl<D: Downloads, R: RunsSteps> Steps<'_, D, R> {
     /// Runs them one after the other, without those whose files are there already, and then puts
-    /// the files they are there to make with the libraries. `progress` gets how many are done and how many there are; a version without steps
-    /// never calls it. The step that runs when the future is dropped goes on to its end, and
-    /// nothing it made is kept.
+    /// the files they are there to make with the libraries. `progress` gets how many are done and
+    /// how many there are; a version without steps never calls it. The step that runs when the
+    /// future is dropped goes on to its end, and nothing it made is kept.
     pub async fn run(
         &self,
         progress: &(dyn Fn(usize, usize) + Send + Sync),
@@ -171,8 +171,8 @@ impl<D: Downloads, R: RunsSteps> Steps<'_, D, R> {
             Some("DOWNLOAD_MOJMAPS") => {
                 return self.mappings(step, data, files).await;
             }
-            // Only Forge for 1.14.3 has it. The game looks for what it makes under another name, because
-            // `MCP_VERSION` has quotes, and starts without.
+            // Only Forge for 1.14.3 has it. The game looks for what it makes under another name,
+            // because `MCP_VERSION` has quotes, and starts without.
             Some("DEOBF_REALMS") => return Ok(()),
             _ => {}
         }
@@ -245,7 +245,7 @@ impl<D: Downloads, R: RunsSteps> Steps<'_, D, R> {
         };
         let output = files.library(library)?;
         let output = Path::new(&output);
-        download(self.downloads, &source, output, Existing::Replace, &|_| ())
+        download(self.downloads, &source, output, Existing::Keep, &|_| ())
             .await?;
         Ok(())
     }

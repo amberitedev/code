@@ -38,20 +38,14 @@ impl Games {
         java: &JavaVersion,
     ) -> crate::Result<StepRunner> {
         let java = dunce::canonicalize(&java.path)?;
-        let runner = |env, java| StepRunner {
+        let runner = |env| StepRunner {
             env,
-            java,
+            java: java.clone(),
             directories: self.directories.clone(),
         };
         let reason = match &self.sandbox_env {
             Ok(env) => {
-                // `javaw.exe` shows an error in a window, and waits until somebody closes it.
-                let java = if cfg!(windows) {
-                    java.with_file_name("java.exe")
-                } else {
-                    java.clone()
-                };
-                let runner = runner(env.clone(), java);
+                let runner = runner(env.clone());
                 match runner.check().await {
                     Ok(()) => return Ok(runner),
                     Err(error) => format!("{error:#}"),
@@ -70,7 +64,7 @@ impl Games {
             loader.display_name()
         );
         emit_warning(&self.feeds, &warning).await?;
-        Ok(runner(SandboxEnv::noop(), java))
+        Ok(runner(SandboxEnv::noop()))
     }
 }
 
@@ -151,8 +145,7 @@ impl StepRunner {
             ..SandboxRules::server()
         };
         command.is_jvm = true;
-        // On Windows, a program that ends with this one gets a console window.
-        command.die_with_parent = !cfg!(windows);
+        command.die_with_parent = true;
         command.stdout = SandboxStdio::Null;
         // No two installs share a folder, so none reaches what another one makes.
         let name = step.folder.file_name().unwrap_or_default();
