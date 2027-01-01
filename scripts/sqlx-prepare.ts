@@ -1,9 +1,10 @@
 #!/usr/bin/env node
 
-// `vp run sqlx:prepare`: writes the `.sqlx` folders of the engine, sync and the App again, after a
-// query or a migration changed. Each crate's queries are checked against a database made from its
-// own migrations, and sync's against the App's, where its tables are. It is the build of `check`, so
-// it compiles only what changed since then, and it changes nothing when that build fails.
+// `vp run sqlx:prepare`: writes the `.sqlx` folders of the instances, the engine, sync and the App
+// again, after a query or a migration changed. Each crate's queries are checked against a database
+// made from its own migrations, the instances' against the engine's and sync's against the App's,
+// where their tables are. It is the build of `check`, so it compiles only what changed since then,
+// and it changes nothing when that build fails.
 
 import * as NodeChildProcess from 'node:child_process'
 import * as NodeFS from 'node:fs'
@@ -22,6 +23,12 @@ type Crate = {
 	readonly migrations?: string
 }
 const crates: ReadonlyArray<Crate> = [
+	{
+		name: 'instances',
+		dir: 'packages/instances',
+		entry: 'src/lib.rs',
+		migrations: 'packages/engine',
+	},
 	{ name: 'engine', dir: 'packages/engine', entry: 'src/lib.rs' },
 	{ name: 'sync', dir: 'packages/sync', entry: 'src/lib.rs', migrations: 'apps/desktop' },
 	{ name: 'amberite-app', dir: 'apps/desktop', entry: 'src/main.rs' },
