@@ -1,3 +1,4 @@
+import { CoreOffline } from '@amberite/client-runtime/instances'
 import * as Cause from 'effect/Cause'
 import * as Option from 'effect/Option'
 import { RpcClientError } from 'effect/rpc'
@@ -12,7 +13,7 @@ export const causeMessage = (cause: Cause.Cause<unknown>) => {
 	return error instanceof Error ? error.message : String(error)
 }
 
-const isUnreached = Schema.is(RpcClientError.RpcClientError)
+const isUnreached = Schema.is(Schema.Union([RpcClientError.RpcClientError, CoreOffline]))
 
 /** `causeMessage` for a call to a Core, which can be off. */
 export const coreCauseMessage = (cause: Cause.Cause<unknown>) =>
