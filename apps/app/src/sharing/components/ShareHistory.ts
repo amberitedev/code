@@ -42,7 +42,7 @@ import { AsyncResult } from 'effect/reactivity'
 import { Command, Component, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
-import { causeMessage } from '../../causeMessage.ts'
+import { coreCauseMessage } from '../../causeMessage.ts'
 import {
 	changedItems,
 	changeOf,
@@ -361,7 +361,7 @@ export const ShareHistoryNoDeps = Html.component({
 					: EmptyState(h, {
 							type: 'no-connection',
 							heading: t(messages.failedHeading),
-							description: causeMessage(cause),
+							description: coreCauseMessage(cause),
 						}),
 			onSuccess: ({ value }) => {
 				if (value.length === 0)

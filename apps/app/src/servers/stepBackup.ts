@@ -5,7 +5,7 @@ import * as Effect from 'effect/Effect'
 import * as Schema from 'effect/Schema'
 import { Command, UiSchema } from 'effect/ui'
 
-import { causeMessage } from '../causeMessage.ts'
+import { coreCauseMessage } from '../causeMessage.ts'
 import { onCore } from './onCore.ts'
 
 const Outcome = UiSchema.TaggedEnum({ Succeeded: {}, Failed: { message: Schema.String } })
@@ -34,7 +34,8 @@ export class StepServerBackup extends Command.Service<StepServerBackup>()('serve
 						RetryRestore: ({ backupId, operationId }) =>
 							dangerous(coreId).pipe(
 								Effect.flatMap((ticket) => core.RestoreBackup({ serverId, backupId }, ticket)),
-								Effect.andThen(core.AckOperation({ serverId, operationId })),
+								// The restore is on its way: the old failure staying on screen is no failure of it.
+								Effect.andThen(Effect.ignore(core.AckOperation({ serverId, operationId }))),
 							),
 						Dismiss: ({ operationId }) => core.AckOperation({ serverId, operationId }),
 						Cancel: ({ operationId }) => core.CancelOperation({ serverId, operationId }),
@@ -43,7 +44,7 @@ export class StepServerBackup extends Command.Service<StepServerBackup>()('serve
 					Effect.provideService(Backend, backend),
 					Effect.as(Outcome.Succeeded()),
 					Effect.catchCause((cause) =>
-						Effect.succeed(Outcome.Failed({ message: causeMessage(cause) })),
+						Effect.succeed(Outcome.Failed({ message: coreCauseMessage(cause) })),
 					),
 				)
 		}),
