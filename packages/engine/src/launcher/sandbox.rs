@@ -31,6 +31,22 @@ static LOGIN_HANDLER: LazyLock<Arc<SimpleLoginHandler>> =
 static SERVICE: LazyLock<SandboxApiService> =
     LazyLock::new(|| SandboxApiService::new(LOGIN_HANDLER.clone()));
 
+/// The service runs on the runtime that it first started on, which ends with one test while others still
+/// use it. So this starts it on one that stays.
+#[cfg(test)]
+pub(crate) fn serve_every_test() {
+    static SERVING: LazyLock<(tokio::runtime::Runtime, SandboxApiChild)> =
+        LazyLock::new(|| {
+            let runtime = tokio::runtime::Runtime::new().unwrap();
+            let child = {
+                let _runtime = runtime.enter();
+                SERVICE.clone().start(Uuid::nil()).unwrap()
+            };
+            (runtime, child)
+        });
+    LazyLock::force(&SERVING);
+}
+
 #[derive(Default)]
 struct SimpleLoginHandler {
     sessions: Mutex<HashMap<Uuid, Arc<str>>>,
@@ -110,6 +126,15 @@ pub(crate) async fn resume(
         }
     }
     Ok(Some(resumed))
+}
+
+/// Ends the sandbox of a game and everything in it, also when a mod closed the game to us. `false` when
+/// the game itself has to be ended, such as one without a sandbox.
+pub(crate) async fn end(file: PathBuf) -> crate::Result<bool> {
+    tokio::task::spawn_blocking(move || {
+        SavedSandbox::load(&file)?.map_or(Ok(false), |saved| saved.kill())
+    })
+    .await?
 }
 
 /// Cleans up after the sandbox of a game that has ended. Fails when the game turns out to still run,

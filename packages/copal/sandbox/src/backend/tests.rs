@@ -91,7 +91,15 @@ impl Fixture {
         } else {
             SandboxEnv::without_desktop(None).await
         };
-        let mut child = env.unwrap().spawn(command).await.unwrap();
+        self.start_in(env.unwrap(), command).await
+    }
+
+    pub async fn start_in(
+        &self,
+        env: SandboxEnv,
+        command: SandboxCommand,
+    ) -> Running {
+        let mut child = env.spawn(command).await.unwrap();
         Running {
             results: BufReader::new(child.stdout.take().unwrap()),
             stdin: child.stdin.take(),

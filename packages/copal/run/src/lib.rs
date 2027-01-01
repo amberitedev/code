@@ -33,6 +33,6 @@ pub use java::{Java, JavaError};
 pub use output::Output;
 #[cfg(windows)]
 pub use pipe::Pipe;
-pub use process::CannotTell;
+pub use process::{CannotTell, Process};
 pub use remote::{Event, Events, RemoteError, State, Stats};
 pub use server::{FindError, Launch, Server, Start, StartError};

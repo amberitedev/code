@@ -130,6 +130,12 @@ No sandbox is let into the top of a drive or `C:\Users`, and nobody is asked for
 - Java can't look at the top of a drive itself, and `Files.getFileStore` fails. `File.getUsableSpace` works.
 - `File.getCanonicalPath` keeps upper and lower case as they were typed. So does `Path.toRealPath` for the name directly in a closed folder, also when it is a short one such as `RUNNER~1`.
 
+# Ending a sandbox after the launcher restarted
+
+A program in a sandbox can close its processes to everybody, also to the person they run as, and a hostile mod may do so. On Windows only the job of the sandbox can end them then. Windows forgets the name of a job with the last handle to it, so a sandbox without `die_with_parent` gets a second process of ours from `helper_dir`, which holds the job until nothing is left in there. When that process can't start, neither does the sandbox. `SavedSandbox::kill` opens the job by its name, which Windows allows to this person and to no sandbox.
+
+It is not the process for `this_computer`, because that one listens to the sandbox, and a mistake there would take the job with it. It never ends a sandbox by itself.
+
 # License
 
 This crate is dual-licensed under either the MIT or Apache License version 2.
