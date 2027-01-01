@@ -3,12 +3,13 @@ use crate::content_store::adapters::instance_place::InstancePlace;
 use crate::content_store::{
     ContentStore, GetFileResult, StoreError, StoredFileHandle,
 };
+use copal_files::can_be_hashed;
 use copal_library::{LibraryError, Sha512};
-use std::io::Cursor;
+use std::io::{Cursor, Read};
 use std::path::{Path, PathBuf};
 use tempfile::TempPath;
 use tokio::fs::File;
-use tokio::io::AsyncSeekExt;
+use tokio::io::{AsyncReadExt, AsyncSeekExt};
 
 impl ContentStore {
     /// The file with this hash, from the store or else from `download`, which puts it in
@@ -70,8 +71,9 @@ impl ContentStore {
         &self,
         place: &InstancePlace,
     ) -> Result<StoredFileHandle, StoreError> {
-        self.store_open_file(File::from_std(place.open().await?))
-            .await
+        let file = place.open().await?;
+        can_be_hashed(file.metadata()?.len(), &place.path)?;
+        self.store_open_file(File::from_std(file)).await
     }
 
     async fn store_open_file(
@@ -103,7 +105,7 @@ impl ContentStore {
         hashes: &FileHashes,
     ) -> Result<StoredFileHandle, StoreError> {
         self.require_staging_space(hashes.size)?;
-        let file = file.into_std().await;
+        let file = file.into_std().await.take(hashes.size);
         let guard = self.lease().await;
         match self.library.add(file, Some(hashes.sha512.parse()?)).await {
             Ok(stored) => Ok(Self::handle(stored, guard)),
@@ -142,10 +144,11 @@ impl ContentStore {
     }
 }
 
-/// Hashes the whole file, and goes back to its start.
+/// Hashes the file as large as it is now, and goes back to its start.
 async fn hash_open_file(file: &mut File) -> std::io::Result<FileHashes> {
-    let hashes =
-        copy_and_hash(&mut *file, &mut tokio::io::sink(), &|_| {}).await?;
+    let size = file.metadata().await?.len();
+    let now = (&mut *file).take(size);
+    let hashes = copy_and_hash(now, &mut tokio::io::sink(), &|_| {}).await?;
     file.rewind().await?;
     Ok(hashes)
 }

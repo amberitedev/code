@@ -1,9 +1,11 @@
 //! The SHA-1 of each content file, saved so a file that did not change is read only once.
 
 use std::collections::HashMap;
+use std::io::ErrorKind;
 use std::path::PathBuf;
 use std::time::Duration;
 
+use copal_files::can_be_hashed;
 use futures::StreamExt;
 use rsfx::persistence::{
     Persistable, PersistableExit, Persistence, PersistenceError,
@@ -126,7 +128,14 @@ impl FileHashes {
     async fn hash(&self, file: &FileStamp) -> Option<String> {
         let path = self.instances_dir.join(&file.path);
         let mut open = open_plain_file(&path).await.ok()?;
-        let progress = |_, _| Ok::<_, IOError>(());
+        can_be_hashed(file.size, &file.path).ok()?;
+        // It no longer fits its stamp, and could grow for hours.
+        let progress = |read, _| {
+            if read > file.size {
+                return Err(IOError::from(ErrorKind::FileTooLarge.into()));
+            }
+            Ok(())
+        };
         let (_, hash) =
             sha1_open_file(&mut open, &path, progress).await.ok()?;
         let metadata = open.metadata().await.ok()?;

@@ -95,12 +95,21 @@ impl ContentStore {
                 let previous = if let Some(known) = previous_content {
                     known.clone()
                 } else {
+                    // Before the store takes in what is there now, which can be huge.
+                    if let Some(binding) = &binding
+                        && self
+                            .check_place(&source, &binding.blob_sha512)
+                            .await?
+                            != InstanceFileStatus::Healthy
+                    {
+                        return Err(changed_outside());
+                    }
                     self.store_instance_file(&source).await?
                 };
                 if let Some(binding) = &binding
                     && previous.sha512 != binding.blob_sha512
                 {
-                    return Err(StoreError::ChangedOutside("the content file was changed outside the app; preserve or re-import it before continuing".into()));
+                    return Err(changed_outside());
                 }
                 let file_status = FileState {
                     relative_path: source_relative.clone(),
@@ -234,6 +243,11 @@ impl ContentStore {
         Ok(())
     }
 }
+
+fn changed_outside() -> StoreError {
+    StoreError::ChangedOutside("the content file was changed outside the app; preserve or re-import it before continuing".into())
+}
+
 impl PendingFileChange {
     pub async fn apply(
         &mut self,
@@ -272,7 +286,7 @@ impl PendingFileChange {
                     &after.relative_path,
                 )
                 .await?;
-            if source.content().await?.status(&before.sha512)
+            if store.check_place(&source, &before.sha512).await?
                 != InstanceFileStatus::Healthy
             {
                 return Err(StoreError::ChangedOutside(
@@ -293,7 +307,7 @@ impl PendingFileChange {
                     &before.relative_path,
                 )
                 .await?;
-            match place.content().await?.status(&before.sha512) {
+            match store.check_place(&place, &before.sha512).await? {
                 InstanceFileStatus::Healthy => {
                     *mutation_started = true;
                     place.remove().await?;

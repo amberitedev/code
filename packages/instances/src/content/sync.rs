@@ -460,7 +460,7 @@ impl ContentFiles {
                 .content_store
                 .instance_place(&instance.path, &candidate.relative_path)
                 .await?;
-            let content = place.content().await?;
+            let content = place.content(candidate.size).await?;
             let matches = possible
                 .into_iter()
                 .filter(|(_, binding)| {
@@ -627,21 +627,64 @@ pub fn project_type_for_file(file: &InstanceFile) -> Option<ProjectType> {
 }
 
 impl ContentFiles {
+    /// Runs `work` on the addons in a server's folder, off this task. Without a folder it has none.
+    async fn scan_server<T: Default + Send + 'static>(
+        &self,
+        instance: &Instance,
+        work: impl FnOnce(&Folder, Vec<ServerAddon>) -> T + Send + 'static,
+    ) -> Result<T, ContentError> {
+        let loader = sqlite::content_rows::get_applied_content_set(
+            &instance.id,
+            &self.pool,
+        )
+        .await?
+        .map_or(ModLoader::Vanilla, |set| set.loader);
+        let dir = self.folders.instances.join(&instance.path);
+        let done = tokio::task::spawn_blocking(move || {
+            let folder = Folder::open(&dir).ok()?;
+            let scanned = scan_server_addons(&folder, loader);
+            Some(work(&folder, scanned))
+        })
+        .await
+        .map_err(std::io::Error::from)?;
+        Ok(done.unwrap_or_default())
+    }
+
+    /// The size and SHA-1 of each addon on disk that is not registered, by its path there.
+    async fn hash_new_server_addons(
+        &self,
+        instance: &Instance,
+    ) -> Result<HashMap<String, (u64, String)>, ContentError> {
+        let known =
+            sqlite::content_rows::get_instance_files(&instance.id, &self.pool)
+                .await?
+                .into_iter()
+                .map(|file| file.relative_path)
+                .collect::<HashSet<_>>();
+        self.scan_server(instance, move |folder, scanned| {
+            scanned
+                .into_iter()
+                .filter(|addon| !known.contains(&addon.path))
+                .filter_map(|addon| {
+                    let path = addon.on_disk();
+                    let sha1 = folder.sha1(&path).ok()??;
+                    Some((path, (addon.size, sha1)))
+                })
+                .collect()
+        })
+        .await
+    }
+
     /// A server's addon files on disk, registered so the content routes find them. The rows a pack
     /// install keeps (configs, client-only files, sides) are its own, and are left alone.
     async fn sync_server_content_files(
         &self,
         instance: &Instance,
     ) -> Result<Vec<InstanceFile>, ContentError> {
+        // Before the locks, which every instance waits for: a server can hold many large files.
+        let hashes = self.hash_new_server_addons(instance).await?;
         let changed_paths =
             InstanceContent::with(&instance.id, self, |_content| async move {
-                let loader = sqlite::content_rows::get_applied_content_set(
-                    &instance.id,
-                    &self.pool,
-                )
-                .await?
-                .map_or(ModLoader::Vanilla, |set| set.loader);
-                let dir = self.folders.instances.join(&instance.path);
                 let existing = sqlite::content_rows::get_instance_files(
                     &instance.id,
                     &self.pool,
@@ -655,29 +698,8 @@ impl ContentFiles {
                 .into_iter()
                 .map(|(row, _)| row.relative_path)
                 .collect::<HashSet<_>>();
-                let known = existing
-                    .iter()
-                    .map(|file| file.relative_path.clone())
-                    .collect::<HashSet<_>>();
-                let (scanned, new_files) =
-                    tokio::task::spawn_blocking(move || {
-                        let Ok(folder) = Folder::open(&dir) else {
-                            return (Vec::new(), HashMap::new());
-                        };
-                        let scanned = scan_server_addons(&folder, loader);
-                        let new_files = scanned
-                            .iter()
-                            .filter(|addon| !known.contains(&addon.path))
-                            .filter_map(|addon| {
-                                let sha1 =
-                                    folder.sha1(&addon.on_disk()).ok()??;
-                                Some((addon.path.clone(), sha1))
-                            })
-                            .collect::<HashMap<_, _>>();
-                        (scanned, new_files)
-                    })
-                    .await
-                    .map_err(std::io::Error::from)?;
+                let scanned =
+                    self.scan_server(instance, |_, scanned| scanned).await?;
                 let on_disk = scanned
                     .iter()
                     .map(|addon| addon.path.as_str())
@@ -702,7 +724,13 @@ impl ContentFiles {
                                     ..file.clone()
                                 },
                                 None => {
-                                    let Some(sha1) = new_files.get(&addon.path)
+                                    // Without a hash it came or changed since, which starts
+                                    // another sync, or it cannot be read.
+                                    let Some((_, sha1)) = hashes
+                                        .get(&addon.on_disk())
+                                        .filter(|(size, _)| {
+                                            *size == addon.size
+                                        })
                                     else {
                                         continue;
                                     };

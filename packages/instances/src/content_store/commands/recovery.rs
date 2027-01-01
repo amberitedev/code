@@ -104,7 +104,7 @@ impl ContentStore {
             let after_place = self
                 .instance_place(&journal.instance_path, &after.relative_path)
                 .await?;
-            match before_place.content().await?.status(&before.sha512) {
+            match self.check_place(&before_place, &before.sha512).await? {
                 InstanceFileStatus::Healthy => {}
                 InstanceFileStatus::Conflict => {
                     return Err(StoreError::ChangedOutside(format!(
@@ -113,7 +113,7 @@ impl ContentStore {
                     )));
                 }
                 InstanceFileStatus::Missing => {
-                    if after_place.content().await?.status(&after.sha512)
+                    if self.check_place(&after_place, &after.sha512).await?
                         != InstanceFileStatus::Healthy
                     {
                         return Err(StoreError::ChangedOutside(format!(
@@ -130,12 +130,14 @@ impl ContentStore {
             let place = self
                 .instance_place(&journal.instance_path, &after.relative_path)
                 .await?;
-            let content = place.content().await?;
-            match content.status(&after.sha512) {
+            match self.check_place(&place, &after.sha512).await? {
                 InstanceFileStatus::Healthy => place.remove().await?,
                 InstanceFileStatus::Missing => {}
                 InstanceFileStatus::Conflict => {
-                    if matches!(&journal.before, Some(before) if before.relative_path == after.relative_path && content.status(&before.sha512) == InstanceFileStatus::Healthy)
+                    if let Some(before) = &journal.before
+                        && before.relative_path == after.relative_path
+                        && self.check_place(&place, &before.sha512).await?
+                            == InstanceFileStatus::Healthy
                     {
                         return self.finish_journal(journal).await;
                     }
@@ -152,7 +154,7 @@ impl ContentStore {
                 .instance_place(&journal.instance_path, &before.relative_path)
                 .await?;
             if before.present {
-                let status = place.content().await?.status(&before.sha512);
+                let status = self.check_place(&place, &before.sha512).await?;
                 if status == InstanceFileStatus::Conflict {
                     return Err(StoreError::ChangedOutside(
                         "recovery would overwrite externally changed content"

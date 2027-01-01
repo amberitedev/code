@@ -45,27 +45,37 @@ impl InstancePlace {
         .await
     }
 
-    pub(crate) async fn content(&self) -> std::io::Result<InstancePathContent> {
-        self.hashed(|_, file| Ok(hash_open(file, &|_| {})?.0)).await
+    /// What is here. A file over `most` bytes is a conflict, and is not read.
+    pub(crate) async fn content(
+        &self,
+        most: u64,
+    ) -> std::io::Result<InstancePathContent> {
+        self.hashed(most, |_, file| Ok(hash_open(file, &|_| {})?.0))
+            .await
     }
 
     /// Like [`content`](Self::content), but reads a file only when it changed.
     pub(in crate::content_store) async fn content_cached(
         &self,
+        most: u64,
         verified: &VerifiedFiles,
     ) -> std::io::Result<InstancePathContent> {
         let verified = verified.clone();
-        self.hashed(move |path, file| verified.hash(path, file, &|_| {}))
+        self.hashed(most, move |path, file| verified.hash(path, file, &|_| {}))
             .await
     }
 
     async fn hashed(
         &self,
+        most: u64,
         hash: impl FnOnce(&str, &mut File) -> std::io::Result<String>
         + Send
         + 'static,
     ) -> std::io::Result<InstancePathContent> {
         self.blocking(move |folder, path| match folder.open_file(path) {
+            Ok(Some(file)) if file.metadata()?.len() > most => {
+                Ok(InstancePathContent::Conflict)
+            }
             Ok(Some(file)) => {
                 hash(path, &mut file.into_std()).map(InstancePathContent::File)
             }
@@ -170,6 +180,23 @@ mod tests {
         assert_eq!(left, 1, "only the folder");
     }
 
+    // Windows gives the file its room at once.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_file_larger_than_the_mod_is_not_read() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir(dir.path().join("mine")).unwrap();
+        // It takes no room on disk. Read, it takes minutes.
+        let file = File::create(dir.path().join("mine/a.jar")).unwrap();
+        file.set_len(1 << 40).unwrap();
+        let place = place(dir.path(), "mine/a.jar");
+
+        let content = place.content(1 << 20).await.unwrap();
+        assert!(matches!(content, InstancePathContent::Conflict));
+        let error = place.folder.sha1("mine/a.jar").unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::FileTooLarge);
+    }
+
     #[cfg(unix)]
     #[tokio::test]
     async fn a_link_or_a_pipe_the_game_put_there_is_not_followed() {
@@ -185,7 +212,7 @@ mod tests {
         std::os::unix::fs::symlink(outside.path(), mine.join("plugins"))
             .unwrap();
 
-        let content = linked.content().await.unwrap();
+        let content = linked.content(1).await.unwrap();
         assert!(matches!(content, InstancePathContent::Conflict));
         linked.remove().await.unwrap_err();
         linked.move_to(&inside).await.unwrap_err();
@@ -198,7 +225,7 @@ mod tests {
         let made = std::process::Command::new("mkfifo").arg(&pipe).status();
         assert!(made.unwrap().success());
         let place = place(dir.path(), "mine/mods/pipe.jar");
-        let content = place.content().await.unwrap();
+        let content = place.content(0).await.unwrap();
         assert!(matches!(content, InstancePathContent::Conflict));
         io::open_plain_file(&pipe).await.unwrap_err();
     }

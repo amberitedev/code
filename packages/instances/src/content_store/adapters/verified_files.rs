@@ -81,11 +81,14 @@ impl FileStamp {
     }
 }
 
-/// Reads `file` to its end: its SHA-512 and how much it held.
+/// The SHA-512 of `file` and how much was read. What is added meanwhile is left out: a program
+/// could make it grow for hours.
 pub(super) fn hash_open(
     file: &mut File,
     on_read: &dyn Fn(u64),
 ) -> io::Result<(String, u64)> {
+    let now = file.metadata()?.len();
+    let mut file = file.take(now);
     let mut hasher = Sha512::new();
     let mut buffer = vec![0; 256 * 1024];
     let mut size = 0;

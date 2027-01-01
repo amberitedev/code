@@ -6,7 +6,7 @@ use crate::content_store::{
     StoreError, StoredFileHandle, content_file_path, file_path_on_disk,
 };
 use crate::{Instance, InstanceFile};
-use copal_files::Folder;
+use copal_files::{Folder, LARGEST_HASHED};
 use std::collections::HashMap;
 use std::path::Path;
 use std::sync::Arc;
@@ -51,12 +51,30 @@ impl ContentStore {
         let place = self
             .instance_place(&instance.path, &content_file_path(file))
             .await?;
-        let content = if use_cached_hash {
-            place.content_cached(&self.verified_files).await?
-        } else {
-            place.content().await?
-        };
-        Ok(content.status(&binding.blob_sha512))
+        let sha512 = &binding.blob_sha512;
+        if use_cached_hash {
+            let most = self.size_of(sha512).await?;
+            let content =
+                place.content_cached(most, &self.verified_files).await?;
+            return Ok(content.status(sha512));
+        }
+        self.check_place(&place, sha512).await
+    }
+
+    /// Whether the file at `place` is the one with this hash.
+    pub(in crate::content_store) async fn check_place(
+        &self,
+        place: &InstancePlace,
+        sha512: &str,
+    ) -> Result<InstanceFileStatus, StoreError> {
+        let most = self.size_of(sha512).await?;
+        Ok(place.content(most).await?.status(sha512))
+    }
+
+    /// The size of the file with this hash, or the largest it can have when the store lost it.
+    async fn size_of(&self, sha512: &str) -> Result<u64, StoreError> {
+        let stored = self.library.get(sha512.parse()?).await?;
+        Ok(stored.map_or(LARGEST_HASHED, |stored| stored.size))
     }
 
     pub async fn restore_instance_files(
@@ -95,7 +113,7 @@ impl ContentStore {
             let place = self
                 .instance_place(&instance.path, &content_file_path(file))
                 .await?;
-            match place.content().await?.status(&binding.blob_sha512) {
+            match self.check_place(&place, &binding.blob_sha512).await? {
                 InstanceFileStatus::Healthy => {
                     restored.push((
                         &binding.file_id,
@@ -149,10 +167,8 @@ impl ContentStore {
         let place = self
             .instance_place(&instance.path, &content_file_path(file))
             .await?;
-        Ok(
-            place.content().await?.status(sha512)
-                == InstanceFileStatus::Healthy,
-        )
+        Ok(self.check_place(&place, sha512).await?
+            == InstanceFileStatus::Healthy)
     }
 
     /// Writes a copy of `stored_file` to `place`, unless something is there.
