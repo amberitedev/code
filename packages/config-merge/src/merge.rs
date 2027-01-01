@@ -82,6 +82,8 @@ pub(crate) fn merge<V: Clone + PartialEq>(
         };
         merged.insert(setting.clone(), outcome);
     }
+    // It could be you who removed it, but mods also drop settings when they rewrite a JSON, TOML or
+    // properties file, and the text looks the same. So it comes back, and is named.
     for (setting, now) in new {
         if old.contains_key(setting) && !yours.contains_key(setting) {
             let back = Merged {
