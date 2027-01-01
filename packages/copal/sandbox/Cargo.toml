@@ -78,6 +78,9 @@ windows = { workspace = true, features = ["Win32_Graphics_Gdi", "Win32_System_Co
 windows-core = { workspace = true }
 winreg = { workspace = true }
 
+[target.'cfg(target_os = "windows")'.dev-dependencies]
+copal-files = { workspace = true }
+
 [target."cfg(unix)".dependencies]
 rustix = { workspace = true }
 
