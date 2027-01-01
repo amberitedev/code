@@ -30,6 +30,7 @@ use windows::{
             SID_AND_ATTRIBUTES, SetKernelObjectSecurity, SetTokenInformation,
             TOKEN_ADJUST_DEFAULT, TOKEN_DEFAULT_DACL, TOKEN_GROUPS,
             TOKEN_QUERY, TokenCapabilities, TokenDefaultDacl,
+            TokenIsAppContainer,
         },
         Storage::FileSystem::{
             CREATE_NEW, CreateFileW, FILE_ATTRIBUTE_NORMAL, FILE_SHARE_NONE,
@@ -200,7 +201,7 @@ pub(super) fn end_all(capability: &Sid) -> Result<()> {
     bail!("it keeps starting programs")
 }
 
-fn processes() -> Result<Vec<u32>> {
+pub(super) fn processes() -> Result<Vec<u32>> {
     let mut ids = vec![0_u32; 1024];
     loop {
         let size = size_of_val(ids.as_slice()) as u32;
@@ -233,12 +234,9 @@ fn open(process: u32) -> Option<OwnedHandle> {
         .then_some(process)
 }
 
-fn has_capability(process: HANDLE, wanted: &Sid) -> Result<bool> {
-    let mut token = HANDLE::default();
-    unsafe { OpenProcessToken(process, TOKEN_QUERY, &mut token) }?;
-    scopeguard::defer! {
-        _ = unsafe { CloseHandle(token) };
-    }
+pub(super) fn has_capability(process: HANDLE, wanted: &Sid) -> Result<bool> {
+    let token = token_of(process)?;
+    let token = HANDLE(token.as_raw_handle());
     let mut length = 0;
     // Fails with the length it needs.
     _ = unsafe {
@@ -262,4 +260,26 @@ fn has_capability(process: HANDLE, wanted: &Sid) -> Result<bool> {
             EqualSid(capability.Sid, wanted.as_psid()).is_ok()
         }))
     }
+}
+
+/// Whether it runs in any sandbox of Windows, also in one that is not ours.
+pub(super) fn is_sandboxed(process: HANDLE) -> Result<bool> {
+    let token = token_of(process)?;
+    let mut sandboxed = 0_u32;
+    unsafe {
+        GetTokenInformation(
+            HANDLE(token.as_raw_handle()),
+            TokenIsAppContainer,
+            Some((&raw mut sandboxed).cast()),
+            size_of::<u32>() as u32,
+            &mut 0,
+        )?;
+    }
+    Ok(sandboxed != 0)
+}
+
+fn token_of(process: HANDLE) -> Result<OwnedHandle> {
+    let mut token = HANDLE::default();
+    unsafe { OpenProcessToken(process, TOKEN_QUERY, &mut token) }?;
+    super::to_owned_handle(token)
 }

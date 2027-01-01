@@ -14,7 +14,7 @@ use async_trait::async_trait;
 use enum_dispatch::enum_dispatch;
 
 use crate::{
-    ExposedPath, SandboxCommand, SavedSandbox,
+    ExposedPath, ForbiddenBy, SandboxCommand, SavedSandbox,
     backend::pathset::{PathSet, ReadWritePathSet},
     helper::MakeHelper,
     path_access::{PathPermission, PathRules},
@@ -59,6 +59,11 @@ pub trait SandboxEnv: Debug + Send + Sync {
         &self,
         command: SandboxCommand,
     ) -> Result<crate::SandboxChild>;
+
+    /// Who forbids sandboxes, when `output` of a sandbox that failed says that.
+    fn forbidden_by(&self, _output: &str) -> Option<ForbiddenBy> {
+        None
+    }
 
     /// See [`crate::SandboxEnv::this_computer_is_allowed`].
     fn this_computer_is_allowed(&self, _name: &OsStr) -> Result<bool> {

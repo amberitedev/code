@@ -8,8 +8,8 @@ use std::{
 };
 
 use crate::{
-    PathRule, SandboxChild, SandboxCommand, SandboxEnv, SandboxRules,
-    SandboxStdio,
+    PathRule, SandboxChild, SandboxCommand, SandboxEnv, SandboxError,
+    SandboxRules, SandboxStdio,
 };
 
 /// The test that a sandbox runs. Outside of one it does nothing.
@@ -387,6 +387,49 @@ async fn blocks_beat_what_the_command_gives() {
     command.rules.never = vec![PathRule::HardBlock(folder)];
     let env = SandboxEnv::without_desktop(None).await.unwrap();
     env.spawn(command).await.unwrap_err();
+}
+
+/// CI also runs it where the system forbids sandboxes, and says who does.
+#[cfg_attr(target_os = "linux", ignore = "needs `bwrap`")]
+#[tokio::test]
+async fn a_check_says_what_is_wrong() {
+    let fixture = Fixture::new();
+    let env = SandboxEnv::without_desktop(None).await.unwrap();
+    let works = env.check(fixture.command("a", &[])).await;
+    if let Ok(expected) = std::env::var("COPAL_SANDBOX_TEST_FORBIDDEN_BY") {
+        let error = works.unwrap_err();
+        let Some(SandboxError::Forbidden { by, output }) = error.downcast_ref()
+        else {
+            panic!("{error:?}");
+        };
+        assert_eq!(format!("{by:?}"), expected, "{output}");
+        return;
+    }
+    works.unwrap();
+
+    let mut command = fixture.command("a", &[]);
+    command.args = vec!["--no-such-option".into()];
+    let error = env.check(command).await.unwrap_err();
+    assert!(
+        matches!(
+            error.downcast_ref(),
+            Some(SandboxError::ProgramFailed { output, .. })
+                if output.contains("no-such-option")
+        ),
+        "{error:?}"
+    );
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn a_bubblewrap_that_is_not_there_is_named() {
+    let error = SandboxEnv::without_desktop(Some("/no/bwrap".into()))
+        .await
+        .unwrap_err();
+    assert!(matches!(
+        error.downcast_ref(),
+        Some(SandboxError::NoBubblewrap)
+    ));
 }
 
 #[cfg_attr(target_os = "linux", ignore = "needs `bwrap`")]

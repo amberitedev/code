@@ -344,6 +344,12 @@ pub async fn setup_minecraft_command(
         minecraft.private_dir.clone(),
     ];
 
+    // The sandbox can't write there, see below.
+    let helper_dir = minecraft
+        .launcher_files_dir
+        .as_ref()
+        .map(|dir| dir.join("sandbox-helper"))
+        .unwrap_or_default();
     let mut rules = minecraft.rules;
     if let Some(launcher_files_dir) = minecraft.launcher_files_dir {
         let rule = PathRule::HardBlockWrite(launcher_files_dir);
@@ -419,6 +425,9 @@ pub async fn setup_minecraft_command(
         shared_read_only_paths,
         read_write_paths,
         private_dir: minecraft.private_dir,
+        helper_dir,
+        // Its services trust programs on this computer more than a mod
+        closed_programs: vec![std::env::current_exe()?],
         rules,
         working_directory: Some(instance_path),
         extra_environment,
