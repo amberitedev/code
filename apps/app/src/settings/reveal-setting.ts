@@ -3,14 +3,15 @@ import * as Schema from 'effect/Schema'
 import { Component, Mount } from 'effect/ui'
 
 /**
- * Put on the page's content: scrolls to the setting `id` once it is there, as an account's rows
- * load first, and lights it up for a moment.
+ * Put on an element beside the page's content: once the setting `id` is there, as an account's rows
+ * load first, scrolls to it, focuses it and lights it up for a moment.
  */
 export const RevealSetting = Mount.make(
 	'RevealSetting',
 	{ args: { id: Schema.String } },
-	(page: HTMLElement, { id }) =>
-		Effect.callback<HTMLElement>((resume) => {
+	(marker: HTMLElement, { id }) => {
+		const page = marker.parentElement ?? marker
+		return Effect.callback<HTMLElement>((resume) => {
 			const find = () => page.querySelector<HTMLElement>(`[data-setting="${CSS.escape(id)}"]`)
 			const observer = new MutationObserver(() => {
 				const row = find()
@@ -36,6 +37,8 @@ export const RevealSetting = Mount.make(
 			Effect.tap((row) =>
 				Effect.sync(() => {
 					row.scrollIntoView({ behavior: 'instant', block: 'center' })
+					row.tabIndex = -1
+					row.focus({ preventScroll: true })
 					row.animate([{ backgroundColor: 'var(--color-brand-highlight)' }, {}], {
 						duration: 1500,
 						easing: 'ease-in',
@@ -43,5 +46,6 @@ export const RevealSetting = Mount.make(
 				}),
 			),
 			Effect.as(Component.noop),
-		),
+		)
+	},
 )

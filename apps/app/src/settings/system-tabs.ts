@@ -331,6 +331,7 @@ export const LaunchTab = (
 		unread,
 		drafts,
 		advancedOpen,
+		advancedPick,
 	}: {
 		readonly system: SystemContext
 		/** Null until they are read, with `unread` in their place. */
@@ -338,6 +339,8 @@ export const LaunchTab = (
 		readonly unread: View.Content<SettingsMessage>
 		readonly drafts: { readonly [Field in Draft]?: string | undefined }
 		readonly advancedOpen: boolean
+		/** Changes when a search lands in the fold, which then starts open instead of sliding open. */
+		readonly advancedPick: number
 	},
 ) => {
 	const { intl, sliding } = system
@@ -395,7 +398,7 @@ export const LaunchTab = (
 		JavaInstallations(h, {}),
 		shared !== null &&
 			Accordion(h, {
-				key: 'advanced',
+				key: `advanced-${advancedPick}`,
 				props: {
 					openByDefault: advancedOpen,
 					hasTitle: true,

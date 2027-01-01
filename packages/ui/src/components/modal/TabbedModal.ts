@@ -464,7 +464,8 @@ export const TabbedModal = Html.component({
 				input: (input) =>
 					input.on(
 						'keydown',
-						({ key }) => {
+						({ key, composing }) => {
+							if (composing) return undefined
 							const result = results[active]
 							if (key === 'Escape' && model.query !== '') return Message.TypedSearch({ query: '' })
 							if (result === undefined) return undefined

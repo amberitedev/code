@@ -265,7 +265,7 @@ export const checkDirectory = (current: string, next: string, caseInsensitive: b
 
 const failed = (reason: string) => Message.Failed({ reason })
 
-/** Resources' app directory: where it is, a move that waits for a restart, and the dialog that moves it. */
+/** Storage's app directory: where it is, a move that waits for a restart, and the dialog that moves it. */
 export const AppDirectoryNoDeps = Html.component({
 	name: 'AppDirectory',
 	model: Schema.Struct({

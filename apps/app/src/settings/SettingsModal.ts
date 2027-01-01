@@ -425,7 +425,8 @@ export const SettingsModalNoDeps = Html.component({
 					: userId === null
 						? AccountRequired(h, {
 								key: `signed-out-${selected}`,
-								props: { icon, description },
+								// Privacy shows its own settings above it.
+								props: { icon, description, hidePattern: selected === 'privacy' },
 							})
 						: tab(userId)
 			switch (selected) {
@@ -490,6 +491,8 @@ export const SettingsModalNoDeps = Html.component({
 						unread,
 						drafts: model.drafts,
 						advancedOpen: model.advancedOpen,
+						advancedPick:
+							model.found !== null && ADVANCED_ROWS.includes(model.found.id) ? model.found.pick : 0,
 					})
 				case 'storage':
 					return StorageTab(h, system)
@@ -548,17 +551,17 @@ export const SettingsModalNoDeps = Html.component({
 				Selected: ({ value, found }) => SettingsMessage.PickedTab({ tab: value, found }),
 			},
 			slots: {
-				content:
-					model.found === null
-						? h.div.key('page').children(content())
-						: h.div
-								.key(`found-${model.found.pick}`)
-								.onMount(
-									RevealSetting({ id: model.found.id }).pipe(
-										Mount.map(() => SettingsMessage.Done()),
-									),
-								)
-								.children(content()),
+				content: h.div.children(
+					content(),
+					// Its own element, as a new key on the page would cut off an install running there.
+					model.found !== null &&
+						h.span
+							.key(`found-${model.found.pick}`)
+							.class('hidden')
+							.onMount(
+								RevealSetting({ id: model.found.id }).pipe(Mount.map(() => SettingsMessage.Done())),
+							),
+				),
 				footer: h.div.class('mt-auto text-sm text-secondary').children(
 					downloading !== null &&
 						h.div

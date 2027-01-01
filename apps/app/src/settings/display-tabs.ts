@@ -559,7 +559,9 @@ export const FeatureFlagsTab = (
 						const value = client.featureFlags[flag] ?? fallback
 						return SettingsRow(h, {
 							id: flag,
-							title: flag.replaceAll('_', ' '),
+							title: flag
+								.replaceAll('_', ' ')
+								.replace(/\b[a-z]/g, (letter) => letter.toUpperCase()),
 							control: h.div.class('flex items-center gap-2').children(
 								Button(h, { type: 'quiet', disabled: value === fallback })
 									.on('click', setFlag(flag, fallback))
