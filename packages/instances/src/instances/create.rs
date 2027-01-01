@@ -128,6 +128,7 @@ impl Instances {
             let launch_overrides =
                 InstanceLaunchOverrides::empty(instance_id.clone());
 
+            io::before_change();
             self.pool
                 .with_transaction(async |tx| {
                     instance_rows::insert_instance(&instance, &mut *tx).await?;
