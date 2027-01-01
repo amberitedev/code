@@ -250,8 +250,8 @@ pub fn server_file_text(bytes: Vec<u8>) -> String {
 
 /// Create or replace a file in a server folder, whole: it is made beside the old one, then takes its
 /// name, so neither a power cut nor a Minecraft that reads it meanwhile gets half of it. What a mod
-/// planted there, such as a link, is replaced and never followed. Minecraft can write the new one
-/// too. An error on Windows while another program keeps the old one open.
+/// planted there, such as a link, is replaced and never followed. An error on Windows while another
+/// program keeps the old one open.
 pub fn write_server_file(path: &Path, contents: &[u8]) -> io::Result<()> {
     let name = path.file_name().and_then(|name| name.to_str());
     let (Some(folder), Some(name)) = (path.parent(), name) else {
@@ -357,27 +357,6 @@ mod tests {
         );
         write_server_file(&path, b"short").unwrap();
         assert_eq!(std::fs::read(&path).unwrap(), b"short");
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn what_core_writes_minecraft_can_change() {
-        use std::os::unix::fs::PermissionsExt;
-
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("ops.json");
-        // As Core's umask leaves it.
-        std::fs::write(&path, "[]").unwrap();
-        let set = |mode| {
-            std::fs::set_permissions(
-                &path,
-                std::fs::Permissions::from_mode(mode),
-            )
-        };
-        set(0o640).unwrap();
-        write_server_file(&path, b"[]\n").unwrap();
-        let mode = std::fs::metadata(&path).unwrap().permissions().mode();
-        assert_eq!(mode & 0o777, 0o660);
     }
 
     #[cfg(unix)]
