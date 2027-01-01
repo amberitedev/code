@@ -27,7 +27,6 @@ pub mod access;
 mod api;
 pub mod crash_reports;
 
-pub mod changes;
 mod error;
 mod failure;
 pub mod feeds;
@@ -42,11 +41,11 @@ pub mod rpc;
 mod saved;
 
 pub mod self_hosted;
+pub mod share_changes;
 pub mod state;
 mod workflows;
 
 pub use api::*;
-pub use changes::{ChangedPaths, keys};
 pub use error::*;
 pub use feeds::{
     Feeds, LoadingBar, LoadingBarType, LogEvent, LogPayload, emit_loading,
@@ -62,12 +61,11 @@ pub use state::{
     GameOptionsPackSource, Host, InstanceHooks, ModrinthSession, PackOverrides,
     PackServers, ProcessManager, Sessions,
 };
-pub use util::content_hash::encode_hex;
 pub use util::fetch::{
     DownloadReason, FetchSemaphore, INSECURE_REQWEST_CLIENT, fetch_advanced,
     fetch_json,
 };
-pub use util::{disk_room, pack_hosts, server_files};
+pub use util::{disk_room, pack_hosts};
 
 /// What the App and a Core speak over the `connect` crate: the Core's API, an HTTP connection per
 /// stream.

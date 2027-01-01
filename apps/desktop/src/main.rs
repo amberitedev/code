@@ -465,6 +465,17 @@ fn main() {
                     );
                 }
 
+                // A game in a Flatpak ends with the App, or the next one cannot find it.
+                if matches!(&event, tauri::RunEvent::ExitRequested { .. })
+                    && std::env::var_os("FLATPAK_ID").is_some()
+                    && let Some(state) =
+                        app.state::<engine_handle::EngineHandle>().try_get()
+                {
+                    tauri::async_runtime::block_on(
+                        state.process_manager.close_all(),
+                    );
+                }
+
                 #[cfg(feature = "updater")]
                 if matches!(&event, tauri::RunEvent::Exit) {
                     let updater =

@@ -2,7 +2,7 @@
 use crate::instance::QuickPlayType;
 use crate::launcher::QuickPlayVersion;
 use crate::launcher::quick_play_version::QuickPlayServerVersion;
-use crate::state::{MemorySettings, WindowSize};
+use ::instances::{MemorySettings, WindowSize};
 
 use anyhow::Context;
 use copal_install::meta::minecraft::{Argument, ArgumentValue, VersionType};

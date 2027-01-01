@@ -61,7 +61,7 @@ mod drag_intercept;
 mod home;
 mod keep;
 mod localhost;
-mod lock;
+pub(super) mod lock;
 mod relay;
 pub(crate) mod runas;
 mod sid;

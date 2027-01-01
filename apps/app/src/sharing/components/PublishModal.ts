@@ -196,7 +196,6 @@ export class PublishShare extends Command.Service<PublishShare>()('sharing/Publi
 			Engine,
 			(engine) => (push) =>
 				engine.PublishSharedInstance(push).pipe(
-					Effect.catchTags({ RpcClientError: Effect.die }),
 					Effect.map((share) => share.id),
 					Effect.mapError(shareFailed),
 				),

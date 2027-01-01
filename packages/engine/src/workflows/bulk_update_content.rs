@@ -13,8 +13,8 @@ use crate::install::{
     InstallPhaseId as Phase, InstallProgressReporter,
 };
 use crate::modrinth_content::BulkUpdatePlan;
-use crate::state::{InstanceInstallStage, InstanceMetadata};
 use crate::{Engine, ErrorKind};
+use ::instances::{InstanceInstallStage, InstanceMetadata};
 
 rsfx::import!({
     BulkUpdateContent, InstallFailed, WorkflowName, WorkflowRun, WorkflowStatus
@@ -73,12 +73,10 @@ async fn plan(
     payload: &BulkUpdateContent,
 ) -> crate::Result<(InstanceMetadata, BulkUpdatePlan)> {
     let id = &payload.instance_id;
-    let metadata = crate::state::instances::commands::get_instance_metadata(
-        id,
-        &engine.pool,
-    )
-    .await?
-    .ok_or(ErrorKind::InputError("unknown instance".to_string()))?;
+    let metadata =
+        ::instances::commands::get_instance_metadata(id, &engine.pool)
+            .await?
+            .ok_or(ErrorKind::InputError("unknown instance".to_string()))?;
     crate::api::instance::ensure_metadata_content_unlocked(&metadata)?;
     if metadata.instance.install_stage != InstanceInstallStage::Installed {
         return Err(ErrorKind::InputError(

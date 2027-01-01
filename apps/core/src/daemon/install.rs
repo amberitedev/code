@@ -9,7 +9,7 @@ use std::path::Path;
 use std::path::PathBuf;
 
 use color_eyre::eyre::{Result, WrapErr, bail};
-use engine::util::io::sync_dir;
+use instances::io::sync_dir;
 use serde::{Deserialize, Serialize};
 
 use super::{

@@ -6,13 +6,18 @@
 //! it makes later. Not for named objects: the folder Windows keeps those in gives them to the whole
 //! identity.
 
-use std::os::windows::io::{AsRawHandle, OwnedHandle};
+use std::{
+    fs::File,
+    os::windows::io::{AsRawHandle, OwnedHandle},
+    path::Path,
+};
 
 use anyhow::{Context, Result, bail};
 use windows::{
     Win32::{
         Foundation::{
-            CloseHandle, FALSE, HANDLE, HLOCAL, LocalFree, WAIT_TIMEOUT,
+            CloseHandle, FALSE, GENERIC_WRITE, HANDLE, HLOCAL, LocalFree,
+            WAIT_TIMEOUT,
         },
         Security::{
             ACL,
@@ -27,7 +32,10 @@ use windows::{
             TOKEN_QUERY, TokenCapabilities, TokenDefaultDacl,
             TokenIsAppContainer,
         },
-        Storage::FileSystem::WRITE_DAC,
+        Storage::FileSystem::{
+            CREATE_NEW, CreateFileW, FILE_ATTRIBUTE_NORMAL, FILE_SHARE_NONE,
+            WRITE_DAC,
+        },
         System::{
             ProcessStatus::EnumProcesses,
             Threading::{
@@ -143,6 +151,28 @@ impl ProcessLock {
         }
         Ok(acl)
     }
+}
+
+/// See [`create_private`](crate::backend::create_private). A sandbox needs an entry of its own, which
+/// this file has for none.
+pub(crate) fn create_private(path: &Path) -> Result<File> {
+    let descriptor = Descriptor::new(format!(
+        "D:P(A;;FA;;;SY)(A;;FA;;;{})",
+        Sid::of_current_user()?.to_text()?,
+    ))
+    .context("building the lock of a private file")?;
+    let file = unsafe {
+        CreateFileW(
+            PCWSTR(wide(path).as_ptr()),
+            GENERIC_WRITE.0,
+            FILE_SHARE_NONE,
+            Some(&descriptor.attributes()),
+            CREATE_NEW,
+            FILE_ATTRIBUTE_NORMAL,
+            None,
+        )?
+    };
+    Ok(super::to_owned_handle(file)?.into())
 }
 
 /// Ends every process that has a capability.

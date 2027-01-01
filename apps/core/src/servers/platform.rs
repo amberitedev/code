@@ -3,13 +3,10 @@
 
 use std::{path::Path, sync::Arc};
 
-use engine::{
-    Engine,
-    install::Unfinished,
-    state::{
-        AppliedContentSetPatch, EditInstance, InstanceInstallStage,
-        InstanceKind, InstanceLink, ModLoader, ServerConfig,
-    },
+use engine::{Engine, install::Unfinished};
+use instances::{
+    AppliedContentSetPatch, EditInstance, InstanceInstallStage, InstanceKind,
+    InstanceLink, ModLoader, ServerConfig,
 };
 use serde::{Deserialize, Serialize};
 

@@ -2,7 +2,7 @@
 //! now, and warnings, game log lines and changed paths, each a `PubSub` of messages. The host
 //! makes the feeds before the engine starts; a `PubSub` reader sees only what is published after
 //! it subscribes, so one that must see the engine's startup subscribes before it starts.
-use crate::changes::ChangedPaths;
+use ::instances::changes::ChangedPaths;
 use futures::prelude::*;
 use rsfx::{PubSub, SubscriptionRef};
 use serde::{Deserialize, Serialize};

@@ -101,13 +101,13 @@ const Message = UiSchema.TaggedEnum({
 	ClickedReset: {},
 	ClickedSave: {},
 	Saved: {},
-	FailedSave: {},
+	FailedSave: { reason: Schema.String },
 	ToggledIconMenu: { open: Schema.Boolean },
 	ToggledIconEditor: { open: Schema.Boolean },
 	ClickedIcon: { change: Schema.Literals(['pick', 'remove']) },
 	SavedIcon: { config: IconConfig, symbolAsset: Schema.String },
 	ChangedIcon: { change: Schema.Literals(['pick', 'remove']), changed: Schema.Boolean },
-	FailedIcon: { change: Schema.Literals(['pick', 'remove']) },
+	FailedIcon: { change: Schema.Literals(['pick', 'remove']), reason: Schema.String },
 	ToggledDelete: { open: Schema.Boolean },
 	ConfirmedDelete: {},
 })
@@ -147,7 +147,7 @@ class SaveServer extends Command.Service<SaveServer>()('servers/SaveServer', {
 						Effect.tapCause((cause) => Effect.logError('Could not save the server', cause)),
 						answer(
 							() => Message.Saved(),
-							() => Message.FailedSave(),
+							(reason) => Message.FailedSave({ reason }),
 						),
 					),
 		),
@@ -222,15 +222,8 @@ export const GeneralSettings = Html.component({
 				)
 			},
 			Saved: ($) => $.evolve({ crash: null, preferences: null }).send(Notifications, savedToast()),
-			FailedSave: ($) =>
-				$.send(
-					Notifications,
-					toast(
-						'error',
-						'Failed to update server settings',
-						'An error occurred while attempting to update your server settings.',
-					),
-				),
+			FailedSave: ($, { reason }) =>
+				$.send(Notifications, toast('error', 'Failed to update server settings', reason)),
 			ToggledIconMenu: ($, { open }) => $.evolve({ iconMenu: open }),
 			ToggledIconEditor: ($, { open }) => $.evolve({ iconEditor: open, iconMenu: false }),
 			ClickedIcon: ($, { change }) =>
@@ -242,7 +235,7 @@ export const GeneralSettings = Html.component({
 					}).pipe(
 						Command.match({
 							onSuccess: (changed) => Message.ChangedIcon({ change, changed }),
-							onFailure: () => Message.FailedIcon({ change }),
+							onFailure: ({ reason }) => Message.FailedIcon({ change, reason }),
 						}),
 					),
 				),
@@ -256,7 +249,7 @@ export const GeneralSettings = Html.component({
 					}).pipe(
 						Command.match({
 							onSuccess: () => Message.ChangedIcon({ change: 'pick', changed: true }),
-							onFailure: () => Message.FailedIcon({ change: 'pick' }),
+							onFailure: ({ reason }) => Message.FailedIcon({ change: 'pick', reason }),
 						}),
 					),
 				),
@@ -273,12 +266,10 @@ export const GeneralSettings = Html.component({
 								: toast('success', 'Server icon reset', 'Your server icon was successfully reset.'),
 						)
 					: $.model,
-			FailedIcon: ($, { change }) =>
+			FailedIcon: ($, { change, reason }) =>
 				$.send(
 					Notifications,
-					change === 'pick'
-						? toast('error', 'Upload failed', 'Failed to upload server icon.')
-						: toast('error', 'Reset failed', 'Failed to reset server icon.'),
+					toast('error', change === 'pick' ? 'Upload failed' : 'Reset failed', reason),
 				),
 			ToggledDelete: ($, { open }) => $.evolve({ deleting: open }),
 			ConfirmedDelete: ($) => $.evolve({ deleting: false }).emit(PageEvents.Deleting()),

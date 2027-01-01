@@ -431,9 +431,9 @@ async fn save_external(
         done += chunk.len() as u64;
         report(Progress { done, total });
     }
-    engine::util::io::finish(&mut file).await?;
+    instances::io::finish(&mut file).await?;
     drop(file);
-    engine::util::io::place(temporary, path).await?;
+    instances::io::place(temporary, path).await?;
     Ok(())
 }
 

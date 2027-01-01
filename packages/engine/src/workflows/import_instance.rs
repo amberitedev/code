@@ -17,7 +17,7 @@ use crate::install::{
     InstallPhaseDetails as Details, InstallPhaseId as Phase,
     InstallProgressReporter,
 };
-use crate::state::{InstanceInstallStage, InstanceLink, ModLoader};
+use ::instances::{InstanceInstallStage, InstanceLink, ModLoader};
 
 rsfx::import!({
     ImportInstance, ImportLauncherType, InstallFailed, WorkflowName,

@@ -5,10 +5,8 @@ use crate::api::instance::InstanceContentSnapshot;
 use crate::state::db_backup::{
     copy_db_files, create_sqlite_snapshot, remove_partial_backup,
 };
-use crate::state::{
-    InstanceKind, InstanceLaunchOverrides, JAVA_CRASH, java_crash,
-};
-use crate::util::io::IOError;
+use crate::state::{JAVA_CRASH, java_crash};
+use ::instances::{InstanceKind, InstanceLaunchOverrides, io::IOError};
 use cap_std::fs::Metadata;
 use copal_files::Folder;
 use flate2::read::GzDecoder;
@@ -315,7 +313,7 @@ impl Diagnostics {
         on_progress(preparing());
         let directories = self.directories.clone();
         let redactor = self.redactor().await?;
-        let mut metadata = crate::state::get_instance(instance_id, &self.pool)
+        let mut metadata = ::instances::get_instance(instance_id, &self.pool)
             .await?
             .ok_or_else(|| {
                 ErrorKind::InputError(format!(
@@ -911,7 +909,7 @@ fn file_options() -> SimpleFileOptions {
 mod tests {
     use super::*;
     use crate::state::tests::{add_instance, add_server, engine, link_dir};
-    use crate::state::{EditInstance, ServerConfigPatch};
+    use ::instances::{EditInstance, ServerConfigPatch};
     use std::collections::BTreeMap;
     use std::fs::File;
 

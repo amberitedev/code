@@ -136,7 +136,7 @@ export const ContentTable = (
 				ContentMessage.ClickedChange({ paths: [path], change: locked ? 'freeze' : 'unfreeze' }),
 			onShowFile: ContentMessage.ClickedShowFile({ path }),
 			onCopyLink: ContentMessage.ClickedCopyLink({
-				url: `https://modrinth.com/${entry.project?.projectType ?? 'mod'}/${entry.project?.slug ?? entry.project?.id ?? ''}`,
+				url: `https://modrinth.com/${entry.type}/${entry.project?.slug ?? entry.project?.id ?? ''}`,
 			}),
 			onSwitchVersion:
 				links.switchTarget && ContentMessage.ClickedSwitchVersion({ target: links.switchTarget }),

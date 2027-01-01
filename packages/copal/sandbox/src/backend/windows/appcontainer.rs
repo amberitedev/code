@@ -822,15 +822,6 @@ fn is_closed(path: &Path, users_folder: &Path) -> bool {
         )
 }
 
-impl SandboxCommand {
-    /// The SID that only the sandbox with this [`label`](Self::label) has, and the same one every
-    /// time. A named pipe that gives it access can be opened from that sandbox and from no other:
-    /// copal-run's `Start::sandbox` wants it.
-    pub fn sid(&self) -> Result<String> {
-        label_sid(self)?.to_text()
-    }
-}
-
 /// The label is given to the process as a capability, and to its folders.
 pub(super) fn label_sid(command: &SandboxCommand) -> Result<Sid> {
     let label = command.label.as_os_str();
@@ -839,6 +830,11 @@ pub(super) fn label_sid(command: &SandboxCommand) -> Result<Sid> {
     name.push(".sandbox.");
     name.push(label);
     Sid::of_capability(name)
+}
+
+/// See [`SandboxCommand::sid`].
+pub(crate) fn sid(command: &SandboxCommand) -> Result<String> {
+    label_sid(command)?.to_text()
 }
 
 /// The identities an administrator did not help since this program started. Asking again on every
@@ -912,12 +908,14 @@ pub struct SavedAppContainer {
 }
 
 impl SavedAppContainer {
-    pub(crate) fn end_all(&self) {
+    pub(crate) fn end_all(&self) -> Result<()> {
+        ensure!(self.open()?.is_none(), "the sandbox still runs");
         let ended =
             Sid::parse(&self.run).and_then(|run| super::lock::end_all(&run));
         if let Err(err) = ended {
             tracing::warn!("unable to end what a sandbox started: {err:#}");
         }
+        Ok(())
     }
 
     pub(super) fn open(&self) -> Result<Option<OwnedHandle>> {

@@ -2,14 +2,12 @@
 
 use crate::Engine;
 use crate::access::BoxFuture;
-use crate::instances::{
-    CreateInstance, EditInstance, Lookups, ServerConfigPatch,
-};
-use crate::state::instances::adapters::sqlite::instance_rows;
 use crate::state::tests::{add_instance, add_server, config, engine, link_dir};
-use crate::state::{
-    ClientConfig, EngineConfig, InstanceHooks, InstanceInstallStage,
-    InstanceKind, InstanceLink, InstanceMetadata, ModLoader,
+use crate::state::{EngineConfig, InstanceHooks};
+use ::instances::{
+    ClientConfig, CreateInstance, EditInstance, InstanceInstallStage,
+    InstanceKind, InstanceLink, InstanceMetadata, Lookups, ModLoader,
+    ServerConfigPatch, adapters::sqlite::instance_rows,
 };
 use std::sync::Arc;
 use tokio::sync::Notify;

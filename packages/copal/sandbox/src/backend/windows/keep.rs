@@ -687,6 +687,19 @@ mod tests {
             .collect()
     }
 
+    /// A copy of a folder of the fixture, with the permissions of it and its file. On a Dev Drive,
+    /// `robocopy` needs an administrator for those.
+    fn copy_with_access(from: &Path, to: &Path) {
+        let files = [from, to].map(|folder| folder.join("file.txt"));
+        fs::create_dir(to).unwrap();
+        fs::copy(&files[0], &files[1]).unwrap();
+        for (from, to) in [(from, to), (&files[0], &files[1])] {
+            let access = Descriptor::read(&open(from, READ_CONTROL.0).unwrap());
+            let to = open(to, WRITE_DAC.0).unwrap();
+            access.unwrap().write(&to).unwrap();
+        }
+    }
+
     /// When Windows last changed anything about it, its permissions too.
     fn changed_at(path: &Path) -> i64 {
         let file = open(path, FILE_READ_ATTRIBUTES.0).unwrap();
@@ -810,8 +823,7 @@ mod tests {
 
         // A copy of the folder with its permissions, which the caller closes.
         let copy = server.with_file_name("copy");
-        let [from, to] = [&server, &copy].map(|path| path.to_str().unwrap());
-        assert!(run("robocopy", &[from, to, "/E", "/COPY:DATS"]) < 8);
+        copy_with_access(&server, &copy);
         assert_eq!(sandboxes(&copy), sandboxes(&server));
         let env = SandboxEnv::new().await.unwrap();
         env.take_back_access(&fixture.identity, &copy)
@@ -830,7 +842,7 @@ mod tests {
 
         // One that becomes the folder of another sandbox closes by itself.
         fs::remove_dir_all(&copy).unwrap();
-        assert!(run("robocopy", &[from, to, "/E", "/COPY:DATS"]) < 8);
+        copy_with_access(&server, &copy);
         assert_eq!(sandboxes(&copy), sandboxes(&server));
         check(
             &fixture,

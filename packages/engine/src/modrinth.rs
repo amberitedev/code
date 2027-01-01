@@ -25,7 +25,8 @@ use rsfx::{Exit, Never};
 use serde::{Deserialize, Serialize};
 
 use crate::saved::{Dated, Freshness, Saved};
-use crate::state::{ContentProblem, ReleaseChannel, Sessions};
+use crate::state::Sessions;
+use ::instances::{ContentProblem, ReleaseChannel};
 
 rsfx::import!({
     Environment, HashAlgorithm, ModrinthApi, Organization, Project, ProjectNotFound, TeamMember,

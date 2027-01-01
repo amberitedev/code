@@ -62,7 +62,7 @@ const Message = UiSchema.TaggedEnum({
 	RestedCap: { core: Core, gib: Schema.Number },
 	RestedTransfer: { core: Core, gib: Schema.Number },
 	Saved: {},
-	SaveFailed: { core: Core },
+	SaveFailed: { core: Core, reason: Schema.String },
 	ClickedUpdate: { core: Core },
 	Updating: { core: Core, version: Schema.String },
 })
@@ -101,7 +101,7 @@ export class SaveCoreStorage extends Command.Service<SaveCoreStorage>()('servers
 					).pipe(
 						Effect.match({
 							onSuccess: () => Message.Saved(),
-							onFailure: () => Message.SaveFailed({ core }),
+							onFailure: (error) => Message.SaveFailed({ core, reason: error.message }),
 						}),
 					),
 		),
@@ -236,13 +236,13 @@ export const CoresSettings = Html.component({
 					SaveCoreStorage.make({ core, change: { storageEgressCap: gib * GiB } }),
 				),
 			Saved: ($) => $.model,
-			SaveFailed: ($, { core }) =>
+			SaveFailed: ($, { core, reason }) =>
 				$.set({ ...$.model, cap: null, transfer: null }).send(
 					Notifications,
 					NotificationChange.Added({
 						notification: {
 							title: `Could not change ${core.name}`,
-							text: 'Check that the Core is online, then try again.',
+							text: reason,
 							type: 'error',
 						},
 					}),

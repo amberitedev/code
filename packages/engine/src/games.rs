@@ -21,9 +21,10 @@ use crate::ErrorKind;
 use crate::api::metadata::GameVersions;
 use crate::feeds::Feeds;
 use crate::saved::Freshness;
-use crate::state::content_store::ContentStore;
-use crate::state::instances::ContentSet;
-use crate::state::{DirectoryInfo, InstanceInstallStage, ModLoader};
+use crate::state::DirectoryInfo;
+use ::instances::{
+    ContentSet, InstanceInstallStage, ModLoader, content_store::ContentStore,
+};
 
 /// The loader as `copal-install` knows it. Vanilla is no loader, and Paper is not on launcher-meta.
 pub(crate) fn on_launcher_meta(loader: ModLoader) -> Option<Loader> {
@@ -43,7 +44,7 @@ const SERVER_META_URL: &str =
     "https://raw.githubusercontent.com/amberitedev/code/main/meta/";
 
 /// Finds and installs what instances run on. Making the instances is
-/// [`Instances`](crate::instances::Instances)' work, and starting them the host's.
+/// [`Instances`](instances::Instances)' work, and starting them the host's.
 pub struct Games {
     pub(crate) pool: SqliteClient,
     pub(crate) directories: DirectoryInfo,
@@ -213,10 +214,7 @@ impl Games {
     pub(crate) async fn refresh_infos(&self) -> crate::Result<()> {
         self.versions.minecraft(Freshness::Fresh).await?;
         let mut refreshed = HashSet::new();
-        for metadata in
-            crate::state::instances::commands::list_instances(&self.pool)
-                .await?
-        {
+        for metadata in ::instances::list_instances(&self.pool).await? {
             let instance = metadata.instance;
             if instance.install_stage != InstanceInstallStage::Installed {
                 continue;

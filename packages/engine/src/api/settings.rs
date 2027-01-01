@@ -1,13 +1,10 @@
 //! Theseus settings management interface
 
+pub use crate::Engine;
 use crate::feeds::Feeds;
 use crate::state::DirectoryInfo;
 pub use crate::state::StoreUsage;
-use crate::state::content_store::ContentStore;
-pub use crate::{
-    Engine,
-    state::{Hooks, MemorySettings, SandboxMode, SandboxSettings, WindowSize},
-};
+use ::instances::content_store::ContentStore;
 use rsfx::sql_sqlite::SqliteClient;
 use std::path::{Path, PathBuf};
 

@@ -381,6 +381,15 @@ static BASE_PROFILE: &str = r#"
   (subpath "/sbin")
   (subpath "/usr/bin")
   (subpath "/usr/sbin"))
+; Programs from Homebrew, such as the `ffmpeg` that ReplayMod looks for. Not its `etc` and `var`, which
+; hold the passwords and data of databases
+(allow file-read* file-map-executable process-exec
+  (subpath "/opt/homebrew/bin")
+  (subpath "/opt/homebrew/Cellar")
+  (subpath "/opt/homebrew/opt")
+  (subpath "/usr/local/bin")
+  (subpath "/usr/local/Cellar")
+  (subpath "/usr/local/opt"))
 (allow file-read* file-write*
   (subpath "/dev/fd"))
 
@@ -494,12 +503,13 @@ fn network(
         profile.push_str(THIS_COMPUTER);
         return profile;
     }
-    // The last rule that matches a connection counts.
-    profile.push_str("(deny network-outbound (remote ip \"localhost:*\"))\n");
     let programs = &local_programs.programs;
-    if !programs.is_empty() {
+    // `INTERNET` has it too. After the rule below, macOS would ignore the ports that are allowed.
+    if !internet && !programs.is_empty() {
         profile.push_str("(system-network)\n");
     }
+    // The last rule that matches a connection counts.
+    profile.push_str("(deny network-outbound (remote ip \"localhost:*\"))\n");
     for program in programs {
         let port = program.real.port();
         _ = writeln!(

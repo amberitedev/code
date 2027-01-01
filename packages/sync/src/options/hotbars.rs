@@ -11,8 +11,7 @@ use super::orchestration::{
 use crate::state::SyncedInstance;
 use crate::state::SyncedOptions;
 use engine::ErrorKind;
-use engine::state::{InstanceMetadata, SyncedOption};
-use engine::util::io;
+use instances::{InstanceMetadata, SyncedOption, io};
 use quartz_nbt::{NbtCompound, NbtList, NbtTag};
 use std::path::PathBuf;
 

@@ -3,6 +3,7 @@ import * as Effect from 'effect/Effect'
 import * as Stream from 'effect/Stream'
 
 import { content, joined, page, playing, survival, world } from './instances.ts'
+import { withNames } from './names.ts'
 import { file, type State } from './servers.ts'
 import { still } from './world.ts'
 
@@ -21,18 +22,20 @@ const mixed = [
 		version_id: null,
 		embedded_metadata: { name: '§aMy own mod', version: '1.2.3', icon_path: null },
 	})),
-]
+].map(withNames)
 
 /** Three updates, and one whose only update is the version it has, for Update all. */
-const updates = content.map((row) =>
-	row.project_id === 'gvQqBUqZ'
-		? { ...row, version_id: 'XQJtuOTA', update_version_id: 'N08Z8wog' }
-		: row.project_id === 'YL57xq9U'
-			? { ...row, version_id: 'zsoi0dso', update_version_id: 'bAo1Qhte' }
-			: row.project_id === 'mOgUt4GM'
-				? { ...row, update_version_id: row.version_id }
-				: row,
-)
+const updates = content
+	.map((row) =>
+		row.project_id === 'gvQqBUqZ'
+			? { ...row, version_id: 'XQJtuOTA', update_version_id: 'N08Z8wog' }
+			: row.project_id === 'YL57xq9U'
+				? { ...row, version_id: 'zsoi0dso', update_version_id: 'bAo1Qhte' }
+				: row.project_id === 'mOgUt4GM'
+					? { ...row, update_version_id: row.version_id }
+					: row,
+	)
+	.map(withNames)
 
 /** A game that would not start, in which mclo.gs finds one problem. */
 const CRASH = `[12:00:00] [main/INFO]: Loading Minecraft 1.21.1 with Fabric Loader 0.16.5

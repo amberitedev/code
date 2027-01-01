@@ -7,16 +7,18 @@ use std::sync::{Arc, OnceLock, Weak};
 use engine::{
     Engine, InstanceHooks, PackOverrides, PackServers, SavedSecrets,
     access::BoxFuture,
-    data::InstanceMetadata,
     instances::{
         diagnostics::Secrets,
         worlds::{ServerJoins, ServerLists},
     },
     server_list::{DesyncServerMode, ServerListError, ServerRecord},
 };
+use instances::InstanceMetadata;
 use quartz_nbt::NbtCompound;
 use sync::SyncedOptions;
+use uuid::Uuid;
 
+use crate::accounts::state::Credentials;
 use crate::state::DesktopState;
 
 rsfx::import!({ ContentRow } from "@amberite/contracts/engine");
@@ -65,6 +67,17 @@ impl InstanceHooks for DesktopHooks {
                 return Ok(());
             }
             sync::prepare_instance_update(&self.synced(), instance_id).await
+        })
+    }
+
+    fn minecraft_token<'a>(
+        &'a self,
+        account: Uuid,
+    ) -> BoxFuture<'a, engine::Result<Option<String>>> {
+        Box::pin(async move {
+            let account =
+                Credentials::renewed(account, &self.state.accounts).await?;
+            Ok(account.map(|account| account.access_token))
         })
     }
 
@@ -359,11 +372,11 @@ impl ServerLists for DesktopHooks {
 pub(crate) mod tests {
     use super::*;
     use crate::state::Desktop;
-    use engine::data::{
+    use engine::instance;
+    use instances::{
         ClientConfig, InstanceKind, InstanceLink, InstanceSyncedOption,
         ModLoader, ServerConfig,
     };
-    use engine::instance;
 
     /// The App's engine, with the synced options that need Mojang's version manifest turned off
     /// so nothing reaches the network.

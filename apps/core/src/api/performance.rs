@@ -1,6 +1,6 @@
 //! A server's memory, JVM flags, and restarts, which the App shows under performance.
 
-use engine::state::{EditInstance, ServerConfigPatch};
+use instances::{EditInstance, ServerConfigPatch};
 use rsfx::rpc::{Failure, RpcContext, RpcServerBuilder};
 use shared::ApiError;
 
