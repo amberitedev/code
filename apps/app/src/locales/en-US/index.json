@@ -2996,6 +2996,9 @@
   "app.settings.privacy.telemetry.title": {
     "message": "Telemetry"
   },
+  "app.settings.requires-restart": {
+    "message": "Requires an app restart."
+  },
   "app.settings.resource-management.always-show-copy-details.description": {
     "message": "Show the Inspect details action while an install is queued or running. It is always available for failed or interrupted installs."
   },

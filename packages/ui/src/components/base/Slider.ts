@@ -65,8 +65,8 @@ export const SliderField = Html.component({
 })
 
 /**
- * Modrinth's Slider: a range with its ends labelled and a number field beside it. `onInput`
- * follows the drag; `onChange` sends the value once it rests, from the range or the field. With
+ * Modrinth's Slider: a range with its ends labelled and, unless `field` is off, a number field
+ * beside it. `onInput` follows the drag; `onChange` sends the value once it rests, from the range or the field. With
  * `stops` the range moves between round values, while the field takes any `step`.
  */
 export const Slider = <M>(
@@ -122,7 +122,12 @@ export const Slider = <M>(
 	const snap = (raw: number) => {
 		const near = snapPoints
 			.map((point) => ({ point, distance: Math.abs(point - raw) }))
-			.filter(({ point, distance }) => distance < snapRange && distance < Math.abs(point - value))
+			.filter(
+				({ point, distance }) =>
+					distance < snapRange &&
+					// A step away from a snap point must leave it. Stops are far enough apart to do so.
+					(stops !== undefined || distance < Math.abs(point - value)),
+			)
 			.toSorted((a, b) => a.distance - b.distance)[0]
 		if (near !== undefined) return near.point
 		if (stops !== undefined) {

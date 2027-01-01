@@ -9,14 +9,15 @@ import { MemorySlider, MemorySliderEvents } from './memory-slider.ts'
 const GB = 1024
 const range = HtmlLocator.role('slider', { name: 'Memory' })
 
-// Asking for 2 GB on a 16 GB computer, dragged to `to` GB.
+// On a 16 GB computer, dragged from `from` to `to` GB.
 it.effect.each([
-	['a marked point nearby', '4.3', 4],
-	['the nearest half gigabyte', '6.4', 6.5],
-	['the lowest amount', '0.5', 0.5],
-	['all there is', '16', 16],
-] as const)('a drag lands on %s', ([, to, gb]) =>
-	Effect.map(HtmlScene.make(MemorySlider, { value: 2 * GB, label: 'Memory' }), (scene) =>
+	['a marked point nearby', 2, '4.3', 4],
+	['the marked point it has not left yet', 4, '4.3', 4],
+	['the nearest half gigabyte', 2, '6.4', 6.5],
+	['the lowest amount', 2, '0.5', 0.5],
+	['all there is', 2, '16', 16],
+] as const)('a drag lands on %s', ([, from, to, gb]) =>
+	Effect.map(HtmlScene.make(MemorySlider, { value: from * GB, label: 'Memory' }), (scene) =>
 		scene
 			.shared(I18n, englishIntl)
 			.loaded('memory', 16 * GB * GB)

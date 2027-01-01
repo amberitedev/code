@@ -44,6 +44,7 @@ describe('fromAccount', () => {
 			hideOnProcessStart: true,
 			locale: 'fr-FR',
 		})
+		expect(fromAccount(synced, { appearance: { auto: true } }).settings.theme).toBe('system')
 	})
 
 	it("keeps this device's settings while syncing is off", () => {

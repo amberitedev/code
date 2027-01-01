@@ -36,6 +36,10 @@ const setShared = (shared: SharedSettings, patch: Partial<SharedSettings>) =>
 const whole = (value: string | number | undefined) =>
 	typeof value === 'number' && Number.isFinite(value) ? Math.round(value) : undefined
 
+const restartMessages = defineMessages({
+	needed: { id: 'app.settings.requires-restart', defaultMessage: 'Requires an app restart.' },
+})
+
 export const privacyMessages = defineMessages({
 	enableTelemetry: {
 		id: 'app.settings.privacy.telemetry.enable.title',
@@ -64,7 +68,8 @@ export const AppPrivacy = (h: Html.H<SettingsMessage>, { intl, client }: SystemC
 			switchRow(h, {
 				id: 'discord-rpc',
 				title: intl.formatMessage(privacyMessages.discord),
-				description: intl.formatMessage(privacyMessages.discordDescription),
+				description: intl.formatMessage(restartMessages.needed),
+				info: intl.formatMessage(privacyMessages.discordDescription),
 				value: client.discordRpc,
 				onInput: (discordRpc) => setClient(client, { discordRpc }),
 			}),
@@ -566,13 +571,14 @@ export const TroubleshootingTab = (
 	const countRow = (
 		key: 'maxConcurrentDownloads' | 'maxConcurrentWrites',
 		title: string,
-		description: string,
+		info: string,
 		max: number,
 	) =>
 		SettingsRow(h, {
 			id: key,
 			title,
-			description,
+			description: t(restartMessages.needed),
+			info,
 			control: h.div.class('w-80 max-w-full').children(
 				Slider(h, {
 					value: sliding[key] ?? client[key],

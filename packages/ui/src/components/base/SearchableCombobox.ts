@@ -24,8 +24,8 @@ export const SearchableComboboxEvents = UiSchema.TaggedEnum({
 
 /**
  * A text field showing the picked choice that lists all of them when pressed, the old `Combobox`
- * with `searchable`. Typing narrows the list by label, detail and keywords. `footer` adds a link-like button under
- * the list, with an eye icon that is struck out while `footer.on`.
+ * with `searchable`. Typing narrows the list by label, detail and keywords. `footer` adds a
+ * link-like button under the list, with an eye icon that is struck out while `footer.on`.
  */
 export const SearchableCombobox = Html.component({
 	name: 'SearchableCombobox',
@@ -73,7 +73,8 @@ export const SearchableCombobox = Html.component({
 		const intl = h.reads.intl
 		const query = model.search?.trim().toLowerCase() ?? ''
 		const selected = options.find((option) => option.value === value)
-		const text = model.search ?? selected?.label ?? ''
+		// While the list is open the picked label is only the placeholder, so that typing replaces it.
+		const text = model.search ?? (model.open ? '' : (selected?.label ?? ''))
 		return Combobox(h, {
 			key: 'list',
 			props: {
@@ -95,11 +96,9 @@ export const SearchableCombobox = Html.component({
 				RequestedClose: () => Message.ChangedOpen({ open: false }),
 				Picked: ({ value: picked }) =>
 					typeof picked === 'string' ? Message.Picked({ value: picked }) : undefined,
-				// Only typing changes the text; a pick or a close would put a label in it.
+				// Only typing changes the text. The list also clears it once closed, which must not reopen it.
 				RequestedInputValue: ({ inputValue, reason }) =>
-					reason === 'input-change' || reason === 'input-clear'
-						? Message.Searched({ text: inputValue })
-						: undefined,
+					reason === 'input-change' ? Message.Searched({ text: inputValue }) : undefined,
 				Highlighted: () => undefined,
 				Settled: () => undefined,
 			},
@@ -111,7 +110,7 @@ export const SearchableCombobox = Html.component({
 							value: text,
 							disabled,
 							type: 'text',
-							placeholder,
+							placeholder: selected?.label ?? placeholder,
 							autocomplete: 'off',
 							wrapperClass: 'w-full',
 							inputAttrs: { 'aria-label': h.props.label },
