@@ -252,6 +252,10 @@ impl MrpackZipReader {
         }
         let (temporary, size, hash) = task.await??;
         // Keep publication in this task so cancellation cannot detach a pending rename.
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "each caller puts what it placed on disk before it goes on"
+        )]
         temporary.persist(&destination).map_err(|error| {
             io::IOError::with_path(error.error, &destination)
         })?;
@@ -603,6 +607,10 @@ async fn install_zipped_mrpack_files_with_reporter_inner(
                     None,
                 )
                 .await?;
+            let root = instance_full_path.clone();
+            let placed = [icon_path.clone()];
+            tokio::task::spawn_blocking(move || io::sync_files(&root, &placed))
+                .await??;
             crate::api::instance::edit_icon(
                 state,
                 &instance_id,

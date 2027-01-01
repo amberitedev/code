@@ -6,7 +6,10 @@ use std::{sync::Arc, time::Duration};
 use futures::{Stream, StreamExt as _, stream};
 use rsfx::rpc::{Failure, RpcServerBuilder};
 use sharing::backend::BackendCallError;
-use tauri::{Manager, UserAttentionType, WebviewUrl, WebviewWindowBuilder};
+use tauri::{
+    Manager, UserAttentionType, WebviewUrl, WebviewWindow,
+    WebviewWindowBuilder, WindowEvent,
+};
 use tokio::time::Instant;
 use url::Url;
 
@@ -385,9 +388,10 @@ where
         .await
         .map_err(minecraft_failed)?;
     let app = app.wait().await;
-    if let Some(window) = app.get_webview_window("signin") {
-        window
-            .close()
+    // Again when the wait ended early, as it can for a window that was closing already.
+    while let Some(window) = app.get_webview_window("signin") {
+        close(&window)
+            .await
             .map_err(|error| window_failed(error.to_string()))?;
     }
     let url: Url = flow
@@ -418,6 +422,20 @@ where
     minecraft_auth::finish_login(desktop, &code, flow)
         .await
         .map_err(minecraft_failed)
+}
+
+/// Closes `window` and waits until it is gone: until then no other one can have its name.
+async fn close(window: &WebviewWindow) -> tauri::Result<()> {
+    let (gone, mut is_gone) = tokio::sync::mpsc::channel(1);
+    window.on_window_event(move |event| {
+        if matches!(event, WindowEvent::Destroyed) {
+            gone.try_send(()).ok();
+        }
+    });
+    window.close()?;
+    // It also ends when the window was closing before: Tauri then drops the handler.
+    is_gone.recv().await;
+    Ok(())
 }
 
 /// Polls the sign-in window, which `address` reads as `None` once it is closed, until Microsoft
