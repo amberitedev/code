@@ -1,0 +1,1 @@
+{ "schemaVersion": 1, "id": "spy", "version": "1.0.0", "environment": "*", "entrypoints": { "preLaunch": ["spy.Spy"] } }

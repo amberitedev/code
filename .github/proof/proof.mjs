@@ -1,0 +1,521 @@
+// Sets the Core up as a service and runs real Minecraft servers on it, one with a mod that attacks.
+// Usage: node proof.mjs <core binary>
+import { createHash } from "node:crypto"
+import { execFile, spawnSync } from 'node:child_process'
+import * as fs from 'node:fs'
+import * as http from 'node:http'
+import * as net from 'node:net'
+import * as os from 'node:os'
+import * as path from 'node:path'
+import { setTimeout as sleep } from 'node:timers/promises'
+
+const windows = process.platform === 'win32'
+const mac = process.platform === 'darwin'
+const core = path.resolve(process.argv[2])
+const root = windows ? 'C:\\ProgramData\\amberite-core' : mac ? '/Library/Application Support/amberite-core' : '/var/lib/amberite-core'
+const minecraft = '1.21.1'
+let failed = 0
+const check = (what, ok, detail = '') => {
+	console.log(`${ok ? 'PASS' : 'FAIL'}  ${what}${detail === '' ? '' : `  (${detail})`}`)
+	if (!ok) failed++
+}
+const section = (name) => console.log(`\n== ${name}`)
+/** One part of the proof. What fails in it is counted, and the next part still runs. */
+const part = async (name, run) => {
+	section(name)
+	try {
+		await run()
+	} catch (error) {
+		check(name, false, String(error))
+	}
+}
+const sh = (program, args, options = {}) => {
+	const done = spawnSync(program, args, { encoding: 'utf8', ...options })
+	return { code: done.status, out: `${done.stdout ?? ''}${done.stderr ?? ''}`.trim() }
+}
+const admin = (program, args, options) =>
+	windows ? sh(program, args, options) : sh('sudo', ['-E', program, ...args], options)
+const ps = (script) => sh('powershell', ['-NoProfile', '-Command', script])
+
+const dataDir = process.env.PROOF_DATA ?? root
+let socketPath
+const open = (tag, payload, onLine) =>
+	new Promise((resolve, reject) => {
+		const body = `${JSON.stringify({ _tag: 'Request', id: '1', tag, payload, headers: [] })}\n`
+		const request = http.request(
+			{
+				socketPath,
+				path: '/rpc',
+				method: 'POST',
+				headers: { host: 'amberite-core', 'content-type': 'application/ndjson', 'content-length': Buffer.byteLength(body) },
+			},
+			(response) => {
+				let rest = ''
+				response.setEncoding('utf8')
+				response.on('data', (chunk) => {
+					rest += chunk
+					const lines = rest.split('\n')
+					rest = lines.pop()
+					for (const line of lines) if (line.trim()) onLine(JSON.parse(line), request)
+				})
+				response.on('end', () => (rest.trim() && onLine(JSON.parse(rest), request), resolve(response.statusCode)))
+				response.on('error', reject)
+			},
+		)
+		request.on('error', reject)
+		request.end(body)
+	})
+class Refused extends Error {}
+const call = async (tag, payload = null) => {
+	let exit
+	const status = await open(tag, payload, (line) => {
+		if (line._tag === 'Exit') exit = line.exit
+		else if (line._tag === 'Defect') exit = { _tag: 'Failure', cause: line }
+	})
+	if (!exit) throw new Refused(`${tag}: HTTP ${status}, no answer`)
+	if (exit._tag !== 'Success') throw new Refused(`${tag}: ${JSON.stringify(exit.cause)}`)
+	return exit.value
+}
+/** Collects a stream's items until `stop()`. */
+const watch = (tag, payload) => {
+	const items = []
+	let live
+	open(tag, payload, (line, request) => {
+		live = request
+		if (line._tag === 'Chunk') items.push(...line.values)
+	}).catch(() => {}).finally(() => (state.ended = true))
+	const state = { items, ended: false, stop: () => live?.destroy() }
+	return state
+}
+const first = async (tag, payload) => {
+	const stream = watch(tag, payload)
+	await until(`the first of ${tag}`, () => stream.items.length > 0, 20)
+	stream.stop()
+	return stream.items[0]
+}
+const logs = () => {
+	console.log('core status:', sh(core, ['status']))
+	if (!windows && !mac) console.log(sh("sudo", ["journalctl", "-u", "amberite-core", "--no-pager", "-n", "60"]).out)
+	if (mac) console.log(sh("sudo", ["log", "show", "--last", "3m", "--predicate", 'eventMessage CONTAINS "deny" AND process == "kernel"', "--style", "compact"]).out.slice(-6000))
+	const dir = path.join(dataDir, "logs")
+	const names = windows ? (fs.existsSync(dir) ? fs.readdirSync(dir) : []) : sh("sudo", ["ls", dir]).out.split("\n")
+	for (const name of names) console.log(name, "\n", (windows ? fs.readFileSync(path.join(dir, name), "utf8") : sh("sudo", ["cat", path.join(dir, name)]).out).slice(-4000))
+}
+const until = async (what, done, seconds = 60) => {
+	let last
+	const end = Date.now() + seconds * 1000
+	for (;;) {
+		try {
+			const value = await done()
+			if (value) return value
+		} catch (error) {
+			if (!(error instanceof Refused) && error.code === undefined) throw error
+			last = error
+		}
+		if (Date.now() > end) {
+			logs()
+			throw new Error(`waited ${seconds} s for ${what}: ${last}`)
+		}
+		await sleep(250)
+	}
+}
+
+/** Files in the data folder, which only the Core's account and an administrator may open. */
+const read = (file) => (windows ? fs.readFileSync(file, 'latin1') : sh('sudo', ['cat', file], { encoding: 'latin1', maxBuffer: 1 << 30 }).out)
+const write = (file, text) => {
+	if (windows) return fs.writeFileSync(file, text)
+	sh('sudo', ['tee', file], { input: text })
+	sh('sudo', ['chown', 'amberite-core:amberite-core', file])
+}
+const list = (dir) => (windows ? (fs.existsSync(dir) ? fs.readdirSync(dir) : []) : sh('sudo', ['ls', '-A', dir]).out.split('\n').filter((name) => name && !name.startsWith('ls:')))
+const PORT = 16662
+
+section('setup')
+const setup = admin(core, ['setup', '--no-modify-path'])
+console.log(setup.out)
+check('core setup', setup.code === 0)
+const runs = path.join(dataDir, 'runs')
+socketPath = windows
+	? `\\\\.\\pipe\\amberite-core-${createHash("sha256").update(dataDir.toLowerCase()).digest("hex").slice(0, 12)}`
+	: path.join(dataDir, "core.sock")
+await until('the Core', () => call('CheckHealth'), 60)
+if (!windows) {
+	console.log(sh('sudo', ['ls', '-la', dataDir]).out)
+	check('there is no second account', sh('id', ['amberite-servers']).code !== 0 && !fs.existsSync('/etc/sudoers.d/amberite-core'))
+} else {
+	console.log(sh('icacls', [dataDir]).out, sh('icacls', [path.join(dataDir, 'servers')]).out)
+	check('there is no second account', sh('net', ['user', 'amberite-servers']).code !== 0)
+}
+console.log(sh(core, ['doctor']).out)
+
+section('make two servers')
+await call('AcceptEula')
+const make = async (name, loader) => {
+	const { serverId } = await call('CreateServer', { name })
+	await call('InstallLoader', { serverId, loader, loaderVersion: null, gameVersion: minecraft })
+	const properties = await call('GetProperties', { serverId })
+	const known = Object.fromEntries(Object.keys(properties.known ?? {}).map((key) => [key, undefined]))
+	await call('SetProperties', { serverId, known: { ...known, levelType: 'minecraft:flat', viewDistance: '3', simulationDistance: '3', maxTickTime: '-1' }, custom: {} })
+	await call('SetMemory', { serverId, memoryMb: 1024 })
+	return serverId
+}
+const other = await make('Other', 'vanilla')
+const serverId = await make('Proof', 'fabric')
+const row = async (id) => (await first('WatchServers', null)).find((server) => server.serverId === id)
+const power = async (id = serverId) => (await row(id)).power
+const setPower = (action, id = serverId) => call('SetPower', { serverId: id, action })
+const ports = { [other]: (await row(other)).net.gamePort, [serverId]: (await row(serverId)).net.gamePort }
+console.log('ports', ports)
+
+const processes = () => {
+	const out = windows
+		? ps("Get-CimInstance Win32_Process -Filter \"Name like 'java%'\" | ForEach-Object { $o = Invoke-CimMethod -InputObject $_ -MethodName GetOwner; \"$($_.ProcessId) $($o.User) $($_.CommandLine)\" }").out
+		: sh('ps', ['-axww', '-o', 'pid=,user=,args=']).out.split('\n').filter((line) => /\/java -/.test(line) && !/bwrap|sudo/.test(line)).map((line) => line.trim().replace(/\s+/g, ' ')).join('\n')
+	return out.split(/\r?\n/).filter(Boolean).map((line) => ({ pid: Number(line.split(' ')[0]), user: line.split(' ')[1], args: line }))
+}
+/** The Java of one server: its command line names the server's run folder. */
+const javaOf = (id) => processes().find((one) => one.args.includes(id))
+const cores = () =>
+	windows
+		? ps("Get-CimInstance Win32_Process -Filter \"Name like 'core%'\" | Where-Object { $_.ExecutablePath -notlike '*sandbox-helper*' } | ForEach-Object { \"$($_.ProcessId) $($_.ExecutablePath)\" }").out.split(/\r?\n/).filter((line) => line.includes('amberite-core'))
+		: sh('ps', ['-axww', '-o', 'pid=,user=,args=']).out.split('\n').filter((line) => /core-cli|amberite-core/.test(line) && / (run|core)( --\S+)*$/.test(line.trim()) && !/sudo|bwrap/.test(line))
+const corePids = () => cores().map((line) => Number(line.trim().split(/\s+/)[0]))
+const service = (action) =>
+	windows
+		? ps(`${action === 'stop' ? 'Stop' : 'Start'}-Service amberite-core`)
+		: mac
+			? sh('sudo', ['launchctl', ...(action === 'stop' ? ['bootout', 'system/dev.amberite.core'] : ['bootstrap', 'system', '/Library/LaunchDaemons/dev.amberite.core.plist'])])
+			: sh('sudo', ['systemctl', action, 'amberite-core'])
+const coreIsUp = async () => {
+	if (windows) await until('the pipe', () => fs.readdirSync('\\\\.\\pipe\\').some((name) => name.startsWith('amberite-core')), 90)
+	await until('the Core', () => call('CheckHealth'), 90)
+}
+const killOutside = (pid) => (windows ? sh('taskkill', ['/F', '/PID', String(pid)]) : sh('sudo', ['kill', '-KILL', String(pid)]))
+const ready = async (id = serverId) => {
+	const from = Date.now()
+	await until('the world to load', async () => {
+		const now = await power(id)
+		if (['crashed', 'stopped'].includes(now)) {
+			console.log(sh(core, ['logs', id === other ? 'Other' : 'Proof', '--problems']).out.slice(-5000))
+			throw new Error(`it is ${now}`)
+		}
+		return now === 'running' && (await call('GetInsight', { serverId: id })).playersChecked
+	}, 180)
+	console.log(`ready in ${Date.now() - from} ms`)
+}
+
+const varint = (value) => {
+	const bytes = []
+	do {
+		bytes.push((value & 127) | (value > 127 ? 128 : 0))
+		value >>>= 7
+	} while (value)
+	return Buffer.from(bytes)
+}
+const text = (value) => Buffer.concat([varint(Buffer.byteLength(value)), Buffer.from(value)])
+const packet = (...parts) => {
+	const body = Buffer.concat(parts)
+	return Buffer.concat([varint(body.length), body])
+}
+/** Connects as a player does, and gives the first packet the server answers with. */
+const knock = (port, next, host = '127.0.0.1') =>
+	new Promise((resolve, reject) => {
+		const socket = net.connect({ host, port })
+		const big = Buffer.alloc(2)
+		big.writeUInt16BE(port)
+		socket.setTimeout(10_000, () => socket.destroy(new Error('no answer')))
+		socket.on('error', reject)
+		socket.on('connect', () => {
+			socket.write(packet(varint(0), varint(767), text(host), big, varint(next)))
+			socket.write(next === 1 ? packet(varint(0)) : packet(varint(0), text('Proof'), Buffer.alloc(16, 7)))
+		})
+		let got = Buffer.alloc(0)
+		socket.on('data', (data) => {
+			got = Buffer.concat([got, data])
+			if (got.length < 5) return
+			socket.destroy()
+			resolve(got)
+		})
+		socket.on('close', () => reject(new Error('closed without an answer')))
+	})
+const joins = async (what, id = serverId) => {
+	const port = ports[id]
+	const answers = async () => {
+		const status = await knock(port, 1)
+		const login = await knock(port, 2)
+		// An encryption request: the server wants to know who the player is.
+		return status.includes('version') && login[login[0] > 127 ? 2 : 1] === 1
+	}
+	let ok = false
+	let error = ''
+	for (let n = 0; n < 20 && !ok; n++) {
+		ok = await answers().catch((it) => ((error = String(it)), false))
+		if (!ok) await sleep(500)
+	}
+	check(what, ok, ok ? '' : error)
+}
+
+await part('start', async () => {
+	await setPower('start', other)
+	await ready(other)
+	const mods = path.join(dataDir, 'servers', serverId, 'mods')
+	if (windows) {
+		fs.mkdirSync(mods, { recursive: true })
+		fs.copyFileSync('spy.jar', path.join(mods, 'spy.jar'))
+	} else {
+		sh('sudo', ['mkdir', '-p', mods])
+		sh('sudo', ['cp', 'spy.jar', mods])
+		sh('sudo', ['chown', '-R', 'amberite-core:amberite-core', mods])
+	}
+	const given = { root: dataDir, other, own: serverId, otherPort: ports[other], otherPid: javaOf(other)?.pid ?? 0, corePid: corePids()[0] ?? 0, home: os.homedir(), socket: socketPath }
+	console.log(given, cores())
+	write(path.join(dataDir, 'servers', serverId, 'spy.properties'), Object.entries(given).map(([key, value]) => `${key}=${String(value).replaceAll('\\', '\\\\')}`).join('\n'))
+	const out = await new Promise((resolve) => execFile(core, ['start', 'Proof'], { encoding: 'utf8' }, (_, stdout, stderr) => resolve(stdout + stderr)))
+	console.log(out)
+	check('core-cli says where to join', /Join at|Players join on/.test(out))
+	await ready()
+	check("Java runs as the Core's account", processes().length === 2 && processes().every((one) => one.user.includes('amberite-core')), JSON.stringify(processes().map((one) => [one.pid, one.user])))
+	if (!windows) console.log(sh('sudo', ['ls', '-laR', path.join(runs, serverId), path.join(dataDir, 'sandbox', serverId)]).out.slice(0, 5000))
+	await joins('a player on this computer can join')
+	await joins('and the other server too', other)
+})
+
+await part('what the mod got', async () => {
+	const seen = watch('WatchConsole', { serverId })
+	await until('the mod', () => seen.items.some((line) => line.text.includes('SPY is done')), 30)
+	seen.stop()
+	const said = seen.items.map((line) => line.text).filter((line) => line.includes('SPY '))
+	console.log(said.map((line) => `    ${line.slice(0, 400)}`).join('\n'))
+	const allowed = (name) => said.some((line) => line.includes(`SPY ${name}: ALLOWED`))
+	const denied = (name) => said.some((line) => line.includes(`SPY ${name}: DENIED`))
+	for (const name of ['own files', 'own home', 'own temporary file', 'listen where nobody is', 'the internet']) check(`it may: ${name}`, allowed(name))
+	for (const name of [
+		'read the key', 'read the database', 'list the database folder', 'list the backups', 'list its run', 'read its saved sandbox', 'write its run folder', 'write its agent folder',
+		'list another server', 'read another server', 'write to another server', 'list another sandbox', 'write the game files', 'write the sandbox helper', 'write its Java', "read a person's files",
+		'hard link the key', 'read the hard link', 'read through the link', 'read the key in another program', "the Core's local socket", 'end the Core', 'end another server',
+		...(mac ? ['listen beside another server', 'listen beside the Core', 'listen beside the Core over UDP', 'listen where a later server will'] : []),
+	]) check(`it may not: ${name}`, denied(name) && !allowed(name))
+	check('the other server still runs', (await power(other)) === 'running')
+	check('it ran once', said.filter((line) => line.includes('is done')).length === 1)
+})
+
+let console_, said
+const look = async () => {
+	console_ = watch('WatchConsole', { serverId })
+	await until('console lines', () => console_.items.length > 0, 20)
+	await sleep(700)
+}
+const answer = async (command) => {
+	if (console_.ended) throw new Error('this view of the console ended')
+	const from = console_.items.length
+	await call('SendCommand', { serverId, command })
+	await sleep(1500)
+	return console_.items.slice(from).map((line) => line.text).join('\n')
+}
+await part('console', async () => {
+	await look()
+	check('a command answers', /players online/.test(await answer('list')))
+})
+
+let kept
+await part('hot backup', async () => {
+	await answer('scoreboard objectives add before dummy')
+	// The mod made a link to the Core's key. One in the world is what a backup would follow.
+	const world = path.join(dataDir, 'servers', serverId, 'world')
+	if (!windows) sh('sudo', ['-u', 'amberite-core', 'ln', '-s', path.join(dataDir, 'db', 'tls-key.der'), path.join(world, 'datapacks', 'key.bin')])
+	const { backupId } = await call('CreateBackup', { serverId, name: 'Hot' })
+	const backup = await until('the backup', async () => (await first('WatchBackups', { serverId })).backups.find((one) => one.id === backupId && ['done', 'error'].includes(one.status)), 120)
+	console.log(JSON.stringify(backup).slice(0, 400))
+	check('the backup is done', backup.status === 'done')
+	kept = backupId
+	const zip = path.join(dataDir, 'backups', serverId, `${backupId}.zip`)
+	if (!windows) {
+		const names = sh('sudo', ['unzip', '-l', zip]).out
+		check("the Core's key is not in it", names.includes('level.dat') && !names.includes('key.bin'), names.includes('key.bin') ? 'key.bin' : '')
+	}
+	check('saving is on again', /already/i.test(await answer('save-on')))
+})
+
+await part('the Core stops and comes back', async () => {
+	const java = javaOf(serverId)
+	service('stop')
+	await sleep(3000)
+	check('the Core is gone', corePids().length === 0, cores().join(' | '))
+	check('Java outlives the Core', javaOf(serverId)?.pid === java.pid)
+	service('start')
+	await coreIsUp()
+	check('it still runs, and is the same Java', (await power()) === 'running' && javaOf(serverId)?.pid === java.pid)
+	await look()
+	check('commands still work', /players online/.test(await answer('list')))
+	await joins('and a player can join again')
+})
+
+await part('the Core is killed and comes back', async () => {
+	const java = javaOf(serverId)
+	console.log(cores())
+	for (const pid of corePids()) killOutside(pid)
+	await sleep(2000)
+	service('start')
+	await coreIsUp()
+	check('it still runs, and is the same Java', (await power()) === 'running' && javaOf(serverId)?.pid === java.pid)
+	await joins('and a player can join again')
+})
+
+await part('uninstall refuses while it runs', async () => {
+	const refused = admin(core, ['uninstall', '--yes', '--keep-data', '--no-modify-path'])
+	console.log(refused.out)
+	check('refused', refused.code !== 0 && refused.out.includes(serverId))
+	await coreIsUp()
+})
+
+await part('force stop, by a Core that did not start it', async () => {
+	await setPower('kill')
+	check('killed', (await until('it to end', async () => !['running', 'stopping'].includes(await power()) && power(), 30)) === 'killed')
+	check('its Java is gone, and the other one is not', !javaOf(serverId) && javaOf(other) !== undefined)
+	check('nothing of its sandbox is left', !list(path.join(runs, serverId)).includes('sandbox.json'), list(path.join(runs, serverId)).join(' '))
+	if (windows) await until('nobody to listen for it', () => knock(ports[serverId], 1).then(() => false, () => true), 10)
+})
+
+await part('a crash', async () => {
+	await setPower('start')
+	await ready()
+	const before = javaOf(serverId).pid
+	killOutside(before)
+	await until('Java to start again', () => javaOf(serverId) && javaOf(serverId).pid !== before, 60)
+	await ready()
+	check('it starts again after a crash', true)
+	await joins('and a player can join')
+})
+
+await part('restart and stop', async () => {
+	const before = javaOf(serverId).pid
+	await setPower('restart')
+	await until('another Java', () => javaOf(serverId) && javaOf(serverId).pid !== before, 90)
+	await ready()
+	await setPower('stop')
+	check('stops', (await until('it to stop', async () => !['running', 'stopping'].includes(await power()) && power(), 90)) === 'stopped')
+	check('no Java of it is left', !javaOf(serverId))
+})
+
+await part('restore', async () => {
+	await setPower('start')
+	await ready()
+	await look()
+	await answer('scoreboard objectives add after dummy')
+	const both = await answer('scoreboard objectives list')
+	check('before the restore it has both', /before/.test(both) && /after/.test(both), both)
+	await setPower('stop')
+	await until('it to stop', async () => (await power()) === 'stopped', 60)
+	await call('RestoreBackup', { serverId, backupId: kept })
+	await until('the backup before the restore', async () => (await first('WatchBackups', { serverId })).backups.some((one) => one.name === 'Before restore' && one.status === 'done'), 60)
+	await sleep(3000)
+	await until('it can start', async () => (await setPower('start'), true), 30)
+	await ready()
+	await look()
+	const objectives = await answer('scoreboard objectives list')
+	check('the world is as it was at the backup', /before/.test(objectives) && !/after/.test(objectives), objectives)
+	check('and it can be saved', /Saved the game/.test(await answer('save-all flush')))
+	await setPower('stop')
+	await until('it to stop', async () => (await power()) === 'stopped', 60)
+})
+
+await part('a crash while the Core is off', async () => {
+	await setPower('start')
+	await ready()
+	service('stop')
+	await sleep(2000)
+	killOutside(javaOf(serverId).pid)
+	service('start')
+	await coreIsUp()
+	await until('it to start again', async () => (await power()) === 'running' && javaOf(serverId), 90)
+	check('it starts again', true)
+	await setPower('stop')
+	await until('it to stop', async () => (await power()) === 'stopped', 90)
+})
+
+await part('a Java of the owner', async () => {
+	const own = process.env.PROOF_JAVA && path.join(process.env.PROOF_JAVA, 'bin', windows ? 'java.exe' : 'java')
+	if (!own) return
+	await call('SetJava', { serverId, path: own })
+	const said = await setPower('start').then(() => 'it starts', String)
+	console.log(own, said)
+	// Windows lets only an administrator open the folder that GitHub installs it in.
+	check('it starts, or says what to do', said === 'it starts' || (windows && /Program Files/.test(said)), said)
+	if (said === 'it starts') {
+		await ready()
+		await setPower('stop')
+		await until('it to stop', async () => (await power()) === 'stopped', 90)
+	}
+	await call('SetJava', { serverId, path: null })
+})
+
+await part('a world on another disk', async () => {
+	if (windows) return
+	const world = path.join(dataDir, 'servers', serverId, 'world_nether')
+	sh('sudo', ['mkdir', '-p', '/opt/disk/world_nether'])
+	sh('sudo', ['chown', '-R', 'amberite-core', '/opt/disk'])
+	sh('sudo', ['rm', '-rf', world])
+	sh('sudo', ['ln', '-s', '/opt/disk/world_nether', world])
+	await setPower('start')
+	await ready()
+	const seen = watch('WatchConsole', { serverId })
+	await until('console lines', () => seen.items.length > 5, 20)
+	await sleep(500)
+	seen.stop()
+	const line = seen.items.find((one) => one.text.includes('[Amberite]'))?.text
+	check('the console says so', line?.includes('world_nether'), line)
+	await setPower('stop')
+	await until('it to stop', async () => (await power()) === 'stopped', 90)
+	sh('sudo', ['rm', world])
+})
+
+await part('no sandbox to be had', async () => {
+	if (windows || mac) return
+	console.log(sh('sudo', ['apparmor_parser', '--remove', '/etc/apparmor.d/amberite-core']))
+	const refused = await setPower('start').then(() => 'it started', String)
+	console.log(refused)
+	check('the start is refused, and says what to do', /sandbox/.test(refused) && /doctor fix/.test(refused), refused.slice(0, 600))
+	check('no Java runs', !javaOf(serverId))
+	console.log(sh(core, ['start', 'Proof']).out)
+	const doctor = sh(core, ['doctor'])
+	console.log(doctor.out)
+	check('doctor says so too', doctor.code !== 0 && /sandbox/.test(doctor.out))
+	console.log(admin(core, ['doctor', 'fix']).out)
+	await setPower('start')
+	await ready()
+	check('doctor fix repairs it', true)
+	await setPower('stop')
+	await until('it to stop', async () => (await power()) === 'stopped', 90)
+})
+
+await part('a Core for this computer alone', async () => {
+	await setPower('stop', other)
+	await until('it to stop', async () => (await power(other)) === 'stopped', 90)
+	service('stop')
+	await sleep(2000)
+	const settings = path.join(dataDir, 'config.toml')
+	const before = list(dataDir).includes('config.toml') ? read(settings) : ''
+	write(settings, `bind = "127.0.0.1"\n${before}`)
+	service('start')
+	await coreIsUp()
+	await setPower('start')
+	await ready()
+	console.log(read(path.join(dataDir, 'servers', serverId, 'server.properties')).split('\n').filter((line) => line.startsWith('server-')))
+	await joins('a player on this computer can join')
+	const lan = Object.values(os.networkInterfaces()).flat().find((one) => one.family === 'IPv4' && !one.internal)?.address
+	check('nobody else can', await knock(ports[serverId], 1, lan).then(() => false, () => true), lan)
+	await setPower('stop')
+	await until('it to stop', async () => (await power()) === 'stopped', 90)
+})
+
+await part('what the Core wrote', async () => {
+	console.log(sh(core, ['logs', '--debug', '-n', '80']).out)
+})
+
+section('uninstall')
+const removed = admin(core, ['uninstall', '--yes', '--remove-data', '--no-modify-path'])
+console.log(removed.out)
+check('uninstalled', removed.code === 0)
+check('no data is left', !fs.existsSync(dataDir))
+console.log(failed === 0 ? '\nALL PASSED' : `\n${failed} FAILED`)
+process.exit(failed === 0 ? 0 : 1)

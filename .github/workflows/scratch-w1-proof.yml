@@ -1,0 +1,55 @@
+name: Scratch proof of servers in the sandbox (throwaway)
+on:
+  push:
+    branches: [scratch/w1-proof]
+permissions:
+  contents: read
+concurrency:
+  group: scratch-w1-proof
+  cancel-in-progress: true
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: 0
+  AMBERITE_ENV: staging
+jobs:
+  proof:
+    name: Proof (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-15-intel, macos-15]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 100
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with: { submodules: true, persist-credentials: false }
+      - uses: actions/setup-java@b843ebf9b913146b38da2eaa7aeddf76074ae1ad # v6.1.0
+        with:
+          distribution: temurin
+          java-version: 21
+      - if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q libseccomp-dev
+          apps/core/scripts/build-bubblewrap.sh "$RUNNER_TEMP/bubblewrap"
+          echo "CORE_BUBBLEWRAP=$RUNNER_TEMP/bubblewrap/bwrap" >> "$GITHUB_ENV"
+          echo "LIBSECCOMP_LINK_TYPE=static" >> "$GITHUB_ENV"
+          echo "LIBSECCOMP_LIB_PATH=/usr/lib/$(uname -m)-linux-gnu" >> "$GITHUB_ENV"
+          sysctl kernel.apparmor_restrict_unprivileged_userns
+      - uses: actions-rust-lang/setup-rust-toolchain@2b1f5e9b395427c92ee4e3331786ca3c37afe2d7 # v1.16.0
+        with: { cache: false }
+      - run: corepack enable && pnpm install --frozen-lockfile
+      - run: cargo build -p amberite-core --locked
+      - run: |
+          cd .github/proof/spy
+          mkdir -p out
+          javac --release 21 -d stub-out $(find stub -name '*.java')
+          javac --release 21 -cp stub-out -d out src/spy/Spy.java
+          cp src/fabric.mod.json out/
+          jar --create --file ../../../spy.jar -C out .
+      - run: |
+          binary=core-cli; [ "$RUNNER_OS" = Windows ] && binary=core-cli.exe
+          cp "target/debug/$binary" "$binary"
+          PROOF_JAVA="$JAVA_HOME" node .github/proof/proof.mjs "$binary"
