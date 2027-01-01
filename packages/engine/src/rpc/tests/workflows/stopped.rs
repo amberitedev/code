@@ -167,7 +167,9 @@ fn everywhere(job: Job) {
     let undone = AtomicBool::new(false);
     let changes = each_change(|at| {
         let dir = copy(&start, format!("run-{at}"));
-        if run(&child(Act::Run, at, &dir)).is_some() {
+        if let Some(seen) = run(&child(Act::Run, at, &dir)) {
+            // One that failed on its own was not stopped either, and has more changes to stop at.
+            is("not stopped at", at, &seen, &[&after]);
             return false;
         }
         let seen = ended(Act::Finish, at, &copy(&dir, format!("finish-{at}")));
