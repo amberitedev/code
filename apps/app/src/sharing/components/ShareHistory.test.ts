@@ -1,4 +1,5 @@
-import { CoreOffline, type Where } from '@amberite/client-runtime/instances'
+import { CallFailed } from '@amberite/client-runtime/calls'
+import type { Where } from '@amberite/client-runtime/instances'
 import type { ListedCore } from '@amberite/contracts/backend'
 import type {
 	SharedInstanceAttachment,
@@ -10,6 +11,7 @@ import { I18n } from '@amberite/ui/providers/i18n'
 import { assert, it } from '@effect/vitest'
 import * as Effect from 'effect/Effect'
 import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing'
+import { RpcClientError } from 'effect/rpc'
 import { Locator } from 'effect/ui/testing'
 
 import { englishIntl } from '../../i18n.ts'
@@ -131,11 +133,16 @@ it.effect("shows a linked server its instance's versions, to read only", () =>
 	}),
 )
 
+const coreOff = CallFailed.unreached(
+	'core',
+	new RpcClientError.RpcClientDefect({ message: 'refused', cause: null }),
+)
+
 it.effect('a server whose Core cannot be reached says so, not that it has no versions', () =>
 	scene({ _tag: 'Core', coreId: 'home', name: 'Home' }, 'survival', (s) =>
 		s
 			.loaded('servers', { coreId: 'home' }, [onCore('survival').server])
-			.loadFailed('history', new CoreOffline({ coreId: 'home' }))
+			.loadFailed('history', coreOff)
 			.expect(Locator.text('Unable to load history'))
 			.toExist()
 			.expect(Locator.text(/^Can't reach your Core/))

@@ -43,6 +43,7 @@ const messages = defineMessages({
 		id: 'sharing.invite-players-modal.no-search-results',
 		defaultMessage: 'No matching users found.',
 	},
+	searchFailed: { id: 'friends.search-failed', defaultMessage: 'Could not search. Try again.' },
 	searching: { id: 'sharing.invite-players-modal.searching', defaultMessage: 'Searching...' },
 	inviteLinkHeading: {
 		id: 'sharing.invite-players-modal.invite-link-heading',
@@ -153,6 +154,7 @@ export const InvitePlayersModal = Html.component({
 		friends: Schema.Array(Friend),
 		/** Whom the search found, or null while it runs. */
 		found: Schema.NullOr(Schema.Array(Person)),
+		searchFailed: Schema.optional(Schema.Boolean),
 		canInvite: Schema.Boolean,
 		/** Why no one can be invited, as the Add button's tooltip. */
 		inviteDisabledMessage: Schema.optional(Schema.String),
@@ -302,7 +304,13 @@ export const InvitePlayersModal = Html.component({
 									combobox
 										.empty(h.div.class('p-4 text-center text-sm text-secondary empty:hidden'))
 										.children(
-											t(h.props.found === null ? messages.searching : messages.noSearchResults),
+											t(
+												h.props.searchFailed
+													? messages.searchFailed
+													: h.props.found === null
+														? messages.searching
+														: messages.noSearchResults,
+											),
 										),
 									combobox
 										.list(h.div.class('flex max-h-[300px] flex-col overflow-y-auto empty:hidden'))

@@ -5,7 +5,7 @@ import * as Effect from 'effect/Effect'
 import * as Schema from 'effect/Schema'
 import { Command, UiSchema } from 'effect/ui'
 
-import { coreCauseMessage } from '../causeMessage.ts'
+import { causeMessage } from '../causeMessage.ts'
 import { onCore } from './onCore.ts'
 
 const Outcome = UiSchema.TaggedEnum({ Succeeded: {}, Failed: { message: Schema.String } })
@@ -44,7 +44,7 @@ export class StepServerBackup extends Command.Service<StepServerBackup>()('serve
 					Effect.provideService(Backend, backend),
 					Effect.as(Outcome.Succeeded()),
 					Effect.catchCause((cause) =>
-						Effect.succeed(Outcome.Failed({ message: coreCauseMessage(cause) })),
+						Effect.succeed(Outcome.Failed({ message: causeMessage(cause) })),
 					),
 				)
 		}),

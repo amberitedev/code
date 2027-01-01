@@ -176,6 +176,7 @@ export const InviteServerPlayersModalNoDeps = Html.component({
 					AsyncResult.isSuccess(people) && !people.waiting
 						? people.value.filter((user) => !known.has(user.id))
 						: null,
+				searchFailed: AsyncResult.isFailure(people) && !people.waiting,
 				canInvite: left > 0 && !h.isRunning(ChangePlayer),
 				inviteDisabledMessage: t(messages.unavailable),
 				link:
