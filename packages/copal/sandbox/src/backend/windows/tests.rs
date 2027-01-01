@@ -639,7 +639,9 @@ fn the_agent_opens_links_for_a_game_with_its_own_class_loader() {
         .arg(program)
         .output()
         .unwrap();
-    assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), "taken");
+    let [said, errors] = [&output.stdout, &output.stderr]
+        .map(|output| String::from_utf8_lossy(output));
+    assert_eq!(said.trim(), "taken", "{errors}");
 }
 
 #[tokio::test(flavor = "multi_thread")]

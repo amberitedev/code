@@ -15,15 +15,15 @@ public class GuiScreen {
 
     public static void main(String[] args) {
         GuiScreen screen = new GuiScreen();
-        screen.openWebLink(URI.create("https://example.com"));
+        screen.func_175282_a(URI.create("https://example.com"));
         System.out.println(screen.isTaken ? "taken" : screen.getProblem(args.length == 0));
     }
 
-    private void openWebLink(URI link) {
+    private void func_175282_a(URI link) {
         isTaken = false;
     }
 
-    /** To check this, Java has to know what both have in common. */
+    /** To work out again what this leads to, somebody has to load both. */
     private RuntimeException getProblem(boolean isFirst) {
         RuntimeException problem = isFirst ? new First() : new Second();
         return problem;
