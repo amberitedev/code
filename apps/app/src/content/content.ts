@@ -1,3 +1,4 @@
+import type { Where } from '@amberite/client-runtime/instances'
 import type { ManagedContentItem } from '@amberite/client-runtime/queries/content/InstanceContent'
 import type { ContentItem, ContentRow } from '@amberite/contracts/engine'
 import type {
@@ -288,7 +289,10 @@ export const dependentsOf = (
 	})
 
 /** What to do about a file a running server or game holds, as Windows holds their jars. */
-export const heldFile = (title: string) => `Stop the server to change ${title}.`
+export const heldFile = (where: Where, title: string) =>
+	where._tag === 'Core'
+		? `Stop the server to change ${title}.`
+		: `Close Minecraft to change ${title}.`
 
 /** Where content runs, in the order Modrinth lists it. */
 export const Environment = Schema.Literals([
