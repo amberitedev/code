@@ -102,44 +102,44 @@ pub fn list_shareable(
     Ok(listed)
 }
 
-/// A folder on disk, read with `std::fs`, for a side whose folder needs no more care than that.
-pub struct DiskFolder<'a>(pub &'a std::path::Path);
-
-impl ShareFolder for DiskFolder<'_> {
-    fn entries(&self, path: &str) -> std::io::Result<Vec<FolderEntry>> {
-        let mut entries = Vec::new();
-        for entry in std::fs::read_dir(self.0.join(path))? {
-            let entry = entry?;
-            let Ok(name) = entry.file_name().into_string() else {
-                continue;
-            };
-            let kind = entry.file_type()?;
-            if kind.is_dir() {
-                entries.push(FolderEntry::Dir(name));
-            } else if kind.is_file() {
-                let size = entry.metadata()?.len();
-                entries.push(FolderEntry::File { name, size });
-            }
-        }
-        Ok(entries)
-    }
-
-    fn head(&self, path: &str) -> Vec<u8> {
-        use std::io::Read;
-
-        let mut head = Vec::with_capacity(super::SCAN_HEAD_SIZE);
-        if let Ok(file) = std::fs::File::open(self.0.join(path)) {
-            let _ = file
-                .take(super::SCAN_HEAD_SIZE as u64)
-                .read_to_end(&mut head);
-        }
-        head
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A folder nothing else writes in.
+    struct DiskFolder<'a>(&'a std::path::Path);
+
+    impl ShareFolder for DiskFolder<'_> {
+        fn entries(&self, path: &str) -> std::io::Result<Vec<FolderEntry>> {
+            let mut entries = Vec::new();
+            for entry in std::fs::read_dir(self.0.join(path))? {
+                let entry = entry?;
+                let Ok(name) = entry.file_name().into_string() else {
+                    continue;
+                };
+                let kind = entry.file_type()?;
+                if kind.is_dir() {
+                    entries.push(FolderEntry::Dir(name));
+                } else if kind.is_file() {
+                    let size = entry.metadata()?.len();
+                    entries.push(FolderEntry::File { name, size });
+                }
+            }
+            Ok(entries)
+        }
+
+        fn head(&self, path: &str) -> Vec<u8> {
+            use std::io::Read;
+
+            let mut head = Vec::with_capacity(crate::rules::SCAN_HEAD_SIZE);
+            if let Ok(file) = std::fs::File::open(self.0.join(path)) {
+                let _ = file
+                    .take(crate::rules::SCAN_HEAD_SIZE as u64)
+                    .read_to_end(&mut head);
+            }
+            head
+        }
+    }
 
     #[test]
     fn a_walk_lists_what_the_scope_reaches_and_marks_it() {

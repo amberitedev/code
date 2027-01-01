@@ -6,6 +6,7 @@ use super::content::remote_shared_content;
 use super::publish::*;
 use super::types::*;
 use super::*;
+use crate::util::io::open_instance_folder;
 use shared::content::parse_content_type;
 use sharing::diff::{
     DiffError, DiffOptions, Disabled, Names, ShareContent, VersionName,
@@ -223,13 +224,12 @@ pub(super) async fn shared_instance_publish_diffs(
                 if crate::self_hosted::accounts::enabled(&state.sessions) =>
             {
                 // One that cannot be read counts as changed.
-                Some(
-                    crate::util::content_hash::sha1_file_async(
-                        instance_path.join(path),
-                    )
-                    .await
-                    .map_or_else(|_| String::new(), |(_, sha1)| sha1),
-                )
+                let (root, path) = (instance_path.clone(), path.clone());
+                let sha1 = tokio::task::spawn_blocking(move || {
+                    open_instance_folder(&root)?.sha1(&path)
+                })
+                .await?;
+                Some(sha1.ok().flatten().unwrap_or_default())
             }
             _ => None,
         };

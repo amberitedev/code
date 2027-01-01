@@ -117,13 +117,10 @@ impl ContentStore {
         validate_instance_path(instance_path)?;
         let relative_path = content_file_path(file);
         validate_relative(&relative_path)?;
-        let path = self.instance_path(instance_path, &relative_path).await?;
-        if !tokio::fs::symlink_metadata(&path).await?.is_file() {
-            return Err(StoreError::NotAFile(
-                "only regular content files can be read",
-            ));
-        }
-        Ok(ReadableContent::Local(path))
+        Ok(ReadableContent::Local {
+            root: self.profiles.join(instance_path),
+            path: relative_path,
+        })
     }
 
     pub(crate) async fn instance_path(

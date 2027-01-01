@@ -2,6 +2,7 @@ use super::{
     InstanceFileStorage, StoreError, adapters::verified_files::VerifiedFiles,
 };
 use crate::state::InstanceFolders;
+use crate::util::io::open_instance_folder;
 use copal_library::{Library, Stored};
 use fs4::tokio::AsyncFileExt;
 use rsfx::Semaphore;
@@ -131,15 +132,25 @@ pub enum FileContent {
 
 #[derive(Clone, Debug)]
 pub enum ReadableContent {
-    Local(PathBuf),
+    /// The file at `path` in the instance folder `root`, where the game or server writes too.
+    Local {
+        root: PathBuf,
+        path: String,
+    },
     Stored(StoredFileHandle),
 }
 
 impl ReadableContent {
-    pub fn path(&self) -> &Path {
+    /// Opens it without following a link the game or server put in its place.
+    pub fn open(&self) -> std::io::Result<std::fs::File> {
         match self {
-            Self::Local(path) => path,
-            Self::Stored(stored_file) => stored_file.path(),
+            Self::Local { root, path } => open_instance_folder(root)?
+                .open_file(path)?
+                .map(cap_std::fs::File::into_std)
+                .ok_or_else(|| std::io::ErrorKind::NotFound.into()),
+            Self::Stored(stored_file) => {
+                std::fs::File::open(stored_file.path())
+            }
         }
     }
 }

@@ -13,7 +13,7 @@ use engine::state::content_store::{PathError, StoreError};
 use engine::state::{
     ContentItem, ContentSourceKind, InstanceMetadata, ProjectType, SyncedOption,
 };
-use engine::util::io::{self, IOError};
+use engine::util::io::IOError;
 use engine::{ErrorKind, InvalidPack};
 use std::io::{Cursor, Read};
 use uuid::Uuid;
@@ -76,8 +76,13 @@ pub(super) async fn pack_from_item(
         .content_store
         .read_path(&file, &metadata.instance.path)
         .await?;
-    let bytes = Bytes::from(io::read(source.path()).await?);
-    drop(source);
+    let bytes = tokio::task::spawn_blocking(move || {
+        let mut bytes = Vec::new();
+        source.open()?.read_to_end(&mut bytes)?;
+        std::io::Result::Ok(Bytes::from(bytes))
+    })
+    .await?
+    .map_err(|error| IOError::with_path(error, &item.file_path))?;
     let validation_bytes = bytes.clone();
     let project_type = item.project_type;
     tokio::task::spawn_blocking(move || {
