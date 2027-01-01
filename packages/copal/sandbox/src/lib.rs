@@ -33,9 +33,10 @@ mod util;
 
 use std::{
     collections::BTreeMap,
-    io::{PipeReader, PipeWriter},
+    io::{PipeReader, PipeWriter, Read},
     path::{Path, PathBuf},
     sync::Arc,
+    time::Duration,
 };
 
 use anyhow::Result;
@@ -43,7 +44,7 @@ use derive_more::Debug;
 use futures::future::BoxFuture;
 
 pub use backend::SandboxExitStatus;
-pub use error::SandboxError;
+pub use error::{ForbiddenBy, SandboxError};
 pub use local_programs::LocalPrograms;
 pub use path_access::{PathPermission, PathRule};
 pub use rules::{Requests, SandboxRules};
@@ -135,7 +136,7 @@ impl SandboxEnv {
     ///
     /// # Errors
     ///
-    /// The same as [`SandboxEnv::new`].
+    /// [`SandboxError::NoBubblewrap`], and the same as [`SandboxEnv::new`].
     pub async fn without_desktop(bubblewrap: Option<PathBuf>) -> Result<Self> {
         let surroundings = Surroundings::NoDesktop { bubblewrap };
         Self::create(helper::make_default, surroundings).await
@@ -170,6 +171,47 @@ impl SandboxEnv {
     /// exposed in the sandbox.
     pub async fn spawn(&self, command: SandboxCommand) -> Result<SandboxChild> {
         self.imp.spawn(command).await
+    }
+
+    /// Runs `command` to its end, to see whether sandboxes work here. Use a program that ends at once,
+    /// such as `java -version`, with the rules and paths of what you want to start. Never asks for an
+    /// administrator, and ends the program after a minute.
+    ///
+    /// # Errors
+    ///
+    /// [`SandboxError::Forbidden`] or [`SandboxError::ProgramFailed`], and everything that
+    /// [`spawn`](Self::spawn) can fail with.
+    pub async fn check(&self, mut command: SandboxCommand) -> Result<()> {
+        command.stdin = SandboxStdio::Null;
+        command.stdout = SandboxStdio::Null;
+        command.stderr = SandboxStdio::Pipe;
+        command.die_with_parent = true;
+        command.may_elevate = false;
+        let mut child = self.spawn(command).await?;
+        let stderr = child.stderr.take();
+        let mut read = tokio::task::spawn_blocking(move || {
+            let mut output = Vec::new();
+            stderr.map_or(Ok(0), |mut it| it.read_to_end(&mut output))?;
+            std::io::Result::Ok(output)
+        });
+        let limit = Duration::from_secs(60);
+        let output = match tokio::time::timeout(limit, &mut read).await {
+            Ok(output) => output,
+            Err(_) => {
+                child.kill().await?;
+                read.await
+            }
+        }??;
+        let output = String::from_utf8_lossy(&output).trim().to_owned();
+        let status = child.wait().await?;
+        if status.success() {
+            return Ok(());
+        }
+        Err(match self.imp.forbidden_by(&output) {
+            Some(by) => SandboxError::Forbidden { by, output },
+            None => SandboxError::ProgramFailed { status, output },
+        }
+        .into())
     }
 
     /// Whether [`SandboxRules::this_computer`] works yet for sandboxes with this
