@@ -611,11 +611,15 @@ async fn a_local_program_can_be_reached_without_the_rest_of_this_computer() {
         [(); 2].map(|()| TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap());
     let [given, other] = [&given, &other].map(|it| it.local_addr().unwrap());
     let actions = [given, other].map(|it| action("connect", it.port()));
-    let mut command = fixture.command("a", &actions);
-    command.rules.internet = true;
-    command.local_programs.allow(given);
-    let mut sandbox = fixture.start(command).await;
-    assert_eq!(sandbox.next(), OK);
-    assert_ne!(sandbox.next(), OK);
-    sandbox.finish().await;
+    for internet in [true, false] {
+        let mut command = fixture.command("a", &actions);
+        command.rules.internet = internet;
+        // As a game has it.
+        command.rules.desktop = internet;
+        command.local_programs.allow(given);
+        let mut sandbox = fixture.start(command).await;
+        assert_eq!(sandbox.next(), OK, "with the internet: {internet}");
+        assert_ne!(sandbox.next(), OK);
+        sandbox.finish().await;
+    }
 }
