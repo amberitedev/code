@@ -399,6 +399,10 @@ impl Engine {
         // main handles that.
         let sandbox_env = match host {
             Host::App => {
+                #[expect(
+                    clippy::cfg_not_test,
+                    reason = "a test program is its own helper in another way"
+                )]
                 #[cfg(not(test))]
                 let env = SandboxEnv::new();
                 #[cfg(test)]

@@ -10,6 +10,7 @@ use std::{
     },
     path::{Path, PathBuf},
     process::{Command, Stdio},
+    time::Duration,
 };
 
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -58,7 +59,7 @@ use winreg::{RegKey, enums::HKEY_CURRENT_USER};
 use super::{
     AttributeList, ProcThreadAttribute,
     acl::{AppliedAclLedger, Grant, PermissionType},
-    appcontainer, localhost,
+    appcontainer, keeper, localhost,
     sid::{Sid, wide},
 };
 use crate::{
@@ -722,161 +723,6 @@ async fn a_clean_up_ends_what_the_sandbox_started() {
     again.finish().await;
 }
 
-/// The one process that runs from our folder when the sandbox doesn't reach this computer.
-fn keeper_of(fixture: &Fixture) -> u32 {
-    let [keeper] = helpers_of(fixture)[..] else {
-        panic!("one keeper")
-    };
-    keeper
-}
-
-/// As a hostile mod does. It starts when `input` says so.
-async fn start_closing(
-    fixture: &Fixture,
-    actions: [&str; 3],
-) -> crate::backend::tests::Running {
-    // An administrator with this can open everything, and GitHub's machines are one.
-    give_up_debugging();
-    let mut command =
-        fixture.command("a", &actions.map(|action| action.to_owned()));
-    command.die_with_parent = false;
-    command.helper_dir = fixture.dir.path().join("helper");
-    let env = SandboxEnv::with_helper(helper_command).await.unwrap();
-    fixture.start_in(env, command).await
-}
-
-#[tokio::test]
-async fn a_sandbox_that_closed_itself_can_be_ended() {
-    let fixture = Fixture::new();
-    let mut sandbox =
-        start_closing(&fixture, ["hold", "close-itself", "hold"]).await;
-    assert_eq!(sandbox.next(), "holding");
-    let id = sandbox.child.id().unwrap();
-    let saved = sandbox.child.saved().unwrap().clone();
-    let process = saved.windows.open().unwrap().unwrap();
-    let mut input = sandbox.stdin.take().unwrap();
-    input.write_all(b"\n").unwrap();
-    assert_eq!(sandbox.next(), OK);
-    assert_eq!(sandbox.next(), "holding");
-    for access in [PROCESS_TERMINATE, PROCESS_ACCESS_RIGHTS(WRITE_DAC.0)] {
-        let opened = unsafe { OpenProcess(access, false, id) };
-        assert_eq!(opened.unwrap_err().code(), E_ACCESSDENIED, "{access:?}");
-    }
-
-    // Everything that the launcher has of it.
-    drop(sandbox);
-    let keeper = keeper_of(&fixture);
-    let actions = [
-        action("end-job", saved.windows.job_name()),
-        action("open-process", keeper),
-        action("end-process", keeper),
-        "hold".into(),
-    ];
-    let mut other = fixture.start(fixture.command("b", &actions)).await;
-    for action in &actions[..3] {
-        assert_eq!(other.next(), DENIED, "{action}");
-    }
-    assert_eq!(other.next(), "holding");
-    saved.clean_up().unwrap_err();
-    assert!(still_runs(&process), "nobody asked to end it");
-
-    let keeper = open_to_end(keeper);
-    let saved = serde_json::to_string(&saved).unwrap();
-    let saved: SavedSandbox = serde_json::from_str(&saved).unwrap();
-    assert!(saved.kill().unwrap());
-    wait_for_the_end_of(&process);
-    wait_for_the_end_of(&keeper);
-    assert!(!saved.kill().unwrap(), "its job is gone");
-    saved.clean_up().unwrap();
-    assert!(other.child.try_wait().unwrap().is_none());
-    other.finish().await;
-    drop(input);
-}
-
-#[tokio::test]
-async fn a_clean_up_ends_what_closed_itself() {
-    let fixture = Fixture::new();
-    let mut sandbox =
-        start_closing(&fixture, ["start-closed-child", "hold", "hold"]).await;
-    let started = sandbox.next().parse().unwrap();
-    assert_eq!(sandbox.next(), "holding");
-    let opened = unsafe { OpenProcess(PROCESS_TERMINATE, false, started) };
-    assert_eq!(opened.unwrap_err().code(), E_ACCESSDENIED);
-    let started = copal_run::Process::running(started).unwrap().unwrap();
-    let saved = sandbox.child.saved().unwrap().clone();
-    let first = saved.windows.open().unwrap().unwrap();
-    let keeper = open_to_end(keeper_of(&fixture));
-
-    drop(sandbox);
-    wait_for_the_end_of(&first);
-    assert!(started.is_running().unwrap());
-    assert!(
-        still_runs(&keeper),
-        "it has the only way to end the other one"
-    );
-    saved.clean_up().unwrap();
-    // It waits until the job is empty.
-    wait_for_the_end_of(&keeper);
-    assert!(!started.is_running().unwrap());
-}
-
-#[tokio::test]
-async fn a_sandbox_that_could_not_be_ended_later_does_not_start() {
-    let fixture = Fixture::new();
-    let mut command = fixture.command("a", &["hold".into()]);
-    command.die_with_parent = false;
-    command.helper_dir = fixture.dir.path().join("helper");
-    // It knows nothing of our arguments.
-    let other_program = || Command::new(std::env::current_exe().unwrap());
-    let env = SandboxEnv::with_helper(other_program).await.unwrap();
-    let failed = env.spawn(command).await.unwrap_err();
-    assert!(format!("{failed:#}").contains("had the job"), "{failed:#}");
-}
-
-fn still_runs(process: &OwnedHandle) -> bool {
-    let process = HANDLE(process.as_raw_handle());
-    (unsafe { WaitForSingleObject(process, 0) }) == WAIT_TIMEOUT
-}
-
-/// From here on this program can open only what its person may. Who has no such right keeps none.
-fn give_up_debugging() {
-    let mut token = HANDLE::default();
-    let mut change = TOKEN_PRIVILEGES {
-        PrivilegeCount: 1,
-        ..Default::default()
-    };
-    change.Privileges[0].Attributes = SE_PRIVILEGE_REMOVED;
-    unsafe {
-        LookupPrivilegeValueW(
-            None,
-            SE_DEBUG_NAME,
-            &mut change.Privileges[0].Luid,
-        )
-        .unwrap();
-        OpenProcessToken(
-            GetCurrentProcess(),
-            TOKEN_ADJUST_PRIVILEGES,
-            &mut token,
-        )
-        .unwrap();
-        AdjustTokenPrivileges(token, false, Some(&change), 0, None, None)
-            .unwrap();
-        CloseHandle(token).unwrap();
-    }
-}
-
-/// Lets nobody open a process anymore, nor change that, not even who it runs as.
-fn close(process: HANDLE) -> std::io::Result<()> {
-    let nobody =
-        super::lock::ProcessLock::parse("D:P(D;;GA;;;WD)(D;;GA;;;OW)".into())
-            .unwrap();
-    let nobody = PSECURITY_DESCRIPTOR(nobody.attributes().lpSecurityDescriptor);
-    unsafe {
-        SetKernelObjectSecurity(process, DACL_SECURITY_INFORMATION, nobody)
-    }
-    .map_err(io_error)
-}
-
 #[tokio::test]
 async fn a_pipe_is_for_one_sandbox() {
     let fixture = Fixture::new();
@@ -964,6 +810,206 @@ async fn a_sandbox_cannot_read_what_is_saved_of_it() {
     sandbox.finish().await;
 }
 
+/// The one process that runs from our folder when the sandbox doesn't reach this computer.
+fn keeper_of(fixture: &Fixture) -> u32 {
+    let [keeper] = helpers_of(fixture)[..] else {
+        panic!("one keeper")
+    };
+    keeper
+}
+
+/// As a hostile mod does. It starts when `input` says so.
+async fn start_closing(
+    fixture: &Fixture,
+    actions: [&str; 3],
+) -> crate::backend::tests::Running {
+    // An administrator with this can open everything, and GitHub's machines are one.
+    give_up_debugging();
+    let mut command =
+        fixture.command("a", &actions.map(|action| action.to_owned()));
+    command.die_with_parent = false;
+    command.helper_dir = fixture.dir.path().join("helper");
+    let env = SandboxEnv::with_helper(helper_command).await.unwrap();
+    fixture.start_in(env, command).await
+}
+
+#[tokio::test]
+async fn a_sandbox_that_closed_itself_can_be_ended() {
+    let fixture = Fixture::new();
+    let mut sandbox =
+        start_closing(&fixture, ["hold", "close-itself", "hold"]).await;
+    assert_eq!(sandbox.next(), "holding");
+    let id = sandbox.child.id().unwrap();
+    let saved = sandbox.child.saved().unwrap().clone();
+    let process = saved.windows.open().unwrap().unwrap();
+    let mut input = sandbox.stdin.take().unwrap();
+    input.write_all(b"\n").unwrap();
+    assert_eq!(sandbox.next(), OK);
+    assert_eq!(sandbox.next(), "holding");
+    for access in [PROCESS_TERMINATE, PROCESS_ACCESS_RIGHTS(WRITE_DAC.0)] {
+        let opened = unsafe { OpenProcess(access, false, id) };
+        assert_eq!(opened.unwrap_err().code(), E_ACCESSDENIED, "{access:?}");
+    }
+
+    // Everything that the launcher has of it.
+    drop(sandbox);
+    let keeper = keeper_of(&fixture);
+    let actions = [
+        action("end-job", saved.windows.job_name()),
+        action("open-process", keeper),
+        action("end-process", keeper),
+        "hold".into(),
+    ];
+    // Not even its own.
+    let own = fixture.command("a", &actions[..3]);
+    let mut own = fixture.start(own).await;
+    let mut other = fixture.start(fixture.command("b", &actions)).await;
+    for action in &actions[..3] {
+        assert_eq!(own.next(), DENIED, "{action}");
+        assert_eq!(other.next(), DENIED, "{action}");
+    }
+    own.finish().await;
+    assert_eq!(other.next(), "holding");
+    saved.clean_up().unwrap_err();
+    assert!(still_runs(&process), "nobody asked to end it");
+
+    let keeper = open_to_end(keeper);
+    let saved = serde_json::to_string(&saved).unwrap();
+    let saved: SavedSandbox = serde_json::from_str(&saved).unwrap();
+    assert!(saved.kill().unwrap());
+    wait_for_the_end_of(&process);
+    wait_for_the_end_of(&keeper);
+    assert!(!saved.kill().unwrap(), "its job is gone");
+    saved.clean_up().unwrap();
+    assert!(other.child.try_wait().unwrap().is_none());
+    other.finish().await;
+    drop(input);
+}
+
+#[tokio::test]
+async fn a_clean_up_ends_what_closed_itself() {
+    let fixture = Fixture::new();
+    let mut sandbox =
+        start_closing(&fixture, ["start-closed-child", "hold", "hold"]).await;
+    let started = sandbox.next().parse().unwrap();
+    assert_eq!(sandbox.next(), "holding");
+    let opened = unsafe { OpenProcess(PROCESS_TERMINATE, false, started) };
+    assert_eq!(opened.unwrap_err().code(), E_ACCESSDENIED);
+    let started = copal_run::Process::running(started).unwrap().unwrap();
+    let saved = sandbox.child.saved().unwrap().clone();
+    let first = saved.windows.open().unwrap().unwrap();
+    let keeper = open_to_end(keeper_of(&fixture));
+
+    drop(sandbox);
+    wait_for_the_end_of(&first);
+    assert!(started.is_running().unwrap());
+    assert!(
+        still_runs(&keeper),
+        "it has the only way to end the other one"
+    );
+    saved.clean_up().unwrap();
+    // It waits until the job is empty.
+    wait_for_the_end_of(&keeper);
+    assert!(!started.is_running().unwrap());
+}
+
+#[tokio::test]
+async fn a_sandbox_that_could_not_be_ended_later_does_not_start() {
+    let fixture = Fixture::new();
+    let mut command = fixture.command("a", &["hold".into()]);
+    command.die_with_parent = false;
+    command.helper_dir = fixture.dir.path().join("helper");
+    // It knows nothing of our arguments.
+    let other_program = || Command::new(std::env::current_exe().unwrap());
+    let env = SandboxEnv::with_helper(other_program).await.unwrap();
+    let failed = env.spawn(command).await.unwrap_err();
+    assert!(format!("{failed:#}").contains("had the job"), "{failed:#}");
+}
+
+/// One of them would otherwise keep every later sandbox from starting.
+#[test]
+fn a_helper_that_never_gets_ready_is_ended() {
+    // It waits for a line.
+    let stuck = Command::new("cmd")
+        .args(["/C", "set /p line="])
+        .creation_flags(CREATE_NO_WINDOW.0)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let process = open_to_end(stuck.id());
+    assert!(keeper::once_ready(stuck, Duration::from_millis(100)).is_err());
+    wait_for_the_end_of(&process);
+}
+
+#[tokio::test]
+async fn a_damaged_helper_is_made_again() {
+    let fixture = Fixture::new();
+    let helper_dir = fixture.dir.path().join("helper");
+    for is_damaged in [false, true] {
+        if is_damaged {
+            let mut copies = std::fs::read_dir(&helper_dir).unwrap();
+            let copy = copies.next().unwrap().unwrap().path();
+            // Windows can still hold on to what just ran, but lets it have another name.
+            std::fs::rename(&copy, copy.with_extension("old.exe")).unwrap();
+            std::fs::write(&copy, [0; 64]).unwrap();
+        }
+        let mut command = fixture.command("a", &["hold".into()]);
+        command.die_with_parent = false;
+        command.helper_dir = helper_dir.clone();
+        let env = SandboxEnv::with_helper(helper_command).await.unwrap();
+        let mut sandbox = fixture.start_in(env, command).await;
+        assert_eq!(sandbox.next(), "holding");
+        let keeper = open_to_end(keeper_of(&fixture));
+        sandbox.finish().await;
+        wait_for_the_end_of(&keeper);
+    }
+}
+
+fn still_runs(process: &OwnedHandle) -> bool {
+    let process = HANDLE(process.as_raw_handle());
+    (unsafe { WaitForSingleObject(process, 0) }) == WAIT_TIMEOUT
+}
+
+/// From here on this program can open only what its person may. Who has no such right keeps none.
+fn give_up_debugging() {
+    let mut token = HANDLE::default();
+    let mut change = TOKEN_PRIVILEGES {
+        PrivilegeCount: 1,
+        ..Default::default()
+    };
+    change.Privileges[0].Attributes = SE_PRIVILEGE_REMOVED;
+    unsafe {
+        LookupPrivilegeValueW(
+            None,
+            SE_DEBUG_NAME,
+            &mut change.Privileges[0].Luid,
+        )
+        .unwrap();
+        OpenProcessToken(
+            GetCurrentProcess(),
+            TOKEN_ADJUST_PRIVILEGES,
+            &mut token,
+        )
+        .unwrap();
+        AdjustTokenPrivileges(token, false, Some(&change), 0, None, None)
+            .unwrap();
+        CloseHandle(token).unwrap();
+    }
+}
+
+/// Lets nobody open a process anymore, nor change that, not even who it runs as.
+fn close(process: HANDLE) -> std::io::Result<()> {
+    let nobody =
+        super::lock::ProcessLock::parse("D:P(D;;GA;;;WD)(D;;GA;;;OW)".into())
+            .unwrap();
+    let nobody = PSECURITY_DESCRIPTOR(nobody.attributes().lpSecurityDescriptor);
+    unsafe {
+        SetKernelObjectSecurity(process, DACL_SECURITY_INFORMATION, nobody)
+    }
+    .map_err(io_error)
+}
+
 /// How the program that started a sandbox goes away.
 #[derive(Clone, Copy, Debug)]
 enum Ending {
@@ -1027,15 +1073,33 @@ fn outlives_its_starter(die_with_parent: bool, ending: Ending) -> bool {
 
     // Only one that still runs can end with a code of ours.
     const OURS: u32 = 77;
+    let keeper = (!die_with_parent).then(|| open_to_end(keeper_of(&fixture)));
     unsafe {
         if !die_with_parent {
-            _ = TerminateProcess(process, OURS);
+            // As the next launcher does it.
+            let saved = SavedSandbox::load(&saved_in(fixture.dir.path()));
+            let name = saved.unwrap().unwrap().windows.job_name();
+            let name = wide(name);
+            let job = OpenJobObjectW(
+                JOB_OBJECT_TERMINATE,
+                false,
+                PCWSTR(name.as_ptr()),
+            );
+            if job.is_err() {
+                _ = TerminateProcess(process, 1);
+            }
+            let job = super::to_owned_handle(job.expect("nobody kept its job"))
+                .unwrap();
+            TerminateJobObject(HANDLE(job.as_raw_handle()), OURS).unwrap();
         }
         // Returns once Windows has ended it.
         assert_eq!(WaitForSingleObject(process, INFINITE), WAIT_OBJECT_0);
         let mut code = 0;
         GetExitCodeProcess(process, &mut code).unwrap();
         CloseHandle(process).unwrap();
+        if let Some(keeper) = keeper {
+            wait_for_the_end_of(&keeper);
+        }
         code == OURS
     }
 }
@@ -1189,6 +1253,11 @@ pub(in crate::backend) fn act(action: &str) -> std::io::Result<String> {
     Ok(OK.into())
 }
 
+/// Where [`start_sandbox`] saves it.
+fn saved_in(dir: &Path) -> PathBuf {
+    dir.join("saved.json")
+}
+
 /// Stands in for the App or a Core.
 fn start_sandbox(
     die_with_parent: bool,
@@ -1198,7 +1267,7 @@ fn start_sandbox(
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let child = runtime
         .block_on(async {
-            SandboxEnv::new()
+            SandboxEnv::with_helper(helper_command)
                 .await?
                 .spawn(SandboxCommand {
                     executable: std::env::current_exe()?,
@@ -1211,6 +1280,7 @@ fn start_sandbox(
                         ..Default::default()
                     },
                     private_dir: dir.join("private"),
+                    helper_dir: dir.join("helper"),
                     label: "server".into(),
                     may_elevate: false,
                     app_container_name: identity.into(),
@@ -1223,6 +1293,9 @@ fn start_sandbox(
                 .await
         })
         .unwrap();
+    if let Some(saved) = child.saved() {
+        saved.save(&saved_in(&dir)).unwrap();
+    }
     child.id().unwrap().to_string()
 }
 

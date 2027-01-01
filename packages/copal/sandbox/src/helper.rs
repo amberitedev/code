@@ -4,7 +4,10 @@
 //! application arguments or creating a [`crate::SandboxEnv`]. On Windows, the
 //! sandbox may relaunch this helper with elevated privileges to configure
 //! AppContainer ACLs and network isolation. It also runs a copy of it beside a sandbox that may reach
-//! the programs on this computer, and beside one that may outlive this program.
+//! the programs on this computer.
+//!
+//! A sandbox that may outlive this program has one more copy beside it, which makes sure that a later
+//! run can end the sandbox.
 //!
 //! [`crate::SandboxEnv::new`] relaunches the current executable by default. Use
 //! [`crate::SandboxEnv::with_helper`] when another executable or additional

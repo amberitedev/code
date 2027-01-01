@@ -31,6 +31,22 @@ static LOGIN_HANDLER: LazyLock<Arc<SimpleLoginHandler>> =
 static SERVICE: LazyLock<SandboxApiService> =
     LazyLock::new(|| SandboxApiService::new(LOGIN_HANDLER.clone()));
 
+/// The service runs on the runtime that it first started on, which ends with one test while others still
+/// use it. So this starts it on one that stays.
+#[cfg(test)]
+pub(crate) fn serve_every_test() {
+    static SERVING: LazyLock<(tokio::runtime::Runtime, SandboxApiChild)> =
+        LazyLock::new(|| {
+            let runtime = tokio::runtime::Runtime::new().unwrap();
+            let child = {
+                let _runtime = runtime.enter();
+                SERVICE.clone().start(Uuid::nil()).unwrap()
+            };
+            (runtime, child)
+        });
+    LazyLock::force(&SERVING);
+}
+
 #[derive(Default)]
 struct SimpleLoginHandler {
     sessions: Mutex<HashMap<Uuid, Arc<str>>>,

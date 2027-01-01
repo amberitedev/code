@@ -560,6 +560,7 @@ async fn closing_every_game_waits_until_they_have_saved() {
 
 /// Bubblewrap cannot give a sandbox something in `/tmp`.
 fn sandbox_dir() -> tempfile::TempDir {
+    crate::launcher::sandbox::serve_every_test();
     if cfg!(target_os = "linux") {
         let program = std::env::current_exe().unwrap();
         tempfile::tempdir_in(program.parent().unwrap()).unwrap()

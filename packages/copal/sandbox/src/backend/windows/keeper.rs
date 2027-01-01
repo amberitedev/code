@@ -9,10 +9,12 @@ use std::{
     io::{self, BufRead, BufReader, Write},
     os::windows::io::AsRawHandle,
     path::Path,
-    process::{ChildStdin, Stdio},
+    process::{Child, ChildStdin, Stdio},
+    sync::mpsc,
+    time::Duration,
 };
 
-use anyhow::{Context, Result, ensure};
+use anyhow::{Context, Result, bail};
 use windows::Win32::{
     Foundation::{HANDLE, INVALID_HANDLE_VALUE},
     System::{
@@ -32,6 +34,8 @@ use crate::helper::MakeHelper;
 
 pub(super) const HELPER: &str = "keeper";
 const READY: &str = "ready";
+/// The first start can take seconds, while Windows checks it for viruses.
+const READY_WITHIN: Duration = Duration::from_secs(20);
 /// In milliseconds. Windows says when a process in a job ends, but does not promise it.
 const LOOK_AGAIN: u32 = 60_000;
 
@@ -46,24 +50,47 @@ pub(super) fn start(
     folder: &Path,
     run: &str,
 ) -> Result<Keeper> {
-    let mut keeper = localhost::start_copy(
+    let keeper = localhost::start_copy(
         make_helper,
         folder,
         &[HELPER, run],
-        Stdio::piped(),
+        Stdio::piped,
     )?;
+    once_ready(keeper, READY_WITHIN)
+}
+
+/// Every other start of a sandbox waits for this, so one that takes longer than `limit` is ended.
+pub(super) fn once_ready(mut keeper: Child, limit: Duration) -> Result<Keeper> {
     let input = keeper.stdin.take().context("it has no input")?;
     let output = keeper.stdout.take().context("it has no output")?;
-    let is_ready = BufReader::new(output)
-        .lines()
-        .map_while(Result::ok)
-        .any(|line| line.ends_with(READY));
-    ensure!(is_ready, "it ended before it had the job");
-    Ok(Keeper { _input: input })
+    let (says, said) = mpsc::channel();
+    std::thread::spawn(move || {
+        let mut last = String::new();
+        for line in BufReader::new(output).lines().map_while(Result::ok) {
+            if line.ends_with(READY) {
+                _ = says.send(Ok(()));
+                return;
+            }
+            last = line;
+        }
+        _ = says.send(Err(last));
+    });
+    match said.recv_timeout(limit) {
+        Ok(Ok(())) => Ok(Keeper { _input: input }),
+        Ok(Err(last)) => bail!("it ended before it had the job: {last}"),
+        Err(_) => {
+            _ = keeper.kill();
+            bail!("it did not have the job after {limit:?}")
+        }
+    }
 }
 
 /// What that process does.
 pub(super) fn run(run: &str) -> Result<()> {
+    keep(run).inspect_err(|err| _ = writeln!(io::stdout(), "{err:#}"))
+}
+
+fn keep(run: &str) -> Result<()> {
     let job = Job::open(run)?.context("there is no such job")?;
     let port = to_owned_handle(unsafe {
         CreateIoCompletionPort(INVALID_HANDLE_VALUE, None, 0, 1)?

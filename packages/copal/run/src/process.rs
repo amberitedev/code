@@ -271,7 +271,7 @@ mod platform {
     }
 
     /// The same, from the list of everything that runs. Everybody may see that, but it has hundreds
-    /// of processes in it. Only for one that Windows says is there.
+    /// of processes in it.
     pub(super) fn listed(pid: u32) -> io::Result<Option<String>> {
         // Of `u64`s, for how it has to be aligned.
         let mut list = vec![0_u64; 64 * 1024];
@@ -312,7 +312,9 @@ mod platform {
                     .then(|| u64::from_ne_bytes(created).to_string()));
             }
             if process.NextEntryOffset == 0 {
-                return Err(io::Error::other("Windows does not list it"));
+                // Everything that runs is in there. One that ended can still be there to open, or to be
+                // refused.
+                return Ok(None);
             }
             // SAFETY: as above.
             next = unsafe { next.add(process.NextEntryOffset as usize) };
@@ -363,6 +365,18 @@ mod tests {
             platform::listed(us).unwrap(),
             platform::started(us).unwrap()
         );
+    }
+
+    /// Windows still refuses to open it, when it closed itself before.
+    #[cfg(windows)]
+    #[test]
+    fn a_process_that_has_ended_is_not_listed() {
+        let mut ended = std::process::Command::new("cmd")
+            .args(["/C", "exit"])
+            .spawn()
+            .unwrap();
+        ended.wait().unwrap();
+        assert_eq!(platform::listed(ended.id()).unwrap(), None);
     }
 
     #[cfg(unix)]
