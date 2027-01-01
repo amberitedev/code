@@ -51,7 +51,13 @@ import {
 	RequestedDebugExport,
 } from '../troubleshooting/debug-exports.ts'
 import { troubleshootingMessages } from '../troubleshooting/messages.ts'
-import { AppearanceTab, BehaviorTab, type DisplayContext, FeatureFlagsTab } from './display-tabs.ts'
+import {
+	AppearanceTab,
+	BehaviorTab,
+	type DisplayContext,
+	FeatureFlagsTab,
+	SyncCard,
+} from './display-tabs.ts'
 import { AccountRequired } from './AccountRequired.ts'
 import { AccountTab } from './AccountTab.ts'
 import { SettingsMessage, SettingsTab } from './message.ts'
@@ -197,7 +203,6 @@ const Model = Schema.Struct({
 		maxConcurrentWrites: Schema.optional(Schema.Number),
 	}),
 	flagQuery: Schema.String,
-	languageQuery: Schema.String,
 	advancedOpen: Schema.Boolean,
 	/** The setting the search picked last, with a number that tells two picks of it apart. */
 	found: Schema.NullOr(Schema.Struct({ id: Schema.String, pick: Schema.Number })),
@@ -283,7 +288,6 @@ export const SettingsModalNoDeps = Html.component({
 		drafts: {},
 		sliding: {},
 		flagQuery: '',
-		languageQuery: '',
 		advancedOpen: false,
 		found: null,
 	}),
@@ -355,7 +359,6 @@ export const SettingsModalNoDeps = Html.component({
 				: rested
 		},
 		SearchedFlags: ($, { query }) => $.evolve({ flagQuery: () => query }),
-		SearchedLanguages: ($, { query }) => $.evolve({ languageQuery: () => query }),
 		ClickedOpenFolder: ($, { folder }) => $.run(OpenAppFolder.make({ folder })),
 		ClickedExportDebugInfo: ($) => $.send(DebugExports, RequestedDebugExport({ instance: null })),
 		ClickedRefresh: ($) => $.run(RetrySettings.make().pipe(Command.asNoop)),
@@ -435,12 +438,17 @@ export const SettingsModalNoDeps = Html.component({
 			switch (selected) {
 				case 'account':
 					return forAccount(CircleUserIcon, intl.formatMessage(messages.accountSignIn), (id) =>
-						h.div
-							.class('flex flex-col gap-6')
-							.children(
-								ProfileTab(h, { key: `profile-${id}`, props: { userId: id } }),
-								AccountTab(h, { key: `account-${id}`, props: { userId: id } }),
-							),
+						h.div.class('flex flex-col gap-6').children(
+							ProfileTab(h, { key: `profile-${id}`, props: { userId: id } }),
+							AccountTab(h, {
+								key: `account-${id}`,
+								props: { userId: id },
+								slots: {
+									between:
+										AsyncResult.isSuccess(client) && SyncCard(h, { intl, client: client.value }),
+								},
+							}),
+						),
 					)
 				case 'cores':
 					return forAccount(ServerStackIcon, intl.formatMessage(messages.coresSignIn), () =>
@@ -463,7 +471,6 @@ export const SettingsModalNoDeps = Html.component({
 				theme: h.reads.theme.preferred,
 				systemTheme: h.reads.theme.system,
 				preferredDarkTheme: h.reads.theme.preferredDark,
-				signedIn: userId !== null,
 				macos,
 				sliding: model.sliding,
 			}
@@ -474,7 +481,7 @@ export const SettingsModalNoDeps = Html.component({
 			}
 			switch (selected) {
 				case 'appearance':
-					return AppearanceTab(h, display, { languageQuery: model.languageQuery })
+					return AppearanceTab(h, display)
 				case 'behavior':
 					return BehaviorTab(h, display, { checklistAvailable, checklistShown })
 				case 'featureFlags':

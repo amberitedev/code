@@ -9,7 +9,10 @@ import { Button } from '@amberite/ui/components/base/buttons/Button'
 import { Input } from '@amberite/ui/components/base/inputs/Input'
 import { defineMessages, type VIntl } from '@amberite/ui/composables/i18n'
 import { AppearanceSettingsThemeSelector } from '@amberite/ui/layouts/shared/appearance-settings/components/AppearanceSettingsThemeSelector'
-import { LanguageSettings } from '@amberite/ui/layouts/wrapped/settings/language-settings/LanguageSettings'
+import {
+	languageCredit,
+	LanguageSelect,
+} from '@amberite/ui/layouts/wrapped/settings/language-settings/LanguageSettings'
 import { SettingsCard, SettingsRow } from '@amberite/ui/layouts/shared/settings/SettingsRows'
 import { commonSettingsMessages } from '@amberite/ui/utils/common-messages'
 import SearchIcon from '@modrinth/assets/icons/search.svg?view'
@@ -27,7 +30,6 @@ export interface DisplayContext {
 	readonly systemTheme: Exclude<AppTheme, 'system'>
 	/** The dark theme last picked. */
 	readonly preferredDarkTheme: Exclude<AppTheme, 'system'>
-	readonly signedIn: boolean
 	readonly macos: boolean
 	readonly sliding: SlidingValues
 }
@@ -58,55 +60,34 @@ const flagRow = (
 		onInput: (value) => set(client, { [key]: value }),
 	})
 
-/** "Sync ... across devices", which needs an Amberite account. */
-const syncRow = (
-	h: Html.H<SettingsMessage>,
-	{ intl, client, signedIn }: DisplayContext,
-	key: 'syncThemeAcrossDevices' | 'syncBehaviorAcrossDevices' | 'syncFeaturesAcrossDevices',
-	id: string,
-	text: {
-		readonly syncTitle: Message
-		readonly syncDescription: Message
-		readonly syncSignedOut: Message
+export const syncMessages = defineMessages({
+	title: { id: 'app.settings.sync.title', defaultMessage: 'Sync my settings' },
+	description: {
+		id: 'app.settings.sync.description',
+		defaultMessage: 'Same theme, language and behavior on every device you sign in on.',
 	},
-	covers?: ReadonlyArray<Message>,
-) =>
-	switchRow(h, {
-		id,
-		title: intl.formatMessage(text.syncTitle),
-		description: intl.formatMessage(text.syncDescription),
-		info:
-			covers &&
-			intl.formatMessage(syncMessages.covers, {
-				settings: covers.map((title) => intl.formatMessage(title)).join(', '),
-			}),
-		value: client[key],
-		unavailable: signedIn ? undefined : intl.formatMessage(text.syncSignedOut),
-		onInput: (value) => set(client, { [key]: value }),
-	})
-
-const syncMessages = defineMessages({
-	covers: { id: 'app.settings.sync-across-devices.covers', defaultMessage: 'Syncs: {settings}' },
 })
+
+/** Whether the account keeps this device's settings, on the Account page. */
+export const SyncCard = (
+	h: Html.H<SettingsMessage>,
+	{ intl, client }: Pick<DisplayContext, 'intl' | 'client'>,
+) =>
+	SettingsCard(h, {
+		children: switchRow(h, {
+			id: 'sync-settings',
+			title: intl.formatMessage(syncMessages.title),
+			description: intl.formatMessage(syncMessages.description),
+			value: client.syncSettings,
+			onInput: (syncSettings) => set(client, { syncSettings }),
+		}),
+	})
 
 export const appearanceMessages = defineMessages({
 	colorThemeTitle: { id: 'settings.display.theme.title', defaultMessage: 'Color theme' },
 	colorThemeDescription: {
 		id: 'settings.display.theme.description',
 		defaultMessage: 'Select your preferred color theme.',
-	},
-	syncTitle: {
-		id: 'settings.display.theme.sync-across-devices',
-		defaultMessage: 'Sync theme across devices',
-	},
-	syncDescription: {
-		id: 'settings.display.theme.sync-across-devices.description',
-		defaultMessage:
-			"Use this theme everywhere you're signed in. Turn this off to keep a separate theme on this device.",
-	},
-	syncSignedOut: {
-		id: 'settings.display.theme.sync-across-devices.amberite-sign-in-tooltip',
-		defaultMessage: 'Sign into Amberite to sync theme',
 	},
 	advancedRenderingTitle: {
 		id: 'settings.display.sidebar.advanced-rendering.title',
@@ -130,11 +111,7 @@ export const appearanceMessages = defineMessages({
 
 const THEMES: ReadonlyArray<AppTheme> = ['dark', 'cocoa', 'light', 'oled', 'retro', 'system']
 
-export const AppearanceTab = (
-	h: Html.H<SettingsMessage>,
-	context: DisplayContext,
-	{ languageQuery }: { readonly languageQuery: string },
-) => {
+export const AppearanceTab = (h: Html.H<SettingsMessage>, context: DisplayContext) => {
 	const { intl, client, theme } = context
 	const t = intl.formatMessage
 	const m = appearanceMessages
@@ -155,11 +132,23 @@ export const AppearanceTab = (
 						onPick: (picked) => SettingsMessage.PickedTheme({ theme: picked }),
 					}),
 				}),
-				syncRow(h, context, 'syncThemeAcrossDevices', 'sync-theme-across-devices', m),
 			],
 		}),
 		SettingsCard(h, {
 			children: [
+				SettingsRow(h, {
+					id: 'language',
+					title: t(commonSettingsMessages.language),
+					description: languageCredit(h, intl),
+					control: h.div.class('w-80 max-w-full').children(
+						LanguageSelect(h, {
+							intl,
+							product: 'app',
+							locale: client.locale,
+							onPick: (locale) => SettingsMessage.PickedLocale({ locale }),
+						}),
+					),
+				}),
 				flagRow(h, context, 'advancedRendering', 'advanced-rendering', m.advancedRenderingTitle, {
 					description: m.advancedRenderingDescription,
 				}),
@@ -169,39 +158,10 @@ export const AppearanceTab = (
 					}),
 			],
 		}),
-		SettingsCard(h, {
-			title: t(commonSettingsMessages.language),
-			children: h.div
-				.attr('data-setting', 'language')
-				.class('p-4')
-				.children(
-					LanguageSettings(h, {
-						intl,
-						product: 'app',
-						locale: client.locale,
-						query: languageQuery,
-						onQuery: (query) => SettingsMessage.SearchedLanguages({ query }),
-						onPick: (locale) => SettingsMessage.PickedLocale({ locale }),
-					}),
-				),
-		}),
 	)
 }
 
 export const featuresMessages = defineMessages({
-	syncTitle: {
-		id: 'app.features-settings.sync-across-devices.title',
-		defaultMessage: 'Sync features across devices',
-	},
-	syncDescription: {
-		id: 'app.features-settings.sync-across-devices.description',
-		defaultMessage:
-			"Use these feature settings everywhere you're signed in. Turn this off to keep separate settings on this device.",
-	},
-	syncSignedOut: {
-		id: 'app.features-settings.sync-across-devices.amberite-signed-out-tooltip',
-		defaultMessage: 'Sign into an Amberite account to sync settings.',
-	},
 	instancePages: { id: 'app.features-settings.instance-pages.title', defaultMessage: 'Instances' },
 	showWorldsTab: {
 		id: 'app.features-settings.show-quickplay-tab.title',
@@ -266,19 +226,6 @@ export const featuresMessages = defineMessages({
 })
 
 export const behaviorMessages = defineMessages({
-	syncTitle: {
-		id: 'app.behavior-settings.sync-across-devices.title',
-		defaultMessage: 'Sync behavior across devices',
-	},
-	syncDescription: {
-		id: 'app.behavior-settings.sync-across-devices.description',
-		defaultMessage:
-			"Use these behavior settings everywhere you're signed in. Turn this off to keep separate settings on this device.",
-	},
-	syncSignedOut: {
-		id: 'app.behavior-settings.sync-across-devices.amberite-signed-out-tooltip',
-		defaultMessage: 'Sign into an Amberite account to sync settings.',
-	},
 	startupAndNavigation: {
 		id: 'app.behavior-settings.startup-and-navigation.title',
 		defaultMessage: 'Startup and navigation',
@@ -343,32 +290,16 @@ export const behaviorMessages = defineMessages({
 		id: 'app.appearance-settings.skip-non-essential-warnings.title',
 		defaultMessage: 'Skip non-essential warnings',
 	},
+	skipWarningsShort: {
+		id: 'app.appearance-settings.skip-non-essential-warnings.short',
+		defaultMessage: 'Dangerous actions always ask.',
+	},
 	skipWarningsDescription: {
 		id: 'app.appearance-settings.skip-non-essential-warnings.description',
 		defaultMessage:
 			'Skip confirmations for low-risk actions such as duplicate installs, normal content deletion, bulk updates, unlinking, and repairs. Warnings for dangerous actions are always shown.',
 	},
 })
-
-/** What each "Sync ... across devices" on the page covers, as `preferences-sync.ts` has it. */
-const SYNCED_BEHAVIOR = [
-	behaviorMessages.minimizeLauncher,
-	behaviorMessages.refocusOnGameClose,
-	behaviorMessages.toggleSidebar,
-	behaviorMessages.compactMode,
-	behaviorMessages.showPlayTime,
-	behaviorMessages.hideNametag,
-	behaviorMessages.unknownPackWarning,
-	behaviorMessages.skipWarnings,
-]
-const SYNCED_FEATURES = [
-	featuresMessages.showSkinSelector,
-	featuresMessages.quickInstances,
-	featuresMessages.showJumpIn,
-	featuresMessages.showWorldsTab,
-	featuresMessages.showFilesTab,
-	featuresMessages.showScreenshotsTab,
-]
 
 export const BehaviorTab = (
 	h: Html.H<SettingsMessage>,
@@ -495,27 +426,7 @@ export const BehaviorTab = (
 					'skipNonEssentialWarnings',
 					'skip-non-essential-warnings',
 					b.skipWarnings,
-					{ description: b.skipWarningsDescription },
-				),
-			],
-		}),
-		SettingsCard(h, {
-			children: [
-				syncRow(
-					h,
-					context,
-					'syncBehaviorAcrossDevices',
-					'sync-behavior-across-devices',
-					b,
-					SYNCED_BEHAVIOR,
-				),
-				syncRow(
-					h,
-					context,
-					'syncFeaturesAcrossDevices',
-					'sync-features-across-devices',
-					f,
-					SYNCED_FEATURES,
+					{ description: b.skipWarningsShort, info: b.skipWarningsDescription },
 				),
 			],
 		}),

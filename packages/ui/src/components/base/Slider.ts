@@ -84,6 +84,7 @@ export const Slider = <M>(
 		snapRange = 100,
 		label,
 		disabled = false,
+		field = true,
 		onInput,
 		onChange,
 	}: {
@@ -104,6 +105,8 @@ export const Slider = <M>(
 		/** The accessible name of the range and the field. */
 		readonly label: string
 		readonly disabled?: boolean
+		/** Whether the number field shows. Without it, the owner shows the value. */
+		readonly field?: boolean
 		readonly onInput: (value: number) => M
 		readonly onChange: (value: number) => M
 	},
@@ -117,16 +120,17 @@ export const Slider = <M>(
 			: min
 	const within = (raw: number) => Math.max(min, Math.min(max, raw))
 	const snap = (raw: number) => {
+		const near = snapPoints
+			.map((point) => ({ point, distance: Math.abs(point - raw) }))
+			.filter(({ point, distance }) => distance < snapRange && distance < Math.abs(point - value))
+			.toSorted((a, b) => a.distance - b.distance)[0]
+		if (near !== undefined) return near.point
 		if (stops !== undefined) {
 			const below = Math.floor(raw / stops) * stops
 			const [low, high] = [within(below), within(below + stops)]
 			return raw - low <= high - raw ? low : high
 		}
-		const near = snapPoints
-			.map((point) => ({ point, distance: Math.abs(point - raw) }))
-			.filter(({ point, distance }) => distance < snapRange && distance < Math.abs(point - value))
-			.toSorted((a, b) => a.distance - b.distance)[0]
-		return near === undefined ? fit(raw) : near.point
+		return fit(raw)
 	}
 	// The range's own steps are finer than the stops, so that it can show a value between two.
 	const stopFrom = (key: string) =>
@@ -222,10 +226,11 @@ export const Slider = <M>(
 					),
 			),
 		end(maxLabel ?? (unit ? `${max} ${unit}` : String(max))),
-		SliderField(h, {
-			key: label,
-			props: { value, min, max, step, label, disabled },
-			onEmit: { Entered: ({ value: entered }) => onChange(fit(entered)) },
-		}),
+		field &&
+			SliderField(h, {
+				key: label,
+				props: { value, min, max, step, label, disabled },
+				onEmit: { Entered: ({ value: entered }) => onChange(fit(entered)) },
+			}),
 	)
 }

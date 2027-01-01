@@ -12,6 +12,7 @@ import {
 import type { AccountState } from '@amberite/contracts/desktop'
 import { IconConfig, type Instance } from '@amberite/contracts/engine'
 import { BulletDivider } from '@amberite/ui/components/base/BulletDivider'
+import { EmptyState } from '@amberite/ui/components/base/EmptyState'
 import { IconButton } from '@amberite/ui/components/base/buttons/IconButton'
 import { IconEditorModal } from '@amberite/ui/components/base/icon-editor-modal/IconEditorModal'
 import { ActionMenu, type ActionMenuOption } from '@amberite/ui/components/floating/ActionMenu'
@@ -19,6 +20,7 @@ import { defineMessages } from '@amberite/ui/composables/i18n'
 import { I18n } from '@amberite/ui/providers/i18n'
 import { NotificationChange, Notifications } from '@amberite/ui/providers/notifications'
 import { commonMessages } from '@amberite/ui/utils/common-messages'
+import ArchiveIcon from '@modrinth/assets/icons/archive.svg?view'
 import MoreVerticalIcon from '@modrinth/assets/icons/more-vertical.svg?view'
 import * as Layer from 'effect/Layer'
 import * as AsyncResult from 'effect/reactivity/AsyncResult'
@@ -71,8 +73,13 @@ const messages = defineMessages({
 			"Instances you've archived from your library on this device. Archived instances aren't synced with your Amberite account.",
 	},
 	empty: {
-		id: 'app.settings.archived.empty',
-		defaultMessage: "You haven't archived any instances yet.",
+		id: 'app.settings.archived.empty-state.title',
+		defaultMessage: 'Nothing archived',
+	},
+	emptyHint: {
+		id: 'app.settings.archived.empty-state.description',
+		defaultMessage:
+			'Right-click an instance in your library and choose Archive to put it away here.',
 	},
 	moreOptions: {
 		id: 'app.behavior-settings.hidden-instances.more-options',
@@ -534,11 +541,15 @@ export const HiddenInstancesSettingsNoDeps = Html.component({
 			})
 		}
 		return h.section.children(
-			h.p.class('m-0 px-1 text-sm leading-5 text-secondary').children(t(messages.description)),
+			entries.length > 0 &&
+				h.p.class('m-0 px-1 leading-snug text-secondary').children(t(messages.description)),
 			entries.length === 0
-				? h.p
-						.class('m-0 mx-auto mt-6 text-center text-sm text-secondary')
-						.children(t(messages.empty))
+				? EmptyState(h, {
+						icon: ArchiveIcon,
+						heading: t(messages.empty),
+						description: t(messages.emptyHint),
+						hidePattern: true,
+					})
 				: h.div
 						.class('mt-4 flex flex-col gap-2')
 						.children(

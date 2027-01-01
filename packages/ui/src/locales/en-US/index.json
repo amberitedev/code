@@ -6326,6 +6326,9 @@
   "settings.language.title": {
     "defaultMessage": "Language"
   },
+  "settings.language.volunteers": {
+    "defaultMessage": "Translated by volunteers on <crowdin-link>Crowdin</crowdin-link>."
+  },
   "settings.language.warning": {
     "defaultMessage": "Changing the {platform} language may cause some content to appear in English if a translation is not available. The {platform} is not yet fully translated, so some content may remain in English for certain languages."
   },

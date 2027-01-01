@@ -335,9 +335,9 @@ export const SocialTabNoDeps = Html.component({
 					id: 'blocked-users',
 					title: t(socialMessages.blockedTitle),
 					description: [
-						h.p.class('m-0').children(t(socialMessages.blockedDescription)),
+						t(socialMessages.blockedDescription),
 						h.ul
-							.class('m-0 flex list-disc flex-col pl-5')
+							.class('m-0 mt-1 flex list-disc flex-col pl-5')
 							.children(
 								h.li.children(t(socialMessages.friendRequestsRestriction)),
 								h.li.children(t(socialMessages.sharedInstancesRestriction)),

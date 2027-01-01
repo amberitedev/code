@@ -10,12 +10,22 @@ import { Html } from 'effect/ui/html'
 
 import { RefreshSystemMemory, SystemMemory } from './java.ts'
 
-const MIN_MEMORY_MB = 512
-const FIRST_SNAP_POINT_MB = 2048
+const MIN_GB = 0.5
+const FIRST_SNAP_POINT_GB = 2
+
+const toGB = (mb: number) => Number((mb / 1024).toFixed(1))
+const toMB = (gb: number) => Math.round(gb * 1024)
+
+/** The amount a `MemorySlider` is at, such as `6 GB`, beside its title. */
+export const memoryAmount = <M>(h: Html.H<M>, mb: number) =>
+	h.span
+		.class('text-2xl leading-none font-bold tabular-nums text-contrast')
+		.children(`${toGB(mb)} GB`)
 
 /**
- * The memory an instance may use, in MB, from 512 MB to all of this computer's: `systemKiB`, as
- * `SystemMemory` gives it. Each doubling from 2 GB is marked, and a drag near one lands on it.
+ * The memory an instance may use, in MB, from half a gigabyte to all of this computer's: `systemKiB`,
+ * as `SystemMemory` gives it. It moves in half gigabytes; each doubling from 2 GB is marked, and a
+ * drag near one lands on it. The owner shows the amount, with `memoryAmount`.
  */
 const memorySlider = <M>(
 	h: Html.H<M>,
@@ -33,22 +43,24 @@ const memorySlider = <M>(
 		readonly onChange: (value: number) => M
 	},
 ) => {
-	const max = Math.floor(systemKiB / 1024)
+	// Rounded down, so that the top is never more than there is.
+	const max = Math.floor((systemKiB / 1024 / 1024) * 10) / 10
 	const snapPoints: Array<number> = []
-	for (let point = FIRST_SNAP_POINT_MB; point <= max; point *= 2) snapPoints.push(point)
+	for (let point = FIRST_SNAP_POINT_GB; point <= max; point *= 2) snapPoints.push(point)
 	return Slider(h, {
-		value: Math.min(Math.max(value, MIN_MEMORY_MB), max),
-		min: MIN_MEMORY_MB,
+		value: Math.min(Math.max(toGB(value), MIN_GB), max),
+		min: MIN_GB,
 		max,
-		step: 64,
+		step: 0.1,
+		stops: MIN_GB,
 		snapPoints,
-		snapRange: MIN_MEMORY_MB,
-		minLabel: `${MIN_MEMORY_MB} MB`,
-		maxLabel: `${Number((max / 1024).toFixed(1))} GB`,
-		unit: 'MB',
+		snapRange: MIN_GB,
+		minLabel: `${MIN_GB} GB`,
+		unit: 'GB',
+		field: false,
 		label,
-		onInput,
-		onChange,
+		onInput: (gb) => onInput(toMB(gb)),
+		onChange: (gb) => onChange(toMB(gb)),
 	})
 }
 

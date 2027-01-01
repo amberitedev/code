@@ -5,9 +5,9 @@ import { DisplayName } from '@amberite/contracts/backend'
 import { Button } from '@amberite/ui/components/base/buttons/Button'
 import { Input } from '@amberite/ui/components/base/inputs/Input'
 import { Textarea } from '@amberite/ui/components/base/inputs/Textarea'
+import { InfoTip } from '@amberite/ui/components/floating/InfoTip'
 import { UserAvatar } from '@amberite/ui/components/user/UserAvatar'
 import { defineMessages } from '@amberite/ui/composables/i18n'
-import { SettingsCard, SettingsRow } from '@amberite/ui/layouts/shared/settings/SettingsRows'
 import { I18n } from '@amberite/ui/providers/i18n'
 import { NotificationChange, Notifications } from '@amberite/ui/providers/notifications'
 import { commonMessages, commonSettingsMessages } from '@amberite/ui/utils/common-messages'
@@ -19,7 +19,7 @@ import * as Effect from 'effect/Effect'
 import * as Layer from 'effect/Layer'
 import * as Schema from 'effect/Schema'
 import { AsyncResult } from 'effect/reactivity'
-import { Command, Component, UiSchema } from 'effect/ui'
+import { Command, Component, UiSchema, type View } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 import { FileDrop } from 'effect/ui/kit'
 
@@ -34,6 +34,10 @@ export const profileMessages = defineMessages({
 		id: 'settings.profile.profile-picture.title',
 		defaultMessage: 'Profile picture',
 	},
+	changePicture: {
+		id: 'settings.profile.profile-picture.change',
+		defaultMessage: 'Change picture',
+	},
 	displayName: { id: 'settings.profile.display-name.title', defaultMessage: 'Display name' },
 	displayNameDescription: {
 		id: 'settings.profile.display-name.description',
@@ -41,10 +45,6 @@ export const profileMessages = defineMessages({
 			'The name friends see first. Leave it empty to go by your Minecraft name, {username}.',
 	},
 	bioTitle: { id: 'settings.profile.bio.title', defaultMessage: 'Bio' },
-	bioDescription: {
-		id: 'settings.profile.bio.description',
-		defaultMessage: 'A short description to tell everyone a little bit about you.',
-	},
 	saveError: { id: 'settings.profile.save-error', defaultMessage: 'Failed to update profile' },
 	loadError: {
 		id: 'settings.profile.load-error',
@@ -246,81 +246,138 @@ export const ProfileTabNoDeps = Html.component({
 						)
 		const displayName = model.displayName ?? user.displayName ?? ''
 		const bio = model.bio ?? user.bio ?? ''
-		return SettingsCard(h, {
-			title: t(commonSettingsMessages.profile),
-			children: [
-				SettingsRow(h, {
-					id: 'profile-picture',
-					title: t(profileMessages.profilePicture),
-					description: t(profileMessages.description),
-					control: h.div.class('flex flex-wrap items-center gap-2').children(
-						UserAvatar(h, { key: 'avatar', src: user.avatarUrl, size: '4rem' }).class('mr-2'),
-						FileDrop(h, {
-							key: 'avatar-upload',
-							props: {
-								accept: ['image/png', 'image/jpeg', 'image/gif', 'image/webp'],
-								maxSize: AVATAR_MAX,
-								disabled: model.avatarSaving,
-							},
-							onEmit: {
-								Picked: ({ files }) =>
-									files[0] === undefined ? undefined : Message.PickedAvatar({ file: files[0] }),
-								Rejected: () => Message.RejectedAvatar(),
-							},
-							view: (drop) =>
-								drop
-									.trigger(Button(h, { disabled: model.avatarSaving }))
-									.children(
-										UploadIcon(h).attr('aria-hidden', 'true'),
-										` ${t(commonMessages.uploadImageButton)}`,
-									),
-						}),
-						user.avatarUrl !== null &&
-							Button(h, { nativeType: 'button', disabled: model.avatarSaving })
-								.on('click', Message.ClickedRemoveAvatar())
-								.children(
-									TrashIcon(h).attr('aria-hidden', 'true'),
-									` ${t(commonMessages.removeImageButton)}`,
-								),
-					),
-				}),
-				SettingsRow(h, {
-					id: 'display-name',
-					title: t(profileMessages.displayName),
-					description: t(profileMessages.displayNameDescription, { username: user.username }),
-					control: Input(h, {
-						key: 'display-name',
-						value: displayName,
-						placeholder: user.username,
-						error: !canSave(displayName),
-						inputAttrs: { 'aria-labelledby': 'display-name-label' },
-						onInput: (value) => Message.TypedDisplayName({ value: String(value ?? '') }),
-						wrapperClass: 'w-[26rem] max-w-full',
-					}),
-				}),
-				SettingsRow(h, {
-					id: 'bio',
-					title: t(profileMessages.bioTitle),
-					description: t(profileMessages.bioDescription),
-					control: h.div.class('flex w-[26rem] max-w-full flex-col gap-1').children(
-						Textarea(h, {
-							id: 'bio-field',
-							inputAttrs: { 'aria-labelledby': 'bio-label' },
-							wrapperClass: 'w-full',
-							value: bio,
-							error: bio.length > BIO_MAX_LENGTH,
-							onInput: (value) => Message.TypedBio({ value }),
-						}),
+		const field = (
+			id: string,
+			title: string,
+			info: string | undefined,
+			control: View.Content<typeof Message.Type>,
+		) =>
+			h.div
+				.attr('data-setting', id)
+				.class('flex flex-col gap-1.5')
+				.children(
+					h.div
+						.class('flex items-center gap-2')
+						.children(
+							h.h3
+								.id(`${id}-label`)
+								.class('m-0 text-base font-semibold text-contrast')
+								.children(title),
+							info !== undefined && InfoTip(h, { key: `${id}-info`, text: info }),
+						),
+					control,
+				)
+		// As others see it, with what is typed so far.
+		const preview = h.div
+			.class('card-surface self-start overflow-hidden border-surface-5 shadow-none')
+			.children(
+				h.div.class('relative h-20 overflow-hidden bg-surface-5').children(
+					// The picture's own colors, as Discord has above a profile with no banner.
+					user.avatarUrl !== null &&
+						h.img
+							.attrs({ src: user.avatarUrl, alt: '' })
+							.class('absolute inset-0 size-full scale-150 object-cover blur-2xl'),
+				),
+				h.div
+					.class('px-4 pb-4')
+					.children(
+						UserAvatar(h, { key: 'avatar', src: user.avatarUrl, size: '5.5rem' }).class(
+							'-mt-12 rounded-full border-[6px] border-solid border-surface-3 bg-surface-3',
+						),
 						h.div
-							.class(
-								'text-right text-sm',
-								bio.length > BIO_MAX_LENGTH ? 'text-red' : 'text-secondary',
-							)
-							.children(`${bio.length}/${BIO_MAX_LENGTH}`),
+							.class('mt-1 truncate text-xl font-bold text-contrast')
+							.children(displayName.trim() || user.username),
+						displayName.trim() !== '' &&
+							displayName.trim() !== user.username &&
+							h.div.class('truncate text-secondary').children(user.username),
+						bio.trim() !== '' &&
+							h.p.class('m-0 mt-3 break-words whitespace-pre-line text-primary').children(bio),
 					),
-				}),
-			],
-		})
+			)
+		return h.section.class('flex flex-col gap-2.5').children(
+			h.div
+				.class('px-1 text-secondary')
+				.children(
+					h.h2
+						.class('m-0 mr-2 inline text-lg font-semibold text-contrast')
+						.children(t(commonSettingsMessages.profile)),
+					t(profileMessages.description),
+				),
+			h.div.class('grid grid-cols-[18rem_minmax(0,1fr)] gap-6').children(
+				preview,
+				h.div.class('flex flex-col gap-4').children(
+					h.div
+						.attr('data-setting', 'profile-picture')
+						.class('flex flex-wrap items-center gap-2')
+						.children(
+							FileDrop(h, {
+								key: 'avatar-upload',
+								props: {
+									accept: ['image/png', 'image/jpeg', 'image/gif', 'image/webp'],
+									maxSize: AVATAR_MAX,
+									disabled: model.avatarSaving,
+								},
+								onEmit: {
+									Picked: ({ files }) =>
+										files[0] === undefined ? undefined : Message.PickedAvatar({ file: files[0] }),
+									Rejected: () => Message.RejectedAvatar(),
+								},
+								view: (drop) =>
+									drop
+										.trigger(
+											Button(h, { type: 'colored', color: 'brand', disabled: model.avatarSaving }),
+										)
+										.children(
+											UploadIcon(h).attr('aria-hidden', 'true'),
+											` ${t(profileMessages.changePicture)}`,
+										),
+							}),
+							user.avatarUrl !== null &&
+								Button(h, { nativeType: 'button', disabled: model.avatarSaving })
+									.on('click', Message.ClickedRemoveAvatar())
+									.children(
+										TrashIcon(h).attr('aria-hidden', 'true'),
+										` ${t(commonMessages.removeImageButton)}`,
+									),
+						),
+					field(
+						'display-name',
+						t(profileMessages.displayName),
+						t(profileMessages.displayNameDescription, { username: user.username }),
+						Input(h, {
+							key: 'display-name',
+							value: displayName,
+							placeholder: user.username,
+							error: !canSave(displayName),
+							inputAttrs: { 'aria-labelledby': 'display-name-label' },
+							onInput: (value) => Message.TypedDisplayName({ value: String(value ?? '') }),
+							wrapperClass: 'w-full',
+						}),
+					),
+					field(
+						'bio',
+						t(profileMessages.bioTitle),
+						undefined,
+						h.div.class('flex flex-col gap-1').children(
+							Textarea(h, {
+								id: 'bio-field',
+								wrapperClass: 'w-full',
+								value: bio,
+								error: bio.length > BIO_MAX_LENGTH,
+								inputAttrs: { 'aria-labelledby': 'bio-label' },
+								onInput: (value) => Message.TypedBio({ value }),
+							}),
+							h.div
+								.class(
+									'text-right text-sm',
+									bio.length > BIO_MAX_LENGTH ? 'text-red' : 'text-secondary',
+								)
+								.children(`${bio.length}/${BIO_MAX_LENGTH}`),
+						),
+					),
+				),
+			),
+		)
 	},
 })
 

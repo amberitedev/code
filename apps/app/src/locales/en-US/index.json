@@ -164,6 +164,9 @@
   "app.appearance-settings.skip-non-essential-warnings.description": {
     "message": "Skip confirmations for low-risk actions such as duplicate installs, normal content deletion, bulk updates, unlinking, and repairs. Warnings for dangerous actions are always shown."
   },
+  "app.appearance-settings.skip-non-essential-warnings.short": {
+    "message": "Dangerous actions always ask."
+  },
   "app.appearance-settings.skip-non-essential-warnings.title": {
     "message": "Skip non-essential warnings"
   },
@@ -1856,6 +1859,12 @@
   "app.settings.archived.empty": {
     "message": "You haven't archived any instances yet."
   },
+  "app.settings.archived.empty-state.description": {
+    "message": "Right-click an instance in your library and choose Archive to put it away here."
+  },
+  "app.settings.archived.empty-state.title": {
+    "message": "Nothing archived"
+  },
   "app.settings.default-instance-options.environment-variables.description": {
     "message": "Environment variables set when launching an instance."
   },
@@ -3482,6 +3491,12 @@
   "app.settings.synced-options.resource-packs.none-synced-yet": {
     "message": "You haven't synced any resource packs yet"
   },
+  "app.settings.sync.description": {
+    "message": "Same theme, language and behavior on every device you sign in on."
+  },
+  "app.settings.sync.title": {
+    "message": "Sync my settings"
+  },
   "app.settings.tabs.appearance": {
     "message": "Appearance"
   },
@@ -4840,6 +4855,18 @@
   },
   "search.filter.locked.server.sync": {
     "message": "Sync with server"
+  },
+  "settings.account.main-account": {
+    "message": "Main account"
+  },
+  "settings.account.options": {
+    "message": "Options for {name}"
+  },
+  "settings.account.unlink-account": {
+    "message": "Unlink"
+  },
+  "settings.profile.profile-picture.change": {
+    "message": "Change picture"
   },
   "settings.sidebar.label.account": {
     "message": "Account"

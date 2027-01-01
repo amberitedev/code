@@ -14,6 +14,7 @@ import {
 	appearanceMessages as appearance,
 	behaviorMessages as behavior,
 	featuresMessages as features,
+	syncMessages as sync,
 } from './display-tabs.ts'
 import type { SettingsTab } from './message.ts'
 import { profileMessages as profile } from './ProfileTab.ts'
@@ -44,7 +45,6 @@ const ROWS: Partial<Record<SettingsTab, ReadonlyArray<Row>>> = {
 			appearance.colorThemeDescription,
 			['dark mode', 'light mode', 'oled'],
 		],
-		['sync-theme-across-devices', appearance.syncTitle, appearance.syncDescription],
 		[
 			'advanced-rendering',
 			appearance.advancedRenderingTitle,
@@ -92,14 +92,13 @@ const ROWS: Partial<Record<SettingsTab, ReadonlyArray<Row>>> = {
 			behavior.skipWarningsDescription,
 			['confirmations'],
 		],
-		['sync-behavior-across-devices', behavior.syncTitle, behavior.syncDescription],
-		['sync-features-across-devices', features.syncTitle, features.syncDescription],
 	],
 	account: [
 		['profile-picture', profile.profilePicture, profile.description, ['avatar']],
 		['display-name', profile.displayName, undefined, ['nickname', 'username']],
-		['bio', profile.bioTitle, profile.bioDescription],
+		['bio', profile.bioTitle],
 		['minecraft-accounts', account.linked, account.linkedDescription, ['link', 'microsoft']],
+		['sync-settings', sync.title, sync.description, ['theme', 'devices']],
 		['delete-account', account.deleteTitle, account.deleteDescription],
 	],
 	privacy: [

@@ -116,10 +116,14 @@ export const SettingsCard = <M, R = never>(
 				.children(children),
 		)
 
+/** A longer description moves behind the info icon, so that a row stays one or two lines. */
+const INLINE_DESCRIPTION_MAX = 120
+
 /**
- * One setting in a `SettingsCard`: its name and description, with `control` on the right and
- * `children` across the row below. `info` explains the name behind an icon. The settings' search
- * finds the row by `id`, and a control can take its name from `${id}-label`.
+ * One setting in a `SettingsCard`: its name with the description right after it, `control` on the
+ * right and `children` across the row below. `info` explains the name behind an icon, and so does a
+ * long description. The settings' search finds the row by `id`, and a control can take its name from
+ * `${id}-label`.
  */
 export const SettingsRow = <M, R = never>(
 	h: Html.H<M>,
@@ -138,8 +142,13 @@ export const SettingsRow = <M, R = never>(
 		readonly control?: Kids<M, R> | undefined
 		readonly children?: Kids<M, R> | undefined
 	},
-) =>
-	h.div
+) => {
+	const folds =
+		info === undefined &&
+		typeof description === 'string' &&
+		description.length > INLINE_DESCRIPTION_MAX
+	const tip = folds ? description : info
+	return h.div
 		.attr('data-setting', id)
 		.class('flex flex-col gap-3 px-4 py-3.5')
 		.children(
@@ -147,21 +156,20 @@ export const SettingsRow = <M, R = never>(
 				.class('flex flex-wrap items-center justify-between gap-x-6 gap-y-3')
 				.children(
 					h.div
-						.class('min-w-0 flex-[1_1_12rem]')
+						.class('min-w-0 flex-[1_1_12rem] text-base leading-snug text-secondary')
 						.children(
-							h.div
-								.class('flex items-center gap-1.5')
-								.children(
-									h.h3
-										.id(`${id}-label`)
-										.class('m-0 text-lg font-semibold text-contrast')
-										.children(title),
-									info !== undefined && InfoTip(h, { key: `${id}-info`, text: info }),
-								),
-							description !== undefined &&
-								h.div.class('mt-1 text-base leading-snug text-secondary').children(description),
+							h.h3
+								.id(`${id}-label`)
+								.class('m-0 mr-2 inline text-lg font-semibold text-contrast')
+								.children(title),
+							tip !== undefined &&
+								h.span
+									.class('mr-2 inline-flex align-[-0.15em]')
+									.children(InfoTip(h, { key: `${id}-info`, text: tip })),
+							!folds && description,
 						),
 					control !== undefined && h.div.class('max-w-full shrink-0').children(control),
 				),
 			children,
 		)
+}

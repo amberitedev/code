@@ -75,6 +75,9 @@ const messages = defineMessages({
 	cancel: { id: 'app.java-detection.cancel', defaultMessage: 'Cancel' },
 })
 
+/** The characters of a path that the copy button has room for. */
+const PATH_FITS = 28
+
 const DetectionEvents = UiSchema.TaggedEnum({ Picked: { java: JavaVersion }, Hide: {} })
 
 const DetectionMessage = UiSchema.TaggedEnum({
@@ -361,17 +364,17 @@ const JavaSelectorView = Html.component({
 			h.div.class('flex flex-wrap items-center justify-between gap-x-6 gap-y-3').children(
 				h.div.class('flex min-w-0 flex-wrap items-center gap-x-3 gap-y-0.5').children(
 					h.props.title !== undefined &&
-						h.h3.class('m-0 text-base font-semibold text-contrast').children(h.props.title),
+						h.h3.class('m-0 text-lg font-semibold text-contrast').children(h.props.title),
 					path === ''
 						? h.span
 								.key('not-set')
-								.class('text-sm text-secondary')
+								.class('text-secondary')
 								.children(intl.formatMessage(messages.notSet))
 						: checked &&
 								h.span
 									.key('status')
 									.class(
-										'flex items-center gap-1.5 text-sm font-medium',
+										'flex items-center gap-1.5 font-medium',
 										status === 'valid' ? 'text-green' : 'text-red',
 									)
 									.children(
@@ -385,10 +388,18 @@ const JavaSelectorView = Html.component({
 							key: 'copy-path',
 							text: path,
 							trigger: Button(h)
+								.attr('aria-label', intl.formatMessage(messages.copyPath))
 								.on('click', Message.ClickedCopy())
 								.children(
+									// Its end says which Java it is, so a long path fades out at its start.
+									h.span
+										.class(
+											'flex max-w-60 justify-end overflow-hidden font-normal whitespace-nowrap text-secondary',
+											path.length > PATH_FITS &&
+												'[mask-image:linear-gradient(to_right,transparent,black_6rem)]',
+										)
+										.children(h.span.children(path)),
 									ClipboardCopyIcon(h).attr('aria-hidden', 'true'),
-									intl.formatMessage(messages.copyPath),
 								),
 						}),
 					version !== null &&

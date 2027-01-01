@@ -50,7 +50,6 @@ export const SettingsMessage = UiSchema.TaggedEnum({
 	Slid: { field: Sliding, value: Schema.Number },
 	Rested: { field: Sliding, value: Schema.Number },
 	SearchedFlags: { query: Schema.String },
-	SearchedLanguages: { query: Schema.String },
 	ClickedOpenFolder: { folder: AppFolder },
 	ClickedExportDebugInfo: {},
 	ClickedRefresh: {},

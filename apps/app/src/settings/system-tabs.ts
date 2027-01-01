@@ -12,7 +12,7 @@ import type { View } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
 
 import { JavaInstallations } from '../java/JavaInstallations.ts'
-import { MemorySlider } from '../java/memory-slider.ts'
+import { memoryAmount, MemorySlider } from '../java/memory-slider.ts'
 import { troubleshootingMessages } from '../troubleshooting/messages.ts'
 import { AppCache } from './AppCache.ts'
 import { AppDirectory } from './AppDirectory.ts'
@@ -385,6 +385,7 @@ export const LaunchTab = (
 						id: 'memory',
 						title: t(m.memory),
 						description: t(m.memoryDescription),
+						control: memoryAmount(h, sliding.memory ?? shared.memory.maximum),
 						children: MemorySlider(h, {
 							props: { value: sliding.memory ?? shared.memory.maximum, label: t(m.memory) },
 							onEmit: {
@@ -458,7 +459,7 @@ export const LaunchTab = (
 							}),
 							h.div
 								.key('variables')
-								.class('px-4 py-3.5 text-sm leading-5 text-secondary')
+								.class('px-4 py-3.5 text-base leading-snug text-secondary')
 								.children(
 									t(k.variables),
 									h.ul

@@ -4,6 +4,7 @@ import { I18n } from '@amberite/ui/providers/i18n'
 import { NotificationChange, Notifications } from '@amberite/ui/providers/notifications'
 import { it } from '@effect/vitest'
 import * as Effect from 'effect/Effect'
+import { Menu, MenuEvents } from 'effect/ui/kit'
 import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing'
 
 import { linkFailedNotification } from '../account/sign-in-failure.ts'
@@ -24,12 +25,15 @@ const tab = Effect.map(HtmlScene.make(AccountTabNoDeps, { userId: 'me' }), (scen
 	}),
 )
 
+const picked = (value: string) => MenuEvents.Picked({ value })
+const alexMenu = `menu-${alt}`
+
 it.effect('unlinks any account but the main one', () =>
 	Effect.map(tab, (scene) =>
 		scene
-			.expect(HtmlLocator.role('button', { name: 'Unlink Steve' }))
-			.toBeDisabled()
-			.click(HtmlLocator.role('button', { name: 'Unlink Alex' }))
+			.expect(HtmlLocator.role('button', { name: 'Options for Steve' }))
+			.toBeAbsent()
+			.childEmit(Menu, alexMenu, picked('unlink'))
 			.expectExact(UnlinkMinecraftAccount.make({ id: alt }))
 			.resolve(UnlinkMinecraftAccount, { _tag: 'Done' }),
 	),
@@ -38,7 +42,7 @@ it.effect('unlinks any account but the main one', () =>
 it.effect('makes another account the main one', () =>
 	Effect.map(tab, (scene) =>
 		scene
-			.click(HtmlLocator.role('button', { name: 'Make main' }))
+			.childEmit(Menu, alexMenu, picked('make-main'))
 			.expectExact(SetMainMinecraftAccount.make({ id: alt }))
 			.resolve(SetMainMinecraftAccount, { _tag: 'Done' }),
 	),
@@ -49,7 +53,7 @@ const taken = new MinecraftAccountTaken({ username: 'Notch' })
 it.effect("links with Microsoft's window, and says when the account is someone else's", () =>
 	Effect.map(tab, (scene) =>
 		scene
-			.click(HtmlLocator.role('button', { name: 'Link a Minecraft account' }))
+			.click(HtmlLocator.role('button', { name: 'Add account' }))
 			.expectExact(LinkMinecraftAccount)
 			.fail(LinkMinecraftAccount, taken)
 			.sent(

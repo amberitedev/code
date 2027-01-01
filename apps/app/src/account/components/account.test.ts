@@ -171,7 +171,7 @@ it.effect('plays as the account picked in the sidebar', () =>
 		scene
 			.shared(I18n, englishIntl)
 			.loaded('accounts', [steve, alex])
-			.click(HtmlLocator.role('button', { name: 'Alex' }))
+			.click(HtmlLocator.role('button', { name: /^Alex/ }))
 			.expectExact(SetActiveMinecraftAccount)
 			.resolve(SetActiveMinecraftAccount, Component.noop),
 	),
@@ -182,7 +182,7 @@ it.effect('says why the account could not be switched', () =>
 		scene
 			.shared(I18n, englishIntl)
 			.loaded('accounts', [steve, alex])
-			.click(HtmlLocator.role('button', { name: 'Alex' }))
+			.click(HtmlLocator.role('button', { name: /^Alex/ }))
 			.expectExact(SetActiveMinecraftAccount)
 			.fail(SetActiveMinecraftAccount, 'disk full')
 			.sent(

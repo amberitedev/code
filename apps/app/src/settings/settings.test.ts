@@ -1,6 +1,6 @@
 import type { SharedSettings } from '@amberite/contracts/settings'
 import { FocusInputOnClick } from '@amberite/ui/components/base/inputs/Input'
-import { EnterFocusesFirst } from '@amberite/ui/layouts/wrapped/settings/language-settings/LanguageSettings'
+import { SearchableCombobox } from '@amberite/ui/components/base/SearchableCombobox'
 import { I18n } from '@amberite/ui/providers/i18n'
 import { NotificationChange, Notifications } from '@amberite/ui/providers/notifications'
 import { it } from '@effect/vitest'
@@ -81,8 +81,6 @@ it.effect('six clicks on the logo turn developer mode on', () =>
 	Effect.map(scene('appearance'), (scene) => {
 		const logo = HtmlLocator.role('button', { name: 'Toggle developer mode' })
 		return scene
-			.expectMount(FocusInputOnClick({}))
-			.expectMount(EnterFocusesFirst({}))
 			.click(logo)
 			.click(logo)
 			.click(logo)
@@ -133,13 +131,12 @@ it.effect('launch settings that could not be read offer Refresh', () =>
 	),
 )
 
-it.effect('the Appearance page lists the languages', () =>
+it.effect('picking a language saves it', () =>
 	Effect.map(scene('appearance'), (scene) =>
 		scene
-			.expectMount(FocusInputOnClick({}))
-			.expectMount(EnterFocusesFirst({}))
-			.expect(HtmlLocator.role('radio', { name: /^English/ }))
-			.toExist(),
+			.childEmit(SearchableCombobox, 'language', { _tag: 'Selected', value: 'de-DE' })
+			.expectExact(SaveClientSettings.make({ settings: { ...client, locale: 'de-DE' } }))
+			.resolve(SaveClientSettings, { _tag: 'Done' }),
 	),
 )
 
@@ -152,12 +149,7 @@ it.effect.each(['appearance', 'behavior', 'launch'] as const)(
 				appearance: [],
 				behavior: [],
 				launch: ['width', 'height', ...ADVANCED_ROWS],
-			}[tab].reduce(
-				(page, id) => page.expectMount(fieldOf(id), FocusInputOnClick({})),
-				tab === 'appearance'
-					? scene.expectMount(FocusInputOnClick({})).expectMount(EnterFocusesFirst({}))
-					: scene,
-			)
+			}[tab].reduce((page, id) => page.expectMount(fieldOf(id), FocusInputOnClick({})), scene)
 			searchEntries(englishIntl, [])
 				.filter((entry) => entry.tab === tab && !/^java-\d+$/.test(entry.id))
 				.reduce((page, { id }) => page.expect(Locator.attr('data-setting', id)).toExist(), page)
