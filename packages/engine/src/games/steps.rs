@@ -1,0 +1,254 @@
+//! Where the install steps of Forge and NeoForge run. They are programs from the internet, so they
+//! get a sandbox also when the instance itself has none.
+
+use std::io::{self, PipeReader, Read};
+use std::path::{Path, PathBuf};
+
+use anyhow::{Context, bail};
+use copal_install::download::BoxError;
+use copal_install::processor::{Ended, RunsSteps, StepProgram};
+use copal_sandbox::{SandboxCommand, SandboxEnv, SandboxRules, SandboxStdio};
+
+use super::Games;
+use crate::ErrorKind;
+use crate::launcher::SANDBOX_NAME;
+use crate::state::{
+    DirectoryInfo, Host, InstanceLaunchContext, JavaVersion, ModLoader,
+    SandboxMode,
+};
+
+/// More than any step writes about what went wrong.
+const MAX_ERRORS: u64 = 64 * 1024;
+
+pub(super) struct StepRunner {
+    env: SandboxEnv,
+    java: PathBuf,
+    directories: DirectoryInfo,
+}
+
+impl Games {
+    /// What runs the steps of the instance's loader on `java`. An error when they need a sandbox
+    /// and none works on this computer.
+    pub(super) async fn step_runner(
+        &self,
+        context: &InstanceLaunchContext,
+        java: &JavaVersion,
+    ) -> crate::Result<StepRunner> {
+        let runner = |env| -> crate::Result<_> {
+            Ok(StepRunner {
+                env,
+                java: dunce::canonicalize(&java.path)?,
+                directories: self.directories.clone(),
+            })
+        };
+        let reason = match &self.sandbox_env {
+            Ok(env) => {
+                let runner = runner(env.clone())?;
+                match runner.check().await {
+                    Ok(()) => return Ok(runner),
+                    Err(error) => format!("{error:#}"),
+                }
+            }
+            Err(reason) => reason.clone(),
+        };
+        let mode = match context.launch_overrides.sandbox.mode {
+            Some(mode) => mode,
+            None => self.hooks.sandbox_mode().await?,
+        };
+        let loader = context.applied_content_set.loader;
+        allow_without_sandbox(self.host, mode, loader, &reason)?;
+        runner(SandboxEnv::noop())
+    }
+}
+
+/// An error, unless the steps of `loader` may run without a sandbox, which fails because of
+/// `reason`.
+fn allow_without_sandbox(
+    host: Host,
+    mode: SandboxMode,
+    loader: ModLoader,
+    reason: &str,
+) -> crate::Result<()> {
+    let loader = loader.display_name();
+    let allowed = match host {
+        // A Core runs its servers without a sandbox too. Once it gives them one, this is as in the App.
+        Host::Core => true,
+        Host::App => mode == SandboxMode::Never,
+    };
+    if !allowed {
+        bail!(ErrorKind::LauncherError(format!(
+            "{loader} can't be installed, because its installer has to run in the sandbox and that does not work on this computer: {reason}. You can turn off sandboxing to install it without."
+        )));
+    }
+    tracing::warn!(
+        "The installer of {loader} runs WITHOUT a sandbox, because: {reason}"
+    );
+    Ok(())
+}
+
+impl StepRunner {
+    /// Starts Java in the sandbox once, so that a step which fails later is not taken for a sandbox
+    /// that does not work.
+    async fn check(&self) -> crate::Result<()> {
+        let work = self.directories.loader_installs_dir();
+        let libraries = self.directories.libraries_dir();
+        tokio::fs::create_dir_all(&work).await?;
+        tokio::fs::create_dir_all(&libraries).await?;
+        let folder = tempfile::tempdir_in(dunce::canonicalize(work)?)?;
+        let ended = self
+            .start(StepProgram {
+                args: vec!["-version".to_owned()],
+                reads: vec![dunce::canonicalize(libraries)?],
+                folder: folder.path().to_owned(),
+            })
+            .await?;
+        if !ended.success {
+            bail!("Java did not start in it: {}", ended.errors.trim());
+        }
+        Ok(())
+    }
+
+    async fn start(&self, step: StepProgram) -> crate::Result<Ended> {
+        let mut child = self.env.spawn(self.command(step)?).await?;
+        let errors = child.stderr.take().context("the step has no output")?;
+        let errors = tokio::task::spawn_blocking(move || read(errors));
+        let status = child.wait().await?;
+        // Ends what the step left running too, which would keep its output open.
+        drop(child);
+        Ok(Ended {
+            success: status.success(),
+            errors: errors.await??,
+        })
+    }
+
+    fn command(&self, step: StepProgram) -> crate::Result<SandboxCommand> {
+        let mut command = SandboxCommand::default();
+        command.executable = self.java.clone();
+        command.args = step.args.into_iter().map(Into::into).collect();
+        command.shared_read_only_paths = step.reads;
+        command
+            .shared_read_only_paths
+            .extend(java_folders(&self.java)?);
+        command.read_write_paths = vec![step.folder.clone()];
+        command.private_dir = step.folder.join("private");
+        command.working_directory = Some(step.folder.clone());
+        command.rules = SandboxRules {
+            internet: false,
+            this_computer: false,
+            ..SandboxRules::server()
+        };
+        command.is_jvm = true;
+        command.die_with_parent = true;
+        command.stdout = SandboxStdio::Null;
+        command.stderr = SandboxStdio::Pipe;
+        // No two installs share a folder, so none reaches what another one makes.
+        let name = step.folder.file_name().unwrap_or_default();
+        let label = format!("loader-install-{}", name.to_string_lossy());
+        command.label = label.into();
+        command.app_container_name = SANDBOX_NAME.into();
+        command.app_container_description = "Sandbox for Minecraft".into();
+        command.may_elevate = false;
+        #[cfg(windows)]
+        crate::launcher::repair::repair_for(
+            &mut command,
+            &self.directories,
+            step.folder,
+        );
+        Ok(command)
+    }
+}
+
+impl RunsSteps for StepRunner {
+    async fn run(&self, step: StepProgram) -> Result<Ended, BoxError> {
+        Ok(self.start(step).await?)
+    }
+}
+
+/// The folder of `java`, and what links in there lead to: some Linux systems keep parts of Java,
+/// such as `conf`, elsewhere.
+fn java_folders(java: &Path) -> crate::Result<Vec<PathBuf>> {
+    let home = java
+        .parent()
+        .and_then(Path::parent)
+        .with_context(|| format!("{} is in no folder", java.display()))?;
+    let mut folders = vec![home.to_owned()];
+    for entry in std::fs::read_dir(home)? {
+        if let Ok(real) = dunce::canonicalize(entry?.path())
+            && !real.starts_with(home)
+        {
+            folders.push(real);
+        }
+    }
+    Ok(folders)
+}
+
+fn read(mut errors: PipeReader) -> io::Result<String> {
+    let mut kept = Vec::new();
+    errors.by_ref().take(MAX_ERRORS).read_to_end(&mut kept)?;
+    // It stops when nobody reads what it writes.
+    io::copy(&mut errors, &mut io::sink())?;
+    Ok(String::from_utf8_lossy(&kept).into_owned())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_core_or_a_person_who_wants_no_sandbox_installs_without_one() {
+        let allowed = |host, mode| {
+            allow_without_sandbox(host, mode, ModLoader::Forge, "no bwrap")
+        };
+        allowed(Host::App, SandboxMode::Never).unwrap();
+        allowed(Host::Core, SandboxMode::Always).unwrap();
+        for mode in [SandboxMode::Always, SandboxMode::Unrecognized] {
+            let error = allowed(Host::App, mode).unwrap_err().to_string();
+            assert!(error.contains("Forge can't be installed"), "{error}");
+            assert!(error.contains("no bwrap"), "{error}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_step_reaches_java_what_it_reads_and_its_own_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dunce::canonicalize(dir.path()).unwrap();
+        let java = root.join("java/bin/java");
+        std::fs::create_dir_all(java.parent().unwrap()).unwrap();
+        std::fs::write(&java, "").unwrap();
+        let elsewhere = root.join("etc");
+        std::fs::create_dir(&elsewhere).unwrap();
+        crate::state::tests::link_dir(&elsewhere, &root.join("java/conf"));
+        let directories = DirectoryInfo::init(
+            root.join("data"),
+            root.join("data/profiles"),
+            None,
+            None,
+        )
+        .await
+        .unwrap();
+        let runner = StepRunner {
+            env: SandboxEnv::noop(),
+            java,
+            directories,
+        };
+        let step = |folder: &str| StepProgram {
+            args: Vec::new(),
+            reads: vec![root.join("libraries")],
+            folder: root.join(folder),
+        };
+        let command = runner.command(step("a")).unwrap();
+        let mut reads = command.shared_read_only_paths;
+        reads.sort();
+        assert_eq!(
+            reads,
+            [elsewhere, root.join("java"), root.join("libraries")]
+        );
+        assert!(command.read_only_paths.is_empty());
+        assert_eq!(command.read_write_paths, [root.join("a")]);
+        assert!(command.private_dir.starts_with(root.join("a")));
+        assert!(!command.rules.internet && !command.rules.this_computer);
+        assert!(!command.may_elevate);
+        let other = runner.command(step("b")).unwrap();
+        assert_ne!(command.label.as_os_str(), other.label.as_os_str());
+    }
+}

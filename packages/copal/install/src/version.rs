@@ -9,7 +9,9 @@ use url::Url;
 use crate::download::{DownloadError, Downloads, Existing, json, save};
 use crate::folders::Folders;
 use crate::loaders::PickedLoader;
-use crate::meta::minecraft::{Version, VersionManifest};
+use crate::meta::minecraft::{
+    Download, DownloadType, Version, VersionManifest,
+};
 use crate::meta::profile::{
     DUMMY_REPLACE_STRING, Processor, ProfileMetadata, ServerProfile,
     SidedDataEntry,
@@ -60,6 +62,33 @@ impl ResolvedVersion {
         self.java_version
             .as_ref()
             .map_or(8, |java| java.major_version)
+    }
+
+    /// One of the files Mojang publishes for it.
+    pub(crate) fn file(
+        &self,
+        kind: DownloadType,
+    ) -> Result<&Download, InstallError> {
+        self.downloads
+            .get(&kind)
+            .ok_or_else(|| InstallError::NotPublished {
+                version: self.id.to_string(),
+                what: match kind {
+                    DownloadType::Client => "client",
+                    DownloadType::ClientMappings
+                    | DownloadType::ServerMappings => "mappings",
+                    DownloadType::Server | DownloadType::WindowsServer => {
+                        "server"
+                    }
+                },
+            })
+    }
+
+    /// Whether its loader installs itself with steps of its own. See [`Steps`](crate::processor::Steps).
+    pub fn has_steps(&self) -> bool {
+        self.processors
+            .as_ref()
+            .is_some_and(|steps| !steps.is_empty())
     }
 }
 

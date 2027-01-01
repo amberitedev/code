@@ -145,6 +145,11 @@ pub trait InstanceHooks: Send + Sync {
         Box::pin(async {})
     }
 
+    /// The sandbox of an instance that chooses none itself.
+    fn sandbox_mode(&self) -> BoxFuture<'_, crate::Result<SandboxMode>> {
+        Box::pin(async { Ok(SandboxMode::Always) })
+    }
+
     /// `copy` was made as a duplicate of `source`, whose files it gets next. A copy that stopped
     /// half-way runs this again.
     fn copied<'a>(
@@ -429,7 +434,13 @@ impl Engine {
                 api_semaphore.clone(),
                 sessions.clone(),
             ),
+            host,
+            hooks: Arc::clone(&hooks),
+            sandbox_env: sandbox_env.clone(),
         };
+        // No install runs yet, so these are of one that a crash cut off.
+        let _ =
+            tokio::fs::remove_dir_all(directories.loader_installs_dir()).await;
         let installs = Arc::new(Installs::default());
         let workflows = crate::workflows::Workflows::new(&pool).await?;
         let uploads = Uploads::new(folders.staging.clone());

@@ -106,10 +106,7 @@ pub fn class_paths(
                 return None;
             }
 
-            Some(
-                path_of(libraries_path, &library.name, false)
-                    .map(PathBuf::from),
-            )
+            Some(path_of(libraries_path, &library.name).map(PathBuf::from))
         })
         .process_results(|iter| iter.unique().collect())
 }
@@ -122,7 +119,7 @@ pub fn class_path_of<T: AsRef<str>>(
 ) -> Result<String, InstallError> {
     let cps = libraries
         .iter()
-        .map(|library| path_of(libraries_path, library.as_ref(), false))
+        .map(|library| path_of(libraries_path, library.as_ref()))
         .collect::<Result<Vec<_>, _>>()?;
 
     Ok(cps.join(classpath_separator(java_arch)))
@@ -132,22 +129,8 @@ pub fn class_path_of<T: AsRef<str>>(
 pub fn path_of(
     libraries_path: &Path,
     lib: &str,
-    allow_not_exist: bool,
 ) -> Result<String, InstallError> {
-    let path = libraries_path.join(get_path_from_artifact(lib)?);
-
-    let path = match dunce::canonicalize(&path) {
-        Ok(path) => path,
-        Err(error)
-            if error.kind() == std::io::ErrorKind::NotFound
-                && allow_not_exist =>
-        {
-            path
-        }
-        Err(source) => return Err(InstallError::Library { path, source }),
-    };
-
-    Ok(path.to_string_lossy().to_string())
+    canonical(&libraries_path.join(get_path_from_artifact(lib)?))
 }
 
 /// `path` in full, as Java has to be given it.

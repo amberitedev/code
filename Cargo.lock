@@ -1603,6 +1603,7 @@ dependencies = [
 name = "copal-install"
 version = "0.0.0"
 dependencies = [
+ "copal-files",
  "derive_more 2.1.1",
  "dunce",
  "futures",

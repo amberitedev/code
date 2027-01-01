@@ -3,6 +3,7 @@
 mod downloads;
 mod install;
 mod java;
+mod steps;
 
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -12,6 +13,7 @@ use copal_install::download::Existing;
 use copal_install::loaders::{self, PickedLoader};
 use copal_install::meta::minecraft::{Catalog, Version};
 use copal_install::version::{ResolvedVersion, VersionInfo, installed_id};
+use copal_sandbox::SandboxEnv;
 use rsfx::sql_sqlite::SqliteClient;
 use shared::Side;
 
@@ -23,7 +25,9 @@ use crate::feeds::Feeds;
 use crate::saved::Freshness;
 use crate::state::content_store::ContentStore;
 use crate::state::instances::ContentSet;
-use crate::state::{DirectoryInfo, InstanceInstallStage, ModLoader};
+use crate::state::{
+    DirectoryInfo, Host, InstanceHooks, InstanceInstallStage, ModLoader,
+};
 
 /// Amberite's metadata, which adds what a server needs to launcher-meta's, at the same paths.
 /// Served from the repository until it has a CDN. `AMBERITE_SERVER_META_URL` points a Core
@@ -41,6 +45,10 @@ pub struct Games {
     pub(crate) feeds: Feeds,
     pub(crate) downloads: LimitedDownloads,
     pub(crate) versions: GameVersions,
+    pub(crate) host: Host,
+    pub(crate) hooks: Arc<dyn InstanceHooks>,
+    /// Or why this computer has none.
+    pub(crate) sandbox_env: Result<SandboxEnv, String>,
 }
 
 /// A version of Minecraft with the loader version an instance has on it.

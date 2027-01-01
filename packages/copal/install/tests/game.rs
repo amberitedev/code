@@ -337,6 +337,44 @@ async fn a_server_gets_its_jar_and_libraries_only() {
     );
 }
 
+#[tokio::test]
+async fn a_server_gets_a_library_it_names_whatever_mojangs_rules_say() {
+    let other = if cfg!(windows) { "osx" } else { "windows" };
+    let library = |name: &str| {
+        json!({
+            "name": name,
+            "url": "https://maven.test/",
+            "rules": [{"action": "allow", "os": {"name": other}}],
+        })
+    };
+    let mut version = version("legacy");
+    version.libraries = serde_json::from_value(json!([
+        library("org:guess:1"),
+        library("org:other:1")
+    ]))
+    .unwrap();
+    for (arguments, asked) in [
+        (None, vec![SERVER]),
+        (
+            Some(
+                "-DlegacyClassPath=${library_directory}/org/guess/1/guess-1.jar",
+            ),
+            vec![GUESS, SERVER],
+        ),
+    ] {
+        version.server_arguments =
+            arguments.map(|argument: &str| vec![argument.to_owned()]);
+        let folder = tempfile::tempdir().unwrap();
+        let folders = Folders::new(folder.path());
+        let files = files();
+        install(&folders, &version, Existing::Keep)
+            .server("1.0", &files, &|_, _| ())
+            .await
+            .unwrap();
+        assert_eq!(files.asked(), asked);
+    }
+}
+
 /// Paper for 1.0: build 2 is stable, build 3 is not.
 fn paper_files() -> Files {
     let build = |id: u32, channel: &str| {

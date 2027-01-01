@@ -13,6 +13,7 @@ use engine::{
         worlds::{ServerJoins, ServerLists},
     },
     server_list::{DesyncServerMode, ServerListError, ServerRecord},
+    state::SandboxMode,
 };
 use quartz_nbt::NbtCompound;
 use sync::SyncedOptions;
@@ -73,6 +74,14 @@ impl InstanceHooks for DesktopHooks {
         engine: &'a Engine,
     ) -> BoxFuture<'a, ()> {
         Box::pin(crate::sandbox::ask_for_this_computer(engine))
+    }
+
+    fn sandbox_mode(&self) -> BoxFuture<'_, engine::Result<SandboxMode>> {
+        Box::pin(async {
+            let engine = self.engine();
+            let settings = crate::settings::client(engine.pool()).await?;
+            Ok(crate::launch::sandbox(settings.sandbox).mode)
+        })
     }
 
     fn after_pack_update<'a>(
