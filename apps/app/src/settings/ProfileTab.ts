@@ -305,6 +305,7 @@ export const ProfileTabNoDeps = Html.component({
 					control: h.div.class('flex w-[26rem] max-w-full flex-col gap-1').children(
 						Textarea(h, {
 							id: 'bio-field',
+							inputAttrs: { 'aria-labelledby': 'bio-label' },
 							wrapperClass: 'w-full',
 							value: bio,
 							error: bio.length > BIO_MAX_LENGTH,

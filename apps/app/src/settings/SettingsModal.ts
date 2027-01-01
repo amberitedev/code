@@ -400,6 +400,9 @@ export const SettingsModalNoDeps = Html.component({
 		}
 		const tabs = TABS.filter(({ value }) => shown[value] ?? true)
 		const selected = tabs.some(({ value }) => value === h.props.tab) ? h.props.tab : 'appearance'
+		const pageName = intl.formatMessage(
+			tabs.find(({ value }) => value === selected)?.label ?? commonMessages.settingsLabel,
+		)
 		const macos = AsyncResult.isSuccess(info) && info.value.platform === 'macos'
 		const checklistAvailable = AsyncResult.isSuccess(onboarding) && onboarding.value.showChecklist
 		const { checklistDismissed } = h.queries
@@ -551,17 +554,22 @@ export const SettingsModalNoDeps = Html.component({
 				Selected: ({ value, found }) => SettingsMessage.PickedTab({ tab: value, found }),
 			},
 			slots: {
-				content: h.div.children(
-					content(),
-					// Its own element, as a new key on the page would cut off an install running there.
-					model.found !== null &&
-						h.span
-							.key(`found-${model.found.pick}`)
-							.class('hidden')
-							.onMount(
-								RevealSetting({ id: model.found.id }).pipe(Mount.map(() => SettingsMessage.Done())),
-							),
-				),
+				content: h.div
+					.attrs({ role: 'region', 'aria-label': pageName })
+					.class('outline-none')
+					.children(
+						content(),
+						// Its own element, as a new key on the page would cut off an install running there.
+						model.found !== null &&
+							h.span
+								.key(`found-${model.found.pick}`)
+								.class('hidden')
+								.onMount(
+									RevealSetting({ id: model.found.id }).pipe(
+										Mount.map(() => SettingsMessage.Done()),
+									),
+								),
+					),
 				footer: h.div.class('mt-auto text-sm text-secondary').children(
 					downloading !== null &&
 						h.div
