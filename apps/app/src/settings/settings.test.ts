@@ -7,12 +7,14 @@ import { it } from '@effect/vitest'
 import * as Effect from 'effect/Effect'
 import { Component } from 'effect/ui'
 import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing'
+import { Locator } from 'effect/ui/testing'
 import { expect } from 'vitest'
 
 import { englishIntl } from '../i18n.ts'
 import { Theme } from '../shell/theme.ts'
 import { DebugExports } from '../troubleshooting/debug-exports.ts'
 import type { SettingsTab } from './message.ts'
+import { ADVANCED_ROWS, searchEntries } from './search-entries.ts'
 import { RetrySettings, SaveClientSettings, SettingsModalNoDeps } from './SettingsModal.ts'
 import { clientSettings as client } from './fixtures.ts'
 import { parseArgs, parseEnvVars } from './system-tabs.ts'
@@ -57,6 +59,15 @@ const scene = (
 			.loaded('checklistDismissed', false)
 	})
 
+/** The box around a row's text field, which focuses the field on a click. */
+const fieldOf = (id: string) =>
+	Locator.make(`the ${id} field`, (root) =>
+		Locator.all(
+			root,
+			Locator.inside(Locator.attr('data-setting', id), Locator.className('self-stretch')),
+		),
+	)
+
 it.effect('a switch saves the setting it names', () =>
 	Effect.map(scene('behavior'), (scene) =>
 		scene
@@ -70,6 +81,8 @@ it.effect('six clicks on the logo turn developer mode on', () =>
 	Effect.map(scene('appearance'), (scene) => {
 		const logo = HtmlLocator.role('button', { name: 'Toggle developer mode' })
 		return scene
+			.expectMount(FocusInputOnClick({}))
+			.expectMount(EnterFocusesFirst({}))
 			.click(logo)
 			.click(logo)
 			.click(logo)
@@ -102,30 +115,53 @@ it.effect('a setting that fails to save says so', () =>
 it.effect('the checklist switch shows only while there is a checklist', () =>
 	Effect.gen(function* () {
 		const checklist = HtmlLocator.role('switch', { name: 'Show Getting started checklist' })
-		yield* Effect.map(scene('features'), (scene) => scene.expect(checklist).toExist())
-		yield* Effect.map(scene('features', { showChecklist: false }), (scene) =>
+		yield* Effect.map(scene('behavior'), (scene) => scene.expect(checklist).toExist())
+		yield* Effect.map(scene('behavior', { showChecklist: false }), (scene) =>
 			scene.expect(checklist).toBeAbsent(),
 		)
 	}),
 )
 
 it.effect('launch settings that could not be read offer Refresh', () =>
-	Effect.map(scene('launchHooks', { sharedFails: true }), (scene) =>
+	Effect.map(scene('launch', { sharedFails: true }), (scene) =>
 		scene
+			.expectMount(fieldOf('width'), FocusInputOnClick({}))
+			.expectMount(fieldOf('height'), FocusInputOnClick({}))
 			.click(HtmlLocator.role('button', { name: 'Refresh' }))
 			.expectExact(RetrySettings)
 			.resolve(RetrySettings, Component.noop),
 	),
 )
 
-it.effect('the Language page lists the languages', () =>
-	Effect.map(scene('language'), (scene) =>
+it.effect('the Appearance page lists the languages', () =>
+	Effect.map(scene('appearance'), (scene) =>
 		scene
 			.expectMount(FocusInputOnClick({}))
 			.expectMount(EnterFocusesFirst({}))
 			.expect(HtmlLocator.role('radio', { name: /^English/ }))
 			.toExist(),
 	),
+)
+
+// Rows other components draw, such as an account's, are theirs to keep.
+it.effect.each(['appearance', 'behavior', 'launch'] as const)(
+	'every setting the search finds on the %s page is there to show',
+	(tab) =>
+		Effect.map(scene(tab), (scene) => {
+			const page = {
+				appearance: [],
+				behavior: [],
+				launch: ['width', 'height', ...ADVANCED_ROWS],
+			}[tab].reduce(
+				(page, id) => page.expectMount(fieldOf(id), FocusInputOnClick({})),
+				tab === 'appearance'
+					? scene.expectMount(FocusInputOnClick({})).expectMount(EnterFocusesFirst({}))
+					: scene,
+			)
+			searchEntries(englishIntl, [])
+				.filter((entry) => entry.tab === tab && !/^java-\d+$/.test(entry.id))
+				.reduce((page, { id }) => page.expect(Locator.attr('data-setting', id)).toExist(), page)
+		}),
 )
 
 it('Java arguments split on any run of whitespace', () => {

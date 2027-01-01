@@ -7,12 +7,10 @@ import { Admonition } from '../../../../components/base/Admonition.ts'
 import { CheckCircleButton } from '../../../../components/base/buttons/CheckCircleButton.ts'
 import { Input } from '../../../../components/base/inputs/Input.ts'
 import { IntlFormatted } from '../../../../components/base/IntlFormatted.ts'
+import { ScrollFade } from '../../../../components/base/ScrollFade.ts'
 import { HoverTip } from '../../../../components/floating/HoverTip.ts'
 import { defineMessages, LOCALES, type VIntl } from '../../../../composables/i18n.ts'
-import {
-	commonSettingsMessages,
-	languageSelectorMessages,
-} from '../../../../utils/common-messages.ts'
+import { languageSelectorMessages } from '../../../../utils/common-messages.ts'
 import type { LanguageProduct } from './language-settings-coverage.ts'
 import { languageCoverage } from './language-settings-coverage.generated.ts'
 
@@ -39,7 +37,7 @@ const messages = defineMessages({
 	},
 	appCoverageTooltip: {
 		id: 'settings.language.coverage.app-tooltip',
-		defaultMessage: 'About {percentage}% of Amberite is available in this language.',
+		defaultMessage: 'About {percentage}% of Modrinth is available in this language.',
 	},
 	websiteCoverageTooltip: {
 		id: 'settings.language.coverage.website-tooltip',
@@ -72,7 +70,8 @@ const flagUrl = (code: string) => {
 
 /**
  * Modrinth's language settings: a warning, a search, and each language with its flag and how much
- * of the product it covers, best covered first. The owner keeps the search text.
+ * of the product it covers, best covered first. The list scrolls by itself, so it fits in a card of
+ * a longer page. The owner keeps the search text.
  */
 export const LanguageSettings = <M>(
 	h: Html.H<M>,
@@ -125,13 +124,10 @@ export const LanguageSettings = <M>(
 	const coverageTip =
 		product === 'app' ? messages.appCoverageTooltip : messages.websiteCoverageTooltip
 	return h.div.children(
-		h.h2
-			.class('m-0 text-xl font-semibold text-contrast')
-			.children(intl.formatMessage(commonSettingsMessages.language)),
 		Admonition(h, {
 			type: 'warning',
 			body: intl.formatMessage(languageSelectorMessages.languageWarning, { platform }),
-		}).class('mb-4 mt-2 shadow-none'),
+		}).class('mb-4 shadow-none'),
 		h.p.class('m-0 mb-4 text-secondary').children(
 			IntlFormatted(h, {
 				intl,
@@ -151,7 +147,7 @@ export const LanguageSettings = <M>(
 			.onMount(EnterFocusesFirst())
 			.children(
 				LOCALES.length > 1 &&
-					h.div.class('-mb-4').children(
+					h.div.children(
 						Input(h, {
 							id: 'language-search',
 							type: 'search',
@@ -173,62 +169,67 @@ export const LanguageSettings = <M>(
 									: '',
 							),
 					),
-				h.div
-					.attrs({ role: 'radiogroup', 'aria-label': category })
-					.class('flex flex-col gap-1')
-					.children(
-						h.strong.class('pb-1 pt-3 font-semibold text-contrast').children(category),
-						searching &&
-							shown.length === 0 &&
-							h.div
-								.class('p-4 text-secondary')
-								.attr('tabindex', '0')
-								.children(intl.formatMessage(languageSelectorMessages.noResults)),
-						shown.map((entry) => {
-							const flag = flagUrl(entry.code)
-							const translated =
-								entry.translatedName.localeCompare(entry.displayName, undefined, {
-									sensitivity: 'base',
-								}) !== 0
-							const label = [
-								entry.displayName,
-								translated && entry.translatedName,
-								entry.coverage !== undefined &&
-									intl.formatMessage(messages.coverageLabel, { percentage: entry.coverage }),
-							]
-								.filter((part) => part !== false)
-								.join('. ')
-							return CheckCircleButton(h, {
-								checked: entry.code === locale,
-								children: [
-									flag !== undefined &&
-										h.img
-											.attrs({ src: flag, alt: '', 'aria-hidden': 'true', loading: 'lazy' })
-											.class('h-4 w-6 shrink-0 rounded-sm object-cover'),
-									h.span
-										.class('flex min-w-0 flex-1 items-baseline gap-2 overflow-hidden')
-										.children(
-											h.span.class('truncate text-sm sm:text-base').children(entry.displayName),
-											translated &&
-												h.span
-													.class('truncate text-xs font-normal text-secondary sm:text-sm')
-													.children(entry.translatedName),
-										),
+				ScrollFade(h, {
+					maxHeight: '20rem',
+					content: h.div
+						.attrs({ role: 'radiogroup', 'aria-label': category })
+						// The scroll area grows to fit its content; no width of its own lets long names truncate.
+						.class('flex w-0 min-w-full flex-col gap-1')
+						.children(
+							h.strong.class('pb-1 font-semibold text-contrast').children(category),
+							searching &&
+								shown.length === 0 &&
+								h.div
+									.class('p-4 text-secondary')
+									.attr('tabindex', '0')
+									.children(intl.formatMessage(languageSelectorMessages.noResults)),
+							shown.map((entry) => {
+								const flag = flagUrl(entry.code)
+								const translated =
+									entry.translatedName.localeCompare(entry.displayName, undefined, {
+										sensitivity: 'base',
+									}) !== 0
+								const label = [
+									entry.displayName,
+									translated && entry.translatedName,
 									entry.coverage !== undefined &&
-										HoverTip(h, {
-											key: `coverage-${entry.code}`,
-											text: intl.formatMessage(coverageTip, { percentage: entry.coverage }),
-											labelled: false,
-											class: 'ml-auto shrink-0 text-xs font-normal text-secondary sm:text-sm',
-											trigger: h.span.children(`${entry.coverage}%`),
-										}),
-								],
-							})
-								.key(entry.code)
-								.attr('aria-label', label)
-								.on('click', onPick(entry.code))
-						}),
-					),
+										intl.formatMessage(messages.coverageLabel, { percentage: entry.coverage }),
+								]
+									.filter((part) => part !== false)
+									.join('. ')
+								return CheckCircleButton(h, {
+									checked: entry.code === locale,
+									children: [
+										flag !== undefined &&
+											h.img
+												.attrs({ src: flag, alt: '', 'aria-hidden': 'true', loading: 'lazy' })
+												.class('h-4 w-6 shrink-0 rounded-sm object-cover'),
+										h.span
+											.class('flex min-w-0 flex-1 items-baseline gap-2 overflow-hidden')
+											.children(
+												h.span.class('truncate text-sm sm:text-base').children(entry.displayName),
+												translated &&
+													h.span
+														.class('truncate text-xs font-normal text-secondary sm:text-sm')
+														.children(entry.translatedName),
+											),
+										entry.coverage !== undefined &&
+											HoverTip(h, {
+												delay: 0,
+												key: `coverage-${entry.code}`,
+												text: intl.formatMessage(coverageTip, { percentage: entry.coverage }),
+												labelled: false,
+												class: 'ml-auto shrink-0 text-xs font-normal text-secondary sm:text-sm',
+												trigger: h.span.children(`${entry.coverage}%`),
+											}),
+									],
+								})
+									.key(entry.code)
+									.attr('aria-label', label)
+									.on('click', onPick(entry.code))
+							}),
+						),
+				}),
 			),
 	)
 }

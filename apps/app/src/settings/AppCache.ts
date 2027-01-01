@@ -2,7 +2,7 @@ import { Desktop } from '@amberite/client-runtime/desktop'
 import { Button } from '@amberite/ui/components/base/buttons/Button'
 import { ConfirmModal } from '@amberite/ui/components/modal/ConfirmModal'
 import { defineMessages } from '@amberite/ui/composables/i18n'
-import { SettingsFieldRow } from '@amberite/ui/layouts/shared/settings/SettingsRows'
+import { SettingsRow } from '@amberite/ui/layouts/shared/settings/SettingsRows'
 import { I18n } from '@amberite/ui/providers/i18n'
 import { NotificationChange, Notifications } from '@amberite/ui/providers/notifications'
 import { commonMessages } from '@amberite/ui/utils/common-messages'
@@ -14,7 +14,7 @@ import { Html } from 'effect/ui/html'
 
 import { causeMessage } from '../causeMessage.ts'
 
-const messages = defineMessages({
+export const appCacheMessages = defineMessages({
 	title: {
 		id: 'app.settings.resource-management.app-cache.title',
 		defaultMessage: 'App cache',
@@ -93,23 +93,22 @@ export const AppCache = Html.component({
 		},
 		view: (h, model) => {
 			const t = h.reads.intl.formatMessage
-			return h.div.class('contents').children(
-				SettingsFieldRow(h, {
-					title: t(messages.title),
-					description: t(messages.description),
-					muted: true,
+			return h.div.children(
+				SettingsRow(h, {
+					id: 'app-cache',
+					title: t(appCacheMessages.title),
+					description: t(appCacheMessages.description),
 					control: Button(h, { disabled: h.isRunning(ClearCache) })
-						.class('w-fit')
 						.on('click', Message.Clicked())
-						.children(TrashIcon(h).attr('aria-hidden', 'true'), t(messages.clear)),
+						.children(TrashIcon(h).attr('aria-hidden', 'true'), t(appCacheMessages.clear)),
 				}),
 				ConfirmModal(h, {
 					key: 'confirm',
 					props: {
 						open: model.confirming,
-						title: t(messages.confirmTitle),
-						description: t(messages.confirmDescription),
-						proceedLabel: t(messages.clear),
+						title: t(appCacheMessages.confirmTitle),
+						description: t(appCacheMessages.confirmDescription),
+						proceedLabel: t(appCacheMessages.clear),
 					},
 					onEmit: {
 						Proceed: () => Message.Confirmed(),

@@ -7,21 +7,16 @@ import { Slider } from '@amberite/ui/components/base/Slider'
 import { Toggle } from '@amberite/ui/components/base/Toggle'
 import { Button } from '@amberite/ui/components/base/buttons/Button'
 import { Input } from '@amberite/ui/components/base/inputs/Input'
-import { HoverTip } from '@amberite/ui/components/floating/HoverTip'
 import { defineMessages, type VIntl } from '@amberite/ui/composables/i18n'
-import { AppearanceSettingRow } from '@amberite/ui/layouts/shared/appearance-settings/components/AppearanceSettingRow'
 import { AppearanceSettingsThemeSelector } from '@amberite/ui/layouts/shared/appearance-settings/components/AppearanceSettingsThemeSelector'
 import { LanguageSettings } from '@amberite/ui/layouts/wrapped/settings/language-settings/LanguageSettings'
-import {
-	SettingsSection,
-	SettingsSyncHeader,
-	SettingsToggleRow,
-} from '@amberite/ui/layouts/shared/settings/SettingsRows'
+import { SettingsCard, SettingsRow } from '@amberite/ui/layouts/shared/settings/SettingsRows'
+import { commonSettingsMessages } from '@amberite/ui/utils/common-messages'
 import SearchIcon from '@modrinth/assets/icons/search.svg?view'
 import type { Html } from 'effect/ui/html'
 
-import { HiddenInstancesSettings } from '../playing/components/HiddenInstances.ts'
 import { SettingsMessage, type SlidingValues } from './message.ts'
+import { switchRow } from './switch-row.ts'
 
 export interface DisplayContext {
 	readonly intl: VIntl
@@ -45,74 +40,57 @@ type ClientFlag = {
 const set = (client: ClientSettings, patch: Partial<ClientSettings>) =>
 	SettingsMessage.ChangedClient({ settings: { ...client, ...patch } })
 
+type Message = { readonly id: string; readonly defaultMessage: string }
+
 const flagRow = (
 	h: Html.H<SettingsMessage>,
 	{ intl, client }: DisplayContext,
 	key: ClientFlag,
 	id: string,
-	title: { readonly id: string; readonly defaultMessage: string },
-	description?: { readonly id: string; readonly defaultMessage: string },
+	title: Message,
+	{ description, info }: { readonly description?: Message; readonly info?: Message } = {},
 ) =>
-	SettingsToggleRow(h, {
+	switchRow(h, {
 		id,
 		title: intl.formatMessage(title),
-		...(description === undefined ? {} : { description: intl.formatMessage(description) }),
+		description: description && intl.formatMessage(description),
+		info: info && intl.formatMessage(info),
 		value: client[key],
 		onInput: (value) => set(client, { [key]: value }),
 	})
 
-/**
- * "Sync ... across devices", which needs an Amberite account: signed out, it is off and disabled,
- * and a tooltip says why.
- */
-const syncToggle = (
-	h: Html.H<SettingsMessage>,
-	context: DisplayContext,
-	key: 'syncThemeAcrossDevices' | 'syncBehaviorAcrossDevices' | 'syncFeaturesAcrossDevices',
-	id: string,
-	title: string,
-	signedOutTooltip: string,
-) => {
-	const toggle = Toggle(h, {
-		id,
-		label: title,
-		value: context.signedIn && context.client[key],
-		disabled: !context.signedIn,
-		onInput: (value) => set(context.client, { [key]: value }),
-	})
-	return context.signedIn
-		? toggle
-		: HoverTip(h, {
-				key,
-				text: signedOutTooltip,
-				labelled: false,
-				trigger: h.span.class('inline-flex shrink-0').children(toggle),
-			})
-}
-
+/** "Sync ... across devices", which needs an Amberite account. */
 const syncRow = (
 	h: Html.H<SettingsMessage>,
-	context: DisplayContext,
-	key: 'syncBehaviorAcrossDevices' | 'syncFeaturesAcrossDevices',
+	{ intl, client, signedIn }: DisplayContext,
+	key: 'syncThemeAcrossDevices' | 'syncBehaviorAcrossDevices' | 'syncFeaturesAcrossDevices',
 	id: string,
-	title: string,
-	description: string,
-	signedOutTooltip: string,
+	text: {
+		readonly syncTitle: Message
+		readonly syncDescription: Message
+		readonly syncSignedOut: Message
+	},
+	covers?: ReadonlyArray<Message>,
 ) =>
-	SettingsSyncHeader(
-		h,
-		h.div
-			.class('flex items-center justify-between gap-4')
-			.children(
-				h.div.children(
-					h.h2.id(`${id}-label`).class('m-0 text-lg font-semibold text-contrast').children(title),
-					h.p.class('m-0 mt-1 text-secondary').children(description),
-				),
-				syncToggle(h, context, key, id, title, signedOutTooltip),
-			),
-	)
+	switchRow(h, {
+		id,
+		title: intl.formatMessage(text.syncTitle),
+		description: intl.formatMessage(text.syncDescription),
+		info:
+			covers &&
+			intl.formatMessage(syncMessages.covers, {
+				settings: covers.map((title) => intl.formatMessage(title)).join(', '),
+			}),
+		value: client[key],
+		unavailable: signedIn ? undefined : intl.formatMessage(text.syncSignedOut),
+		onInput: (value) => set(client, { [key]: value }),
+	})
 
-const appearanceMessages = defineMessages({
+const syncMessages = defineMessages({
+	covers: { id: 'app.settings.sync-across-devices.covers', defaultMessage: 'Syncs: {settings}' },
+})
+
+export const appearanceMessages = defineMessages({
 	colorThemeTitle: { id: 'settings.display.theme.title', defaultMessage: 'Color theme' },
 	colorThemeDescription: {
 		id: 'settings.display.theme.description',
@@ -153,98 +131,68 @@ const appearanceMessages = defineMessages({
 
 const THEMES: ReadonlyArray<AppTheme> = ['dark', 'cocoa', 'light', 'oled', 'retro', 'system']
 
-/** One of the rows under the theme, each a switch with its description greyed. */
-const appearanceRow = (
+export const AppearanceTab = (
 	h: Html.H<SettingsMessage>,
-	{ intl, client }: DisplayContext,
-	key: 'advancedRendering' | 'nativeDecorations',
-	id: string,
-	title: { readonly id: string; readonly defaultMessage: string },
-	description: { readonly id: string; readonly defaultMessage: string },
-) =>
-	AppearanceSettingRow(h, {
-		controlId: id,
-		title: intl.formatMessage(title),
-		description: intl.formatMessage(description),
-		control: () =>
-			Toggle(h, {
-				id,
-				label: intl.formatMessage(title),
-				value: client[key],
-				onInput: (value) => set(client, { [key]: value }),
-			}),
-	})
-
-export const AppearanceTab = (h: Html.H<SettingsMessage>, context: DisplayContext) => {
-	const { intl, theme } = context
+	context: DisplayContext,
+	{ languageQuery }: { readonly languageQuery: string },
+) => {
+	const { intl, client, theme } = context
+	const t = intl.formatMessage
 	const m = appearanceMessages
-	return h.div.children(
-		h.section.children(
-			h.div
-				.class('flex flex-col gap-1')
-				.children(
-					h.h2
-						.class('m-0 text-xl font-semibold text-contrast')
-						.children(intl.formatMessage(m.colorThemeTitle)),
-					h.p.class('m-0 text-secondary').children(intl.formatMessage(m.colorThemeDescription)),
-				),
-			AppearanceSettingsThemeSelector(h, {
-				intl,
-				label: intl.formatMessage(m.colorThemeTitle),
-				value: theme,
-				// Retro is a developer's theme, kept for whoever already picked it.
-				options: THEMES.filter(
-					(option) => option !== 'retro' || context.developerMode || theme === 'retro',
-				),
-				systemTheme: context.systemTheme,
-				preferredDarkTheme: context.preferredDarkTheme,
-				onPick: (picked) => SettingsMessage.PickedTheme({ theme: picked }),
-			}).class('mt-4'),
-			AppearanceSettingRow(h, {
-				controlId: 'sync-theme-across-devices',
-				headingLevel: 3,
-				title: intl.formatMessage(m.syncTitle),
-				description: intl.formatMessage(m.syncDescription),
-				control: () =>
-					syncToggle(
-						h,
-						context,
-						'syncThemeAcrossDevices',
-						'sync-theme-across-devices',
-						intl.formatMessage(m.syncTitle),
-						intl.formatMessage(m.syncSignedOut),
-					),
-			}).class('mt-6'),
-		),
-		h.div
-			.class('mt-8 border-0 border-t border-solid border-surface-5 pt-6')
-			.children(
-				h.div
-					.class('flex flex-col gap-6')
-					.children(
-						appearanceRow(
-							h,
-							context,
-							'advancedRendering',
-							'advanced-rendering',
-							m.advancedRenderingTitle,
-							m.advancedRenderingDescription,
+	return h.div.class('flex flex-col gap-6').children(
+		SettingsCard(h, {
+			children: [
+				SettingsRow(h, {
+					id: 'color-theme',
+					title: t(m.colorThemeTitle),
+					description: t(m.colorThemeDescription),
+					children: AppearanceSettingsThemeSelector(h, {
+						intl,
+						label: t(m.colorThemeTitle),
+						value: theme,
+						// Retro is a developer's theme, kept for whoever already picked it.
+						options: THEMES.filter(
+							(option) => option !== 'retro' || context.developerMode || theme === 'retro',
 						),
-						!context.macos &&
-							appearanceRow(
-								h,
-								context,
-								'nativeDecorations',
-								'native-decorations',
-								m.nativeDecorationsTitle,
-								m.nativeDecorationsDescription,
-							),
-					),
-			),
+						systemTheme: context.systemTheme,
+						preferredDarkTheme: context.preferredDarkTheme,
+						onPick: (picked) => SettingsMessage.PickedTheme({ theme: picked }),
+					}),
+				}),
+				syncRow(h, context, 'syncThemeAcrossDevices', 'sync-theme-across-devices', m),
+			],
+		}),
+		SettingsCard(h, {
+			children: [
+				flagRow(h, context, 'advancedRendering', 'advanced-rendering', m.advancedRenderingTitle, {
+					description: m.advancedRenderingDescription,
+				}),
+				!context.macos &&
+					flagRow(h, context, 'nativeDecorations', 'native-decorations', m.nativeDecorationsTitle, {
+						description: m.nativeDecorationsDescription,
+					}),
+			],
+		}),
+		SettingsCard(h, {
+			title: t(commonSettingsMessages.language),
+			children: h.div
+				.attr('data-setting', 'language')
+				.class('p-4')
+				.children(
+					LanguageSettings(h, {
+						intl,
+						product: 'app',
+						locale: client.locale,
+						query: languageQuery,
+						onQuery: (query) => SettingsMessage.SearchedLanguages({ query }),
+						onPick: (locale) => SettingsMessage.PickedLocale({ locale }),
+					}),
+				),
+		}),
 	)
 }
 
-const featuresMessages = defineMessages({
+export const featuresMessages = defineMessages({
 	syncTitle: {
 		id: 'app.features-settings.sync-across-devices.title',
 		defaultMessage: 'Sync features across devices',
@@ -263,13 +211,27 @@ const featuresMessages = defineMessages({
 		id: 'app.features-settings.show-quickplay-tab.title',
 		defaultMessage: 'Show Quickplay tab in instances',
 	},
+	worldsTabInfo: {
+		id: 'app.features-settings.show-quickplay-tab.info',
+		defaultMessage:
+			"Quickplay lists an instance's worlds and servers, so you can start the game straight into one.",
+	},
 	showFilesTab: {
 		id: 'app.features-settings.show-files-tab.title',
 		defaultMessage: 'Show Files tab in instances',
 	},
+	filesTabInfo: {
+		id: 'app.features-settings.show-files-tab.info',
+		defaultMessage:
+			"Files shows everything in an instance's folder, such as its mod configs, and lets you edit it.",
+	},
 	showScreenshotsTab: {
 		id: 'app.features-settings.show-screenshots-tab.title',
 		defaultMessage: 'Show Screenshots tab in instances',
+	},
+	screenshotsTabInfo: {
+		id: 'app.features-settings.show-screenshots-tab.info',
+		defaultMessage: 'Screenshots shows the pictures you took while playing an instance.',
 	},
 	sidebar: { id: 'app.features-settings.sidebar.title', defaultMessage: 'Sidebar' },
 	showSkinSelector: {
@@ -297,7 +259,6 @@ const featuresMessages = defineMessages({
 		defaultMessage:
 			'Choose the maximum number of recent instances shown in the left sidebar. You can also adjust this by dragging the divider.',
 	},
-	playPage: { id: 'app.features-settings.play-page.title', defaultMessage: 'Play page' },
 	showJumpIn: {
 		id: 'app.features-settings.show-jump-in.title',
 		defaultMessage: 'Show Jump in section',
@@ -308,103 +269,7 @@ const featuresMessages = defineMessages({
 	},
 })
 
-export const FeaturesTab = (
-	h: Html.H<SettingsMessage>,
-	context: DisplayContext,
-	{
-		checklistAvailable,
-		checklistShown,
-	}: { readonly checklistAvailable: boolean; readonly checklistShown: boolean },
-) => {
-	const { intl } = context
-	const m = featuresMessages
-	return h.div.children(
-		syncRow(
-			h,
-			context,
-			'syncFeaturesAcrossDevices',
-			'sync-features-across-devices',
-			intl.formatMessage(m.syncTitle),
-			intl.formatMessage(m.syncDescription),
-			intl.formatMessage(m.syncSignedOut),
-		),
-		SettingsSection(h, {
-			divider: false,
-			title: intl.formatMessage(m.instancePages),
-			children: [
-				flagRow(
-					h,
-					context,
-					'showWorldsTabInInstances',
-					'show-worlds-tab-in-instances',
-					m.showWorldsTab,
-				),
-				flagRow(
-					h,
-					context,
-					'showFilesTabInInstances',
-					'show-files-tab-in-instances',
-					m.showFilesTab,
-				),
-				flagRow(
-					h,
-					context,
-					'showScreenshotsTabInInstances',
-					'show-screenshots-tab-in-instances',
-					m.showScreenshotsTab,
-				),
-			],
-		}).class('mt-6'),
-		SettingsSection(h, {
-			title: intl.formatMessage(m.sidebar),
-			children: [
-				flagRow(
-					h,
-					context,
-					'showSkinSelectorInSidebar',
-					'show-skin-selector-in-sidebar',
-					m.showSkinSelector,
-					m.showSkinSelectorDescription,
-				),
-				checklistAvailable &&
-					SettingsToggleRow(h, {
-						id: 'show-getting-started-checklist',
-						title: intl.formatMessage(m.showGettingStarted),
-						description: intl.formatMessage(m.showGettingStartedDescription),
-						value: checklistShown,
-						onInput: (shown) => SettingsMessage.ToggledChecklist({ shown }),
-					}),
-				h.div.class('flex flex-col gap-2.5').children(
-					h.h3
-						.class('m-0 text-lg font-semibold text-contrast')
-						.children(intl.formatMessage(m.quickInstances)),
-					Slider(h, {
-						value: context.sliding.quickInstanceCount ?? context.client.quickInstanceCount,
-						min: 0,
-						max: QUICK_INSTANCES_MAX,
-						label: intl.formatMessage(m.quickInstances),
-						onInput: (value) => SettingsMessage.Slid({ field: 'quickInstanceCount', value }),
-						onChange: (value) => SettingsMessage.Rested({ field: 'quickInstanceCount', value }),
-					}),
-					h.p.class('m-0 leading-tight').children(intl.formatMessage(m.quickInstancesDescription)),
-				),
-			],
-		}),
-		SettingsSection(h, {
-			title: intl.formatMessage(m.playPage),
-			children: flagRow(
-				h,
-				context,
-				'showJumpIn',
-				'show-jump-in-section',
-				m.showJumpIn,
-				m.showJumpInDescription,
-			),
-		}),
-	)
-}
-
-const behaviorMessages = defineMessages({
+export const behaviorMessages = defineMessages({
 	syncTitle: {
 		id: 'app.behavior-settings.sync-across-devices.title',
 		defaultMessage: 'Sync behavior across devices',
@@ -489,117 +354,177 @@ const behaviorMessages = defineMessages({
 	},
 })
 
-export const BehaviorTab = (h: Html.H<SettingsMessage>, context: DisplayContext) => {
-	const { intl } = context
-	const m = behaviorMessages
-	return h.div.children(
-		syncRow(
-			h,
-			context,
-			'syncBehaviorAcrossDevices',
-			'sync-behavior-across-devices',
-			intl.formatMessage(m.syncTitle),
-			intl.formatMessage(m.syncDescription),
-			intl.formatMessage(m.syncSignedOut),
-		),
-		SettingsSection(h, {
-			divider: false,
-			title: intl.formatMessage(m.startupAndNavigation),
+/** What each "Sync ... across devices" on the page covers, as `preferences-sync.ts` has it. */
+const SYNCED_BEHAVIOR = [
+	behaviorMessages.minimizeLauncher,
+	behaviorMessages.refocusOnGameClose,
+	behaviorMessages.toggleSidebar,
+	behaviorMessages.compactMode,
+	behaviorMessages.showPlayTime,
+	behaviorMessages.hideNametag,
+	behaviorMessages.unknownPackWarning,
+	behaviorMessages.skipWarnings,
+]
+const SYNCED_FEATURES = [
+	featuresMessages.showSkinSelector,
+	featuresMessages.quickInstances,
+	featuresMessages.showJumpIn,
+	featuresMessages.showWorldsTab,
+	featuresMessages.showFilesTab,
+	featuresMessages.showScreenshotsTab,
+]
+
+export const BehaviorTab = (
+	h: Html.H<SettingsMessage>,
+	context: DisplayContext,
+	{
+		checklistAvailable,
+		checklistShown,
+	}: { readonly checklistAvailable: boolean; readonly checklistShown: boolean },
+) => {
+	const t = context.intl.formatMessage
+	const b = behaviorMessages
+	const f = featuresMessages
+	return h.div.class('flex flex-col gap-6').children(
+		SettingsCard(h, {
+			title: t(b.startupAndNavigation),
 			children: [
-				flagRow(
-					h,
-					context,
-					'hideOnProcessStart',
-					'minimize-launcher',
-					m.minimizeLauncher,
-					m.minimizeLauncherDescription,
-				),
-				flagRow(
-					h,
-					context,
-					'refocusOnGameClose',
-					'refocus-on-game-close',
-					m.refocusOnGameClose,
-					m.refocusOnGameCloseDescription,
-				),
-				flagRow(
-					h,
-					context,
-					'toggleSidebar',
-					'toggle-sidebar',
-					m.toggleSidebar,
-					m.toggleSidebarDescription,
-				),
+				flagRow(h, context, 'hideOnProcessStart', 'minimize-launcher', b.minimizeLauncher, {
+					description: b.minimizeLauncherDescription,
+				}),
+				flagRow(h, context, 'refocusOnGameClose', 'refocus-on-game-close', b.refocusOnGameClose, {
+					description: b.refocusOnGameCloseDescription,
+				}),
 			],
-		}).class('mt-6'),
-		SettingsSection(h, {
-			title: intl.formatMessage(m.content),
+		}),
+		SettingsCard(h, {
+			title: t(f.sidebar),
+			children: [
+				flagRow(h, context, 'toggleSidebar', 'toggle-sidebar', b.toggleSidebar, {
+					description: b.toggleSidebarDescription,
+				}),
+				flagRow(
+					h,
+					context,
+					'showSkinSelectorInSidebar',
+					'show-skin-selector-in-sidebar',
+					f.showSkinSelector,
+					{ description: f.showSkinSelectorDescription },
+				),
+				checklistAvailable &&
+					switchRow(h, {
+						id: 'show-getting-started-checklist',
+						title: t(f.showGettingStarted),
+						description: t(f.showGettingStartedDescription),
+						value: checklistShown,
+						onInput: (shown) => SettingsMessage.ToggledChecklist({ shown }),
+					}),
+				SettingsRow(h, {
+					id: 'quick-instances',
+					title: t(f.quickInstances),
+					description: t(f.quickInstancesDescription),
+					control: h.div.class('w-80 max-w-full').children(
+						Slider(h, {
+							value: context.sliding.quickInstanceCount ?? context.client.quickInstanceCount,
+							min: 0,
+							max: QUICK_INSTANCES_MAX,
+							label: t(f.quickInstances),
+							onInput: (value) => SettingsMessage.Slid({ field: 'quickInstanceCount', value }),
+							onChange: (value) => SettingsMessage.Rested({ field: 'quickInstanceCount', value }),
+						}),
+					),
+				}),
+			],
+		}),
+		SettingsCard(h, {
+			title: t(b.content),
+			children: [
+				flagRow(h, context, 'showJumpIn', 'show-jump-in-section', f.showJumpIn, {
+					description: f.showJumpInDescription,
+				}),
+				flagRow(h, context, 'compactInstanceCards', 'compact-mode', b.compactMode, {
+					description: b.compactModeDescription,
+				}),
+				flagRow(h, context, 'showPlayTime', 'show-play-time', b.showPlayTime, {
+					description: b.showPlayTimeDescription,
+				}),
+				flagRow(h, context, 'hideNametagSkinsPage', 'hide-nametag-skins-page', b.hideNametag, {
+					description: b.hideNametagDescription,
+				}),
+			],
+		}),
+		SettingsCard(h, {
+			title: t(f.instancePages),
 			children: [
 				flagRow(
 					h,
 					context,
-					'compactInstanceCards',
-					'compact-mode',
-					m.compactMode,
-					m.compactModeDescription,
+					'showWorldsTabInInstances',
+					'show-worlds-tab-in-instances',
+					f.showWorldsTab,
+					{ info: f.worldsTabInfo },
 				),
 				flagRow(
 					h,
 					context,
-					'showPlayTime',
-					'show-play-time',
-					m.showPlayTime,
-					m.showPlayTimeDescription,
+					'showFilesTabInInstances',
+					'show-files-tab-in-instances',
+					f.showFilesTab,
+					{ info: f.filesTabInfo },
 				),
 				flagRow(
 					h,
 					context,
-					'hideNametagSkinsPage',
-					'hide-nametag-skins-page',
-					m.hideNametag,
-					m.hideNametagDescription,
+					'showScreenshotsTabInInstances',
+					'show-screenshots-tab-in-instances',
+					f.showScreenshotsTab,
+					{ info: f.screenshotsTabInfo },
 				),
 			],
 		}),
-		SettingsSection(h, {
-			title: intl.formatMessage(m.confirmations),
+		SettingsCard(h, {
+			title: t(b.confirmations),
 			children: [
 				flagRow(
 					h,
 					context,
 					'warnOnUnknownModpacks',
 					'warn-before-installing-unknown-modpacks',
-					m.unknownPackWarning,
-					m.unknownPackWarningDescription,
+					b.unknownPackWarning,
+					{ description: b.unknownPackWarningDescription },
 				),
 				flagRow(
 					h,
 					context,
 					'skipNonEssentialWarnings',
 					'skip-non-essential-warnings',
-					m.skipWarnings,
-					m.skipWarningsDescription,
+					b.skipWarnings,
+					{ description: b.skipWarningsDescription },
 				),
 			],
 		}),
-		context.signedIn &&
-			HiddenInstancesSettings(h, { onEmit: { Opened: () => SettingsMessage.Hid() } }),
+		SettingsCard(h, {
+			children: [
+				syncRow(
+					h,
+					context,
+					'syncBehaviorAcrossDevices',
+					'sync-behavior-across-devices',
+					b,
+					SYNCED_BEHAVIOR,
+				),
+				syncRow(
+					h,
+					context,
+					'syncFeaturesAcrossDevices',
+					'sync-features-across-devices',
+					f,
+					SYNCED_FEATURES,
+				),
+			],
+		}),
 	)
 }
-
-export const LanguageTab = (
-	h: Html.H<SettingsMessage>,
-	{ intl, client }: DisplayContext,
-	{ query }: { readonly query: string },
-) =>
-	LanguageSettings(h, {
-		intl,
-		product: 'app',
-		locale: client.locale,
-		query,
-		onQuery: (next) => SettingsMessage.SearchedLanguages({ query: next }),
-		onPick: (locale) => SettingsMessage.PickedLocale({ locale }),
-	})
 
 /** Each feature flag the App reads and its value when the settings name none. */
 const FEATURE_FLAGS: Readonly<Record<string, boolean>> = {
@@ -618,7 +543,7 @@ export const FeatureFlagsTab = (
 	const flags = Object.entries(FEATURE_FLAGS).filter(([flag]) => flag.includes(needle))
 	const setFlag = (flag: string, value: boolean) =>
 		set(client, { featureFlags: { ...client.featureFlags, [flag]: value } })
-	return h.div.class('flex flex-col gap-2.5').children(
+	return h.div.class('flex flex-col gap-4').children(
 		Input(h, {
 			type: 'search',
 			icon: SearchIcon,
@@ -627,24 +552,22 @@ export const FeatureFlagsTab = (
 			wrapperClass: 'w-full',
 			onInput: (value) => SettingsMessage.SearchedFlags({ query: String(value ?? '') }),
 		}),
-		flags.map(([flag, fallback]) => {
-			const value = client.featureFlags[flag] ?? fallback
-			return h.div
-				.key(flag)
-				.class('flex items-center justify-between')
-				.children(
-					h.h2
-						.class('m-0 text-lg font-semibold capitalize text-contrast')
-						.children(flag.replaceAll('_', ' ')),
-					h.div.class('flex items-center gap-2').children(
-						Button(h, { type: 'quiet', disabled: value === fallback })
-							.on('click', setFlag(flag, fallback))
-							.children('Reset to default'),
-						Toggle(h, { label: flag, value, onInput: (next) => setFlag(flag, next) }),
-					),
-				)
-		}),
-		flags.length === 0 &&
-			h.p.class('text-center text-secondary').children(`No flags found matching "${query}"`),
+		flags.length === 0
+			? h.p.class('text-center text-secondary').children(`No flags found matching "${query}"`)
+			: SettingsCard(h, {
+					children: flags.map(([flag, fallback]) => {
+						const value = client.featureFlags[flag] ?? fallback
+						return SettingsRow(h, {
+							id: flag,
+							title: flag.replaceAll('_', ' '),
+							control: h.div.class('flex items-center gap-2').children(
+								Button(h, { type: 'quiet', disabled: value === fallback })
+									.on('click', setFlag(flag, fallback))
+									.children('Reset to default'),
+								Toggle(h, { label: flag, value, onInput: (next) => setFlag(flag, next) }),
+							),
+						}).key(flag)
+					}),
+				}),
 	)
 }

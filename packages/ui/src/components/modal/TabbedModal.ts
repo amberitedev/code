@@ -6,6 +6,7 @@ import ChevronRightIcon from '@modrinth/assets/icons/chevron-right.svg?view'
 import PanelLeftCloseIcon from '@modrinth/assets/icons/panel-left-close.svg?view'
 import PanelLeftOpenIcon from '@modrinth/assets/icons/panel-left-open.svg?view'
 import RightArrowIcon from '@modrinth/assets/icons/right-arrow.svg?view'
+import SearchIcon from '@modrinth/assets/icons/search.svg?view'
 import XIcon from '@modrinth/assets/icons/x.svg?view'
 import * as Effect from 'effect/Effect'
 import * as Queue from 'effect/Queue'
@@ -18,6 +19,8 @@ import { defineMessages } from '../../composables/i18n.ts'
 import { IconSchema } from '../../icons/Icon.ts'
 import { I18n } from '../../providers/i18n.ts'
 import { commonMessages } from '../../utils/common-messages.ts'
+import { forgivingSearch } from '../../utils/forgiving-search.ts'
+import { Input } from '../base/inputs/Input.ts'
 import { Tooltip } from '../floating/Tooltip.ts'
 import { NewModal } from './NewModal.ts'
 import { ScrollFadesMount } from './scroll-fades.ts'
@@ -40,6 +43,17 @@ export const TabbedModalTab = Schema.Struct({
 })
 export type TabbedModalTab = typeof TabbedModalTab.Type
 
+/** Something on one of the tabs that the sidebar's search finds. */
+export const TabbedModalSearchEntry = Schema.Struct({
+	id: Schema.String,
+	tab: Schema.String,
+	title: Schema.String,
+	description: Schema.optional(Schema.String),
+	/** Other names people look for it by. */
+	keywords: Schema.optional(Schema.Array(Schema.String)),
+})
+export type TabbedModalSearchEntry = typeof TabbedModalSearchEntry.Type
+
 const Message = UiSchema.TaggedEnum({
 	Hid: {},
 	AfterHid: {},
@@ -49,19 +63,24 @@ const Message = UiSchema.TaggedEnum({
 	ChangedOpen: { open: Schema.Boolean },
 	ToggledRail: {},
 	Resized: { width: Schema.Number },
+	TypedSearch: { query: Schema.String },
+	MovedResult: { to: Schema.Number },
+	PickedResult: { tab: Schema.String, id: Schema.String },
 })
 
 export const TabbedModalEvents = UiSchema.TaggedEnum({
 	/** The user asked to close it. The parent sets `open` false. */
 	Hide: {},
 	AfterHide: {},
-	/** The user picked a tab. The parent sets `selected`. */
-	Selected: { value: Schema.String },
+	/** The user picked a tab, or the search result `found` on it. The parent sets `selected`. */
+	Selected: { value: Schema.String, found: Schema.optional(Schema.String) },
 })
 
 const MAX_WIDTH = '1200px'
 const MOBILE_MAX_WIDTH = 640
 const RAIL_MAX_WIDTH = 900
+const RESULTS_ID = 'tabbed-modal-results'
+const resultId = (index: number) => `tabbed-modal-result-${index}`
 
 // The window's width now and whenever it changes, for the layout.
 export const ViewportWidth = Mount.makeStream('TabbedModalViewportWidth', { args: {} }, () =>
@@ -131,6 +150,7 @@ const RAIL_TRANSITION = 'duration-200 ease-out motion-reduce:transition-none'
  * The old `TabbedModal`: tabs in a sidebar beside the selected one's `content`, a rail of icons at
  * 900px or narrower (with no `footer`), and on a phone a list that opens each tab on its own page.
  * The parent owns `open` and `selected`; `hasFooter` and `hasBreadcrumb` say those slots are filled.
+ * `search` adds a field over the tabs, whose results take the tabs' place while it has text.
  */
 export const TabbedModal = Html.component({
 	name: 'TabbedModal',
@@ -148,24 +168,35 @@ export const TabbedModal = Html.component({
 		fillsHeight: Schema.optional(Schema.Boolean),
 		/** Keeps it open while something in it must finish. */
 		disableClose: Schema.optional(Schema.Boolean),
+		/** The rail has no room for it, so it goes with a `footer`. */
+		search: Schema.optional(
+			Schema.Struct({
+				placeholder: Schema.String,
+				noResults: Schema.String,
+				entries: Schema.Array(TabbedModalSearchEntry),
+			}),
+		),
 	}),
 	model: Schema.Struct({
 		width: Schema.NullOr(Schema.Number),
 		railExpanded: Schema.Boolean,
 		detail: Schema.Boolean,
+		query: Schema.String,
+		/** The result Enter picks. */
+		activeResult: Schema.Number,
 	}),
 	message: Message,
 	events: TabbedModalEvents,
 	reads: { intl: I18n },
 	slots: ['content', 'footer', 'breadcrumb'],
 }).make({
-	init: () => ({ width: null, railExpanded: false, detail: false }),
+	init: () => ({ width: null, railExpanded: false, detail: false, query: '', activeResult: 0 }),
 	subscriptions: ({ props }) => [
 		Subscription.make('open', props.open, (open) => Stream.make(Message.ChangedOpen({ open }))),
 	],
 	update: {
 		Hid: ($) => $.emit(TabbedModalEvents.Hide()),
-		AfterHid: ($) => $.evolve({ detail: false }).emit(TabbedModalEvents.AfterHide()),
+		AfterHid: ($) => $.evolve({ detail: false, query: '' }).emit(TabbedModalEvents.AfterHide()),
 		ClickedTab: ($, { value }) =>
 			$.evolve({ detail: true }).emit(TabbedModalEvents.Selected({ value })),
 		ClickedBack: ($) => $.evolve({ detail: false }),
@@ -176,6 +207,12 @@ export const TabbedModal = Html.component({
 			$.model.detail ? $.evolve({ detail: false }) : $.emit(TabbedModalEvents.Hide()),
 		ToggledRail: ($) => $.evolve({ railExpanded: (expanded) => !expanded }),
 		Resized: ($, { width }) => $.evolve({ width }),
+		TypedSearch: ($, { query }) => $.evolve({ query, activeResult: 0 }),
+		MovedResult: ($, { to }) => $.evolve({ activeResult: to }),
+		PickedResult: ($, { tab, id }) =>
+			$.evolve({ detail: true, query: '' }).emit(
+				TabbedModalEvents.Selected({ value: tab, found: id }),
+			),
 	},
 	view: (h, model) => {
 		const intl = h.reads.intl
@@ -188,6 +225,7 @@ export const TabbedModal = Html.component({
 			hasBreadcrumb = false,
 			fillsHeight = false,
 			disableClose = false,
+			search,
 		} = h.props
 		const { width, railExpanded } = model
 		const layout =
@@ -394,6 +432,94 @@ export const TabbedModal = Html.component({
 			)
 		}
 
+		const tabOf = (value: string) => tabs.find((tab) => tab.value === value)
+		const searching = search !== undefined && model.query.trim() !== ''
+		const results = searching
+			? forgivingSearch(
+					search.entries.map((entry) => ({ ...entry, place: tabOf(entry.tab)?.label })),
+					model.query,
+				)
+			: []
+		const active = Math.min(model.activeResult, results.length - 1)
+		const pick = ({ tab, id }: TabbedModalSearchEntry) => Message.PickedResult({ tab, id })
+		const searchField =
+			search !== undefined &&
+			!rail &&
+			Input(h, {
+				key: 'search',
+				type: 'search',
+				icon: SearchIcon,
+				value: model.query,
+				placeholder: search.placeholder,
+				autocomplete: 'off',
+				wrapperClass: 'mb-3 w-full shrink-0',
+				inputAttrs: {
+					'aria-label': search.placeholder,
+					role: 'combobox',
+					'aria-expanded': searching ? 'true' : 'false',
+					'aria-controls': searching ? RESULTS_ID : undefined,
+					'aria-activedescendant': active >= 0 ? resultId(active) : undefined,
+				},
+				onInput: (value) => Message.TypedSearch({ query: String(value ?? '') }),
+				input: (input) =>
+					input.on(
+						'keydown',
+						({ key }) => {
+							const result = results[active]
+							if (key === 'Escape' && model.query !== '') return Message.TypedSearch({ query: '' })
+							if (result === undefined) return undefined
+							if (key === 'Enter') return pick(result)
+							if (key === 'ArrowDown')
+								return Message.MovedResult({ to: (active + 1) % results.length })
+							if (key === 'ArrowUp')
+								return Message.MovedResult({ to: (active || results.length) - 1 })
+							return undefined
+						},
+						{ preventDefault: true },
+					),
+			})
+		const resultList = () =>
+			h.div
+				.attrs({ id: RESULTS_ID, role: 'listbox', 'aria-label': search?.placeholder })
+				.class(
+					'tabbed-modal-scrollbar -mr-3 flex h-full flex-col gap-1 overflow-y-auto overscroll-contain pr-3 pb-4',
+				)
+				.onMount(ScrollFadesMount({ selected: resultId(active) }))
+				.children(
+					results.length === 0 &&
+						h.p.class('m-0 px-4 py-2 text-sm text-secondary').children(search?.noResults),
+					results.map((result, index) => {
+						const tab = tabOf(result.tab)
+						return h.button
+							.key(`${result.tab}-${result.id}`)
+							.attrs({
+								type: 'button',
+								id: resultId(index),
+								role: 'option',
+								tabindex: '-1',
+								'aria-selected': index === active ? 'true' : 'false',
+							})
+							.class(
+								'flex shrink-0 cursor-pointer flex-col gap-0.5 rounded-lg border-none px-4 py-2 text-left hover:bg-surface-4',
+								index === active ? 'bg-surface-4' : 'bg-transparent',
+							)
+							.on('click', pick(result))
+							.children(
+								h.span
+									.class('text-base leading-5 font-semibold text-contrast')
+									.children(result.title),
+								tab !== undefined &&
+									tab.label !== result.title &&
+									h.span
+										.class('flex items-center gap-1.5 text-sm leading-5 text-secondary')
+										.children(
+											tab.icon(h).class('size-3.5 shrink-0').attr('aria-hidden', 'true'),
+											tab.label,
+										),
+							)
+					}),
+				)
+
 		const tabList = () =>
 			mobile
 				? h.nav
@@ -546,11 +672,12 @@ export const TabbedModal = Html.component({
 											}),
 											h.div.attr('aria-hidden', 'true').class(...dividerClass),
 										),
+									searchField,
 									h.div
 										.class('group relative min-h-0 flex-1')
 										.children(
 											h.div.class(FADES.sidebarTop),
-											tabList(),
+											searching ? resultList() : tabList(),
 											h.div
 												.attr('aria-hidden', 'true')
 												.class(rail ? FADES.railDivider : FADES.sidebarDivider),

@@ -648,8 +648,8 @@ export const LibraryNoDeps = Html.component({
 				Notifications,
 				NotificationChange.Added({
 					notification: {
-						title: $.reads.intl.formatMessage(messages.hiddenTitle),
-						text: $.reads.intl.formatMessage(messages.hiddenText),
+						title: $.reads.intl.formatMessage(messages.archivedTitle),
+						text: $.reads.intl.formatMessage(messages.archivedText),
 						type: 'success',
 					},
 				}),

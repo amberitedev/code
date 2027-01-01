@@ -12,8 +12,10 @@ import { ScrollFade } from '@amberite/ui/components/base/ScrollFade'
 import { SegmentedControl } from '@amberite/ui/components/base/SegmentedControl'
 import { Table } from '@amberite/ui/components/base/Table'
 import { defineMessages } from '@amberite/ui/composables/i18n'
+import { SettingsCard, SettingsRow } from '@amberite/ui/layouts/shared/settings/SettingsRows'
 import { I18n } from '@amberite/ui/providers/i18n'
 import { NotificationChange, Notifications } from '@amberite/ui/providers/notifications'
+import { commonSettingsMessages } from '@amberite/ui/utils/common-messages'
 import SpinnerIcon from '@modrinth/assets/icons/spinner.svg?view'
 import * as Effect from 'effect/Effect'
 import * as Layer from 'effect/Layer'
@@ -26,7 +28,7 @@ import { Html } from 'effect/ui/html'
 import { nameOf } from '@amberite/ui/utils/names'
 import { ActOnFriend } from '../sharing/components/FriendsList.ts'
 
-const messages = defineMessages({
+export const socialMessages = defineMessages({
 	friendRequestsTitle: {
 		id: 'settings.social.friend-requests.title',
 		defaultMessage: 'Friend requests',
@@ -212,8 +214,8 @@ export const SocialTabNoDeps = Html.component({
 				Notifications,
 				NotificationChange.Added({
 					notification: {
-						title: $.reads.intl.formatMessage(messages.saveError),
-						text: $.reads.intl.formatMessage(messages.saveErrorDescription),
+						title: $.reads.intl.formatMessage(socialMessages.saveError),
+						text: $.reads.intl.formatMessage(socialMessages.saveErrorDescription),
 						type: 'warning',
 					},
 				}),
@@ -232,8 +234,8 @@ export const SocialTabNoDeps = Html.component({
 				Notifications,
 				NotificationChange.Added({
 					notification: {
-						title: $.reads.intl.formatMessage(messages.unblockError),
-						text: $.reads.intl.formatMessage(messages.unblockErrorDescription),
+						title: $.reads.intl.formatMessage(socialMessages.unblockError),
+						text: $.reads.intl.formatMessage(socialMessages.unblockErrorDescription),
 						type: 'error',
 					},
 				}),
@@ -246,28 +248,31 @@ export const SocialTabNoDeps = Html.component({
 		const preferences = AsyncResult.isSuccess(saved) ? { ...saved.value, ...model.picked } : null
 		const saving = h.isRunning(SetSocialPreferences)
 		const locked = saving
-			? messages.saving
+			? socialMessages.saving
 			: preferences !== null
 				? undefined
 				: AsyncResult.isFailure(saved)
-					? messages.unavailable
-					: messages.loading
+					? socialMessages.unavailable
+					: socialMessages.loading
 		const names = {
-			everyone: messages.everyone,
-			mutual: messages.friendsOfFriends,
-			friends: messages.friends,
-			none: messages.noOne,
+			everyone: socialMessages.everyone,
+			mutual: socialMessages.friendsOfFriends,
+			friends: socialMessages.friends,
+			none: socialMessages.noOne,
 		}
 		const choice = <T extends FriendPrivacy | InvitePrivacy | ActivityPrivacy>(
+			id: string,
 			title: string,
 			description: string,
 			values: ReadonlyArray<T>,
 			value: T | undefined,
 			onSelect: (value: T) => typeof Message.Type,
 		) =>
-			h.div.class('flex flex-col gap-2.5').children(
-				h.h2.class('m-0 text-lg font-semibold text-contrast').children(title),
-				SegmentedControl(h, {
+			SettingsRow(h, {
+				id,
+				title,
+				description,
+				control: SegmentedControl(h, {
 					key: title,
 					label: title,
 					items: values.map((each) => ({
@@ -279,8 +284,7 @@ export const SocialTabNoDeps = Html.component({
 					value: value ?? null,
 					onSelect,
 				}),
-				h.p.class('m-0 text-secondary').children(description),
-			)
+			})
 		// The friends list never fails. Before its first read it is empty, and only `connection` says so.
 		const friends = AsyncResult.getOrElse(h.queries.friends, () => null)
 		const blocked = friends?.blocked ?? []
@@ -291,106 +295,129 @@ export const SocialTabNoDeps = Html.component({
 						.class('flex items-center gap-2')
 						.children(
 							SpinnerIcon(h).class('size-5').attr('aria-hidden', 'true'),
-							t(messages.loadingBlocked),
+							t(socialMessages.loadingBlocked),
 						)
-				: h.span.children(t(connection === 'online' ? messages.noBlocked : messages.loadError))
-		return h.div.class('flex flex-col gap-8').children(
-			h.section.class('flex flex-col gap-6').children(
-				choice(
-					t(messages.friendRequestsTitle),
-					t(messages.friendRequestsDescription),
-					['everyone', 'mutual', 'none'],
-					preferences?.friendPrivacy,
-					(friendPrivacy) => Message.Picked({ social: { friendPrivacy } }),
-				),
-				choice(
-					t(messages.activityTitle),
-					t(messages.activityDescription),
-					['friends', 'none'],
-					preferences?.activityPrivacy,
-					(activityPrivacy) => Message.Picked({ social: { activityPrivacy } }),
-				),
-				choice(
-					t(messages.invitesTitle),
-					t(messages.invitesDescription),
-					['everyone', 'friends', 'none'],
-					preferences?.sharedInstancesPrivacy,
-					(sharedInstancesPrivacy) => Message.Picked({ social: { sharedInstancesPrivacy } }),
-				),
-			),
-			h.section.class('flex flex-col gap-4').children(
-				h.div
-					.class('flex flex-col gap-1')
-					.children(
-						h.h2
-							.class('m-0 text-lg font-semibold text-contrast')
-							.children(t(messages.blockedTitle)),
-						h.p.class('m-0 text-secondary').children(t(messages.blockedDescription)),
-						h.ul
-							.class('m-0 flex list-disc flex-col gap-1 pl-5 text-secondary')
-							.children(
-								h.li.children(t(messages.friendRequestsRestriction)),
-								h.li.children(t(messages.sharedInstancesRestriction)),
-							),
+				: h.span.children(
+						t(connection === 'online' ? socialMessages.noBlocked : socialMessages.loadError),
+					)
+		return h.div.class('flex flex-col gap-6').children(
+			SettingsCard(h, {
+				title: t(commonSettingsMessages.social),
+				children: [
+					choice(
+						'friend-requests',
+						t(socialMessages.friendRequestsTitle),
+						t(socialMessages.friendRequestsDescription),
+						['everyone', 'mutual', 'none'],
+						preferences?.friendPrivacy,
+						(friendPrivacy) => Message.Picked({ social: { friendPrivacy } }),
 					),
-				h.div.class('card-surface overflow-hidden bg-transparent shadow-none').children(
-					ScrollFade(h, {
-						maxHeight: '20.5rem',
-						size: '0.75rem',
-						content: Table(h, {
-							noShadow: true,
-							noFrame: true,
-							columns: [
-								{ key: 'user', label: t(messages.userColumn) },
-								{ key: 'actions', label: t(messages.actionsColumn), align: 'right', width: '8rem' },
-							],
-							data: blocked,
-							rowKey: 'userId',
-							emptyState: [
-								h.div
-									.class('flex h-40 items-center justify-center px-4 text-center text-secondary')
-									.children(noRows),
-							],
-							cells: {
-								user: ({ row }) => [
-									h.div.class('flex min-w-0 items-center gap-3').children(
-										Avatar(h, {
-											key: `blocked-${row.userId}`,
-											props: {
-												src: row.avatarUrl,
-												alt: t(messages.userAvatar, { username: row.username }),
-												tintBy: row.username,
-												size: '32px',
-												circle: true,
-												noShadow: true,
-											},
-										}),
+					choice(
+						'activity-status',
+						t(socialMessages.activityTitle),
+						t(socialMessages.activityDescription),
+						['friends', 'none'],
+						preferences?.activityPrivacy,
+						(activityPrivacy) => Message.Picked({ social: { activityPrivacy } }),
+					),
+					choice(
+						'shared-instance-invites',
+						t(socialMessages.invitesTitle),
+						t(socialMessages.invitesDescription),
+						['everyone', 'friends', 'none'],
+						preferences?.sharedInstancesPrivacy,
+						(sharedInstancesPrivacy) => Message.Picked({ social: { sharedInstancesPrivacy } }),
+					),
+				],
+			}),
+			SettingsCard(h, {
+				children: SettingsRow(h, {
+					id: 'blocked-users',
+					title: t(socialMessages.blockedTitle),
+					description: [
+						h.p.class('m-0').children(t(socialMessages.blockedDescription)),
+						h.ul
+							.class('m-0 flex list-disc flex-col pl-5')
+							.children(
+								h.li.children(t(socialMessages.friendRequestsRestriction)),
+								h.li.children(t(socialMessages.sharedInstancesRestriction)),
+							),
+					],
+					children: h.div
+						.class('card-surface overflow-hidden border-surface-5 bg-transparent shadow-none')
+						.children(
+							ScrollFade(h, {
+								maxHeight: '20.5rem',
+								size: '0.75rem',
+								content: Table(h, {
+									noShadow: true,
+									noFrame: true,
+									columns: [
+										{ key: 'user', label: t(socialMessages.userColumn) },
+										{
+											key: 'actions',
+											label: t(socialMessages.actionsColumn),
+											align: 'right',
+											width: '8rem',
+										},
+									],
+									data: blocked,
+									rowKey: 'userId',
+									emptyState: [
 										h.div
-											.class('flex min-w-0 flex-col')
-											.children(
-												h.span.class('truncate font-semibold text-contrast').children(nameOf(row)),
-												row.displayName !== null &&
-													h.span.class('truncate text-sm text-secondary').children(row.username),
+											.class(
+												'flex h-20 items-center justify-center px-4 text-center text-secondary',
+											)
+											.children(noRows),
+									],
+									cells: {
+										user: ({ row }) => [
+											h.div.class('flex min-w-0 items-center gap-3').children(
+												Avatar(h, {
+													key: `blocked-${row.userId}`,
+													props: {
+														src: row.avatarUrl,
+														alt: t(socialMessages.userAvatar, { username: row.username }),
+														tintBy: row.username,
+														size: '32px',
+														circle: true,
+														noShadow: true,
+													},
+												}),
+												h.div
+													.class('flex min-w-0 flex-col')
+													.children(
+														h.span
+															.class('truncate font-semibold text-contrast')
+															.children(nameOf(row)),
+														row.displayName !== null &&
+															h.span
+																.class('truncate text-sm text-secondary')
+																.children(row.username),
+													),
 											),
-									),
-								],
-								actions: ({ row }) => [
-									h.div.class('flex justify-end').children(
-										Button(h, { disabled: model.unblocking !== null })
-											.attr('aria-label', t(messages.unblockUser, { username: row.username }))
-											.on('click', Message.ClickedUnblock({ userId: row.userId }))
-											.children(
-												model.unblocking === row.userId &&
-													SpinnerIcon(h).attr('aria-hidden', 'true'),
-												t(messages.unblock),
+										],
+										actions: ({ row }) => [
+											h.div.class('flex justify-end').children(
+												Button(h, { disabled: model.unblocking !== null })
+													.attr(
+														'aria-label',
+														t(socialMessages.unblockUser, { username: row.username }),
+													)
+													.on('click', Message.ClickedUnblock({ userId: row.userId }))
+													.children(
+														model.unblocking === row.userId &&
+															SpinnerIcon(h).attr('aria-hidden', 'true'),
+														t(socialMessages.unblock),
+													),
 											),
-									),
-								],
-							},
-						}),
-					}),
-				),
-			),
+										],
+									},
+								}),
+							}),
+						),
+				}),
+			}),
 		)
 	},
 })

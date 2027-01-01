@@ -315,8 +315,8 @@ it.effect('says where a hidden instance went', () =>
 				Notifications,
 				NotificationChange.Added({
 					notification: {
-						title: 'Hidden from library',
-						text: 'You can show it again in Settings > Behavior.',
+						title: 'Instance archived',
+						text: 'You can find it in Settings > Archived.',
 						type: 'success',
 					},
 				}),

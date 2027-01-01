@@ -10,6 +10,7 @@ import { Button } from '@amberite/ui/components/base/buttons/Button'
 import { SplitButton } from '@amberite/ui/components/base/buttons/SplitButton'
 import { NewModal } from '@amberite/ui/components/modal/NewModal'
 import { defineMessages } from '@amberite/ui/composables/i18n'
+import { SettingsRow } from '@amberite/ui/layouts/shared/settings/SettingsRows'
 import { I18n } from '@amberite/ui/providers/i18n'
 import { NotificationChange, Notifications } from '@amberite/ui/providers/notifications'
 import { commonMessages } from '@amberite/ui/utils/common-messages'
@@ -30,7 +31,7 @@ import { Html } from 'effect/ui/html'
 
 import { RestartApp } from '../shell/app-update.ts'
 
-const messages = defineMessages({
+export const appDirectoryMessages = defineMessages({
 	title: {
 		id: 'app.settings.resource-management.app-directory.title',
 		defaultMessage: 'App directory',
@@ -298,8 +299,8 @@ export const AppDirectoryNoDeps = Html.component({
 				Notifications,
 				NotificationChange.Added({
 					notification: {
-						title: $.reads.intl.formatMessage(messages.pathCopied),
-						text: $.reads.intl.formatMessage(messages.pathCopiedText),
+						title: $.reads.intl.formatMessage(appDirectoryMessages.pathCopied),
+						text: $.reads.intl.formatMessage(appDirectoryMessages.pathCopiedText),
 						type: 'success',
 					},
 				}),
@@ -309,7 +310,7 @@ export const AppDirectoryNoDeps = Html.component({
 				Notifications,
 				NotificationChange.Added({
 					notification: {
-						title: $.reads.intl.formatMessage(messages.pathCopyFailed),
+						title: $.reads.intl.formatMessage(appDirectoryMessages.pathCopyFailed),
 						text: reason,
 						type: 'error',
 					},
@@ -328,9 +329,9 @@ export const AppDirectoryNoDeps = Html.component({
 		Hid: ($) => $.evolve({ changing: false, moveOptions: false }),
 		ClickedBrowse: ($) =>
 			$.run(
-				PickDirectory.make({ title: $.reads.intl.formatMessage(messages.pickerTitle) }).pipe(
-					Command.map((path) => Message.Picked({ path })),
-				),
+				PickDirectory.make({
+					title: $.reads.intl.formatMessage(appDirectoryMessages.pickerTitle),
+				}).pipe(Command.map((path) => Message.Picked({ path }))),
 			),
 		Picked: ($, { path }) =>
 			path === null ? $.model : $.evolve({ target: { _tag: 'Folder', path } }),
@@ -385,10 +386,10 @@ export const AppDirectoryNoDeps = Html.component({
 		const canMove = target !== null && !playing && problem !== 'same' && problem !== 'nested'
 		const openLabel =
 			platform === 'windows'
-				? messages.openInExplorer
+				? appDirectoryMessages.openInExplorer
 				: platform === 'macos'
-					? messages.openInFinder
-					: messages.openFolder
+					? appDirectoryMessages.openInFinder
+					: appDirectoryMessages.openFolder
 		const currentPath =
 			directory !== null &&
 			Button(h, { size: 'lg' })
@@ -402,153 +403,156 @@ export const AppDirectoryNoDeps = Html.component({
 				)
 		const change = Button(h, { disabled: directory === null || busy })
 			.on('click', Message.ClickedChange())
-			.children(FolderSearchIcon(h).attr('aria-hidden', 'true'), t(messages.change))
+			.children(FolderSearchIcon(h).attr('aria-hidden', 'true'), t(appDirectoryMessages.change))
 		const note = (text: string, color: string) =>
 			h.p.key(text).class('m-0 text-sm', color).children(text)
-		return h.section
-			.attr('aria-labelledby', 'app-directory-title')
-			.class('flex flex-col gap-2.5')
-			.children(
-				h.div
-					.class('flex flex-col gap-1')
-					.children(
-						h.h2
-							.id('app-directory-title')
-							.class('m-0 text-lg font-semibold text-contrast')
-							.children(t(messages.title)),
-						h.p.class('m-0 text-secondary').children(t(messages.description)),
-					),
-				h.div.class('card-surface flex flex-col gap-3 border-surface-5 p-4 shadow-none').children(
+		return h.div.children(
+			SettingsRow(h, {
+				id: 'app-directory',
+				title: t(appDirectoryMessages.title),
+				description: t(appDirectoryMessages.description),
+				control: h.div.class('flex flex-wrap gap-2').children(
+					Button(h, { disabled: directory === null })
+						.on('click', Message.ClickedOpenFolder())
+						.children(FolderOpenIcon(h).attr('aria-hidden', 'true'), t(openLabel)),
+					isDefault
+						? change
+						: SplitButton(h, {
+								key: 'change',
+								primary: change,
+								menuLabel: t(appDirectoryMessages.moreChangeOptions),
+								disabled: busy,
+								open: model.changeOptions,
+								onOpenChange: (open) => Message.ToggledChangeOptions({ open }),
+								options: [
+									{
+										id: 'change-to-default',
+										label: t(appDirectoryMessages.changeToDefault),
+										icon: UndoIcon,
+										onPick: Message.ClickedDefault(),
+									},
+								],
+							}),
+				),
+				children: [
 					currentPath,
 					directory !== null &&
 						directory.movingTo !== null &&
 						Admonition(h, {
 							type: 'warning',
-							body: t(messages.pending, { path: directory.movingTo }),
+							body: t(appDirectoryMessages.pending, { path: directory.movingTo }),
 							actions: [
 								h.div
 									.class('flex flex-wrap gap-2')
 									.children(
 										Button(h, { disabled: busy })
 											.on('click', Message.ClickedCancelMove())
-											.children(XIcon(h).attr('aria-hidden', 'true'), t(messages.cancelMove)),
+											.children(
+												XIcon(h).attr('aria-hidden', 'true'),
+												t(appDirectoryMessages.cancelMove),
+											),
 										Button(h, { type: 'colored', color: 'red', disabled: busy })
 											.on('click', Message.ClickedRestart())
-											.children(RefreshCwIcon(h).attr('aria-hidden', 'true'), t(messages.moveNow)),
+											.children(
+												RefreshCwIcon(h).attr('aria-hidden', 'true'),
+												t(appDirectoryMessages.moveNow),
+											),
 									),
 							],
 						}).class('shadow-none'),
-					h.div.class('flex flex-wrap gap-2').children(
-						Button(h, { disabled: directory === null })
-							.on('click', Message.ClickedOpenFolder())
-							.children(FolderOpenIcon(h).attr('aria-hidden', 'true'), t(openLabel)),
-						isDefault
-							? change
-							: SplitButton(h, {
-									key: 'change',
-									primary: change,
-									menuLabel: t(messages.moreChangeOptions),
-									disabled: busy,
-									open: model.changeOptions,
-									onOpenChange: (open) => Message.ToggledChangeOptions({ open }),
-									options: [
-										{
-											id: 'change-to-default',
-											label: t(messages.changeToDefault),
-											icon: UndoIcon,
-											onPick: Message.ClickedDefault(),
-										},
-									],
-								}),
-					),
-				),
-				NewModal(h, {
-					key: 'change-directory',
-					props: {
-						open: model.changing,
-						header: t(messages.header),
-						fade: 'danger',
-						maxWidth: '560px',
-						hasActions: true,
-					},
-					onEmit: { Hide: () => Message.Hid(), AfterHide: () => undefined },
-					slots: {
-						body: h.div.class('flex flex-col gap-6').children(
-							Admonition(h, {
-								type: 'critical',
-								header: t(messages.warningHeader),
-								body: t(messages.warningBody),
-							}).class('shadow-none'),
-							h.div
-								.class('flex flex-col gap-2')
-								.children(
-									h.span.class('font-semibold text-contrast').children(t(messages.currentLabel)),
-									currentPath,
-								),
-							h.div.class('flex flex-col gap-2').children(
-								h.span.class('font-semibold text-contrast').children(t(messages.newLabel)),
-								Button(h, { size: 'lg', disabled: target?._tag === 'Default' })
-									.class('w-full !justify-between text-left')
-									.on('click', Message.ClickedBrowse())
-									.children(
-										h.span
-											.class(
-												'min-w-0 truncate font-semibold',
-												target === null ? 'text-secondary' : 'text-primary',
-											)
-											.attr('title', target?._tag === 'Folder' ? target.path : undefined)
-											.children(
-												target === null
-													? t(messages.choose)
-													: target._tag === 'Folder'
-														? target.path
-														: t(messages.changeToDefault),
-											),
-										FolderSearchIcon(h)
-											.class('size-5 shrink-0 text-secondary')
-											.attr('aria-hidden', 'true'),
-									),
-								h.div
-									.class('flex flex-col gap-1 empty:hidden')
-									.attr('aria-live', 'polite')
-									.children(
-										playing && note(t(messages.instancesRunning), 'text-red'),
-										problem === 'nested' && note(t(messages.nested), 'text-red'),
-										problem === 'driveRoot' && note(t(messages.driveRoot), 'text-orange'),
-									),
+				],
+			}),
+			NewModal(h, {
+				key: 'change-directory',
+				props: {
+					open: model.changing,
+					header: t(appDirectoryMessages.header),
+					fade: 'danger',
+					maxWidth: '560px',
+					hasActions: true,
+				},
+				onEmit: { Hide: () => Message.Hid(), AfterHide: () => undefined },
+				slots: {
+					body: h.div.class('flex flex-col gap-6').children(
+						Admonition(h, {
+							type: 'critical',
+							header: t(appDirectoryMessages.warningHeader),
+							body: t(appDirectoryMessages.warningBody),
+						}).class('shadow-none'),
+						h.div
+							.class('flex flex-col gap-2')
+							.children(
+								h.span
+									.class('font-semibold text-contrast')
+									.children(t(appDirectoryMessages.currentLabel)),
+								currentPath,
 							),
+						h.div.class('flex flex-col gap-2').children(
+							h.span
+								.class('font-semibold text-contrast')
+								.children(t(appDirectoryMessages.newLabel)),
+							Button(h, { size: 'lg', disabled: target?._tag === 'Default' })
+								.class('w-full !justify-between text-left')
+								.on('click', Message.ClickedBrowse())
+								.children(
+									h.span
+										.class(
+											'min-w-0 truncate font-semibold',
+											target === null ? 'text-secondary' : 'text-primary',
+										)
+										.attr('title', target?._tag === 'Folder' ? target.path : undefined)
+										.children(
+											target === null
+												? t(appDirectoryMessages.choose)
+												: target._tag === 'Folder'
+													? target.path
+													: t(appDirectoryMessages.changeToDefault),
+										),
+									FolderSearchIcon(h)
+										.class('size-5 shrink-0 text-secondary')
+										.attr('aria-hidden', 'true'),
+								),
+							h.div
+								.class('flex flex-col gap-1 empty:hidden')
+								.attr('aria-live', 'polite')
+								.children(
+									playing && note(t(appDirectoryMessages.instancesRunning), 'text-red'),
+									problem === 'nested' && note(t(appDirectoryMessages.nested), 'text-red'),
+									problem === 'driveRoot' && note(t(appDirectoryMessages.driveRoot), 'text-orange'),
+								),
 						),
-						actions: h.div.class('flex justify-end gap-2').children(
-							Button(h)
-								.on('click', Message.Hid())
-								.children(XIcon(h).attr('aria-hidden', 'true'), t(commonMessages.cancelButton)),
-							SplitButton(h, {
-								key: 'move',
-								type: 'colored',
-								color: 'red',
-								disabled: !canMove,
-								primary: Button(h, { type: 'colored', color: 'red', disabled: !canMove })
-									.on('click', Message.ClickedMove({ restart: true }))
-									.children(
-										RefreshCwIcon(h).attr('aria-hidden', 'true'),
-										t(messages.moveAndRestart),
-									),
-								menuLabel: t(messages.moreMoveOptions),
-								open: model.moveOptions,
-								onOpenChange: (open) => Message.ToggledMoveOptions({ open }),
-								options: [
-									{
-										id: 'move-later',
-										label: t(messages.moveLater),
-										icon: ClockIcon,
-										onPick: Message.ClickedMove({ restart: false }),
-									},
-								],
-							}),
-						),
-					},
-				}),
-			)
+					),
+					actions: h.div.class('flex justify-end gap-2').children(
+						Button(h)
+							.on('click', Message.Hid())
+							.children(XIcon(h).attr('aria-hidden', 'true'), t(commonMessages.cancelButton)),
+						SplitButton(h, {
+							key: 'move',
+							type: 'colored',
+							color: 'red',
+							disabled: !canMove,
+							primary: Button(h, { type: 'colored', color: 'red', disabled: !canMove })
+								.on('click', Message.ClickedMove({ restart: true }))
+								.children(
+									RefreshCwIcon(h).attr('aria-hidden', 'true'),
+									t(appDirectoryMessages.moveAndRestart),
+								),
+							menuLabel: t(appDirectoryMessages.moreMoveOptions),
+							open: model.moveOptions,
+							onOpenChange: (open) => Message.ToggledMoveOptions({ open }),
+							options: [
+								{
+									id: 'move-later',
+									label: t(appDirectoryMessages.moveLater),
+									icon: ClockIcon,
+									onPick: Message.ClickedMove({ restart: false }),
+								},
+							],
+						}),
+					),
+				},
+			}),
+		)
 	},
 })
 

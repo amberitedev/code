@@ -1,14 +1,10 @@
 import type { ClientSettings, SharedSettings } from '@amberite/contracts/settings'
 import { Slider } from '@amberite/ui/components/base/Slider'
-import { Toggle } from '@amberite/ui/components/base/Toggle'
+import { Accordion } from '@amberite/ui/components/base/Accordion'
 import { Button } from '@amberite/ui/components/base/buttons/Button'
 import { Input } from '@amberite/ui/components/base/inputs/Input'
 import { defineMessages, type VIntl } from '@amberite/ui/composables/i18n'
-import {
-	SettingsFieldRow,
-	SettingsSection,
-	SettingsToggleRow,
-} from '@amberite/ui/layouts/shared/settings/SettingsRows'
+import { SettingsCard, SettingsRow } from '@amberite/ui/layouts/shared/settings/SettingsRows'
 import DownloadIcon from '@modrinth/assets/icons/download.svg?view'
 import FolderOpenIcon from '@modrinth/assets/icons/folder-open.svg?view'
 import LoaderCircleIcon from '@modrinth/assets/icons/loader-circle.svg?view'
@@ -22,6 +18,7 @@ import { AppCache } from './AppCache.ts'
 import { AppDirectory } from './AppDirectory.ts'
 import { ContentStorage } from './ContentStorage.ts'
 import { type Draft, SettingsMessage, type SlidingValues } from './message.ts'
+import { switchRow } from './switch-row.ts'
 
 export interface SystemContext {
 	readonly intl: VIntl
@@ -39,8 +36,7 @@ const setShared = (shared: SharedSettings, patch: Partial<SharedSettings>) =>
 const whole = (value: string | number | undefined) =>
 	typeof value === 'number' && Number.isFinite(value) ? Math.round(value) : undefined
 
-const privacyMessages = defineMessages({
-	telemetry: { id: 'app.settings.privacy.telemetry.title', defaultMessage: 'Telemetry' },
+export const privacyMessages = defineMessages({
 	enableTelemetry: {
 		id: 'app.settings.privacy.telemetry.enable.title',
 		defaultMessage: 'Enable telemetry',
@@ -61,33 +57,28 @@ const privacyMessages = defineMessages({
 	},
 })
 
-export const PrivacyTab = (h: Html.H<SettingsMessage>, { intl, client }: SystemContext) =>
-	h.div.children(
-		SettingsToggleRow(h, {
-			id: 'discord-rpc',
-			heading: 'h2',
-			title: intl.formatMessage(privacyMessages.discord),
-			description: intl.formatMessage(privacyMessages.discordDescription),
-			value: client.discordRpc,
-			onInput: (discordRpc) => setClient(client, { discordRpc }),
-		}),
-		SettingsSection(h, {
-			title: intl.formatMessage(privacyMessages.telemetry),
-			children: SettingsToggleRow(h, {
+/** What the App itself tells others. The account's own privacy is `SocialTab`'s. */
+export const AppPrivacy = (h: Html.H<SettingsMessage>, { intl, client }: SystemContext) =>
+	SettingsCard(h, {
+		children: [
+			switchRow(h, {
+				id: 'discord-rpc',
+				title: intl.formatMessage(privacyMessages.discord),
+				description: intl.formatMessage(privacyMessages.discordDescription),
+				value: client.discordRpc,
+				onInput: (discordRpc) => setClient(client, { discordRpc }),
+			}),
+			switchRow(h, {
 				id: 'telemetry',
 				title: intl.formatMessage(privacyMessages.enableTelemetry),
 				description: intl.formatMessage(privacyMessages.telemetryDescription),
 				value: client.telemetry,
 				onInput: (telemetry) => setClient(client, { telemetry }),
 			}),
-		}),
-	)
+		],
+	})
 
-const javaMessages = defineMessages({
-	javaInstallations: {
-		id: 'app.settings.tabs.java-installations',
-		defaultMessage: 'Java installations',
-	},
+export const javaMessages = defineMessages({
 	memory: {
 		id: 'app.settings.default-instance-options.memory-allocation.title',
 		defaultMessage: 'Memory allocation',
@@ -108,6 +99,11 @@ const javaMessages = defineMessages({
 		id: 'app.settings.default-instance-options.java-arguments.description',
 		defaultMessage: 'Arguments passed to Java when launching an instance.',
 	},
+	javaArgumentsInfo: {
+		id: 'app.settings.default-instance-options.java-arguments.info',
+		defaultMessage:
+			'Extra options for Java, separated by spaces, such as -Xss2M. Leave this empty unless a guide or a mod asks for one.',
+	},
 	environmentVariables: {
 		id: 'app.settings.default-instance-options.environment-variables.title',
 		defaultMessage: 'Environment variables',
@@ -119,6 +115,11 @@ const javaMessages = defineMessages({
 	environmentVariablesDescription: {
 		id: 'app.settings.default-instance-options.environment-variables.description',
 		defaultMessage: 'Environment variables set when launching an instance.',
+	},
+	environmentVariablesInfo: {
+		id: 'app.settings.default-instance-options.environment-variables.info',
+		defaultMessage:
+			'Written as NAME=value, separated by spaces. Leave this empty unless a guide or a mod asks for one.',
 	},
 })
 
@@ -134,6 +135,9 @@ export const parseEnvVars = (text: string) =>
 		const at = pair.indexOf('=')
 		return at > 0 ? [[pair.slice(0, at), pair.slice(at + 1)]] : []
 	})
+
+/** A text field at the end of its row, or under the row's text where that leaves no room. */
+const FIELD_WIDTH = 'w-[26rem] max-w-full'
 
 const draftInput = (
 	h: Html.H<SettingsMessage>,
@@ -156,91 +160,14 @@ const draftInput = (
 		value: text,
 		placeholder,
 		autocomplete: 'off',
-		wrapperClass: 'w-full',
+		wrapperClass: FIELD_WIDTH,
 		inputAttrs: { 'aria-label': label },
 		onInput: (value) => SettingsMessage.Typed({ field, value: String(value ?? '') }),
 		input: (input) => input.on('change', SettingsMessage.Committed({ field })),
 	})
 
-export const JavaAndMemoryTab = (
-	h: Html.H<SettingsMessage>,
-	{
-		intl,
-		shared,
-		unread,
-		drafts,
-		sliding,
-	}: {
-		readonly intl: VIntl
-		/** Null until they are read, with `unread` in their place. */
-		readonly shared: SharedSettings | null
-		readonly unread: View.Content<SettingsMessage>
-		readonly drafts: { readonly [Field in Draft]?: string | undefined }
-		readonly sliding: SlidingValues
-	},
-) => {
-	const m = javaMessages
-	return h.div.class('flex flex-col gap-6').children(
-		h.section
-			.class('flex flex-col gap-4')
-			.children(
-				h.h2
-					.class('m-0 text-xl font-semibold text-contrast')
-					.children(intl.formatMessage(m.javaInstallations)),
-				JavaInstallations(h, {}),
-			),
-		h.div
-			.class('flex flex-col gap-6 border-0 border-t border-solid border-surface-5 pt-6')
-			.children(
-				shared === null
-					? unread
-					: [
-							h.div.class('flex flex-col gap-2.5').children(
-								h.h2
-									.class('m-0 text-lg font-semibold text-contrast')
-									.children(intl.formatMessage(m.memory)),
-								MemorySlider(h, {
-									props: {
-										value: sliding.memory ?? shared.memory.maximum,
-										label: intl.formatMessage(m.memory),
-									},
-									onEmit: {
-										Slid: ({ value }) => SettingsMessage.Slid({ field: 'memory', value }),
-										Rested: ({ value }) => SettingsMessage.Rested({ field: 'memory', value }),
-									},
-								}),
-								h.p
-									.class('m-0 mt-1 leading-tight')
-									.children(intl.formatMessage(m.memoryDescription)),
-							),
-							SettingsFieldRow(h, {
-								title: intl.formatMessage(m.javaArguments),
-								description: intl.formatMessage(m.javaArgumentsDescription),
-								control: draftInput(h, {
-									field: 'jvmArgs',
-									id: 'java-args',
-									label: intl.formatMessage(m.javaArguments),
-									placeholder: intl.formatMessage(m.javaArgumentsPlaceholder),
-									text: drafts.jvmArgs ?? formatArgs(shared.jvmArgs),
-								}),
-							}),
-							SettingsFieldRow(h, {
-								title: intl.formatMessage(m.environmentVariables),
-								description: intl.formatMessage(m.environmentVariablesDescription),
-								control: draftInput(h, {
-									field: 'envVars',
-									id: 'env-vars',
-									label: intl.formatMessage(m.environmentVariables),
-									placeholder: intl.formatMessage(m.environmentVariablesPlaceholder),
-									text: drafts.envVars ?? formatEnvVars(shared.envVars),
-								}),
-							}),
-						],
-			),
-	)
-}
-
-const windowMessages = defineMessages({
+export const windowMessages = defineMessages({
+	window: { id: 'app.settings.tabs.window', defaultMessage: 'Window' },
 	fullscreen: {
 		id: 'app.settings.default-instance-options.fullscreen.title',
 		defaultMessage: 'Fullscreen',
@@ -269,66 +196,56 @@ const windowMessages = defineMessages({
 	},
 })
 
-export const WindowTab = (h: Html.H<SettingsMessage>, { intl, client }: SystemContext) => {
+const windowCard = (h: Html.H<SettingsMessage>, { intl, client }: SystemContext) => {
+	const t = intl.formatMessage
 	const m = windowMessages
 	const size = client.gameResolution
-	const row = (title: string, description: string, control: View.Content<SettingsMessage>) =>
-		h.div
-			.class('flex items-center justify-between gap-4')
-			.children(
-				h.div
-					.class('flex flex-col gap-1')
-					.children(
-						h.h2.class('m-0 text-lg font-semibold text-contrast').children(title),
-						h.p.class('m-0 leading-tight').children(description),
-					),
-				control,
-			)
-	const sizeInput = (key: 'width' | 'height', title: string, placeholder: string) =>
-		Input(h, {
+	const sizeRow = (
+		key: 'width' | 'height',
+		title: string,
+		description: string,
+		placeholder: string,
+	) =>
+		SettingsRow(h, {
 			id: key,
-			type: 'number',
-			min: 1,
-			max: 65535,
-			value: size[key],
-			placeholder,
-			disabled: client.forceFullscreen,
-			autocomplete: 'off',
-			// The width a browser gives a number field of its own.
-			wrapperClass: 'w-[250px] shrink-0',
-			inputAttrs: { 'aria-label': title },
-			onInput: (value) => {
-				const next = whole(value)
-				return next === undefined || next < 1 || next > 65535
-					? SettingsMessage.Done()
-					: setClient(client, { gameResolution: { ...size, [key]: next } })
-			},
+			title,
+			description,
+			control: Input(h, {
+				id: key,
+				type: 'number',
+				min: 1,
+				max: 65535,
+				value: size[key],
+				placeholder,
+				disabled: client.forceFullscreen,
+				autocomplete: 'off',
+				wrapperClass: 'w-40',
+				inputAttrs: { 'aria-label': title },
+				onInput: (value) => {
+					const next = whole(value)
+					return next === undefined || next < 1 || next > 65535
+						? SettingsMessage.Done()
+						: setClient(client, { gameResolution: { ...size, [key]: next } })
+				},
+			}),
 		})
-	return h.div.class('flex flex-col gap-6').children(
-		row(
-			intl.formatMessage(m.fullscreen),
-			intl.formatMessage(m.fullscreenDescription),
-			Toggle(h, {
+	return SettingsCard(h, {
+		title: t(m.window),
+		children: [
+			switchRow(h, {
 				id: 'fullscreen',
-				label: intl.formatMessage(m.fullscreen),
+				title: t(m.fullscreen),
+				description: t(m.fullscreenDescription),
 				value: client.forceFullscreen,
 				onInput: (forceFullscreen) => setClient(client, { forceFullscreen }),
 			}),
-		),
-		row(
-			intl.formatMessage(m.width),
-			intl.formatMessage(m.widthDescription),
-			sizeInput('width', intl.formatMessage(m.width), intl.formatMessage(m.widthPlaceholder)),
-		),
-		row(
-			intl.formatMessage(m.height),
-			intl.formatMessage(m.heightDescription),
-			sizeInput('height', intl.formatMessage(m.height), intl.formatMessage(m.heightPlaceholder)),
-		),
-	)
+			sizeRow('width', t(m.width), t(m.widthDescription), t(m.widthPlaceholder)),
+			sizeRow('height', t(m.height), t(m.heightDescription), t(m.heightPlaceholder)),
+		],
+	})
 }
 
-const hookMessages = defineMessages({
+export const hookMessages = defineMessages({
 	preLaunch: {
 		id: 'app.settings.default-instance-options.pre-launch-hook.title',
 		defaultMessage: 'Pre-launch hook',
@@ -352,6 +269,11 @@ const hookMessages = defineMessages({
 	wrapperDescription: {
 		id: 'app.settings.default-instance-options.wrapper-hook.description',
 		defaultMessage: 'Command used to wrap the Minecraft launch process.',
+	},
+	wrapperInfo: {
+		id: 'app.settings.default-instance-options.wrapper-hook.info',
+		defaultMessage:
+			'Starts the game through another program, such as gamemoderun on Linux. Amberite adds the game’s own command after it.',
 	},
 	postExit: {
 		id: 'app.settings.default-instance-options.post-exit-hook.title',
@@ -396,27 +318,54 @@ const hookMessages = defineMessages({
 	},
 })
 
-export const LaunchHooksTab = (
+const launchMessages = defineMessages({
+	advanced: { id: 'app.settings.launch.advanced', defaultMessage: 'Advanced' },
+})
+
+/** How every instance starts, unless it sets its own. What few people need is folded away. */
+export const LaunchTab = (
 	h: Html.H<SettingsMessage>,
-	{ intl, shared }: { readonly intl: VIntl; readonly shared: SharedSettings },
+	{
+		system,
+		shared,
+		unread,
+		drafts,
+		advancedOpen,
+	}: {
+		readonly system: SystemContext
+		/** Null until they are read, with `unread` in their place. */
+		readonly shared: SharedSettings | null
+		readonly unread: View.Content<SettingsMessage>
+		readonly drafts: { readonly [Field in Draft]?: string | undefined }
+		readonly advancedOpen: boolean
+	},
 ) => {
-	const m = hookMessages
+	const { intl, sliding } = system
+	const t = intl.formatMessage
+	const m = javaMessages
+	const k = hookMessages
 	const hookRow = (
+		shared: SharedSettings,
 		key: keyof SharedSettings['hooks'],
-		title: string,
-		placeholder: string,
-		description: string,
+		text: {
+			readonly title: string
+			readonly placeholder: string
+			readonly description: string
+			readonly info?: string
+		},
 	) =>
-		SettingsFieldRow(h, {
-			title,
-			description,
+		SettingsRow(h, {
+			id: key,
+			title: text.title,
+			description: text.description,
+			info: text.info,
 			control: Input(h, {
 				id: key,
 				value: shared.hooks[key] ?? '',
-				placeholder,
+				placeholder: text.placeholder,
 				autocomplete: 'off',
-				wrapperClass: 'w-full',
-				inputAttrs: { 'aria-label': title },
+				wrapperClass: FIELD_WIDTH,
+				inputAttrs: { 'aria-label': text.title },
 				onInput: (value) => {
 					const command = String(value ?? '')
 					return setShared(shared, {
@@ -425,43 +374,111 @@ export const LaunchHooksTab = (
 				},
 			}),
 		})
-	return h.div
-		.class('flex flex-col gap-6')
-		.children(
-			hookRow(
-				'preLaunch',
-				intl.formatMessage(m.preLaunch),
-				intl.formatMessage(m.preLaunchPlaceholder),
-				intl.formatMessage(m.preLaunchDescription),
-			),
-			hookRow(
-				'wrapper',
-				intl.formatMessage(m.wrapper),
-				intl.formatMessage(m.wrapperPlaceholder),
-				intl.formatMessage(m.wrapperDescription),
-			),
-			hookRow(
-				'postExit',
-				intl.formatMessage(m.postExit),
-				intl.formatMessage(m.postExitPlaceholder),
-				intl.formatMessage(m.postExitDescription),
-			),
-			h.div
-				.class('m-0 leading-tight')
-				.children(
-					intl.formatMessage(m.variables),
-					h.ul
-						.class('my-4 pl-10')
-						.children(
-							[m.instName, m.instId, m.instDir, m.instMcDir, m.instJava, m.instJavaArgs].map(
-								(message) => h.li.key(message.id).children(intl.formatMessage(message)),
-							),
-						),
-				),
-		)
+	return h.div.class('flex flex-col gap-6').children(
+		shared === null
+			? unread
+			: SettingsCard(h, {
+					children: SettingsRow(h, {
+						id: 'memory',
+						title: t(m.memory),
+						description: t(m.memoryDescription),
+						children: MemorySlider(h, {
+							props: { value: sliding.memory ?? shared.memory.maximum, label: t(m.memory) },
+							onEmit: {
+								Slid: ({ value }) => SettingsMessage.Slid({ field: 'memory', value }),
+								Rested: ({ value }) => SettingsMessage.Rested({ field: 'memory', value }),
+							},
+						}),
+					}),
+				}),
+		windowCard(h, system),
+		JavaInstallations(h, {}),
+		shared !== null &&
+			Accordion(h, {
+				key: 'advanced',
+				props: {
+					openByDefault: advancedOpen,
+					hasTitle: true,
+					buttonClass:
+						'flex w-full cursor-pointer flex-col border-none bg-transparent px-1 py-0 text-lg font-semibold',
+					contentClass: 'pt-2.5',
+				},
+				onEmit: {
+					OnOpen: () => SettingsMessage.ToggledAdvanced({ open: true }),
+					OnClose: () => SettingsMessage.ToggledAdvanced({ open: false }),
+				},
+				slots: {
+					title: h.span.children(t(launchMessages.advanced)),
+					body: SettingsCard(h, {
+						children: [
+							SettingsRow(h, {
+								id: 'java-args',
+								title: t(m.javaArguments),
+								description: t(m.javaArgumentsDescription),
+								info: t(m.javaArgumentsInfo),
+								control: draftInput(h, {
+									field: 'jvmArgs',
+									id: 'java-args',
+									label: t(m.javaArguments),
+									placeholder: t(m.javaArgumentsPlaceholder),
+									text: drafts.jvmArgs ?? formatArgs(shared.jvmArgs),
+								}),
+							}),
+							SettingsRow(h, {
+								id: 'env-vars',
+								title: t(m.environmentVariables),
+								description: t(m.environmentVariablesDescription),
+								info: t(m.environmentVariablesInfo),
+								control: draftInput(h, {
+									field: 'envVars',
+									id: 'env-vars',
+									label: t(m.environmentVariables),
+									placeholder: t(m.environmentVariablesPlaceholder),
+									text: drafts.envVars ?? formatEnvVars(shared.envVars),
+								}),
+							}),
+							hookRow(shared, 'preLaunch', {
+								title: t(k.preLaunch),
+								placeholder: t(k.preLaunchPlaceholder),
+								description: t(k.preLaunchDescription),
+							}),
+							hookRow(shared, 'wrapper', {
+								title: t(k.wrapper),
+								placeholder: t(k.wrapperPlaceholder),
+								description: t(k.wrapperDescription),
+								info: t(k.wrapperInfo),
+							}),
+							hookRow(shared, 'postExit', {
+								title: t(k.postExit),
+								placeholder: t(k.postExitPlaceholder),
+								description: t(k.postExitDescription),
+							}),
+							h.div
+								.key('variables')
+								.class('px-4 py-3.5 text-sm leading-5 text-secondary')
+								.children(
+									t(k.variables),
+									h.ul
+										.class('m-0 mt-2 flex flex-col gap-1 pl-5')
+										.children(
+											[
+												k.instName,
+												k.instId,
+												k.instDir,
+												k.instMcDir,
+												k.instJava,
+												k.instJavaArgs,
+											].map((message) => h.li.key(message.id).children(t(message))),
+										),
+								),
+						],
+					}),
+				},
+			}),
+	)
 }
 
-const resourceMessages = defineMessages({
+export const resourceMessages = defineMessages({
 	downloads: {
 		id: 'app.settings.resource-management.maximum-concurrent-downloads.title',
 		defaultMessage: 'Maximum concurrent downloads',
@@ -482,53 +499,7 @@ const resourceMessages = defineMessages({
 	},
 })
 
-export const ResourcesTab = (
-	h: Html.H<SettingsMessage>,
-	{ intl, client, sliding }: SystemContext,
-) => {
-	const m = resourceMessages
-	const countRow = (
-		key: 'maxConcurrentDownloads' | 'maxConcurrentWrites',
-		title: string,
-		description: string,
-		max: number,
-		first: boolean,
-	) =>
-		h.div.class('flex flex-col gap-2.5').children(
-			h.h2.class('m-0 text-lg font-semibold text-contrast', first && 'mt-4').children(title),
-			Slider(h, {
-				value: sliding[key] ?? client[key],
-				min: 1,
-				max,
-				label: title,
-				onInput: (value) => SettingsMessage.Slid({ field: key, value }),
-				onChange: (value) => SettingsMessage.Rested({ field: key, value }),
-			}),
-			h.p.class('m-0 leading-tight text-secondary').children(description),
-		)
-	return h.div
-		.class('flex flex-col gap-6')
-		.children(
-			ContentStorage(h, {}),
-			AppDirectory(h, {}),
-			countRow(
-				'maxConcurrentDownloads',
-				intl.formatMessage(m.downloads),
-				intl.formatMessage(m.downloadsDescription),
-				10,
-				true,
-			),
-			countRow(
-				'maxConcurrentWrites',
-				intl.formatMessage(m.writes),
-				intl.formatMessage(m.writesDescription),
-				50,
-				false,
-			),
-		)
-}
-
-const troubleshootingTabMessages = defineMessages({
+export const troubleshootingTabMessages = defineMessages({
 	backups: {
 		id: 'app.settings.resource-management.app-database-backups.title',
 		defaultMessage: 'App database backups',
@@ -558,42 +529,96 @@ const troubleshootingTabMessages = defineMessages({
 	},
 })
 
-export const TroubleshootingTab = (
-	h: Html.H<SettingsMessage>,
-	{ intl, client }: SystemContext,
-	{ exporting }: { readonly exporting: boolean },
-) => {
+export const StorageTab = (h: Html.H<SettingsMessage>, { intl }: SystemContext) => {
 	const m = troubleshootingTabMessages
 	return h.div.class('flex flex-col gap-6').children(
-		AppCache(h, { props: { skipConfirm: client.skipNonEssentialWarnings } }),
-		SettingsFieldRow(h, {
-			title: intl.formatMessage(m.backups),
-			description: intl.formatMessage(m.backupsDescription),
-			muted: true,
-			control: Button(h)
-				.class('w-fit')
-				.on('click', SettingsMessage.ClickedOpenFolder({ folder: 'databaseBackups' }))
-				.children(FolderOpenIcon(h), intl.formatMessage(m.openBackups)),
+		ContentStorage(h, {}),
+		SettingsCard(h, {
+			children: [
+				AppDirectory(h, {}),
+				SettingsRow(h, {
+					id: 'database-backups',
+					title: intl.formatMessage(m.backups),
+					description: intl.formatMessage(m.backupsDescription),
+					control: Button(h)
+						.on('click', SettingsMessage.ClickedOpenFolder({ folder: 'databaseBackups' }))
+						.children(
+							FolderOpenIcon(h).attr('aria-hidden', 'true'),
+							intl.formatMessage(m.openBackups),
+						),
+				}),
+			],
 		}),
-		SettingsFieldRow(h, {
-			title: intl.formatMessage(troubleshootingMessages.debugInfoTitle),
-			description: intl.formatMessage(m.debugInfoDescription),
-			muted: true,
-			control: Button(h, { loading: exporting })
-				.class('w-fit')
-				.on('click', SettingsMessage.ClickedExportDebugInfo())
-				.children(
-					(exporting ? LoaderCircleIcon(h) : DownloadIcon(h)).attr('aria-hidden', 'true'),
-					intl.formatMessage(troubleshootingMessages.exportDebugInfo),
+	)
+}
+
+export const TroubleshootingTab = (
+	h: Html.H<SettingsMessage>,
+	{ intl, client, sliding }: SystemContext,
+	{ exporting }: { readonly exporting: boolean },
+) => {
+	const t = intl.formatMessage
+	const m = troubleshootingTabMessages
+	const countRow = (
+		key: 'maxConcurrentDownloads' | 'maxConcurrentWrites',
+		title: string,
+		description: string,
+		max: number,
+	) =>
+		SettingsRow(h, {
+			id: key,
+			title,
+			description,
+			control: h.div.class('w-80 max-w-full').children(
+				Slider(h, {
+					value: sliding[key] ?? client[key],
+					min: 1,
+					max,
+					label: title,
+					onInput: (value) => SettingsMessage.Slid({ field: key, value }),
+					onChange: (value) => SettingsMessage.Rested({ field: key, value }),
+				}),
+			),
+		})
+	return h.div.class('flex flex-col gap-6').children(
+		SettingsCard(h, {
+			children: [
+				SettingsRow(h, {
+					id: 'debug-info',
+					title: t(troubleshootingMessages.debugInfoTitle),
+					description: t(m.debugInfoDescription),
+					control: Button(h, { loading: exporting })
+						.on('click', SettingsMessage.ClickedExportDebugInfo())
+						.children(
+							(exporting ? LoaderCircleIcon(h) : DownloadIcon(h)).attr('aria-hidden', 'true'),
+							t(troubleshootingMessages.exportDebugInfo),
+						),
+				}),
+				AppCache(h, { props: { skipConfirm: client.skipNonEssentialWarnings } }),
+			],
+		}),
+		SettingsCard(h, {
+			children: [
+				countRow(
+					'maxConcurrentDownloads',
+					t(resourceMessages.downloads),
+					t(resourceMessages.downloadsDescription),
+					10,
 				),
-		}),
-		SettingsToggleRow(h, {
-			id: 'always-show-copy-details',
-			heading: 'h2',
-			title: intl.formatMessage(m.copyDetails),
-			description: intl.formatMessage(m.copyDetailsDescription),
-			value: client.alwaysShowCopyDetails,
-			onInput: (alwaysShowCopyDetails) => setClient(client, { alwaysShowCopyDetails }),
+				countRow(
+					'maxConcurrentWrites',
+					t(resourceMessages.writes),
+					t(resourceMessages.writesDescription),
+					50,
+				),
+				switchRow(h, {
+					id: 'always-show-copy-details',
+					title: t(m.copyDetails),
+					description: t(m.copyDetailsDescription),
+					value: client.alwaysShowCopyDetails,
+					onInput: (alwaysShowCopyDetails) => setClient(client, { alwaysShowCopyDetails }),
+				}),
+			],
 		}),
 	)
 }

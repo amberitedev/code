@@ -278,9 +278,9 @@ const isSection = Schema.is(SettingsSection)
 /** The App settings tab that holds the defaults a section follows. */
 const appSettingsTab = {
 	sandbox: 'sandbox',
-	java: 'javaAndMemory',
-	window: 'window',
-	hooks: 'launchHooks',
+	java: 'launch',
+	window: 'launch',
+	hooks: 'launch',
 } as const satisfies Record<CustomSection, SettingsTab>
 
 const Message = UiSchema.TaggedEnum({
@@ -721,7 +721,7 @@ export const InstanceSettingsModalNoDeps = Html.component({
 									.class('m-0 text-secondary')
 									.children(t(messages.recommendedJava, { version: recommended })),
 						),
-					h.div.class('pt-3').children(
+					h.div.class('card-surface mt-3 border-surface-5 p-4 shadow-none').children(
 						JavaSelector(h, {
 							key: 'java-path',
 							props: {

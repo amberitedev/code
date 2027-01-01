@@ -9,6 +9,7 @@ import { Input } from '@amberite/ui/components/base/inputs/Input'
 import { Toggle } from '@amberite/ui/components/base/Toggle'
 import { NewModal } from '@amberite/ui/components/modal/NewModal'
 import { defineMessages } from '@amberite/ui/composables/i18n'
+import { SettingsCard, SettingsRow } from '@amberite/ui/layouts/shared/settings/SettingsRows'
 import { I18n } from '@amberite/ui/providers/i18n'
 import { commonMessages } from '@amberite/ui/utils/common-messages'
 import { SANDBOX_HELP_URL } from '@amberite/ui/utils/support-links'
@@ -29,7 +30,7 @@ import { Html } from 'effect/ui/html'
 
 import { PickFolder } from '../commands.ts'
 
-const messages = defineMessages({
+export const sandboxMessages = defineMessages({
 	info: {
 		id: 'app.settings.sandbox.info',
 		defaultMessage:
@@ -132,15 +133,27 @@ const messages = defineMessages({
 const SUPPORT_URL = 'https://support.modrinth.com'
 
 const permissions = [
-	{ key: 'allowNetwork', label: messages.network, description: messages.networkDescription },
-	{ key: 'allowDownloads', label: messages.downloads, description: messages.downloadsDescription },
-	{ key: 'allowDocuments', label: messages.documents, description: messages.documentsDescription },
+	{
+		key: 'allowNetwork',
+		label: sandboxMessages.network,
+		description: sandboxMessages.networkDescription,
+	},
+	{
+		key: 'allowDownloads',
+		label: sandboxMessages.downloads,
+		description: sandboxMessages.downloadsDescription,
+	},
+	{
+		key: 'allowDocuments',
+		label: sandboxMessages.documents,
+		description: sandboxMessages.documentsDescription,
+	},
 ] as const
 
 const risks = [
-	{ title: messages.filesTitle, description: messages.filesDescription },
-	{ title: messages.passwordsTitle, description: messages.passwordsDescription },
-	{ title: messages.accountTitle, description: messages.accountDescription },
+	{ title: sandboxMessages.filesTitle, description: sandboxMessages.filesDescription },
+	{ title: sandboxMessages.passwordsTitle, description: sandboxMessages.passwordsDescription },
+	{ title: sandboxMessages.accountTitle, description: sandboxMessages.accountDescription },
 ] as const
 
 const Permission = Schema.Literals(['allowNetwork', 'allowDownloads', 'allowDocuments'])
@@ -308,19 +321,12 @@ export const SandboxSettingsFormNoDeps = Html.component({
 			value: boolean,
 			onInput: (value: boolean) => typeof Message.Type,
 		) =>
-			h.div
-				.class('flex items-center justify-between gap-4')
-				.children(
-					h.div
-						.class('flex min-w-0 flex-col gap-1')
-						.children(
-							h.label.attr('for', id).class('text-lg font-semibold text-contrast').children(title),
-							h.p.attr('id', `${id}-description`).class('m-0').children(description),
-						),
-					h.span
-						.class('shrink-0')
-						.children(Toggle(h, { id, key: id, value, label: title, onInput })),
-				)
+			SettingsRow(h, {
+				id,
+				title,
+				description,
+				control: Toggle(h, { id, key: id, value, label: title, onInput }),
+			})
 		return h.div.class('flex flex-col gap-6').children(
 			h.div.class('flex flex-col gap-4').children(
 				Admonition(h, {
@@ -329,7 +335,7 @@ export const SandboxSettingsFormNoDeps = Html.component({
 						h.p.class('m-0 leading-6').children(
 							IntlFormatted(h, {
 								intl,
-								messageId: messages.info,
+								messageId: sandboxMessages.info,
 								tags: {
 									link: (chunks) =>
 										h.a
@@ -354,119 +360,119 @@ export const SandboxSettingsFormNoDeps = Html.component({
 					sandboxed &&
 					Admonition(h, {
 						type: 'critical',
-						body: intl.formatMessage(messages.unavailable, { reason: unavailableReason }),
+						body: intl.formatMessage(sandboxMessages.unavailable, { reason: unavailableReason }),
 					}).class('shadow-none'),
-				row(
-					'sandbox-mode',
-					intl.formatMessage(instance ? messages.instanceTitle : messages.title),
-					intl.formatMessage(instance ? messages.instanceDescription : messages.description),
-					sandboxed,
-					(on) => Message.ToggledSandbox({ on }),
-				)
+				SettingsCard(h, {
+					children: row(
+						'sandbox-mode',
+						intl.formatMessage(instance ? sandboxMessages.instanceTitle : sandboxMessages.title),
+						intl.formatMessage(
+							instance ? sandboxMessages.instanceDescription : sandboxMessages.description,
+						),
+						sandboxed,
+						(on) => Message.ToggledSandbox({ on }),
+					),
+				})
 					.class('transition-opacity', disabled && 'opacity-60')
 					.attr('inert', disabled ? '' : undefined),
 			),
-			h.div.class('border-0 border-t border-solid border-surface-5 pt-6').children(
-				h.div
-					.class('transition-opacity', (disabled || !sandboxed) && 'opacity-60')
-					.attr('inert', disabled || !sandboxed ? '' : undefined)
-					.children(
-						h.h2
-							.class('m-0 text-xl font-semibold text-contrast')
-							.children(intl.formatMessage(messages.settingsTitle)),
-						h.div.class('mt-4 flex flex-col gap-6').children(
-							...permissions.map((permission) =>
-								row(
-									`sandbox-${permission.key}`,
-									intl.formatMessage(permission.label),
-									intl.formatMessage(permission.description),
-									settings[permission.key],
-									(value) => Message.ToggledPermission({ key: permission.key, value }),
-								),
-							),
-							h.div.class('flex flex-col gap-2.5').children(
-								h.div
-									.class('flex min-w-0 flex-col gap-1')
-									.children(
-										h.h3
-											.class('m-0 text-lg font-semibold text-contrast')
-											.children(intl.formatMessage(messages.folders)),
-										h.p.class('m-0').children(intl.formatMessage(messages.foldersDescription)),
-									),
-								h.form
-									.class('flex gap-2')
-									.on('submit', Message.SubmittedFolder(), { preventDefault: true })
-									.children(
-										Input(h, {
-											key: 'sandbox-folder',
-											value: model.folder,
-											size: 'medium',
-											placeholder: intl.formatMessage(messages.folderPlaceholder),
-											inputAttrs: { 'aria-label': intl.formatMessage(messages.folderPlaceholder) },
-											wrapperClass: 'min-w-0 flex-1',
-											onInput: (value) => Message.TypedFolder({ folder: String(value ?? '') }),
-										}),
-										IconButton(h, { label: intl.formatMessage(messages.browse), size: 'lg' })
-											.on('click', Message.ClickedBrowse())
-											.children(FolderSearchIcon(h)),
-										Button(h, {
-											nativeType: 'submit',
-											type: 'colored',
-											color: 'brand',
-											size: 'lg',
-											disabled: !canAddFolder,
-										}).children(PlusIcon(h), ` ${intl.formatMessage(messages.add)}`),
-									),
-								...settings.extraPaths.map((path, index) =>
-									h.div
-										.key(`folder:${path}`)
-										.class('flex items-center gap-2')
-										.children(
-											Button(h, { size: 'lg' })
-												.class('min-w-0 flex-1 !justify-between text-left')
-												.on('click', Message.ClickedFolder({ folder: path }))
-												.children(
-													h.span
-														.class('min-w-0 truncate text-base font-semibold text-primary')
-														.children(path),
-													model.copied === path
-														? CheckIcon(h).class('size-5 shrink-0').attr('aria-hidden', 'true')
-														: ClipboardCopyIcon(h)
-																.class('size-5 shrink-0 text-secondary')
-																.attr('aria-hidden', 'true'),
-												),
-											IconButton(h, {
-												label: intl.formatMessage(commonMessages.removeButton),
-												type: 'quiet',
-												color: 'red',
-												interaction: 'filled',
-												size: 'lg',
-											})
-												.class('!text-primary')
-												.on('click', Message.ClickedRemove({ index }))
-												.children(TrashIcon(h)),
-										),
-								),
-							),
+			SettingsCard(h, {
+				title: intl.formatMessage(sandboxMessages.settingsTitle),
+				children: [
+					...permissions.map((permission) =>
+						row(
+							`sandbox-${permission.key}`,
+							intl.formatMessage(permission.label),
+							intl.formatMessage(permission.description),
+							settings[permission.key],
+							(value) => Message.ToggledPermission({ key: permission.key, value }),
 						),
 					),
-			),
+					SettingsRow(h, {
+						id: 'sandbox-folders',
+						title: intl.formatMessage(sandboxMessages.folders),
+						description: intl.formatMessage(sandboxMessages.foldersDescription),
+						children: [
+							h.form
+								.class('flex gap-2')
+								.on('submit', Message.SubmittedFolder(), { preventDefault: true })
+								.children(
+									Input(h, {
+										key: 'sandbox-folder',
+										value: model.folder,
+										size: 'medium',
+										placeholder: intl.formatMessage(sandboxMessages.folderPlaceholder),
+										inputAttrs: {
+											'aria-label': intl.formatMessage(sandboxMessages.folderPlaceholder),
+										},
+										wrapperClass: 'min-w-0 flex-1',
+										onInput: (value) => Message.TypedFolder({ folder: String(value ?? '') }),
+									}),
+									IconButton(h, { label: intl.formatMessage(sandboxMessages.browse), size: 'lg' })
+										.on('click', Message.ClickedBrowse())
+										.children(FolderSearchIcon(h)),
+									Button(h, {
+										nativeType: 'submit',
+										type: 'colored',
+										color: 'brand',
+										size: 'lg',
+										disabled: !canAddFolder,
+									}).children(PlusIcon(h), ` ${intl.formatMessage(sandboxMessages.add)}`),
+								),
+							...settings.extraPaths.map((path, index) =>
+								h.div
+									.key(`folder:${path}`)
+									.class('flex items-center gap-2')
+									.children(
+										Button(h, { size: 'lg' })
+											.class('min-w-0 flex-1 !justify-between text-left')
+											.on('click', Message.ClickedFolder({ folder: path }))
+											.children(
+												h.span
+													.class('min-w-0 truncate text-base font-semibold text-primary')
+													.children(path),
+												model.copied === path
+													? CheckIcon(h).class('size-5 shrink-0').attr('aria-hidden', 'true')
+													: ClipboardCopyIcon(h)
+															.class('size-5 shrink-0 text-secondary')
+															.attr('aria-hidden', 'true'),
+											),
+										IconButton(h, {
+											label: intl.formatMessage(commonMessages.removeButton),
+											type: 'quiet',
+											color: 'red',
+											interaction: 'filled',
+											size: 'lg',
+										})
+											.class('!text-primary')
+											.on('click', Message.ClickedRemove({ index }))
+											.children(TrashIcon(h)),
+									),
+							),
+						],
+					}),
+				],
+			})
+				.class('transition-opacity', (disabled || !sandboxed) && 'opacity-60')
+				.attr('inert', disabled || !sandboxed ? '' : undefined),
 			NewModal(h, {
 				key: 'disable-sandbox',
 				props: {
 					open: model.disabling,
-					header: intl.formatMessage(messages.disableHeader),
+					header: intl.formatMessage(sandboxMessages.disableHeader),
 					fade: 'danger',
 					maxWidth: '544px',
 				},
 				onEmit: { Hide: () => Message.ClosedDisable(), AfterHide: () => undefined },
 				slots: {
 					body: h.div.class('flex flex-col gap-6').children(
-						h.p.class('m-0 leading-6').children(intl.formatMessage(messages.disableDescription)),
+						h.p
+							.class('m-0 leading-6')
+							.children(intl.formatMessage(sandboxMessages.disableDescription)),
 						h.div.class('flex flex-col gap-2.5').children(
 							h.span
 								.class('font-semibold leading-6 text-contrast')
-								.children(intl.formatMessage(messages.risksTitle)),
+								.children(intl.formatMessage(sandboxMessages.risksTitle)),
 							...risks.map((risk, index) =>
 								Checkbox(h, {
 									key: `risk-${index}`,
@@ -494,7 +500,7 @@ export const SandboxSettingsFormNoDeps = Html.component({
 						h.p.class('m-0 leading-6').children(
 							IntlFormatted(h, {
 								intl,
-								messageId: messages.help,
+								messageId: sandboxMessages.help,
 								tags: {
 									support: (chunks) =>
 										h.a
@@ -529,7 +535,7 @@ export const SandboxSettingsFormNoDeps = Html.component({
 							.on('click', Message.ClickedDisable())
 							.children(
 								ShieldOffIcon(h).attr('aria-hidden', 'true'),
-								` ${intl.formatMessage(messages.confirmDisable)}`,
+								` ${intl.formatMessage(sandboxMessages.confirmDisable)}`,
 							),
 					),
 				},

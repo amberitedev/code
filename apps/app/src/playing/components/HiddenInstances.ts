@@ -65,15 +65,14 @@ import { MinecraftRequiredModal } from './MinecraftRequiredModal.ts'
 import { stopOf } from '../stop.ts'
 
 const messages = defineMessages({
-	title: { id: 'app.behavior-settings.hidden-instances.title', defaultMessage: 'Hidden instances' },
 	description: {
-		id: 'app.behavior-settings.hidden-instances.amberite-description',
+		id: 'app.settings.archived.description',
 		defaultMessage:
-			"Instances you've hidden from your library on this device. Hidden instances aren't synced with your Amberite account.",
+			"Instances you've archived from your library on this device. Archived instances aren't synced with your Amberite account.",
 	},
 	empty: {
-		id: 'app.behavior-settings.hidden-instances.empty',
-		defaultMessage: "You haven't hidden any instances yet.",
+		id: 'app.settings.archived.empty',
+		defaultMessage: "You haven't archived any instances yet.",
 	},
 	moreOptions: {
 		id: 'app.behavior-settings.hidden-instances.more-options',
@@ -160,7 +159,7 @@ const finished = Command.match({
 	onFailure: ({ reason }: ActionFailed) => Message.Failed({ reason }),
 })
 
-/** Settings' list of what is hidden from the library, the way to bring it back. */
+/** Settings' Archived page: what is hidden from the library, and the way to bring it back. */
 export const HiddenInstancesSettingsNoDeps = Html.component({
 	name: 'HiddenInstancesSettings',
 	model: Model,
@@ -534,9 +533,8 @@ export const HiddenInstancesSettingsNoDeps = Html.component({
 				),
 			})
 		}
-		return h.section.class('mt-8 border-0 border-t border-solid border-divider pt-6').children(
-			h.h2.class('m-0 text-xl font-semibold text-contrast').children(t(messages.title)),
-			h.p.class('m-0 mt-1').children(t(messages.description)),
+		return h.section.children(
+			h.p.class('m-0 px-1 text-sm leading-5 text-secondary').children(t(messages.description)),
 			entries.length === 0
 				? h.p
 						.class('m-0 mx-auto mt-6 text-center text-sm text-secondary')

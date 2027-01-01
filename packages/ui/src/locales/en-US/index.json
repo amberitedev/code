@@ -6297,7 +6297,7 @@
     "defaultMessage": "Search results"
   },
   "settings.language.coverage.app-tooltip": {
-    "defaultMessage": "About {percentage}% of Amberite is available in this language."
+    "defaultMessage": "About {percentage}% of Modrinth is available in this language."
   },
   "settings.language.coverage.label": {
     "defaultMessage": "{percentage}% supported"

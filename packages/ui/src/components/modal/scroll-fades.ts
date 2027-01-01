@@ -6,7 +6,7 @@ import { Component, Mount } from 'effect/ui'
 /**
  * The old `useScrollIndicator`: sets `data-fade-top` and `data-fade-bottom` on the scroller's
  * parent while content is hidden past that edge, for fades the parent's `group` styles show.
- * `selected` is the value of the `aria-current` entry to keep in view as it changes.
+ * `selected` names the `aria-current` or `aria-selected` entry to keep in view as it changes.
  */
 export const ScrollFadesMount = Mount.make(
 	'ScrollFades',
@@ -30,7 +30,7 @@ export const ScrollFadesMount = Mount.make(
 			const reveal = () =>
 				requestAnimationFrame(() => {
 					element
-						.querySelector('[aria-current]')
+						.querySelector('[aria-current], [aria-selected="true"]')
 						?.scrollIntoView({ behavior: 'instant', block: 'nearest', inline: 'nearest' })
 					check()
 				})

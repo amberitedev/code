@@ -11,12 +11,11 @@ import { Combobox } from '@amberite/ui/components/base/Combobox'
 import { SegmentedBar } from '@amberite/ui/components/base/SegmentedBar'
 import { Slider } from '@amberite/ui/components/base/Slider'
 import { Toggle } from '@amberite/ui/components/base/Toggle'
-import { Tooltip } from '@amberite/ui/components/floating/Tooltip'
+import { InfoTip } from '@amberite/ui/components/floating/InfoTip'
 import { ConfirmModal } from '@amberite/ui/components/modal/ConfirmModal'
 import { useFormatBytes } from '@amberite/ui/composables/format-bytes'
 import { I18n } from '@amberite/ui/providers/i18n'
 import { NotificationChange, Notifications } from '@amberite/ui/providers/notifications'
-import InfoIcon from '@modrinth/assets/icons/info.svg?view'
 import PlusIcon from '@modrinth/assets/icons/plus.svg?view'
 import UnlinkIcon from '@modrinth/assets/icons/unlink.svg?view'
 import UpdatedIcon from '@modrinth/assets/icons/updated.svg?view'
@@ -300,21 +299,12 @@ export const CoresSettings = Html.component({
 			const storage = AsyncResult.isSuccess(h.queries.storage) ? h.queries.storage.value : null
 			const saving = h.isRunning(SaveCoreStorage)
 			const formatBytes = useFormatBytes(h.reads.intl)
-			const info = (key: string, text: string) =>
-				Tooltip(h, {
-					key,
-					text,
-					trigger: h.button
-						.attrs({ type: 'button', 'aria-label': text })
-						.class('flex cursor-default border-0 bg-transparent p-0 text-secondary')
-						.children(InfoIcon(h).class('size-4').attr('aria-hidden', 'true')),
-				})
 			const heading = (id: string, text: string, tip?: string) =>
 				h.h2
 					.class('m-0 flex items-center gap-2 text-lg font-semibold text-contrast')
 					.children(
 						h.span.attr('id', id).children(text),
-						tip !== undefined && info(`${id}-info`, tip),
+						tip !== undefined && InfoTip(h, { key: `${id}-info`, text: tip }),
 					)
 
 			return h.div.class('flex flex-col gap-6').children(

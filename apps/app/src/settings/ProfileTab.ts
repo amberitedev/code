@@ -7,9 +7,10 @@ import { Input } from '@amberite/ui/components/base/inputs/Input'
 import { Textarea } from '@amberite/ui/components/base/inputs/Textarea'
 import { UserAvatar } from '@amberite/ui/components/user/UserAvatar'
 import { defineMessages } from '@amberite/ui/composables/i18n'
+import { SettingsCard, SettingsRow } from '@amberite/ui/layouts/shared/settings/SettingsRows'
 import { I18n } from '@amberite/ui/providers/i18n'
 import { NotificationChange, Notifications } from '@amberite/ui/providers/notifications'
-import { commonMessages } from '@amberite/ui/utils/common-messages'
+import { commonMessages, commonSettingsMessages } from '@amberite/ui/utils/common-messages'
 import SpinnerIcon from '@modrinth/assets/icons/spinner.svg?view'
 import TrashIcon from '@modrinth/assets/icons/trash.svg?view'
 import UploadIcon from '@modrinth/assets/icons/upload.svg?view'
@@ -24,7 +25,7 @@ import { FileDrop } from 'effect/ui/kit'
 
 import { RetryAccount } from './AccountTab.ts'
 
-const messages = defineMessages({
+export const profileMessages = defineMessages({
 	description: {
 		id: 'settings.profile.amberite-description',
 		defaultMessage: 'Everyone on Amberite can see your profile.',
@@ -203,8 +204,8 @@ export const ProfileTabNoDeps = Html.component({
 				Notifications,
 				NotificationChange.Added({
 					notification: {
-						title: $.reads.intl.formatMessage(messages.saveError),
-						text: $.reads.intl.formatMessage(messages.imageTooLarge),
+						title: $.reads.intl.formatMessage(profileMessages.saveError),
+						text: $.reads.intl.formatMessage(profileMessages.imageTooLarge),
 						type: 'error',
 					},
 				}),
@@ -218,7 +219,7 @@ export const ProfileTabNoDeps = Html.component({
 				Notifications,
 				NotificationChange.Added({
 					notification: {
-						title: $.reads.intl.formatMessage(messages.saveError),
+						title: $.reads.intl.formatMessage(profileMessages.saveError),
 						text: detail,
 						type: 'error',
 					},
@@ -232,7 +233,7 @@ export const ProfileTabNoDeps = Html.component({
 		if (user?.id !== h.props.userId)
 			return account?._tag === 'Unreachable'
 				? h.div.class('flex flex-col items-center gap-3 text-secondary').children(
-						h.span.attr('role', 'alert').children(t(messages.loadError)),
+						h.span.attr('role', 'alert').children(t(profileMessages.loadError)),
 						Button(h, { disabled: h.isRunning(RetryAccount) })
 							.on('click', Message.ClickedRetry())
 							.children(t(commonMessages.retryButton)),
@@ -245,81 +246,80 @@ export const ProfileTabNoDeps = Html.component({
 						)
 		const displayName = model.displayName ?? user.displayName ?? ''
 		const bio = model.bio ?? user.bio ?? ''
-		// A field's heading is its label.
-		const heading = (text: string, field?: string) =>
-			h.h2
-				.class('m-0 text-lg font-semibold text-contrast')
-				.children(field === undefined ? text : h.label.attr('for', field).children(text))
-		return h.div.class('flex flex-col gap-4').children(
-			h.p.class('m-0 text-secondary').children(t(messages.description)),
-			h.hr.class('m-0 h-px w-full border-none bg-divider').attr('aria-hidden', 'true'),
-			h.section.class('flex flex-col gap-6').children(
-				h.div.class('flex flex-col gap-2.5').children(
-					heading(t(messages.profilePicture)),
-					h.div.class('flex items-center gap-4').children(
-						UserAvatar(h, { key: 'avatar', src: user.avatarUrl, size: '6rem' }),
-						h.div.class('flex flex-col gap-2').children(
-							FileDrop(h, {
-								key: 'avatar-upload',
-								props: {
-									accept: ['image/png', 'image/jpeg', 'image/gif', 'image/webp'],
-									maxSize: AVATAR_MAX,
-									disabled: model.avatarSaving,
-								},
-								onEmit: {
-									Picked: ({ files }) =>
-										files[0] === undefined ? undefined : Message.PickedAvatar({ file: files[0] }),
-									Rejected: () => Message.RejectedAvatar(),
-								},
-								view: (drop) =>
-									drop
-										.trigger(Button(h, { disabled: model.avatarSaving }))
-										.children(
-											UploadIcon(h).attr('aria-hidden', 'true'),
-											` ${t(commonMessages.uploadImageButton)}`,
-										),
-							}),
-							user.avatarUrl !== null &&
-								Button(h, { nativeType: 'button', disabled: model.avatarSaving })
-									.on('click', Message.ClickedRemoveAvatar())
+		return SettingsCard(h, {
+			title: t(commonSettingsMessages.profile),
+			children: [
+				SettingsRow(h, {
+					id: 'profile-picture',
+					title: t(profileMessages.profilePicture),
+					description: t(profileMessages.description),
+					control: h.div.class('flex flex-wrap items-center gap-2').children(
+						UserAvatar(h, { key: 'avatar', src: user.avatarUrl, size: '4rem' }).class('mr-2'),
+						FileDrop(h, {
+							key: 'avatar-upload',
+							props: {
+								accept: ['image/png', 'image/jpeg', 'image/gif', 'image/webp'],
+								maxSize: AVATAR_MAX,
+								disabled: model.avatarSaving,
+							},
+							onEmit: {
+								Picked: ({ files }) =>
+									files[0] === undefined ? undefined : Message.PickedAvatar({ file: files[0] }),
+								Rejected: () => Message.RejectedAvatar(),
+							},
+							view: (drop) =>
+								drop
+									.trigger(Button(h, { disabled: model.avatarSaving }))
 									.children(
-										TrashIcon(h).attr('aria-hidden', 'true'),
-										` ${t(commonMessages.removeImageButton)}`,
+										UploadIcon(h).attr('aria-hidden', 'true'),
+										` ${t(commonMessages.uploadImageButton)}`,
 									),
-						),
+						}),
+						user.avatarUrl !== null &&
+							Button(h, { nativeType: 'button', disabled: model.avatarSaving })
+								.on('click', Message.ClickedRemoveAvatar())
+								.children(
+									TrashIcon(h).attr('aria-hidden', 'true'),
+									` ${t(commonMessages.removeImageButton)}`,
+								),
 					),
-				),
-				h.div.class('flex flex-col gap-2.5').children(
-					heading(t(messages.displayName), 'display-name-field'),
-					Input(h, {
+				}),
+				SettingsRow(h, {
+					id: 'display-name',
+					title: t(profileMessages.displayName),
+					description: t(profileMessages.displayNameDescription, { username: user.username }),
+					control: Input(h, {
 						key: 'display-name',
-						id: 'display-name-field',
 						value: displayName,
 						placeholder: user.username,
 						error: !canSave(displayName),
+						inputAttrs: { 'aria-labelledby': 'display-name-label' },
 						onInput: (value) => Message.TypedDisplayName({ value: String(value ?? '') }),
-						wrapperClass: 'w-full max-w-md',
+						wrapperClass: 'w-[26rem] max-w-full',
 					}),
-					h.p
-						.class('m-0 text-secondary')
-						.children(t(messages.displayNameDescription, { username: user.username })),
-				),
-				h.div.class('flex flex-col gap-2.5').children(
-					heading(t(messages.bioTitle), 'bio-field'),
-					Textarea(h, {
-						id: 'bio-field',
-						wrapperClass: 'w-full max-w-xl',
-						value: bio,
-						error: bio.length > BIO_MAX_LENGTH,
-						onInput: (value) => Message.TypedBio({ value }),
-					}),
-					h.div
-						.class(bio.length > BIO_MAX_LENGTH ? 'text-red' : 'text-secondary')
-						.children(`${bio.length}/${BIO_MAX_LENGTH}`),
-					h.p.class('m-0 text-secondary').children(t(messages.bioDescription)),
-				),
-			),
-		)
+				}),
+				SettingsRow(h, {
+					id: 'bio',
+					title: t(profileMessages.bioTitle),
+					description: t(profileMessages.bioDescription),
+					control: h.div.class('flex w-[26rem] max-w-full flex-col gap-1').children(
+						Textarea(h, {
+							id: 'bio-field',
+							wrapperClass: 'w-full',
+							value: bio,
+							error: bio.length > BIO_MAX_LENGTH,
+							onInput: (value) => Message.TypedBio({ value }),
+						}),
+						h.div
+							.class(
+								'text-right text-sm',
+								bio.length > BIO_MAX_LENGTH ? 'text-red' : 'text-secondary',
+							)
+							.children(`${bio.length}/${BIO_MAX_LENGTH}`),
+					),
+				}),
+			],
+		})
 	},
 })
 

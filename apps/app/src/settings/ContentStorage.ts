@@ -6,6 +6,7 @@ import { SegmentedBar } from '@amberite/ui/components/base/SegmentedBar'
 import { Tooltip } from '@amberite/ui/components/floating/Tooltip'
 import { useFormatBytes } from '@amberite/ui/composables/format-bytes'
 import { defineMessages } from '@amberite/ui/composables/i18n'
+import { SettingsCard, SettingsRow } from '@amberite/ui/layouts/shared/settings/SettingsRows'
 import { I18n } from '@amberite/ui/providers/i18n'
 import { NotificationChange, Notifications } from '@amberite/ui/providers/notifications'
 import { commonMessages } from '@amberite/ui/utils/common-messages'
@@ -21,7 +22,7 @@ import { Html } from 'effect/ui/html'
 
 import { causeMessage } from '../causeMessage.ts'
 
-const messages = defineMessages({
+export const contentStorageMessages = defineMessages({
 	title: { id: 'app.settings.resource-management.store.title', defaultMessage: 'Content storage' },
 	description: {
 		id: 'app.settings.resource-management.store.description',
@@ -35,6 +36,11 @@ const messages = defineMessages({
 	unique: { id: 'app.settings.resource-management.store.unique.label', defaultMessage: 'Unique' },
 	shared: { id: 'app.settings.resource-management.store.shared.label', defaultMessage: 'Shared' },
 	unused: { id: 'app.settings.resource-management.store.unused.label', defaultMessage: 'Orphaned' },
+	legend: {
+		id: 'app.settings.resource-management.store.legend',
+		defaultMessage:
+			'Unique: used by one instance. Shared: stored once and used by several. Orphaned: downloaded, but no instance uses it now.',
+	},
 	clear: { id: 'app.settings.resource-management.store.clear', defaultMessage: 'Clear unused' },
 	clearing: { id: 'app.settings.resource-management.store.clearing', defaultMessage: 'Clearing…' },
 	clearDescription: {
@@ -211,110 +217,107 @@ export const ContentStorage = Html.component({
 					: [
 							{
 								id: 'unique',
-								label: t(messages.unique),
+								label: t(contentStorageMessages.unique),
 								value: Math.max(0, total - value.unusedCacheBytes - value.sharedBytes),
 								color: 'bg-blue',
 							},
 							{
 								id: 'shared',
-								label: t(messages.shared),
+								label: t(contentStorageMessages.shared),
 								value: value.sharedBytes,
 								color: 'bg-purple',
 							},
 							{
 								id: 'unused',
-								label: t(messages.unused),
+								label: t(contentStorageMessages.unused),
 								value: value.unusedCacheBytes,
 								color: 'bg-gray',
 							},
 						].map((segment) => ({ ...segment, display: formatBytes(segment.value, 1) }))
 			const limit = model.limit ?? (value === null ? '' : String(value.cacheLimitBytes / GIBIBYTE))
-			return h.section
-				.class('@container flex flex-col gap-4')
-				.attr('aria-labelledby', 'content-storage-title')
-				.children(
-					h.div.class('flex flex-col gap-1').children(
-						h.div.class('flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1').children(
-							h.h2
-								.id('content-storage-title')
-								.class('m-0 text-lg font-semibold text-contrast')
-								.children(t(messages.title)),
-							h.span
-								.class('font-semibold tabular-nums text-contrast')
-								.attr('aria-live', 'polite')
-								.children(
-									value === null
-										? t(messages.calculating)
-										: t(messages.stored, { size: formatBytes(total, 1) }),
-								),
-						),
-						h.p.class('m-0 text-secondary').children(t(messages.description)),
-					),
-					value === null
-						? h.div
-								.class('h-3.5 overflow-hidden rounded-full bg-surface-4')
-								.attr('aria-hidden', 'true')
-								.children(h.div.class('h-full rounded-full bg-[var(--color-base)] opacity-50'))
-						: SegmentedBar(h, { segments, legend: true }),
-					h.div.class('flex flex-wrap items-center gap-2').children(
-						Tooltip(h, {
-							key: 'clear',
-							text: t(messages.clearDescription),
-							trigger: Button(h, {
-								type: 'colored',
-								color: 'red',
-								nativeType: 'button',
-								disabled: busy || value === null || value.unusedCacheBytes === 0,
-								loading: model.clearing,
-							})
-								.on('click', Message.ClickedClear())
-								.children(
-									(model.clearing ? LoaderCircleIcon(h) : TrashIcon(h)).attr('aria-hidden', 'true'),
-									t(model.clearing ? messages.clearing : messages.clear),
-								),
-						}),
-					),
-					h.div
-						.class('empty:hidden')
-						.attr('aria-live', 'polite')
-						.children(
-							model.cleared !== null &&
-								h.p
-									.class('m-0 text-sm text-green')
-									.children(
-										model.cleared > 0
-											? t(messages.cleared, { size: formatBytes(model.cleared, 1) })
-											: t(messages.nothingToClear),
-									),
-						),
-					h.div.class('flex flex-col gap-4 @lg:flex-row @lg:items-center').children(
-						h.div
-							.class('flex min-w-0 flex-1 flex-col gap-1')
+			return SettingsCard(h, {
+				children: [
+					SettingsRow(h, {
+						id: 'content-storage',
+						title: t(contentStorageMessages.title),
+						description: t(contentStorageMessages.description),
+						info: t(contentStorageMessages.legend),
+						control: h.span
+							.class('font-semibold tabular-nums text-contrast')
+							.attr('aria-live', 'polite')
 							.children(
-								h.h3
-									.class('m-0 text-lg font-semibold text-contrast')
-									.children(h.label.attr('for', 'store-cache-limit').children(t(messages.limit))),
-								h.p
-									.id('store-cache-limit-description')
-									.class('m-0')
-									.children(t(messages.limitDescription)),
+								value === null
+									? t(contentStorageMessages.calculating)
+									: t(contentStorageMessages.stored, { size: formatBytes(total, 1) }),
 							),
-						Input(h, {
+						children: [
+							value === null
+								? h.div
+										.class('h-3.5 overflow-hidden rounded-full bg-surface-4')
+										.attr('aria-hidden', 'true')
+										.children(h.div.class('h-full rounded-full bg-[var(--color-base)] opacity-50'))
+								: SegmentedBar(h, { segments, legend: true }),
+							h.div.class('flex flex-wrap items-center gap-3').children(
+								Tooltip(h, {
+									key: 'clear',
+									text: t(contentStorageMessages.clearDescription),
+									delay: 0,
+									trigger: Button(h, {
+										type: 'colored',
+										color: 'red',
+										nativeType: 'button',
+										disabled: busy || value === null || value.unusedCacheBytes === 0,
+										loading: model.clearing,
+									})
+										.on('click', Message.ClickedClear())
+										.children(
+											(model.clearing ? LoaderCircleIcon(h) : TrashIcon(h)).attr(
+												'aria-hidden',
+												'true',
+											),
+											t(
+												model.clearing
+													? contentStorageMessages.clearing
+													: contentStorageMessages.clear,
+											),
+										),
+								}),
+								h.span
+									.class('text-sm text-green')
+									.attr('aria-live', 'polite')
+									.children(
+										model.cleared !== null &&
+											(model.cleared > 0
+												? t(contentStorageMessages.cleared, { size: formatBytes(model.cleared, 1) })
+												: t(contentStorageMessages.nothingToClear)),
+									),
+							),
+						],
+					}),
+					SettingsRow(h, {
+						id: 'store-cache-limit',
+						title: t(contentStorageMessages.limit),
+						description: t(contentStorageMessages.limitDescription),
+						control: Input(h, {
 							id: 'store-cache-limit',
 							type: 'number',
 							min: 0,
 							step: 0.5,
 							value: limit,
 							disabled: busy || value === null,
-							wrapperClass: 'w-full shrink-0 @lg:w-[42%]',
-							inputAttrs: { 'aria-describedby': 'store-cache-limit-description' },
-							trailing: [h.span.class('text-sm text-secondary').children(t(messages.limitUnit))],
+							wrapperClass: 'w-40',
+							inputAttrs: { 'aria-labelledby': 'store-cache-limit-label' },
+							trailing: [
+								h.span
+									.class('text-sm text-secondary')
+									.children(t(contentStorageMessages.limitUnit)),
+							],
 							onInput: (typed) => Message.TypedLimit({ value: String(typed ?? '') }),
 							input: (input) => input.on('change', Message.CommittedLimit()),
 						}),
-					),
-					h.hr.class('m-0 w-full border-0 border-t border-solid border-surface-5'),
-				)
+					}),
+				],
+			})
 		},
 	})
 	.pipe(
