@@ -531,13 +531,15 @@ async fn a_clean_up_ends_what_the_sandbox_started() {
 
     let saved = sandbox.child.saved().unwrap().clone();
     let first = saved.windows.open().unwrap().unwrap();
+    saved.clean_up().unwrap_err();
+    assert!(sandbox.child.try_wait().unwrap().is_none());
     // Closes its input, which ends the first process and not the one it started.
     drop(sandbox);
     wait_for_the_end_of(&first);
     let still_runs =
         unsafe { WaitForSingleObject(HANDLE(started.as_raw_handle()), 0) };
     assert_eq!(still_runs, WAIT_TIMEOUT);
-    saved.clean_up();
+    saved.clean_up().unwrap();
     let has_ended =
         unsafe { WaitForSingleObject(HANDLE(started.as_raw_handle()), 0) };
     assert_eq!(has_ended, WAIT_OBJECT_0);

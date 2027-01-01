@@ -630,10 +630,18 @@ async fn a_sandboxed_game_that_kept_running_is_a_normal_one_again() {
     say(dir, "ask the launcher");
     printed(&engine, "launcher: HTTP/1.1 400").await;
     let kept = engine.directories.sandbox_file("local:a");
-    assert!(std::fs::read(&kept).is_ok());
-    let read = format!("read {}", kept.display());
-    say(dir, &read);
-    printed(&engine, &format!("failed: {read}")).await;
+    say(
+        dir,
+        &format!("read {}", instance(dir).join("Game.java").display()),
+    );
+    printed(&engine, "could read it").await;
+    let of_another = engine.directories.sandbox_file("local:b");
+    std::fs::copy(&kept, &of_another).unwrap();
+    for file in [&kept, &of_another] {
+        let read = format!("read {}", file.display());
+        say(dir, &read);
+        printed(&engine, &format!("failed: {read}")).await;
+    }
 
     engine.process_manager.stop("local:a", false).await.unwrap();
     games(&engine, <[_]>::is_empty).await;
@@ -650,14 +658,22 @@ async fn a_sandboxed_game_that_ended_meanwhile_is_cleaned_up() {
     leave_a_sandboxed_game(dir).await;
     let run_folder = crate::state::dirs::run_folder(dir, "local:a");
     let server = copal_run::Server::find(&run_folder).await.unwrap().unwrap();
+    let kept = run_folder.with_added_extension("sandbox.json");
+    let saved: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&kept).unwrap()).unwrap();
+    // Windows leaves no files behind, and elsewhere a game always does.
+    let leftovers: Vec<PathBuf> =
+        serde_json::from_value(saved["leftovers"].clone()).unwrap();
+    assert_eq!(leftovers.is_empty(), cfg!(windows));
     say(dir, "quit");
     ended(server.pid()).await;
 
     let engine = engine(dir.to_owned()).await;
     assert!(!engine.process_manager.is_running("local:a"));
-    let kept = engine.directories.sandbox_file("local:a");
-    let gone = std::fs::metadata(kept).unwrap_err();
-    assert_eq!(gone.kind(), io::ErrorKind::NotFound);
+    for path in leftovers.iter().chain([&kept]) {
+        let gone = std::fs::symlink_metadata(path).unwrap_err();
+        assert_eq!(gone.kind(), io::ErrorKind::NotFound, "{path:?}");
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -680,4 +696,29 @@ async fn a_sandboxed_game_goes_on_when_its_file_is_broken() {
     games(&engine, <[_]>::is_empty).await;
     assert!(instance(dir).join("saved").exists());
     assert!(!kept.exists());
+}
+
+/// On other systems its leftovers go, and nothing happens to the game.
+#[cfg(windows)]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_sandboxed_game_that_seems_to_have_ended_is_not_killed() {
+    let dir = sandbox_dir();
+    let dir = dir.path();
+    leave_a_sandboxed_game(dir).await;
+    let run_folder = crate::state::dirs::run_folder(dir, "local:a");
+    let server = copal_run::Server::find(&run_folder).await.unwrap().unwrap();
+    let process = run_folder.join("process");
+    let hidden = run_folder.join("hidden");
+    std::fs::rename(&process, &hidden).unwrap();
+
+    let engine = engine(dir.to_owned()).await;
+    assert!(engine.process_manager.get_all().is_empty());
+    assert!(engine.process_manager.is_running("local:a"));
+    assert!(server.is_running().unwrap());
+
+    std::fs::rename(&hidden, &process).unwrap();
+    games(&engine, |games| games.len() == 1).await;
+    engine.process_manager.stop("local:a", false).await.unwrap();
+    games(&engine, <[_]>::is_empty).await;
+    assert!(instance(dir).join("saved").exists());
 }

@@ -107,10 +107,15 @@ impl SavedSandbox {
     /// Deletes what a sandbox leaves behind. On Windows it also ends what the sandbox started and left
     /// running, because the next sandbox takes back its folders. That can take seconds, and blocks. Only
     /// for one whose first process has ended.
-    pub fn clean_up(&self) {
+    ///
+    /// # Errors
+    ///
+    /// On Windows when that process still runs. Then nothing happens to it.
+    pub fn clean_up(&self) -> Result<()> {
         #[cfg(windows)]
-        self.windows.end_all();
+        self.windows.end_all()?;
         remove(&self.leftovers);
+        Ok(())
     }
 }
 

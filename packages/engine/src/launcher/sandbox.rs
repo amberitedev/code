@@ -112,22 +112,23 @@ pub(crate) async fn resume(
     Ok(Some(resumed))
 }
 
-/// Cleans up after the sandbox of a game, which has to have ended.
-pub(crate) async fn forget(file: PathBuf) {
-    let forgotten =
-        tokio::task::spawn_blocking(move || -> crate::Result<()> {
-            match SavedSandbox::load(&file) {
-                Ok(Some(saved)) => saved.clean_up(),
-                Ok(None) => return Ok(()),
-                Err(error) => {
-                    tracing::warn!("Cannot read {}: {error:#}", file.display());
-                }
+/// Cleans up after the sandbox of a game that has ended. Fails when the game turns out to still run,
+/// and keeps what the next try needs.
+pub(crate) async fn forget(file: PathBuf) -> crate::Result<()> {
+    tokio::task::spawn_blocking(move || {
+        match SavedSandbox::load(&file) {
+            Ok(Some(saved)) => saved.clean_up()?,
+            Ok(None) => return Ok(()),
+            Err(error) => {
+                tracing::warn!("Cannot read {}: {error:#}", file.display());
             }
-            Ok(std::fs::remove_file(&file)?)
-        });
-    if let Err(error) = forgotten.await.map_err(crate::Error::from).flatten() {
-        tracing::warn!("Failed to clean up after a sandbox: {error}");
-    }
+        }
+        if let Err(error) = std::fs::remove_file(&file) {
+            tracing::warn!("Failed to delete {}: {error}", file.display());
+        }
+        Ok(())
+    })
+    .await?
 }
 
 /// Whether a launch should run in the sandbox under `settings`.

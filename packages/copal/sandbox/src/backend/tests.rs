@@ -466,7 +466,7 @@ async fn what_it_leaves_behind_stays_until_it_has_ended() {
 
     drop(stdin);
     results.read_to_end(&mut Vec::new()).unwrap();
-    saved.clean_up();
+    saved.clean_up().unwrap();
     assert!(!saved.leftovers.iter().any(|path| path.exists()));
 }
 
@@ -557,7 +557,7 @@ async fn it_reaches_the_desktop_when_its_starter_is_gone() {
     drop(stdin);
     assert_eq!(next_result(&mut results), OK);
     results.read_to_end(&mut Vec::new()).unwrap();
-    saved.clean_up();
+    saved.clean_up().unwrap();
 }
 
 #[cfg(target_os = "macos")]

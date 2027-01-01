@@ -24,7 +24,7 @@ use rsfx::SubscriptionRef;
 use rsfx::sql_sqlite::SqliteClient;
 use serde::Deserialize;
 use serde::Serialize;
-use std::collections::VecDeque;
+use std::collections::{HashSet, VecDeque};
 use std::fmt::Debug;
 use std::fs::File;
 use std::io::Write;
@@ -846,19 +846,13 @@ impl ProcessManager {
             }
             // It still waits for us to tell it to start, so there is no world to lose.
             Ok(Some(server)) => match server.kill().await {
-                Ok(()) => {
-                    self.forget_unplayed(&instance_id).await;
-                    Ok(())
-                }
+                Ok(()) => self.forget_unplayed(&instance_id).await,
                 Err(error) => Err(IOError::from(error).into()),
             },
             Ok(None) if row.launched => {
                 self.count_ended(&row, &run_folder, engine).await
             }
-            Ok(None) => {
-                self.forget_unplayed(&instance_id).await;
-                Ok(())
-            }
+            Ok(None) => self.forget_unplayed(&instance_id).await,
         };
         if let Err(error) = done {
             tracing::warn!(
@@ -871,9 +865,10 @@ impl ProcessManager {
     }
 
     /// Forgets a game that ended before Minecraft started.
-    async fn forget_unplayed(&self, instance_id: &str) {
-        sandbox::forget(self.directories.sandbox_file(instance_id)).await;
+    async fn forget_unplayed(&self, instance_id: &str) -> crate::Result<()> {
+        sandbox::forget(self.directories.sandbox_file(instance_id)).await?;
         GameRow::remove(&self.pool, instance_id).await;
+        Ok(())
     }
 
     async fn count_ended(
@@ -890,7 +885,8 @@ impl ProcessManager {
                 DateTime::<Utc>::from(at).timestamp()
             });
         let seconds = u64::try_from(last_printed - row.counted_until);
-        sandbox::forget(self.directories.sandbox_file(&row.instance_id)).await;
+        sandbox::forget(self.directories.sandbox_file(&row.instance_id))
+            .await?;
         self.finish(&row.instance_id, seconds.unwrap_or(0)).await?;
         changes::play(&self.pool);
         tokio::spawn(submit_play_time(engine.clone(), row.instance_id.clone()));
@@ -1029,9 +1025,12 @@ impl ProcessManager {
         if failed {
             self.record_crash(uuid);
         }
-        sandbox::forget(self.directories.sandbox_file(&instance_id)).await;
-        self.record_exit(&instance_id, uuid, uncounted(counted_until))
-            .await;
+        let unsaved_seconds = uncounted(counted_until);
+        let file = self.directories.sandbox_file(&instance_id);
+        if let Err(error) = sandbox::forget(file).await {
+            tracing::warn!("Failed to clean up after {instance_id}: {error:#}");
+        }
+        self.record_exit(&instance_id, uuid, unsaved_seconds).await;
 
         tokio::spawn(submit_play_time(engine, instance_id));
 
@@ -1255,7 +1254,12 @@ impl ProcessManager {
             {
                 tracing::error!("Failed to launch Minecraft: {error:#}");
                 let status = end_failed(&server, &mut child).await;
-                self.forget_unplayed(instance_id).await;
+                // Otherwise the next start of this program tries it again.
+                if let Err(error) = self.forget_unplayed(instance_id).await {
+                    tracing::warn!(
+                        "Failed to clean up after {instance_id}: {error:#}"
+                    );
+                }
                 ended.cancel();
                 read_the_rest(reader).await;
                 if let Some(status) = status
@@ -1326,11 +1330,13 @@ impl ProcessManager {
             "waiting for Minecraft launcher RPC initialization"
         );
         // Before Minecraft starts, so that every world is in a game that the next start can look after.
-        if let Some(saved) = child.saved() {
-            let file = self.directories.sandbox_file(&metadata.instance_id);
-            sandbox::keep(saved, file)
+        let file = self.directories.sandbox_file(&metadata.instance_id);
+        match child.saved() {
+            Some(saved) => sandbox::keep(saved, file)
                 .await
-                .context("keeping what the sandbox needs")?;
+                .context("keeping what the sandbox needs")?,
+            // Of an earlier game, when it could not be deleted.
+            None => sandbox::forget(file).await?,
         }
         let launching = async {
             prepare_minecraft(metadata, rpc_server).await?;
@@ -1443,23 +1449,33 @@ impl ProcessManager {
 
     /// Asks every game to save its world and close, and returns once all of them have ended. For where no
     /// game can go on without this program.
-    pub async fn close_all(self: &Arc<Self>) {
+    pub async fn close_all(&self) {
+        let mut asked = HashSet::new();
         let mut running = pin!(self.watch());
-        while let Some(games) = running.next().await {
+        loop {
+            let games: Vec<_> = self
+                .processes
+                .iter()
+                .map(|game| (*game.key(), Arc::clone(&game.server)))
+                .collect();
             if games.is_empty() {
                 return;
             }
-            for game in games {
-                if game.stop == Stop::Ask
-                    && let Err(error) =
-                        self.stop(&game.instance_id, false).await
-                {
-                    tracing::warn!(
-                        "Failed to close {}: {error}",
-                        game.instance_id
-                    );
+            for (id, server) in games {
+                if asked.contains(&id) {
+                    continue;
+                }
+                match server.stop().await {
+                    Ok(()) => _ = asked.insert(id),
+                    // One that is still loading may not answer yet.
+                    Err(error) => {
+                        tracing::warn!(
+                            "Failed to ask a game to close: {error}"
+                        );
+                    }
                 }
             }
+            let _ = tokio::time::timeout(ASK_AGAIN_EVERY, running.next()).await;
         }
     }
 

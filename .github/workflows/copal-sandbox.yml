@@ -13,8 +13,9 @@ on:
       - packages/copal/run/src/pipe.rs
       - packages/copal/run/src/dial.rs
       - packages/copal/run/agent/src/main/java/copal/run/agent/P*.java
-      # Which files and network a sandboxed game gets.
+      # Which files and network a sandboxed game gets, and who looks after it.
       - packages/engine/src/launcher/sandbox.rs
+      - packages/engine/src/state/process.rs
       - packages/engine/src/state/process/outlives.rs
       - rust-toolchain.toml
       - .github/workflows/copal-sandbox.yml

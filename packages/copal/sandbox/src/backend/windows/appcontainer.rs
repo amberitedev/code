@@ -831,12 +831,14 @@ pub struct SavedAppContainer {
 }
 
 impl SavedAppContainer {
-    pub(crate) fn end_all(&self) {
+    pub(crate) fn end_all(&self) -> Result<()> {
+        ensure!(self.open()?.is_none(), "the sandbox still runs");
         let ended =
             Sid::parse(&self.run).and_then(|run| super::lock::end_all(&run));
         if let Err(err) = ended {
             tracing::warn!("unable to end what a sandbox started: {err:#}");
         }
+        Ok(())
     }
 
     pub(super) fn open(&self) -> Result<Option<OwnedHandle>> {
