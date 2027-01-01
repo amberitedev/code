@@ -59,7 +59,7 @@ use winreg::{RegKey, enums::HKEY_CURRENT_USER};
 use super::{
     AttributeList, ProcThreadAttribute,
     acl::{AppliedAclLedger, Grant, PermissionType},
-    appcontainer, keeper, localhost,
+    appcontainer, localhost,
     sid::{Sid, wide},
 };
 use crate::{
@@ -938,7 +938,9 @@ fn a_helper_that_never_gets_ready_is_ended() {
         .spawn()
         .unwrap();
     let process = open_to_end(stuck.id());
-    assert!(keeper::once_ready(stuck, Duration::from_millis(100)).is_err());
+    assert!(
+        super::keeper::once_ready(stuck, Duration::from_millis(100)).is_err()
+    );
     wait_for_the_end_of(&process);
 }
 
