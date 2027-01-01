@@ -43,7 +43,7 @@ async fn find_command_(command: &OsStr) -> Result<PathBuf> {
 /// Who forbids sandboxes, when Bubblewrap ended with `output` because it was not allowed to do something.
 fn forbidden_by(output: &str) -> Option<ForbiddenBy> {
     const REFUSALS: [&str; 4] = [
-        "No permissions to create new namespace",
+        "No permissions to create",
         // Also when an administrator set the number of namespaces to zero
         "Creating new namespace failed",
         "Permission denied",
