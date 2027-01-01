@@ -4,7 +4,7 @@ use crate::changes;
 use crate::feeds::{Feeds, LogEvent, LogPayload};
 use crate::instances::RunningInstances;
 use crate::instances::worlds::Worlds;
-use crate::launcher::SANDBOX_NAME;
+use crate::launcher::sandbox;
 use crate::state::DirectoryInfo;
 use crate::util::io::{IOError, OpenMode, open_no_follow};
 use crate::util::rpc::RpcServer;
@@ -16,7 +16,7 @@ use copal_sandbox::{
     SandboxStdio, minecraft::MinecraftCommand,
 };
 use dashmap::{DashMap, DashSet};
-use futures::Stream;
+use futures::{Stream, StreamExt};
 use parking_lot::Mutex;
 use quick_xml::Reader;
 use quick_xml::events::Event;
@@ -29,6 +29,7 @@ use std::fmt::Debug;
 use std::fs::File;
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::pin::pin;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Weak};
 use std::time::Duration;
@@ -402,6 +403,7 @@ fn keep_own_output() {
 async fn start_java(
     sandbox_env: SandboxEnv,
     mut command: SandboxCommand,
+    sandboxed: bool,
     wrapper: Option<Vec<String>>,
     run_folder: &Path,
 ) -> crate::Result<(Server, SandboxChild)> {
@@ -413,6 +415,14 @@ async fn start_java(
     let folder = command.working_directory.clone().unwrap_or_default();
     let start =
         Start::game(command.executable.clone(), folder, run_folder).args(args);
+    #[cfg(windows)]
+    let start = if sandboxed {
+        start.sandbox(command.sid()?)
+    } else {
+        start
+    };
+    #[cfg(not(windows))]
+    let _ = sandboxed;
 
     let spawned = Arc::new(Mutex::new(None));
     let started = {
@@ -464,6 +474,25 @@ async fn end_failed(
         let _ = child.kill().await;
     }
     child.wait().await.ok()
+}
+
+/// Does for the sandbox of a game what the program that started it did, until the game has `ended`. The
+/// game goes on without that when it fails.
+async fn look_after_sandbox(
+    file: PathBuf,
+    engine: Weak<Engine>,
+    ended: CancellationToken,
+) {
+    let resumed = tokio::select! {
+        resumed = sandbox::resume(file, &engine) => resumed,
+        () = ended.cancelled() => return,
+    };
+    match resumed {
+        Ok(_resumed) => ended.cancelled().await,
+        Err(error) => tracing::warn!(
+            "A running game can no longer ask for what is outside of its sandbox: {error:#}"
+        ),
+    }
 }
 
 /// Has an instance count as running while its game starts.
@@ -818,7 +847,7 @@ impl ProcessManager {
             // It still waits for us to tell it to start, so there is no world to lose.
             Ok(Some(server)) => match server.kill().await {
                 Ok(()) => {
-                    GameRow::remove(&self.pool, &instance_id).await;
+                    self.forget_unplayed(&instance_id).await;
                     Ok(())
                 }
                 Err(error) => Err(IOError::from(error).into()),
@@ -827,7 +856,7 @@ impl ProcessManager {
                 self.count_ended(&row, &run_folder, engine).await
             }
             Ok(None) => {
-                GameRow::remove(&self.pool, &instance_id).await;
+                self.forget_unplayed(&instance_id).await;
                 Ok(())
             }
         };
@@ -839,6 +868,12 @@ impl ProcessManager {
         }
         self.unsure.remove(&instance_id);
         None
+    }
+
+    /// Forgets a game that ended before Minecraft started.
+    async fn forget_unplayed(&self, instance_id: &str) {
+        sandbox::forget(self.directories.sandbox_file(instance_id)).await;
+        GameRow::remove(&self.pool, instance_id).await;
     }
 
     async fn count_ended(
@@ -855,6 +890,7 @@ impl ProcessManager {
                 DateTime::<Utc>::from(at).timestamp()
             });
         let seconds = u64::try_from(last_printed - row.counted_until);
+        sandbox::forget(self.directories.sandbox_file(&row.instance_id)).await;
         self.finish(&row.instance_id, seconds.unwrap_or(0)).await?;
         changes::play(&self.pool);
         tokio::spawn(submit_play_time(engine.clone(), row.instance_id.clone()));
@@ -896,6 +932,11 @@ impl ProcessManager {
             stop: if row.can_ask { Stop::Ask } else { Stop::Force },
         };
         info!(instance_id = %metadata.instance_id, "Going on with a game that kept running");
+        tokio::spawn(look_after_sandbox(
+            self.directories.sandbox_file(&metadata.instance_id),
+            engine.clone(),
+            ended.clone(),
+        ));
         self.follow(
             Followed {
                 metadata,
@@ -988,6 +1029,7 @@ impl ProcessManager {
         if failed {
             self.record_crash(uuid);
         }
+        sandbox::forget(self.directories.sandbox_file(&instance_id)).await;
         self.record_exit(&instance_id, uuid, uncounted(counted_until))
             .await;
 
@@ -1134,13 +1176,8 @@ impl ProcessManager {
             instance_path: instance_path.to_string(),
             instance_name: instance_name.to_string(),
             // A game is asked over a connection that it makes to us. In a sandbox that takes the
-            // network, and on Windows also an administrator who allowed it once.
-            stop: if !sandboxed
-                || mc_command.rules.internet
-                    && sandbox_env
-                        .this_computer_is_allowed(SANDBOX_NAME)
-                        .unwrap_or(false)
-            {
+            // network, except on Windows, where it is a pipe.
+            stop: if !sandboxed || cfg!(windows) || mc_command.rules.internet {
                 Stop::Ask
             } else {
                 Stop::Force
@@ -1184,9 +1221,14 @@ impl ProcessManager {
             let _starting = Starting::new(&self.unsure, instance_id);
 
             info!("spawning Minecraft process using sandbox {sandbox_env:?}");
-            let started =
-                start_java(sandbox_env.clone(), command, wrapper, &run_folder)
-                    .await;
+            let started = start_java(
+                sandbox_env.clone(),
+                command,
+                sandboxed,
+                wrapper,
+                &run_folder,
+            )
+            .await;
             let (server, mut child) = match started {
                 Ok(started) => started,
                 Err(error) => {
@@ -1213,7 +1255,7 @@ impl ProcessManager {
             {
                 tracing::error!("Failed to launch Minecraft: {error:#}");
                 let status = end_failed(&server, &mut child).await;
-                GameRow::remove(&self.pool, instance_id).await;
+                self.forget_unplayed(instance_id).await;
                 ended.cancel();
                 read_the_rest(reader).await;
                 if let Some(status) = status
@@ -1283,6 +1325,13 @@ impl ProcessManager {
             log_path = %log_path.display(),
             "waiting for Minecraft launcher RPC initialization"
         );
+        // Before Minecraft starts, so that every world is in a game that the next start can look after.
+        if let Some(saved) = child.saved() {
+            let file = self.directories.sandbox_file(&metadata.instance_id);
+            sandbox::keep(saved, file)
+                .await
+                .context("keeping what the sandbox needs")?;
+        }
         let launching = async {
             prepare_minecraft(metadata, rpc_server).await?;
             sqlx::query!(
@@ -1390,6 +1439,28 @@ impl ProcessManager {
             });
         }
         Ok(())
+    }
+
+    /// Asks every game to save its world and close, and returns once all of them have ended. For where no
+    /// game can go on without this program.
+    pub async fn close_all(self: &Arc<Self>) {
+        let mut running = pin!(self.watch());
+        while let Some(games) = running.next().await {
+            if games.is_empty() {
+                return;
+            }
+            for game in games {
+                if game.stop == Stop::Ask
+                    && let Err(error) =
+                        self.stop(&game.instance_id, false).await
+                {
+                    tracing::warn!(
+                        "Failed to close {}: {error}",
+                        game.instance_id
+                    );
+                }
+            }
+        }
     }
 
     fn set_stop(&self, id: Uuid, stop: Stop) {

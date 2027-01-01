@@ -175,8 +175,8 @@ const PERSISTENT_ENVIRONMENT: &[(&str, &str)] = &[
     ("XDG_STATE_HOME", "state"),
 ];
 
-/// Games can keep running after the launcher is closed when unsandboxed or on macOS,
-/// so this has to be longer than someone is likely to play for.
+/// Games can keep running after the launcher is closed, so this has to be longer than someone is likely
+/// to play for.
 const MAX_LAUNCHER_JAR_AGE: Duration = Duration::from_secs(7 * 24 * 60 * 60);
 
 pub async fn setup_minecraft_command(

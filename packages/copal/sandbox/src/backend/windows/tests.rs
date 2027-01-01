@@ -603,6 +603,31 @@ fn windows_lets_every_sandbox_read_program_files() {
     assert!(appcontainer::is_already_granted(&grant).unwrap());
 }
 
+/// Not even in a folder that is its own.
+#[tokio::test]
+async fn a_sandbox_cannot_read_what_is_saved_of_it() {
+    let fixture = Fixture::new();
+    let folder = fixture.folder("a");
+    let file = folder.join("saved.json");
+    let mut command = fixture.command(
+        "a",
+        &["hold".into(), action("read", file.display()), read(&folder)],
+    );
+    command.die_with_parent = false;
+    command.read_write_paths.push(folder);
+    let mut sandbox = fixture.start(command).await;
+    assert_eq!(sandbox.next(), "holding");
+    let saved = sandbox.child.saved().unwrap();
+    std::fs::write(&file, "of an earlier one").unwrap();
+    saved.save(&file).unwrap();
+    assert!(SavedSandbox::load(&file).unwrap().is_some());
+
+    drop(sandbox.stdin.take());
+    assert_eq!(sandbox.next(), DENIED);
+    assert_eq!(sandbox.next(), OK);
+    sandbox.finish().await;
+}
+
 /// How the program that started a sandbox goes away.
 #[derive(Clone, Copy, Debug)]
 enum Ending {

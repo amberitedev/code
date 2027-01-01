@@ -453,7 +453,13 @@ async fn what_it_leaves_behind_stays_until_it_has_ended() {
         stdin,
         mut results,
     } = sandbox;
-    let saved = child.saved().unwrap().clone();
+    let file = fixture.dir.path().join("saved.json");
+    child.saved().unwrap().save(&file).unwrap();
+    let file_mode = std::os::unix::fs::MetadataExt::mode(
+        &std::fs::metadata(&file).unwrap(),
+    );
+    assert_eq!(file_mode & 0o777, 0o600);
+    let saved = crate::SavedSandbox::load(&file).unwrap().unwrap();
     drop(child);
     // On Linux the second one is a socket, which goes at once. The sandbox has its own hold on it.
     assert!(saved.leftovers[0].exists());

@@ -1,8 +1,8 @@
 name: copal-sandbox
 
 # The tests of packages/copal/sandbox, which start real sandboxes, on each system. CI's Rust job runs
-# them on Linux too, without the ones that need Bubblewrap, and this runs the engine's. Runs only when
-# the sandbox changes, and on manual runs.
+# them on Linux too, without the ones that need Bubblewrap. Then the engine's, which start real games in
+# one. Runs only when the sandbox changes, and on manual runs.
 
 on:
   push:
@@ -59,10 +59,10 @@ jobs:
           dbus-daemon --session --fork --address="$bus"
           echo "DBUS_SESSION_BUS_ADDRESS=$bus" >> "$GITHUB_ENV"
       - run: cargo test -p copal-sandbox --all-features --locked --no-fail-fast -- --include-ignored
-      - if: ${{ !cancelled() && runner.os == 'Linux' }}
+      - if: ${{ !cancelled() }}
         run: |
           corepack enable && pnpm install --frozen-lockfile
-          cargo test -p engine --features copal-sandbox/os-sandbox --lib --locked a_sandboxed_game_starts -- --include-ignored
+          cargo test -p engine --features copal-sandbox/os-sandbox --lib --locked a_sandboxed_game -- --include-ignored
       # After the tests, so that a lint never hides their result.
       - if: ${{ !cancelled() }}
         run: cargo clippy -p copal-sandbox --all-features --all-targets --locked -- -D warnings

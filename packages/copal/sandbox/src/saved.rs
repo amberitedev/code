@@ -1,6 +1,10 @@
 //! Looking after a sandbox again, after the program that started it has ended.
 
-use std::path::PathBuf;
+use std::{
+    fs,
+    io::{ErrorKind, Write},
+    path::{Path, PathBuf},
+};
 
 use anyhow::Result;
 use derive_more::Debug;
@@ -17,8 +21,8 @@ use crate::{
 /// What another run of the program needs to look after a sandbox that outlived the one before. From
 /// [`SandboxChild::saved`](crate::SandboxChild::saved).
 ///
-/// Keep it where no sandbox can read it, and until the sandbox has ended. Whoever has it can ask the
-/// launcher for what the sandbox may. The real token of the account is not in it.
+/// [Save](Self::save) it where no sandbox can read it, and until the sandbox has ended. Whoever has it can
+/// ask the launcher for what the sandbox may. The real token of the account is not in it.
 ///
 /// On Linux and macOS, another sandbox that reaches this computer can take the port of the launcher's
 /// service while no launcher runs. It then learns the secret of this one, and can ask the next launcher
@@ -46,6 +50,27 @@ pub struct ResumedSandbox {
 }
 
 impl SavedSandbox {
+    /// Writes it to `file`, which only the person running this program can open. Blocks.
+    pub fn save(&self, file: &Path) -> Result<()> {
+        // Who may open a file is decided when it is made.
+        if let Err(err) = fs::remove_file(file)
+            && err.kind() != ErrorKind::NotFound
+        {
+            return Err(err.into());
+        }
+        backend::create_private(file)?.write_all(&serde_json::to_vec(self)?)?;
+        Ok(())
+    }
+
+    /// What [`save`](Self::save) wrote, if there is a `file`. Blocks.
+    pub fn load(file: &Path) -> Result<Option<Self>> {
+        match fs::read(file) {
+            Ok(saved) => Ok(Some(serde_json::from_slice(&saved)?)),
+            Err(err) if err.kind() == ErrorKind::NotFound => Ok(None),
+            Err(err) => Err(err.into()),
+        }
+    }
+
     /// Does again what the program that started it did: serve its requests, and on Windows let the
     /// player drop files on it. Other [`LocalPrograms`](crate::LocalPrograms) stay closed on Windows,
     /// because anything can have their ports by now. On Linux, files that the player drops or chooses

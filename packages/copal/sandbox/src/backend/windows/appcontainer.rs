@@ -768,6 +768,11 @@ pub(super) fn label_sid(command: &SandboxCommand) -> Result<Sid> {
     Sid::of_capability(name)
 }
 
+/// See [`SandboxCommand::sid`].
+pub(crate) fn sid(command: &SandboxCommand) -> Result<String> {
+    label_sid(command)?.to_text()
+}
+
 /// The identities an administrator did not help since this program started. Asking again on every
 /// start would only annoy.
 static REFUSED: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
