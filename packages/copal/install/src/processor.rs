@@ -171,7 +171,8 @@ impl<D: Downloads, R: RunsSteps> Steps<'_, D, R> {
             Some("DOWNLOAD_MOJMAPS") => {
                 return self.mappings(step, data, files).await;
             }
-            // Only Forge for 1.14.3 has it. It makes a library that the game never looks for.
+            // Only Forge for 1.14.3 has it. The game looks for what it makes under another name, because
+            // `MCP_VERSION` has quotes, and starts without.
             Some("DEOBF_REALMS") => return Ok(()),
             _ => {}
         }

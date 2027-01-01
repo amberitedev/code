@@ -37,16 +37,21 @@ impl Games {
         context: &InstanceLaunchContext,
         java: &JavaVersion,
     ) -> crate::Result<StepRunner> {
-        let runner = |env| -> crate::Result<_> {
-            Ok(StepRunner {
-                env,
-                java: dunce::canonicalize(&java.path)?,
-                directories: self.directories.clone(),
-            })
+        let java = dunce::canonicalize(&java.path)?;
+        let runner = |env, java| StepRunner {
+            env,
+            java,
+            directories: self.directories.clone(),
         };
         let reason = match &self.sandbox_env {
             Ok(env) => {
-                let runner = runner(env.clone())?;
+                // `javaw.exe` shows an error in a window, and waits until somebody closes it.
+                let java = if cfg!(windows) {
+                    java.with_file_name("java.exe")
+                } else {
+                    java.clone()
+                };
+                let runner = runner(env.clone(), java);
                 match runner.check().await {
                     Ok(()) => return Ok(runner),
                     Err(error) => format!("{error:#}"),
@@ -65,7 +70,7 @@ impl Games {
             loader.display_name()
         );
         emit_warning(&self.feeds, &warning).await?;
-        runner(SandboxEnv::noop())
+        Ok(runner(SandboxEnv::noop(), java))
     }
 }
 
@@ -85,7 +90,7 @@ fn allow_without_sandbox(
     };
     if !allowed {
         bail!(ErrorKind::LauncherError(format!(
-            "{loader} can't be installed, because its installer has to run in the sandbox and that does not work on this computer: {reason}. You can turn off sandboxing to install it without."
+            "{loader} can't be installed, because its installer has to run in the sandbox and that does not work on this computer. You can turn off sandboxing to install it without. What went wrong: {reason}"
         )));
     }
     Ok(())
@@ -146,7 +151,8 @@ impl StepRunner {
             ..SandboxRules::server()
         };
         command.is_jvm = true;
-        command.die_with_parent = true;
+        // On Windows, a program that ends with this one gets a console window.
+        command.die_with_parent = !cfg!(windows);
         command.stdout = SandboxStdio::Null;
         // No two installs share a folder, so none reaches what another one makes.
         let name = step.folder.file_name().unwrap_or_default();
@@ -258,5 +264,41 @@ mod tests {
         assert!(!command.may_elevate);
         let other = runner.command(step("b")).unwrap();
         assert_ne!(command.label.as_os_str(), other.label.as_os_str());
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_step_that_fails_says_why_at_the_end_of_its_errors() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dunce::canonicalize(dir.path()).unwrap();
+        let directories = DirectoryInfo::init(
+            root.clone(),
+            root.join("profiles"),
+            None,
+            None,
+        )
+        .await
+        .unwrap();
+        let folder = directories.loader_installs_dir().join("step");
+        std::fs::create_dir_all(&folder).unwrap();
+        let runner = StepRunner {
+            env: SandboxEnv::noop(),
+            java: "/bin/sh".into(),
+            directories,
+        };
+        // What it leaves running keeps its errors open.
+        let script =
+            "sleep 20 & head -c 100000 /dev/zero >&2; echo why >&2; exit 1";
+        let ended = runner
+            .start(StepProgram {
+                args: vec!["-c".to_owned(), script.to_owned()],
+                reads: Vec::new(),
+                folder,
+            })
+            .await
+            .unwrap();
+        assert!(!ended.success);
+        assert_eq!(ended.errors.len() as u64, MAX_ERRORS);
+        assert!(ended.errors.ends_with("why\n"));
     }
 }

@@ -235,9 +235,9 @@ impl Install<'_> {
     ) -> Result<Vec<Job>, InstallError> {
         let mut jobs = Vec::new();
         for library in libraries {
-            let wanted = library
-                .applies(self.java_arch, self.minecraft_updated)
-                || self.server_names(library)?;
+            let needed = self.server_names(library)?;
+            let wanted = needed
+                || library.applies(self.java_arch, self.minecraft_updated);
             if !wanted || !library.downloadable {
                 continue;
             }
@@ -289,7 +289,11 @@ impl Install<'_> {
                         max_bytes: None,
                     },
                     bytes: 0,
-                    to: Target::Guess(path),
+                    to: if needed {
+                        Target::File(path)
+                    } else {
+                        Target::Guess(path)
+                    },
                 },
             });
         }

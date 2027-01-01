@@ -338,7 +338,7 @@ async fn a_server_gets_its_jar_and_libraries_only() {
 }
 
 #[tokio::test]
-async fn a_server_gets_a_library_it_names_whatever_mojangs_rules_say() {
+async fn a_server_needs_the_libraries_it_names_whatever_mojangs_rules_say() {
     let other = if cfg!(windows) { "osx" } else { "windows" };
     let library = |name: &str| {
         json!({
@@ -366,13 +366,25 @@ async fn a_server_gets_a_library_it_names_whatever_mojangs_rules_say() {
             arguments.map(|argument: &str| vec![argument.to_owned()]);
         let folder = tempfile::tempdir().unwrap();
         let folders = Folders::new(folder.path());
-        let files = files();
+        let mut files = files();
+        files.files.insert(GUESS, b"guess".to_vec());
         install(&folders, &version, Existing::Keep)
             .server("1.0", &files, &|_, _| ())
             .await
             .unwrap();
         assert_eq!(files.asked(), asked);
     }
+
+    let folder = tempfile::tempdir().unwrap();
+    let folders = Folders::new(folder.path());
+    let error = install(&folders, &version, Existing::Keep)
+        .server("1.0", &files(), &|_, _| ())
+        .await
+        .unwrap_err();
+    assert!(matches!(
+        error,
+        InstallError::Download(DownloadError::NoAnswer { url, .. }) if url == GUESS
+    ));
 }
 
 /// Paper for 1.0: build 2 is stable, build 3 is not.
