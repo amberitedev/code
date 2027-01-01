@@ -22,7 +22,7 @@ pub enum InstanceError {
     FolderInUse(String),
     #[error("only a server has these settings")]
     NotAServer,
-    #[error("stop this instance before removing it")]
+    #[error("Stop this instance before you delete it.")]
     Running,
     #[error(transparent)]
     Store(#[from] StoreError),

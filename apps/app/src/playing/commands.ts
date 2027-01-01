@@ -25,6 +25,7 @@ import * as Schema from 'effect/Schema'
 import * as Stream from 'effect/Stream'
 import { Command } from 'effect/ui'
 
+import { causeMessage } from '../causeMessage.ts'
 import { engines, onEngine } from '../content/engineCall.ts'
 import { outlivePage } from '../outlivePage.ts'
 import { playAddress } from '../servers/servers.ts'
@@ -410,7 +411,13 @@ export class RemoveInstance extends Command.Service<RemoveInstance>()('playing/R
 			Engine,
 			(engine) =>
 				({ instanceId }) =>
-					engine.RemoveInstance({ id: instanceId }).pipe(outlivePage, Effect.mapError(failed)),
+					engine.RemoveInstance({ id: instanceId }).pipe(
+						outlivePage,
+						// The engine declares no error for a game that runs or a file that is held.
+						Effect.catchCause((cause) =>
+							Effect.fail(new ActionFailed({ reason: causeMessage(cause) })),
+						),
+					),
 		),
 	)
 }
