@@ -1,0 +1,86 @@
+name: Scratch installer ready
+on:
+  push:
+    branches: [scratch/installer-ready]
+permissions:
+  contents: read
+env:
+  CARGO_TERM_COLOR: never
+  SQLX_OFFLINE: true
+jobs:
+  rust:
+    name: Rust
+    runs-on: ubuntu-latest
+    # Tests await events, so one that never gets its event hangs; this is their ceiling.
+    timeout-minutes: 60
+    env:
+      # With the target folder restored, only crates whose sources changed recompile, and incrementally.
+      CARGO_INCREMENTAL: 1
+      AMBERITE_ENV: staging
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          submodules: true
+          persist-credentials: false
+      # Ubuntu's mirrors take from 10 seconds to 4 minutes, so apt's package lists and packages are
+      # cached, and fetched only when the cache misses. A new runner image may ship newer packages
+      # than cached lists know, so it starts a new cache.
+      - id: image
+        run: echo "packages=$(dpkg-query -W | sha256sum | cut -c1-16)" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/apt
+          key: apt-tauri-${{ runner.arch }}-${{ steps.image.outputs.packages }}
+      # Installs while the build restores; "Wait for the toolchain and Tauri dependencies" joins it.
+      - name: Start installing the toolchain and Tauri dependencies
+        run: |
+          sudo mkdir -p ~/apt/lists/partial ~/apt/archives/partial
+          # Nothing reads the manual pages, so skip rebuilding their index.
+          sudo rm -f /var/lib/man-db/auto-update
+          # No single quotes inside the script below.
+          nohup bash -ec '
+            # The toolchain rust-toolchain.toml names, without its docs.
+            rustup toolchain install "$(grep -oP "^channel = \"\K[^\"]+" rust-toolchain.toml)" --profile minimal -c clippy -c rustfmt &
+            rustup=$!
+            apt="sudo apt-get -o Dir::State::Lists=$HOME/apt/lists -o Dir::Cache::Archives=$HOME/apt/archives"
+            if ! ls ~/apt/lists/*_Packages > /dev/null 2>&1; then $apt update; fi
+            $apt install -y -o Dpkg::Options::=--force-unsafe-io libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev
+            # The cache saves only what it can read.
+            sudo chown -R "$USER" ~/apt
+            wait "$rustup"
+            touch "$RUNNER_TEMP/setup.ok"
+          ' > "$RUNNER_TEMP/setup.log" 2>&1 &
+          echo $! > "$RUNNER_TEMP/setup.pid"
+      # The target folder and Cargo's downloads as the newest saved build left them, from GitHub's
+      # cache. Builds are cached per architecture and toolchain, so a new toolchain starts from nothing.
+      - id: rust-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            target
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: rust-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-${{ github.sha }}
+          restore-keys: rust-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml') }}-
+      - run: node scripts/ci-restore-mtimes.ts target/ci-mtimes.json
+      - run: node scripts/ci-drop-unused.ts mark target/debug
+      - name: Wait for the toolchain and Tauri dependencies
+        run: |
+          tail --pid="$(cat "$RUNNER_TEMP/setup.pid")" -f /dev/null
+          cat "$RUNNER_TEMP/setup.log"
+          test -e "$RUNNER_TEMP/setup.ok"
+      - uses: actions-rust-lang/setup-rust-toolchain@2b1f5e9b395427c92ee4e3331786ca3c37afe2d7 # v1.16.0
+        with:
+          components: clippy, rustfmt
+          cache: false
+      - uses: taiki-e/install-action@b6ff580856c41316412a0b9b60540fbc6f8c82cc # v2.86.7
+        with:
+          tool: cargo-shear@1.11.2
+      - run: corepack enable && pnpm install --frozen-lockfile
+      - run: cargo fmt -p engine --check
+      - run: node scripts/check-rust-tests.ts
+        if: always()
+      - run: cargo clippy -p engine --all-targets --locked -- -D warnings
+        if: always()
+      - run: cargo test -p engine --lib --locked --no-fail-fast -- install::ready
+        if: always()
