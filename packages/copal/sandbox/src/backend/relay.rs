@@ -139,6 +139,10 @@ pub(super) fn start(
 /// Every program on macOS can read the command line of each other one, and no rule of a sandbox changes
 /// that. So our own options, the main class and what that gets go into the folder instead: the secrets
 /// of a game are among them.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "nobody reads it if this program ends before it starts the sandbox"
+)]
 fn hide_secrets(command: &mut SandboxCommand, folder: &Path) -> io::Result<()> {
     let main = command
         .args

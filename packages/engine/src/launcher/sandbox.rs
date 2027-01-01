@@ -371,6 +371,7 @@ pub(crate) mod tests {
     /// Tests have a runtime each, and the service would stop with that of the first one that uses it.
     static SERVED: LazyLock<(tokio::runtime::Runtime, SandboxApiChild)> =
         LazyLock::new(|| {
+            crate::install_crypto_provider();
             let runtime = tokio::runtime::Runtime::new().unwrap();
             let child = {
                 let _runtime = runtime.enter();
