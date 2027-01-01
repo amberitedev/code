@@ -14,8 +14,8 @@ use async_trait::async_trait;
 use windows::Win32::{
     Foundation::{
         DUPLICATE_SAME_ACCESS, DuplicateHandle, ERROR_ACCESS_DENIED,
-        GENERIC_READ, GENERIC_WRITE, HANDLE, HANDLE_FLAG_INHERIT,
-        SetHandleInformation, TRUE,
+        ERROR_FILE_NOT_FOUND, GENERIC_READ, GENERIC_WRITE, HANDLE,
+        HANDLE_FLAG_INHERIT, SetHandleInformation, TRUE,
     },
     Security::SECURITY_ATTRIBUTES,
     Storage::FileSystem::{
@@ -29,8 +29,11 @@ use windows::Win32::{
         JobObjects::{
             CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
             JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
-            JobObjectExtendedLimitInformation, SetInformationJobObject,
-            TerminateJobObject,
+            JobObjectExtendedLimitInformation, OpenJobObjectW,
+            SetInformationJobObject, TerminateJobObject,
+        },
+        SystemServices::{
+            JOB_OBJECT_QUERY, JOB_OBJECT_SET_ATTRIBUTES, JOB_OBJECT_TERMINATE,
         },
         Threading::{
             CREATE_BREAKAWAY_FROM_JOB, CREATE_NEW_PROCESS_GROUP,
@@ -57,6 +60,7 @@ mod acl;
 pub(crate) mod appcontainer;
 mod drag_intercept;
 mod home;
+mod keeper;
 mod localhost;
 pub(super) mod lock;
 mod relay;
@@ -518,7 +522,7 @@ impl WindowsChild {
     /// Stops the process and everything it started.
     fn terminate(&self) -> Result<()> {
         match &self.job {
-            Some(job) => unsafe { TerminateJobObject(job.handle(), 1)? },
+            Some(job) => job.end()?,
             None => unsafe {
                 windows::Win32::System::Threading::TerminateProcess(
                     self.process_handle,
@@ -674,9 +678,18 @@ pub(crate) struct Job {
 }
 
 impl Job {
-    pub fn create(dies_with_us: bool) -> Result<Self> {
+    /// `run` is the SID of this one sandbox, which [`open`](Self::open) finds it by.
+    pub fn create(dies_with_us: bool, run: &str) -> Result<Self> {
+        // A sandbox would need an entry of its own, also when it knows the name.
+        let only_us = lock::ProcessLock::parse(format!(
+            "D:P(A;;GA;;;SY)(A;;GA;;;{})",
+            sid::Sid::of_current_user()?.to_text()?,
+        ))?;
         let handle = to_owned_handle(unsafe {
-            CreateJobObjectW(None, windows::core::PCWSTR::default())?
+            CreateJobObjectW(
+                Some(&only_us.attributes()),
+                windows::core::PCWSTR(sid::wide(Self::name(run)).as_ptr()),
+            )?
         })?;
         let job = Self {
             handle: Arc::new(handle),
@@ -698,6 +711,43 @@ impl Job {
             )?
         }
         Ok(job)
+    }
+
+    /// That of a sandbox which an earlier launcher started. `None` when nobody holds it anymore.
+    fn open(run: &str) -> Result<Option<Self>> {
+        let handle = unsafe {
+            OpenJobObjectW(
+                JOB_OBJECT_QUERY
+                    | JOB_OBJECT_SET_ATTRIBUTES
+                    | JOB_OBJECT_TERMINATE,
+                false,
+                windows::core::PCWSTR(sid::wide(Self::name(run)).as_ptr()),
+            )
+        };
+        match handle {
+            Ok(handle) => Ok(Some(Self {
+                handle: Arc::new(to_owned_handle(handle)?),
+                dies_with_us: false,
+            })),
+            Err(err)
+                if err.code()
+                    == HRESULT::from_win32(ERROR_FILE_NOT_FOUND.0) =>
+            {
+                Ok(None)
+            }
+            Err(err) => Err(err).context("opening the sandbox's job object"),
+        }
+    }
+
+    /// `Global`, because the next launcher can be in another session of the same person.
+    fn name(run: &str) -> String {
+        format!(r"Global\copal-sandbox.{run}")
+    }
+
+    /// Ends everything in it, without asking.
+    fn end(&self) -> Result<()> {
+        unsafe { TerminateJobObject(self.handle(), 1)? };
+        Ok(())
     }
 
     /// Keeps the job open until this program ends. Windows kills what is in it when its last handle

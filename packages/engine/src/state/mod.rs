@@ -398,10 +398,16 @@ impl Engine {
         // The sandbox helper re-runs the current binary; only the App's
         // main handles that.
         let sandbox_env = match host {
-            Host::App => SandboxEnv::new().await.map_err(|error| {
-                tracing::error!("Failed to set up sandboxing: {error:?}");
-                format!("{error:#}")
-            }),
+            Host::App => {
+                #[cfg(not(test))]
+                let env = SandboxEnv::new();
+                #[cfg(test)]
+                let env = SandboxEnv::with_helper(tests::sandbox_helper);
+                env.await.map_err(|error| {
+                    tracing::error!("Failed to set up sandboxing: {error:?}");
+                    format!("{error:#}")
+                })
+            }
             Host::Core => {
                 Err("Sandboxing is only available in the App".to_owned())
             }
@@ -761,6 +767,27 @@ pub(crate) mod tests {
 
     pub(crate) async fn engine(dir: PathBuf) -> Arc<Engine> {
         Engine::new(config(dir).await).await.unwrap()
+    }
+
+    /// This test program, in which the test below is what the App does first.
+    pub(super) fn sandbox_helper() -> std::process::Command {
+        let program = std::env::current_exe().unwrap();
+        let mut command = std::process::Command::new(program);
+        command.args(["--exact", SANDBOX_HELPER]);
+        command
+    }
+
+    const SANDBOX_HELPER: &str = "state::tests::is_a_sandbox_helper";
+
+    #[test]
+    fn is_a_sandbox_helper() {
+        let ours: Vec<_> = std::env::args_os()
+            .skip_while(|argument| argument != SANDBOX_HELPER)
+            .skip(1)
+            .collect();
+        if !ours.is_empty() {
+            assert!(copal_sandbox::helper::run_with_args(ours).unwrap());
+        }
     }
 
     /// Make `link` a link to the folder `target`: a symlink on Unix, a junction on Windows, which

@@ -512,11 +512,15 @@ impl ProcessIdentity {
         })
     }
 
-    fn is_alive(self) -> Result<bool> {
-        Ok(self.open()?.is_some())
+    /// Also of one that closed itself to us, as everything in a sandbox can.
+    pub(super) fn is_alive(self) -> Result<bool> {
+        let running = copal_run::Process::running(self.pid)?;
+        let ours = format!("{} {}", self.pid, self.creation_time);
+        Ok(running.is_some_and(|process| process.to_text() == ours))
     }
 
-    /// `None` when it has ended. Windows gives its id to no other process while this is open.
+    /// `None` when it has ended or closed itself to us. Windows gives its id to no other process while
+    /// this is open.
     pub(super) fn open(self) -> Result<Option<OwnedHandle>> {
         let handle = match unsafe {
             OpenProcess(
@@ -527,8 +531,7 @@ impl ProcessIdentity {
         } {
             Ok(handle) => handle,
             Err(error) if error.code() == E_INVALIDARG => return Ok(None),
-            // Processes we spawn are always openable by us, so a denied open
-            // means the PID has been reused by an unrelated process
+            // Or an unrelated process has the PID by now
             Err(error) if error.code() == E_ACCESSDENIED => return Ok(None),
             Err(error) => {
                 return Err(io::Error::other(error.to_string()).into());

@@ -15,7 +15,7 @@ use std::{
         process::CommandExt,
     },
     path::{Path, PathBuf},
-    process::{ChildStdin, Stdio},
+    process::{Child, ChildStdin, Stdio},
     sync::Arc,
     time::{Duration, UNIX_EPOCH},
 };
@@ -102,26 +102,37 @@ pub(super) fn start(
             .map(|program| full_path(program))
             .collect(),
     };
+    let mut started =
+        start_copy(make_helper, folder, &[HELPER], Stdio::null())?;
+    let mut input = started.stdin.take().context("it has no input")?;
+    write_line(&mut input, &setup)?;
+    Ok((Helper { input }, setup.relay.options("localhost").into()))
+}
+
+/// Starts a copy of our own program in `folder`, which goes on when this one ends. It reads from us.
+pub(super) fn start_copy(
+    make_helper: MakeHelper,
+    folder: &Path,
+    arguments: &[&str],
+    output: Stdio,
+) -> Result<Child> {
     let helper = make_helper();
     let program = copy(Path::new(helper.get_program()), folder)?;
     let mut command = std::process::Command::new(&program);
     command
         .args(helper.get_args())
-        .arg(HELPER)
+        .args(arguments)
         .current_dir(folder)
         .stdin(Stdio::piped())
-        .stdout(Stdio::null())
+        .stdout(output)
         .stderr(Stdio::null());
     let mut start = |flags: PROCESS_CREATION_FLAGS| {
         command.creation_flags((CREATE_NO_WINDOW | flags).0).spawn()
     };
     // Like the sandbox itself: a job that this program is in may end the helper with it.
-    let mut started = start(CREATE_BREAKAWAY_FROM_JOB)
+    start(CREATE_BREAKAWAY_FROM_JOB)
         .or_else(|_| start(PROCESS_CREATION_FLAGS(0)))
-        .with_context(|| format!("starting {program:?}"))?;
-    let mut input = started.stdin.take().context("it has no input")?;
-    write_line(&mut input, &setup)?;
-    Ok((Helper { input }, setup.relay.options("localhost").into()))
+        .with_context(|| format!("starting {program:?}"))
 }
 
 impl Helper {
@@ -523,7 +534,7 @@ pub(super) fn check_folder(
 ) -> Result<()> {
     ensure!(
         !folder.as_os_str().is_empty(),
-        "a sandbox that reaches this computer needs a folder for our helper"
+        "this sandbox needs a folder for our helper"
     );
     ensure!(
         !can_write(folder.to_owned()),

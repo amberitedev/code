@@ -10,6 +10,7 @@ pub struct CannotTell {
     pub source: io::Error,
 }
 
+/// One process, and never another that has its pid later.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Process {
     pub pid: u32,

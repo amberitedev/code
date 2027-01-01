@@ -104,6 +104,19 @@ impl SavedSandbox {
         self.api.as_ref().map(|api| api.account)
     }
 
+    /// Ends it and everything it started at once, so it saves nothing. Also what closed its processes to
+    /// us, which every program in a sandbox can. Blocks.
+    ///
+    /// `false` when you have to end its first process yourself: always on Linux and macOS, and on
+    /// Windows without a [`helper_dir`](crate::SandboxCommand::helper_dir) or when somebody ended our
+    /// helper in there.
+    pub fn kill(&self) -> Result<bool> {
+        #[cfg(windows)]
+        return self.windows.kill();
+        #[cfg(not(windows))]
+        Ok(false)
+    }
+
     /// Deletes what a sandbox leaves behind. On Windows it also ends what the sandbox started and left
     /// running, because the next sandbox takes back its folders. That can take seconds, and blocks. Only
     /// for one whose first process has ended.

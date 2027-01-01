@@ -65,7 +65,8 @@ impl ProcessLock {
         ))
     }
 
-    fn parse(text: String) -> Result<Self> {
+    /// `text` is in Microsoft's own language for permissions, SDDL.
+    pub fn parse(text: String) -> Result<Self> {
         let mut descriptor = PSECURITY_DESCRIPTOR::default();
         unsafe {
             ConvertStringSecurityDescriptorToSecurityDescriptorW(
@@ -175,7 +176,7 @@ pub(super) fn end_all(capability: &Sid) -> Result<()> {
         let mut ended = false;
         let mut stuck = None;
         for process in processes()? {
-            // A sandbox can close itself to us on purpose. Then it goes on, with its own folders only.
+            // A sandbox can close itself to us on purpose. Then only its job can end it.
             let Some(process) = open(process) else {
                 continue;
             };
