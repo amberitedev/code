@@ -502,7 +502,17 @@ async fn remove_left_configs(
     Ok(())
 }
 
-pub(super) fn shared_instance_update_requires_full_apply(
+/// Whether the update would install the whole share again, with the instance as it is now.
+pub(super) async fn shared_instance_update_reinstalls(
+    metadata: &crate::state::InstanceMetadata,
+    data: &SharedInstanceInstallData,
+    state: &Engine,
+) -> crate::Result<bool> {
+    Ok(shared_instance_update_requires_full_apply(metadata, data)
+        || shared_modpack_toggles(metadata, data, state).await?.missing)
+}
+
+fn shared_instance_update_requires_full_apply(
     metadata: &crate::state::InstanceMetadata,
     data: &SharedInstanceInstallData,
 ) -> bool {

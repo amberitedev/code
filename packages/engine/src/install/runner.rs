@@ -9,7 +9,7 @@ use super::model::{
 };
 use super::shared_instance::{
     linked_server_icon, shared_instance_link, shared_instance_pack_location,
-    shared_instance_update_requires_full_apply,
+    shared_instance_update_reinstalls,
 };
 use crate::ErrorKind;
 use crate::api::instance::resolve_icon_path;
@@ -584,17 +584,18 @@ pub(crate) async fn shared_update_backup_scope(
     paths.extend(shared_files.iter().filter_map(|path| worlds.undone(path)));
     paths.sort_unstable();
     paths.dedup();
-    let full = shared_instance_update_requires_full_apply(metadata, data);
-    if !full && data.modpack.is_none() {
+    let reinstalls =
+        shared_instance_update_reinstalls(metadata, data, state).await?;
+    if !reinstalls && data.modpack.is_none() {
         return Ok(paths);
     }
     paths.extend(SYNCED_OPTION_FILES.map(str::to_string));
     if let Some(pack) = data.modpack.clone().map(shared_instance_pack_location)
     {
         let mut pack = pack_paths(report, state, id, pack).await?;
-        if !full {
-            // A small update installs the pack again once a file of it is missing, which can still
-            // happen after this backup. That install writes nothing behind a link either.
+        if !reinstalls {
+            // A file of the pack can still go missing after this backup, and then the update does
+            // install it again. That install writes nothing behind a link either.
             pack = without_linked(&instance_dir(state, metadata), pack).await?;
         }
         paths.extend(pack);

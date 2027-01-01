@@ -1751,6 +1751,52 @@ async fn a_small_share_update_leaves_a_linked_folder_of_the_pack_alone() {
     assert_eq!(script, "mine");
 }
 
+/// Refused before its backup, which a retry does not make again: the folder could be a real one by
+/// then, with files the backup does not have.
+#[tokio::test]
+async fn a_small_share_update_that_becomes_a_reinstall_is_refused_over_a_link()
+{
+    let dir = tempfile::tempdir().unwrap();
+    let (engine, instance, update) =
+        same_pack_update(dir.path(), "local:same-refused").await;
+    let client = serve(Arc::clone(&engine), Arc::new(Host));
+    let read = |path: &str| std::fs::read_to_string(instance.join(path)).ok();
+    let scripts = dir.path().join("my-scripts");
+    link_away(&instance, "kubejs", &scripts);
+
+    let execution_id = client.call(ApplyShareDiscard(update)).await.unwrap();
+    let refused = |rows: &BTreeMap<String, WorkflowRun>| {
+        failed_with(rows, &execution_id).map(|error| {
+            error.cause.0.to_string().contains("“kubejs” is a link")
+        })
+    };
+    let rows = watch_until(&client, |rows| refused(rows).is_some()).await;
+    let failed = failed_with(&rows, &execution_id);
+    assert_eq!(refused(&rows), Some(true), "{failed:?}");
+    assert_eq!(read("options.txt").as_deref(), Some("mine"));
+
+    unlink(&instance.join("kubejs"), "own.js", "since");
+    client
+        .call(ApplyShareResume {
+            execution_id: execution_id.clone(),
+        })
+        .await
+        .unwrap();
+    watch_until(&client, |rows| refused(rows) == Some(false)).await;
+    assert_eq!(read("kubejs/own.js").as_deref(), Some("pack"));
+    client
+        .call(CancelWorkflow {
+            execution_id: execution_id.clone(),
+        })
+        .await
+        .unwrap();
+    watch_until(&client, gone(&execution_id)).await;
+    assert_eq!(read("kubejs/own.js").as_deref(), Some("since"));
+    assert_eq!(read("options.txt").as_deref(), Some("mine"));
+    let script = std::fs::read_to_string(scripts.join("own.js")).unwrap();
+    assert_eq!(script, "mine");
+}
+
 /// The pack has a folder where the player has a file.
 #[tokio::test]
 async fn an_update_a_file_is_in_the_way_of_is_cancelled() {
