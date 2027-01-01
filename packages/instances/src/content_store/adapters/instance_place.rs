@@ -118,13 +118,12 @@ impl InstancePlace {
             ));
         }
         io::before_change();
+        let (folder, name) = self
+            .path
+            .rsplit_once('/')
+            .ok_or(StoreError::Broken("content is in no folder"))?;
         // Not `Folder::remove`, which would empty a folder put here since.
-        match self.path.rsplit_once('/') {
-            Some((parent, name)) => {
-                self.folder.open_dir(Some(parent))?.remove_file(name)?;
-            }
-            None => self.folder.open_dir(None)?.remove_file(&self.path)?,
-        }
+        self.folder.open_dir(Some(folder))?.remove_file(name)?;
         self.sync().await
     }
 
