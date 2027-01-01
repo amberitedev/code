@@ -51,7 +51,7 @@ use winreg::{RegKey, enums::HKEY_CURRENT_USER};
 
 use super::{
     AttributeList, ProcThreadAttribute,
-    acl::{AppliedAclLedger, Grant, PermissionType},
+    acl::{AppliedAclLedger, Grant, GrantKind, PermissionType},
     appcontainer, localhost,
     sid::{Sid, wide},
 };
@@ -712,6 +712,35 @@ async fn a_clean_up_ends_what_the_sandbox_started() {
     assert_eq!(has_ended, WAIT_OBJECT_0);
     assert!(again.child.try_wait().unwrap().is_none());
     again.finish().await;
+}
+
+/// It refuses before it changes anything, so this needs no administrator.
+#[test]
+fn an_administrator_only_lets_one_sandbox_read_files() {
+    const ONE: &str = "S-1-15-2-1-2-3-4-5-6-7";
+    const OTHER: &str = "S-1-15-2-7-6-5-4-3-2-1";
+    const ALL: &str = "S-1-15-2-1";
+    use GrantKind::{File, RegistryKey};
+    use PermissionType::{Read, Traverse, Write};
+    for (identity, sid, kind, permission, expected) in [
+        (ALL, ALL, File, Read, "is not a sandbox"),
+        (ONE, OTHER, File, Read, "can't be asked for"),
+        (ONE, ONE, RegistryKey, Read, "can't be asked for"),
+        (ONE, ONE, File, Write, "can't be asked for"),
+        (ONE, ONE, File, Traverse, "can't be asked for"),
+    ] {
+        let grant = Grant {
+            sid: sid.into(),
+            kind,
+            path: r"C:\nothing-here".into(),
+            permission,
+        };
+        let changes =
+            serde_json::json!({ "identity": identity, "apply": [grant] });
+        let refused = appcontainer::run_helper([changes.to_string().into()]);
+        let refused = refused.unwrap_err().to_string();
+        assert!(refused.contains(expected), "{refused}");
+    }
 }
 
 #[tokio::test]
