@@ -26,7 +26,6 @@ pub(crate) mod hooks;
 pub(crate) mod repair;
 
 pub(crate) mod sandbox;
-pub(crate) use sandbox::SANDBOX_NAME;
 #[cfg(test)]
 pub(crate) use sandbox::tests::command_for;
 

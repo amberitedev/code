@@ -1626,8 +1626,8 @@ async fn same_pack_update(
     let api = modrinth.serve().await;
     let mut config = config(dir.to_path_buf()).await;
     config.modrinth_api = Some(api.clone());
+    minecraft_never_downloads(&config, &api).await;
     let engine = Engine::new(config).await.unwrap();
-    minecraft_never_downloads(&engine, &api).await;
     let pack = pack_with(&[
         ("mods/helper.jar", "helper"),
         ("kubejs/own.js", "pack"),
