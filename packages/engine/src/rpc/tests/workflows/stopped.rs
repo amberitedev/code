@@ -6,6 +6,7 @@
 
 use std::collections::BTreeSet;
 use std::fs;
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
@@ -146,7 +147,9 @@ fn everywhere(job: Job) {
     assert_eq!(whole.failed, None);
     let after = whole.all;
     for (file, text) in before["files"].as_object().unwrap() {
-        let is_own = ["/own.", "/saves/"].iter().any(|own| file.contains(own));
+        let is_own = ["/own.", "/saves/", "/options.txt"]
+            .iter()
+            .any(|own| file.contains(own));
         assert!(!is_own || after["files"][file] == *text, "{file} was lost");
     }
 
@@ -344,6 +347,10 @@ async fn open(child: &Child) -> Arc<Engine> {
     let mut config = config(child.dir.clone()).await;
     config.accounts = Some(AccountEndpoints::new(&child.backend).unwrap());
     config.modrinth_api = Some(child.modrinth.clone());
+    // It is kept in the database, so the engines that open a copy of it have it too.
+    if matches!(child.act, Act::Prepare | Act::FailAndCancel) {
+        minecraft_from(&config, &child.modrinth).await;
+    }
     let engine = Engine::new(config).await.unwrap();
     engine.sessions.set_backend_session(Some(BackendSession {
         base_url: child.backend.parse().unwrap(),
@@ -352,15 +359,11 @@ async fn open(child: &Child) -> Arc<Engine> {
             user_id: "friend".into(),
         },
     }));
-    // It is kept in the database, so the engines that open a copy of it have it too.
-    if matches!(child.act, Act::Prepare | Act::FailAndCancel) {
-        minecraft_from(&engine, &child.modrinth).await;
-    }
     engine
 }
 
 /// The only Minecraft versions are 1.21.1 and 1.21.4, whose version info `api` has.
-async fn minecraft_from(engine: &Engine, api: &str) {
+async fn minecraft_from(config: &EngineConfig, api: &str) {
     let versions = ["1.21.1", "1.21.4"].map(|id| {
         json!({
             "id": id, "type": "release", "url": format!("{api}minecraft/{id}"),
@@ -374,7 +377,7 @@ async fn minecraft_from(engine: &Engine, api: &str) {
         "versions": versions,
     });
     let catalog = serde_json::from_value(catalog).unwrap();
-    engine.games.versions.save_minecraft(catalog).await;
+    GameVersions::save_minecraft_in(&config.db, catalog).await;
 }
 
 /// An instance that follows version 1 of the pack or share, and was played in.
@@ -603,8 +606,9 @@ fn is_half_written(path: &str) -> bool {
 /// The files and empty folders below `dir`, with what is in them.
 fn files_in(dir: &Path) -> BTreeMap<String, String> {
     fn add(root: &Path, dir: &Path, all: &mut BTreeMap<String, String>) {
-        let Ok(entries) = fs::read_dir(dir) else {
-            return;
+        let entries = match fs::read_dir(dir) {
+            Err(error) if error.kind() == ErrorKind::NotFound => return,
+            entries => entries.unwrap(),
         };
         for entry in entries {
             let path = entry.unwrap().path();

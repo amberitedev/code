@@ -45,6 +45,23 @@ impl GameVersions {
         self.minecraft.save(MinecraftVersions, versions).await;
     }
 
+    /// Saves them for an engine that opens `db` after this. One that is open already asks for the
+    /// real ones in the background, and would put those over them.
+    #[cfg(test)]
+    pub async fn save_minecraft_in(
+        db: &rsfx::sql_sqlite::SqliteClient,
+        versions: VersionManifest,
+    ) {
+        let store = rsfx::persistence::BackingPersistence::sql(db.clone());
+        Self::new(
+            &Persistence::new(store.await.unwrap()),
+            FetchSemaphore(std::sync::Arc::new(tokio::sync::Semaphore::new(1))),
+            Sessions::new(None),
+        )
+        .save_minecraft(versions)
+        .await;
+    }
+
     pub async fn minecraft(
         &self,
         freshness: Freshness,
