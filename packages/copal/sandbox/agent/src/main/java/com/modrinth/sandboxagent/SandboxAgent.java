@@ -24,6 +24,7 @@ public class SandboxAgent {
 
 	private static void instrument(Instrumentation inst) {
         try {
+            CommandLine.load();
             Relay.start();
         } catch (IOException e) {
             throw new UncheckedIOException("The sandbox could not listen for connections to its launcher", e);

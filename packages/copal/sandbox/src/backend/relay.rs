@@ -7,11 +7,12 @@
 //! who they are, because who can open the folder is the sandbox itself, or a program outside of them.
 
 use std::{
-    ffi::CString,
+    ffi::{CString, OsString},
     fs, io,
-    net::SocketAddr,
+    net::{Shutdown, SocketAddr},
     os::unix::{ffi::OsStrExt, fs::PermissionsExt},
     path::{Path, PathBuf},
+    sync::Arc,
     time::Duration,
 };
 
@@ -19,16 +20,17 @@ use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 use tempfile::TempDir;
 use tokio::{
-    io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWrite, BufReader},
+    io::{AsyncBufReadExt, AsyncReadExt, BufReader},
     net::{
         TcpStream,
         unix::pipe::{OpenOptions, Receiver, Sender},
     },
+    sync::{OwnedSemaphorePermit, Semaphore},
     task::JoinSet,
 };
 use uuid::Uuid;
 
-use super::{carry::carry, unix::cvt};
+use super::unix::cvt;
 use crate::{
     SandboxCommand,
     local_programs::LocalProgram,
@@ -43,6 +45,12 @@ const OPENS_WITHIN: Duration = Duration::from_secs(5);
 /// The pipe that the agent asks for a connection with, by the name that the connection gets.
 const ASK: &str = "ask";
 const LONGEST_NAME: u64 = uuid::fmt::Hyphenated::LENGTH as u64 + 1;
+
+/// The start of every option that is only for our agents.
+const OURS: &[u8] = b"-Dmodrinth.";
+/// What `CommandLine.java` reads, and its name.
+const COMMAND_LINE: &str = "command-line";
+const COMMAND_LINE_CLASS: &str = "com.modrinth.sandboxagent.CommandLine";
 
 /// What a sandbox knows of its relay from the start, so that another run can be it.
 #[derive(Clone, Deserialize, Serialize)]
@@ -86,6 +94,11 @@ pub(super) fn start(
     let agent = create_sandbox_agent(folder.path())
         .context("writing the Java agent")?;
 
+    if cfg!(target_os = "macos") {
+        hide_secrets(command, folder.path())
+            .context("writing what Java starts with")?;
+    }
+
     let addresses = programs
         .iter()
         .map(|program| program.inside.to_string())
@@ -105,7 +118,7 @@ pub(super) fn start(
     command.args.splice(
         0..0,
         options.map(|(option, value)| {
-            let mut option = std::ffi::OsString::from(option);
+            let mut option = OsString::from(option);
             option.push(value);
             option.into()
         }),
@@ -121,6 +134,28 @@ pub(super) fn start(
         saved,
         task,
     }))
+}
+
+/// Every program on macOS can read the command line of each other one, and no rule of a sandbox changes
+/// that. So our own options, the main class and what that gets go into the folder instead: the secrets
+/// of a game are among them.
+fn hide_secrets(command: &mut SandboxCommand, folder: &Path) -> io::Result<()> {
+    let main = command
+        .args
+        .split_off(command.args.len() - command.java_main_args);
+    let (ours, options): (Vec<_>, Vec<_>) = std::mem::take(&mut command.args)
+        .into_iter()
+        .partition(|option| option.as_os_str().as_bytes().starts_with(OURS));
+    command.args = options;
+    if !main.is_empty() {
+        command.args.push(COMMAND_LINE_CLASS.into());
+    }
+    let ours = ours
+        .iter()
+        .map(|option| &option.as_os_str().as_bytes()[2..]);
+    let main = main.iter().map(|arg| arg.as_os_str().as_bytes());
+    let all: Vec<_> = ours.chain([&b""[..]]).chain(main).collect();
+    fs::write(folder.join(COMMAND_LINE), all.join(&0))
 }
 
 /// Brings a sandbox that an earlier run started to one program, which had the port `known` in that run.
@@ -160,7 +195,8 @@ impl SavedRelay {
             writer: _ours,
         } = asked;
         let mut asked = BufReader::new(reader);
-        let mut connections = JoinSet::new();
+        let connections = Arc::new(Semaphore::new(MAX_CONNECTIONS));
+        let mut opening = JoinSet::new();
         loop {
             let mut line = Vec::new();
             let read = (&mut asked)
@@ -178,30 +214,65 @@ impl SavedRelay {
             else {
                 continue;
             };
-            while connections.try_join_next().is_some() {}
-            if connections.len() >= MAX_CONNECTIONS {
-                connections.join_next().await;
-            }
+            while opening.try_join_next().is_some() {}
+            let Ok(permit) = Arc::clone(&connections).acquire_owned().await
+            else {
+                return;
+            };
             let relay = self.clone();
-            connections.spawn(async move {
-                if let Err(err) = relay.connect(name).await {
-                    tracing::debug!("a sandbox's connection ended: {err}");
+            opening.spawn(async move {
+                if let Err(err) = relay.connect(name, permit).await {
+                    tracing::warn!("a sandbox could not connect: {err}");
                 }
             });
         }
     }
 
-    async fn connect(self, name: Uuid) -> io::Result<()> {
+    async fn connect(
+        self,
+        name: Uuid,
+        permit: OwnedSemaphorePermit,
+    ) -> io::Result<()> {
         let meeting = Meeting::new(&self.folder, name)?;
-        let (sandbox, port) =
+        let (from_sandbox, to_sandbox, port) =
             tokio::time::timeout(OPENS_WITHIN, meeting.opened()).await??;
         let program = self
             .programs
             .iter()
             .find(|program| program.inside.port() == port)
             .ok_or(io::ErrorKind::PermissionDenied)?;
-        carry(sandbox, TcpStream::connect(program.real).await?).await
+        let program = TcpStream::connect(program.real).await?;
+        program.set_nodelay(true)?;
+        let program = program.into_std()?;
+        program.set_nonblocking(false)?;
+        // Not one of Tokio's: a program that ends would wait for those.
+        std::thread::Builder::new()
+            .name("sandbox relay".into())
+            .spawn(move || {
+                let _permit = permit;
+                carry(from_sandbox, to_sandbox, program);
+            })?;
+        Ok(())
     }
+}
+
+/// Passes on everything until both sides are done. On threads, because macOS doesn't tell Tokio when the
+/// other side of a pipe closes it, and does tell a thread that waits for it.
+fn carry(
+    from_sandbox: fs::File,
+    to_sandbox: fs::File,
+    program: std::net::TcpStream,
+) {
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            _ = io::copy(&mut &from_sandbox, &mut &program);
+            _ = program.shutdown(Shutdown::Write);
+        });
+        // The agent closes the other pipe once this one ends.
+        let to_sandbox = to_sandbox;
+        _ = io::copy(&mut &program, &mut &to_sandbox);
+        _ = program.shutdown(Shutdown::Both);
+    });
 }
 
 /// Two pipes for one connection.
@@ -238,14 +309,14 @@ impl Meeting {
     }
 
     /// Waits until the sandbox has opened both, which it has when it says which port it wants.
-    async fn opened(
-        mut self,
-    ) -> io::Result<(impl AsyncRead + AsyncWrite + Unpin, u16)> {
+    async fn opened(mut self) -> io::Result<(fs::File, fs::File, u16)> {
         let port = self.from_sandbox.reader.read_u16().await?;
-        // From here on each side sees when the other one closes.
-        let stream =
-            tokio::io::join(self.from_sandbox.reader, self.to_sandbox.writer);
-        Ok((stream, port))
+        // The spare ends close here, so that each side sees when the other one closes.
+        Ok((
+            self.from_sandbox.reader.into_blocking_fd()?.into(),
+            self.to_sandbox.writer.into_blocking_fd()?.into(),
+            port,
+        ))
     }
 }
 

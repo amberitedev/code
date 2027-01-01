@@ -303,6 +303,10 @@ pub struct SandboxCommand {
     /// If set, performs some extra platform-specific setup to get the JVM to
     /// work.
     pub is_jvm: bool,
+    /// How many of the last [`args`](Self::args) are the main class of Java and what it gets. With
+    /// [`local_programs`](Self::local_programs), these and our own options are not on the command line on
+    /// macOS, where other sandboxes can read it.
+    pub java_main_args: usize,
     /// Whether the spawned child should terminate when the parent process
     /// terminates. macOS has nothing for this, so there it runs on.
     pub die_with_parent: bool,
@@ -371,6 +375,7 @@ impl Default for SandboxCommand {
             extra_environment: BTreeMap::new(),
             local_programs: LocalPrograms::default(),
             is_jvm: false,
+            java_main_args: 0,
             die_with_parent: false,
             stdin: SandboxStdio::Null,
             stdout: SandboxStdio::Inherit,

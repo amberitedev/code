@@ -21,7 +21,6 @@ use crate::{
     util::{SandboxArg, resolve_path},
 };
 
-mod carry;
 #[cfg(all(target_os = "linux", feature = "os-sandbox"))]
 mod linux;
 #[cfg(all(target_os = "macos", feature = "os-sandbox"))]

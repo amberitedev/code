@@ -40,8 +40,10 @@ import java.nio.file.*;
 public class Game {
     /// What another game said to an address of ours.
     static final StringBuffer heard = new StringBuffer();
+    static String given;
 
     public static void main(String[] args) throws Exception {
+        given = String.join(" ", args);
         Path say = Paths.get("say");
         Runtime.getRuntime().addShutdownHook(new Thread(() -> {
             try {
@@ -85,6 +87,7 @@ public class Game {
             }
             if (text.startsWith("take ")) return "took" + take(text.substring(5).split(" "));
             if (text.equals("what did you hear")) return heard.toString();
+            if (text.equals("what were you given")) return given;
             if (text.equals("where is the launcher")) {
                 return System.getProperty("modrinth.sandboxagent.address");
             }
@@ -856,6 +859,22 @@ async fn a_sandboxed_game_cannot_take_the_place_of_the_launcher() {
     let answer = answer_of(dir, "a", "ask the launcher").await;
     assert!(!answer.contains("200"), "{answer} from the other game");
     assert_eq!(answer_of(dir, "b", "what did you hear").await, "");
+
+    let secret = |name: &str| saved["api"][name].as_str().unwrap();
+    let token = secret("dummy_access_token");
+    let given = answer_of(dir, "a", "what were you given").await;
+    assert_eq!(given, format!("--accessToken {token}"));
+    // Every sandbox can read these there.
+    #[cfg(target_os = "macos")]
+    {
+        let listed = Command::new("ps").args(["-axww", "-o", "args="]).output();
+        let listed =
+            String::from_utf8_lossy(&listed.unwrap().stdout).into_owned();
+        assert!(listed.contains("modrinth.sandboxagent.relay.folder"));
+        for hidden in [token, secret("secret"), "ipc.token"] {
+            assert!(!listed.contains(hidden), "{hidden} is in {listed}");
+        }
+    }
 
     let folder = saved["relay"]["folder"].as_str().unwrap();
     let open = format!("open {folder}/ask");

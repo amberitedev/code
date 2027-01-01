@@ -429,6 +429,8 @@ pub(crate) mod tests {
         let session =
             prepare_session(Uuid::nil(), "token".to_owned(), sandboxed)
                 .unwrap();
+        let game_args =
+            vec!["--accessToken".to_owned(), session.access_token.clone()];
         prepare_command(
             session,
             CommandInput {
@@ -448,7 +450,7 @@ pub(crate) mod tests {
                 rpc_token: rpc_server.token(),
                 instance_path,
                 jvm_args: Vec::new(),
-                game_args: Vec::new(),
+                game_args,
                 granted_paths: GrantedPaths::default(),
                 // Only Windows can ask a game without it to close.
                 allow_network: !cfg!(windows),
