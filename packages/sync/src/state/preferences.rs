@@ -2,7 +2,7 @@
 //! hotbar goes through a [`SyncedInstance`], which only a player's instance is: a server has none.
 
 use crate::state::SyncedOptions;
-use engine::data::{
+use instances::{
     InstanceMetadata, InstanceSyncedOption, InstanceSyncedOptions,
 };
 use sqlx::SqlitePool;
@@ -44,8 +44,7 @@ pub async fn is_server(
     state: &SyncedOptions,
     instance_id: &str,
 ) -> engine::Result<bool> {
-    let metadata =
-        engine::state::get_instance(instance_id, state.pool()).await?;
+    let metadata = instances::get_instance(instance_id, state.pool()).await?;
     Ok(metadata.is_some_and(|metadata| metadata.instance.kind.is_server()))
 }
 
@@ -55,7 +54,7 @@ pub async fn get_instance(
     instance_id: &str,
 ) -> engine::Result<Option<SyncedInstance>> {
     let Some(metadata) =
-        engine::state::get_instance(instance_id, state.pool()).await?
+        instances::get_instance(instance_id, state.pool()).await?
     else {
         return Ok(None);
     };
@@ -67,7 +66,7 @@ pub async fn list_instances(
     state: &SyncedOptions,
 ) -> engine::Result<Vec<SyncedInstance>> {
     let mut synced = all_instance_synced_options(state.db()).await?;
-    Ok(engine::state::list_instances(state.pool())
+    Ok(instances::list_instances(state.pool())
         .await?
         .into_iter()
         .filter(|metadata| metadata.instance.kind.is_client())

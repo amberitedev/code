@@ -39,6 +39,7 @@ rsfx::import!({
 #[derive(Clone, Default)]
 pub(crate) struct FakeModrinth(
     Arc<std::sync::Mutex<HashMap<String, (u16, Vec<u8>)>>>,
+    Arc<std::sync::Mutex<HashMap<String, Arc<tokio::sync::Semaphore>>>>,
 );
 
 impl FakeModrinth {
@@ -51,6 +52,16 @@ impl FakeModrinth {
             .lock()
             .unwrap()
             .insert(path.to_owned(), (status, body));
+    }
+
+    /// Keeps the answers of `path` back until the semaphore it returns is closed.
+    fn hold(&self, path: &str) -> Arc<tokio::sync::Semaphore> {
+        let held = Arc::new(tokio::sync::Semaphore::new(0));
+        self.1
+            .lock()
+            .unwrap()
+            .insert(path.to_owned(), Arc::clone(&held));
+        held
     }
 
     /// Starts answering, and returns the API's URL for `EngineConfig::modrinth_api`.
@@ -86,6 +97,10 @@ impl FakeModrinth {
                     stream.read_exact(&mut vec![0; length]).await.unwrap();
                     let target = request.split(' ').nth(1).unwrap_or_default();
                     let path = target.split('?').next().unwrap_or_default();
+                    let held = fake.1.lock().unwrap().get(path).cloned();
+                    if let Some(held) = held {
+                        let _ = held.acquire().await;
+                    }
                     let (status, body) = fake
                         .0
                         .lock()
@@ -367,14 +382,14 @@ async fn play_time_saved_during_a_game_reaches_the_instance_list() {
     let mut instances = client.stream(WatchInstances);
     instances.next().await.unwrap().unwrap();
 
-    crate::state::instances::commands::add_instance_recent_playtime(
+    ::instances::commands::add_instance_recent_playtime(
         "mine",
         60,
         &engine.pool,
     )
     .await
     .unwrap();
-    crate::changes::play(engine.pool());
+    ::instances::changes::play(engine.pool());
     list_until(&mut instances, |rows| rows[0].recent_time_played == 60).await;
 }
 

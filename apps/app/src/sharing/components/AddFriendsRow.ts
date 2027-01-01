@@ -26,6 +26,7 @@ const messages = defineMessages({
 		defaultMessage: 'Minecraft username',
 	},
 	noResults: { id: 'friends.add-friend.inline.no-results', defaultMessage: 'No users found' },
+	searchFailed: { id: 'friends.search-failed', defaultMessage: 'Could not search. Try again.' },
 	searching: { id: 'label.searching', defaultMessage: 'Searching...' },
 	removeUser: {
 		id: 'friends.add-friend.inline.remove-user',
@@ -201,7 +202,15 @@ export const AddFriendsRowNoDeps = Html.component({
 															'px-3 py-2.5 text-center text-sm text-secondary empty:hidden',
 														),
 													)
-													.children(t(searching ? messages.searching : messages.noResults)),
+													.children(
+														t(
+															searching
+																? messages.searching
+																: AsyncResult.isFailure(people)
+																	? messages.searchFailed
+																	: messages.noResults,
+														),
+													),
 												combobox.list(h.div.class('flex flex-col p-2 empty:hidden')).children(
 													combobox.items.map((item) => {
 														const user = found.find(({ id }) => id === item.value)

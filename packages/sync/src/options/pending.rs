@@ -1,7 +1,6 @@
 use super::orchestration::{SyncedOptionJoinResolution, synced_options_path};
 use crate::state::SyncedOptions;
-use engine::state::SyncedOption;
-use engine::util::io;
+use instances::{SyncedOption, io};
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]

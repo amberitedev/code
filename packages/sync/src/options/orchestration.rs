@@ -2,8 +2,7 @@ use crate::state::SyncedInstance;
 use crate::state::SyncedOptions;
 use anyhow::bail;
 use engine::ErrorKind;
-use engine::state::{InstanceLink, InstanceMetadata, SyncedOption};
-use engine::util::io;
+use instances::{InstanceLink, InstanceMetadata, SyncedOption, io};
 use quartz_nbt::NbtCompound;
 use serde::{Deserialize, Serialize};
 use std::future::Future;
@@ -407,7 +406,7 @@ async fn set_global_option_with_state(
     }
     if option == SyncedOption::Screenshots {
         // Linking or unlinking the shared folder moves screenshots between instances.
-        engine::changes::screenshots(state.pool());
+        instances::changes::screenshots(state.pool());
     }
 
     get_global_options_with_state(state).await

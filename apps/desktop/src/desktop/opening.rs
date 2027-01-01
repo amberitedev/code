@@ -83,7 +83,7 @@ fn parse(command: &str) -> Option<OpenRequest> {
             let path = Path::new(command);
             (path.extension()? == "mrpack").then(|| {
                 OpenRequest::InstallModpackFile {
-                    path: engine::util::io::canonicalize(path)
+                    path: instances::io::canonicalize(path)
                         .unwrap_or_else(|_| path.to_path_buf())
                         .to_string_lossy()
                         .into_owned(),

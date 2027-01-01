@@ -1,13 +1,12 @@
 //! The content of an instance that the Files tab leaves alone, and writing around it.
 
 use super::{Files, FilesError};
-use crate::state::content_store;
-use crate::state::content_store::{
-    PathError, content_file_path, validate_relative,
+use ::instances::{
+    RecordError,
+    adapters::sqlite::{content_rows, instance_rows},
+    content_store, io,
+    paths::{PathError, content_file_path, validate_relative},
 };
-use crate::state::instances::RecordError;
-use crate::state::instances::adapters::sqlite::{content_rows, instance_rows};
-use crate::util::io;
 use rsfx::sql_sqlite::SqliteClient;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};

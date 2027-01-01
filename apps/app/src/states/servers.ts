@@ -25,6 +25,7 @@ import * as Schema from 'effect/Schema'
 import * as Stream from 'effect/Stream'
 
 import { instance } from '../playing/testInstance.ts'
+import { withNames } from './names.ts'
 import { still, type World } from './world.ts'
 
 export type State = { readonly at: string; readonly world: World }
@@ -234,35 +235,39 @@ const mods = (
 		['P7dR8mSH', 'xAFIszFy', 'fabric-api-0.116.19+1.21.1.jar'],
 		['uXXizFIs', 'sOzRw3CG', 'ferritecore-7.0.3-fabric.jar'],
 	] as const
-).map(([projectId, versionId, name], index): ContentRow => ({
-	path: `mods/${name}`,
-	file_name: name,
-	hash: `${index}`.repeat(40),
-	size: 1_048_576,
-	enabled: true,
-	locked: false,
-	project_type: 'mod',
-	project_id: projectId,
-	version_id: versionId,
-	update_version_id: null,
-	modified: '2026-01-01T12:00:00Z',
-	source_kind: 'local',
-	embedded_metadata: null,
-	server: {
-		installed: true,
-		disabled_server: false,
-		disabled_player: false,
-		sides_unlocked: false,
-		server_override: false,
-	},
-}))
+)
+	.map(([projectId, versionId, name], index): ContentRow => ({
+		path: `mods/${name}`,
+		file_name: name,
+		hash: `${index}`.repeat(40),
+		size: 1_048_576,
+		enabled: true,
+		locked: false,
+		project_type: 'mod',
+		project_id: projectId,
+		version_id: versionId,
+		update_version_id: null,
+		modified: '2026-01-01T12:00:00Z',
+		source_kind: 'local',
+		embedded_metadata: null,
+		server: {
+			installed: true,
+			disabled_server: false,
+			disabled_player: false,
+			sides_unlocked: false,
+			server_override: false,
+		},
+	}))
+	.map(withNames)
 /** The same mods, two of them an older version than Modrinth has. */
-const outdated = mods.map((row, index): ContentRow => {
-	const older = ['XQJtuOTA', '5SwzqWUu'][index]
-	return older === undefined
-		? row
-		: { ...row, version_id: older, update_version_id: row.version_id }
-})
+const outdated = mods
+	.map((row, index): ContentRow => {
+		const older = ['XQJtuOTA', '5SwzqWUu'][index]
+		return older === undefined
+			? row
+			: { ...row, version_id: older, update_version_id: row.version_id }
+	})
+	.map(withNames)
 
 export const pack: LinkedModpackInfo = {
 	project: {

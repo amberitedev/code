@@ -29,6 +29,9 @@ public final class Localhost implements UnaryOperator<Object> {
     private static final int ATTEMPTS = 40;
     private static final int ACCEPT_MILLIS = 10_000;
 
+    static final byte TCP = 6;
+    static final byte UDP = 17;
+
     private static final int REFUSED = 0;
     private static final int CONNECT_YOURSELF = 1;
     private static final int CARRIED = 2;
@@ -38,24 +41,33 @@ public final class Localhost implements UnaryOperator<Object> {
     /** Nobody starts the helper again. */
     private static volatile boolean isGone;
 
+    interface Carrier {
+        /** The pipe is open to the program from here on. Gives the address that stands for it. */
+        InetSocketAddress carry(Pipe pipe) throws IOException;
+    }
+
     /** Gives the address that Java connects to instead. */
     @Override
     public Object apply(Object address) {
-        if (isGone || !(address instanceof InetSocketAddress)) {
+        if (!(address instanceof InetSocketAddress)) {
             return address;
         }
         InetSocketAddress asked = (InetSocketAddress) address;
-        if (asked.isUnresolved() || !canBeThisComputer(asked.getAddress()) || Relay.listensAt(asked)) {
+        if (!isForHelper(asked) || Relay.listensAt(asked)) {
             return address;
         }
         try {
-            return ask(asked);
+            return ask(asked, TCP, Localhost::pass);
         } catch (ConnectException refused) {
             throw Localhost.<RuntimeException>unchecked(refused);
         } catch (Throwable e) {
             System.err.println("The sandbox could not ask for " + address + ": " + e);
             return address;
         }
+    }
+
+    static boolean isForHelper(InetSocketAddress address) {
+        return !isGone && !address.isUnresolved() && canBeThisComputer(address.getAddress());
     }
 
     /** No address of the internet, so those never wait for us. */
@@ -66,18 +78,20 @@ public final class Localhost implements UnaryOperator<Object> {
                 || address instanceof Inet6Address && (address.getAddress()[0] & 0xfe) == 0xfc;
     }
 
-    private static InetSocketAddress ask(InetSocketAddress asked) throws IOException, GeneralSecurityException {
+    static InetSocketAddress ask(InetSocketAddress asked, byte protocol, Carrier carrier)
+            throws IOException, GeneralSecurityException {
         Pipe pipe = open();
         boolean isCarried = false;
         try {
             DataOutputStream out = new DataOutputStream(pipe.out);
             DataInputStream in = new DataInputStream(pipe.in);
             byte[] ip = asked.getAddress().getAddress();
-            byte[] question = new byte[ip.length + 3];
-            question[0] = (byte) ip.length;
-            System.arraycopy(ip, 0, question, 1, ip.length);
-            question[ip.length + 1] = (byte) (asked.getPort() >> 8);
-            question[ip.length + 2] = (byte) asked.getPort();
+            byte[] question = new byte[ip.length + 4];
+            question[0] = protocol;
+            question[1] = (byte) ip.length;
+            System.arraycopy(ip, 0, question, 2, ip.length);
+            question[ip.length + 2] = (byte) (asked.getPort() >> 8);
+            question[ip.length + 3] = (byte) asked.getPort();
             out.write(question);
             switch (in.readUnsignedByte()) {
                 case REFUSED:
@@ -89,7 +103,7 @@ public final class Localhost implements UnaryOperator<Object> {
                     // Keeps the network card that a link-local address belongs to
                     return address.equals(asked.getAddress()) ? asked : new InetSocketAddress(address, asked.getPort());
                 case CARRIED:
-                    InetSocketAddress here = pass(pipe);
+                    InetSocketAddress here = carrier.carry(pipe);
                     isCarried = true;
                     return here;
                 default:
@@ -122,9 +136,7 @@ public final class Localhost implements UnaryOperator<Object> {
      * address is one that it can't guess in time.
      */
     private static InetSocketAddress pass(Pipe pipe) throws IOException {
-        ThreadLocalRandom random = ThreadLocalRandom.current();
-        byte[] ip = {127, (byte) random.nextInt(1, 255), (byte) random.nextInt(1, 255), (byte) random.nextInt(1, 255)};
-        ServerSocket listener = new ServerSocket(0, 1, InetAddress.getByAddress(ip));
+        ServerSocket listener = new ServerSocket(0, 1, randomAddress());
         listener.setSoTimeout(ACCEPT_MILLIS);
         Relay.thread(() -> {
             try (Pipe closed = pipe; ServerSocket once = listener; Socket socket = once.accept()) {
@@ -135,6 +147,12 @@ public final class Localhost implements UnaryOperator<Object> {
             }
         });
         return (InetSocketAddress) listener.getLocalSocketAddress();
+    }
+
+    static InetAddress randomAddress() throws IOException {
+        ThreadLocalRandom random = ThreadLocalRandom.current();
+        byte[] ip = {127, (byte) random.nextInt(1, 255), (byte) random.nextInt(1, 255), (byte) random.nextInt(1, 255)};
+        return InetAddress.getByAddress(ip);
     }
 
     /** What Java's own code throws here is checked, which our interface can't say. */

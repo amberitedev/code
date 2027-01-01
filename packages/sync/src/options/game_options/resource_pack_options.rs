@@ -5,8 +5,7 @@ use super::options_file::{options_path, read_document};
 use crate::state::SyncedOptions;
 use anyhow::Context;
 use engine::ErrorKind;
-use engine::state::InstanceMetadata;
-use engine::util::io;
+use instances::{InstanceMetadata, io};
 use std::collections::BTreeSet;
 
 #[derive(Clone, Debug, Eq, PartialEq)]

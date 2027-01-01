@@ -9,19 +9,19 @@ use crate::pack::install_from::{
     EnvType, PackDependency, PackFile, PackFileHash, PackFormat,
 };
 use crate::saved::Freshness;
-use crate::state::content_store::{
-    FileContent, ReadableContent, content_file_path, is_managed_content_path,
+use crate::state::Engine;
+use ::instances::{
+    ContentRequirement, InstanceMetadata, ModLoader, ProjectType,
+    adapters::sqlite::{
+        content_rows::{self, EntrySides},
+        instance_rows,
+    },
+    addon_files::server_addon_type,
+    content_hash::copy_and_hash,
+    content_store::{FileContent, ReadableContent},
+    io::{IOError, open_instance_folder},
+    paths::{content_file_path, is_managed_content_path},
 };
-use crate::state::instances::adapters::sqlite::content_rows::{
-    self, EntrySides,
-};
-use crate::state::instances::adapters::sqlite::instance_rows;
-use crate::state::{
-    ContentRequirement, Engine, InstanceMetadata, ModLoader, ProjectType,
-};
-use crate::util::content_hash::copy_and_hash;
-use crate::util::io::{IOError, open_instance_folder};
-use ::instances::addon_files::server_addon_type;
 use anyhow::{Context, anyhow, bail};
 use cap_std::fs::Metadata;
 use copal_files::Folder;
@@ -604,7 +604,7 @@ fn logical_content_path(
 
 async fn export_content(
     state: &Engine,
-    file: Option<&crate::state::InstanceFile>,
+    file: Option<&::instances::InstanceFile>,
     root: &Path,
     path: &SafeRelativeUtf8UnixPathBuf,
     is_symlink: bool,
@@ -963,7 +963,7 @@ mod tests {
         std::fs::create_dir(root.join("mods")).unwrap();
         std::fs::write(root.join("mods/a.jar"), "a").unwrap();
         let hash =
-            crate::util::content_hash::hash_file(&root.join("mods/a.jar"))
+            ::instances::content_hash::hash_file(&root.join("mods/a.jar"))
                 .await
                 .unwrap()
                 .sha512;

@@ -29,6 +29,7 @@ public class ProcessBuilderTransformation {
         it.add(new JumpInsnNode(Opcodes.IFNULL, after)); // If null, jump to after to start the process normally
         it.add(new InsnNode(Opcodes.ARETURN));
         it.add(after);
+        Transformation.addFrame(it, "java/lang/Process");
         it.add(new InsnNode(Opcodes.POP));
         return true;
     }

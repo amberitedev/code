@@ -11,7 +11,7 @@ use crate::access::BoxFuture;
 use crate::api::server_list::{
     self, DesyncServerMode, ServerListError, ServerRecord,
 };
-use crate::state::InstanceMetadata;
+use ::instances::InstanceMetadata;
 
 /// When this machine last joined each server of an instance, by host and port.
 pub type ServerJoins = HashMap<(String, u16), DateTime<Utc>>;

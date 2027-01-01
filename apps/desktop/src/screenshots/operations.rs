@@ -16,11 +16,11 @@ use super::rows as screenshot_rows;
 use anyhow::{Context, bail};
 use engine::ErrorKind;
 use engine::state::DirectoryInfo;
-use engine::state::instances::adapters::sqlite::instance_rows::{
-    self, InstanceScreenshotSource,
+use instances::{
+    adapters::sqlite::instance_rows::{self, InstanceScreenshotSource},
+    content_hash::sha1_file_async,
+    io::{self, IOError},
 };
-use engine::util::content_hash::sha1_file_async;
-use engine::util::io::{self, IOError};
 
 const SCREENSHOTS_DIRECTORY: &str = "screenshots";
 const SCREENSHOT_SCAN_CONCURRENCY: usize = 8;
@@ -447,7 +447,7 @@ pub async fn save_edited_screenshot(
         }
     }
 
-    engine::changes::screenshots(state.pool());
+    instances::changes::screenshots(state.pool());
 
     Ok(saved.id)
 }

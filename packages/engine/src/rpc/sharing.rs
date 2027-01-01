@@ -30,9 +30,9 @@ use super::engine_rpcs::{
 use super::instances::shared_instance;
 use super::shared::{cause, die, fail, problem, to_wire};
 use super::{EngineRpcs, Handlers, streams, unary};
-use crate::changes::keys;
 use crate::state::SharingProblem;
 use crate::{Engine, ErrorKind, instance};
+use ::instances::changes::keys;
 
 import!({
     BackendRefused, InvalidInviteSettings, InvalidShareLink, InviteSettingsProblem, NotShareMember,
@@ -306,7 +306,7 @@ impl Handlers {
         let id = instance_id.clone();
         // Detached, so a caller that goes does not stop it with the share half made.
         tokio::spawn(async move {
-            let name = crate::state::get_instance(&id, &engine.pool)
+            let name = ::instances::get_instance(&id, &engine.pool)
                 .await?
                 .map(|metadata| metadata.instance.name)
                 .unwrap_or_default();
@@ -476,7 +476,7 @@ impl Handlers {
 }
 
 /// `read` of the instance's share once `check` passes, and again each time the share changes
-/// ([`crate::changes::share`]) or every share might have ([`crate::changes::shares`]). Else
+/// ([`crate::share_changes::share`]) or every share might have ([`crate::share_changes::shares`]). Else
 /// `check`'s error alone.
 pub(super) fn watch_share<A, E, Fut>(
     engine: Arc<Engine>,

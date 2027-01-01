@@ -7,11 +7,12 @@ use std::io::ErrorKind;
 
 use copal_files::{Folder, fold_case};
 
-use crate::state::ProjectType;
-use crate::state::instances::ContentSourceKind;
-use crate::state::instances::adapters::sqlite::content_rows::TrackedFile;
-use crate::util::server_files::{self, PROPERTIES};
-use ::instances::addon_files::server_addon_type;
+use ::instances::{
+    ContentSourceKind, ProjectType,
+    adapters::sqlite::content_rows::TrackedFile,
+    addon_files::server_addon_type,
+    server_files::{self, PROPERTIES},
+};
 
 /// The files an instance has once the install is done.
 #[derive(Debug)]

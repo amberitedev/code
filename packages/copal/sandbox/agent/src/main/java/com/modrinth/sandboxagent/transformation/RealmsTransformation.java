@@ -3,8 +3,7 @@ package com.modrinth.sandboxagent.transformation;
 import com.modrinth.sandboxagent.MinecraftVersionInfo;
 import com.modrinth.sandboxagent.SandboxApi;
 import com.modrinth.sandboxagent.transformer.TransformerMap;
-import org.objectweb.asm.Opcodes;
-import org.objectweb.asm.tree.*;
+import org.objectweb.asm.tree.AbstractInsnNode;
 
 import java.util.ListIterator;
 
@@ -25,6 +24,8 @@ public class RealmsTransformation {
             transformerMap.registerMethod("net/minecraft/class_4341", "method_68464", desc, RealmsTransformation::transform);
             // SRG
             transformerMap.registerMethod("net/minecraft/src/C_3223_", "m_87203_", desc, RealmsTransformation::transform);
+            // SRG, with the class names of Mojang (Forge 1.17 to 1.20.4)
+            transformerMap.registerMethod("com/mojang/realmsclient/client/RealmsClient", "m_87203_", desc, RealmsTransformation::transform);
             // Old MCP (Intermediary)
             transformerMap.registerMethod("com/mojang/realmsclient/client/RealmsClient", "func_224907_b", desc, RealmsTransformation::transform);
         }
@@ -39,15 +40,9 @@ public class RealmsTransformation {
     }
 
     private static boolean transform(ListIterator<AbstractInsnNode> it, boolean isStatic) {
-        final LabelNode after = new LabelNode();
-        it.add(new VarInsnNode(Opcodes.ALOAD, isStatic ? 0 : 1));
-        it.add(new VarInsnNode(Opcodes.ALOAD, isStatic ? 1 : 2));
-        it.add(new MethodInsnNode(Opcodes.INVOKESTATIC, "com/modrinth/sandboxagent/transformation/RealmsTransformation",
-                "createUrl", "(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;"));
-        it.add(new InsnNode(Opcodes.DUP));
-        it.add(new JumpInsnNode(Opcodes.IFNULL, after)); // If null, jump to after to skip early return
-        it.add(new InsnNode(Opcodes.ARETURN));
-        it.add(after);
+        // Some have a third argument, which stays unused
+        Transformation.overwrite(it, isStatic, RealmsTransformation.class, "createUrl",
+                "(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;");
         return true;
     }
 

@@ -207,7 +207,7 @@ async fn next_backup_path(
     stored_version: &str,
     current_version: &str,
 ) -> engine::Result<PathBuf> {
-    engine::util::io::create_dir_all(backup_dir).await?;
+    instances::io::create_dir_all(backup_dir).await?;
 
     let stored_version = sanitize_version_for_filename(stored_version);
     let current_version = sanitize_version_for_filename(current_version);

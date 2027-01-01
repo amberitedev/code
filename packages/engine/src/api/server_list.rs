@@ -1,7 +1,7 @@
 //! An instance's `servers.dat`: its codec, its entries and the plain edits an engine makes when
 //! no host keeps the list in sync.
 
-use crate::util::io::{self, IOError};
+use ::instances::io::{self, IOError};
 use quartz_nbt::io::NbtIoError;
 use quartz_nbt::{NbtCompound, NbtList, NbtTag};
 use serde::{Deserialize, Serialize};

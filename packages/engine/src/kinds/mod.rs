@@ -9,7 +9,7 @@ use futures::future::BoxFuture;
 
 use rsfx::sql_sqlite::SqliteClient;
 
-use crate::state::instances::adapters::sqlite::instance_rows;
+use ::instances::adapters::sqlite::instance_rows;
 use copal_files::Folder;
 
 rsfx::import!({ InstanceKind, NotForThisKind } from "@amberite/contracts/engine");

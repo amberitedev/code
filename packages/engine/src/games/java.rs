@@ -16,7 +16,8 @@ use crate::install::{
     InstallJavaStep, InstallPhaseDetails, InstallPhaseId, InstallProgress,
     InstallProgressReporter,
 };
-use crate::state::{InstanceLaunchContext, JavaVersion};
+use crate::state::JavaVersion;
+use ::instances::InstanceLaunchContext;
 
 /// How many steps an install of Java shows.
 const STEPS: u64 = 4;

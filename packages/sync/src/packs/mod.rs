@@ -21,8 +21,8 @@ pub(super) use reconciliation::{
 pub use worker::flush;
 
 use anyhow::bail;
-use engine::state::{ContentItem, InstanceMetadata, ProjectType, SyncedOption};
 use engine::{ErrorKind, InvalidPack};
+use instances::{ContentItem, InstanceMetadata, ProjectType, SyncedOption};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 

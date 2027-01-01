@@ -18,10 +18,6 @@ use windows::{
             ERROR_PATH_NOT_FOUND, ERROR_SUCCESS, GENERIC_EXECUTE, GENERIC_READ,
             HANDLE, LocalFree,
         },
-        NetworkManagement::WindowsFirewall::{
-            NetworkIsolationGetAppContainerConfig,
-            NetworkIsolationSetAppContainerConfig,
-        },
         Security::{
             ACCESS_ALLOWED_ACE, ACCESS_DENIED_ACE, ACE_HEADER, ACL,
             Authorization::{
@@ -55,7 +51,6 @@ use windows::{
             WRITE_DAC,
         },
         System::{
-            Memory::{GetProcessHeap, HEAP_FLAGS, HeapFree},
             Registry::KEY_READ,
             StationsAndDesktops::OpenWindowStationW,
             SystemServices::{
@@ -99,9 +94,10 @@ use super::{
         AppliedAclLedger, Grant, GrantKind, PermissionType, ProcessIdentity,
         paths_equal,
     },
+    desktop::{Desktop, hidden_station},
     drag_intercept::DragInterceptHandle,
     home::link_into_sandbox_home,
-    localhost,
+    keep, localhost,
     lock::ProcessLock,
     relay::SavedRelay,
     sid::{Sid, wide},
@@ -166,23 +162,14 @@ impl SandboxEnv for AppContainerEnv {
         }
     }
 
-    fn this_computer_is_allowed(&self, name: &OsStr) -> Result<bool> {
-        reaches_this_computer(&app_container_sid(name)?.as_psid(), false)
-    }
-
-    async fn allow_this_computer(
+    async fn take_back_access(
         &self,
         name: &OsStr,
-        description: &OsStr,
+        folder: &Path,
     ) -> Result<()> {
-        let identity = create_app_container(name, description)?;
-        let changes = ElevatedChanges {
-            identity: identity.to_text()?,
-            allow_localhost: true,
-            apply: Vec::new(),
-        };
-        let make_helper = self.make_helper;
-        tokio::task::spawn_blocking(move || run_elevated(make_helper, &changes))
+        let identity = app_container_sid(name)?.to_text()?;
+        let folder = folder.to_owned();
+        tokio::task::spawn_blocking(move || keep::take_back(&identity, &folder))
             .await?
     }
 }
@@ -190,7 +177,7 @@ impl SandboxEnv for AppContainerEnv {
 enum Started {
     Running(Box<crate::SandboxChild>),
     /// What in [`SandboxCommand::must_reach`] did not take the sandbox's access, with the command as
-    /// it came. All access is taken back.
+    /// it came. All access is taken back, except to what is in [`SandboxCommand::keep_access`].
     Refused(Box<SandboxCommand>, Vec<PathBuf>),
 }
 
@@ -209,11 +196,12 @@ fn spawn(
     let SandboxRules {
         paths: _,
         never: _,
+        never_listen: _,
         folders: _,
         registry_keys,
         environment: _,
         internet,
-        // Only for Java. Everything else needs `allow_this_computer`, which is for the identity
+        // Only for Java
         this_computer,
         // Every AppContainer has these
         desktop: _,
@@ -324,35 +312,24 @@ fn spawn(
     // but for some reason this triggers a bug in chrome.
     // See https://github.com/Moulberry/PandoraLauncher/issues/415
 
-    let clip_cursor = Sid::of_capability(
-        "modrinth.grantWinstaWriteAttributesCapability_ikU1gY09aHdb3PsX",
-    )
-    .and_then(|sid| {
+    let desktop = Desktop::for_sandbox(&identity, &label)?;
+    let clip_cursor = desktop.is_none().then(|| {
+        let sid = Sid::of_capability(
+            "modrinth.grantWinstaWriteAttributesCapability_ikU1gY09aHdb3PsX",
+        )?;
         add_writeattributes_to_winsta(&sid.as_psid())?;
-        Ok(sid)
+        anyhow::Ok(sid)
     });
     match &clip_cursor {
-        Ok(sid) => capabilities.push(SID_AND_ATTRIBUTES {
+        None => {}
+        Some(Ok(sid)) => capabilities.push(SID_AND_ATTRIBUTES {
             Sid: sid.as_psid(),
             Attributes: SE_GROUP_ENABLED as u32,
         }),
-        Err(err) => {
+        Some(Err(err)) => {
             tracing::error!("Unable to set WINSTA_WRITEATTRIBUTES: {err:#}");
         }
     }
-
-    let mut security_capabilities = SECURITY_CAPABILITIES::default();
-    security_capabilities.CapabilityCount = capabilities.len() as u32;
-    security_capabilities.Capabilities = capabilities.as_mut_ptr();
-    security_capabilities.AppContainerSid = identity.as_psid();
-
-    let mut attribute_list = Vec::new();
-    attribute_list.push(super::ProcThreadAttribute {
-        attribute: PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES as usize,
-        value: &security_capabilities as *const SECURITY_CAPABILITIES
-            as *const _,
-        size: size_of::<SECURITY_CAPABILITIES>(),
-    });
 
     for path in &command.ensure_dirs_exist {
         std::fs::create_dir_all(path)
@@ -401,9 +378,30 @@ fn spawn(
         }
     }
 
+    // Held until the sandbox runs
+    let mut locked_acl_ledger = acl_ledger
+        .lock()
+        .context("locking AppContainer ACL ledger")?;
+    let keep_access = PathSet::from_paths(command.keep_access.clone());
+    let mut kept_grant = |path: &PathBuf, permission| {
+        if !keep_access.contains(path.clone()) || shared.contains(path.clone())
+        {
+            return Ok(None);
+        }
+        locked_acl_ledger
+            .keep(&label_text, path, permission)
+            .with_context(|| anyhow!("creating lasting grant for {path:?}"))
+    };
+    let mut kept_sids = Vec::new();
+
     // Read-only directories can contain a read-write, but not vice-versa. So we bind read then write
     let mut instance_grants = Vec::new();
     for path in path_set.iter_read_only() {
+        if let Some(grant) = kept_grant(path, PermissionType::Read)? {
+            kept_sids.push(Sid::parse(&grant.sid)?);
+            instance_grants.push(grant);
+            continue;
+        }
         let sid = if shared.contains(path.clone()) {
             &identity_text
         } else {
@@ -415,6 +413,11 @@ fn spawn(
         );
     }
     for path in path_set.iter_read_write() {
+        if let Some(grant) = kept_grant(path, PermissionType::Write)? {
+            kept_sids.push(Sid::parse(&grant.sid)?);
+            instance_grants.push(grant);
+            continue;
+        }
         instance_grants.extend(
             Grant::from_path(&label_text, path, PermissionType::Write)
                 .with_context(|| {
@@ -441,6 +444,23 @@ fn spawn(
             .filter_map(|key| Grant::from_registry_key(&identity_text, key)),
     );
 
+    capabilities.extend(kept_sids.iter().map(|sid| SID_AND_ATTRIBUTES {
+        Sid: sid.as_psid(),
+        Attributes: SE_GROUP_ENABLED as u32,
+    }));
+    let mut security_capabilities = SECURITY_CAPABILITIES::default();
+    security_capabilities.CapabilityCount = capabilities.len() as u32;
+    security_capabilities.Capabilities = capabilities.as_mut_ptr();
+    security_capabilities.AppContainerSid = identity.as_psid();
+
+    let mut attribute_list = Vec::new();
+    attribute_list.push(super::ProcThreadAttribute {
+        attribute: PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES as usize,
+        value: &security_capabilities as *const SECURITY_CAPABILITIES
+            as *const _,
+        size: size_of::<SECURITY_CAPABILITIES>(),
+    });
+
     let own_grants = instance_grants.clone();
     let must_reach: Vec<_> = command
         .must_reach
@@ -448,21 +468,20 @@ fn spawn(
         .filter_map(|path| path.canonicalize().ok())
         .collect();
     let mut refused = Vec::new();
-    let locked_acl_ledger = acl_ledger
-        .lock()
-        .context("locking AppContainer ACL ledger")?;
     let mut prepared = locked_acl_ledger
         .prepare(instance_grants)
         .context("preparing AppContainer ACL instance")?;
     let mut to_elevate = ElevatedChanges {
         identity: identity_text.clone(),
-        allow_localhost: false,
         apply: Vec::new(),
     };
     let mut not_revoked = Vec::new();
     let mut closed_folders = vec![users_folder.clone()];
 
     for grant in prepared.old_effective() {
+        if grant.kind == GrantKind::Kept {
+            continue;
+        }
         // Giving less than before takes the old access from what is inside the folder too
         if prepared.desired_effective().iter().any(|desired| {
             desired.same_target(grant)
@@ -494,10 +513,32 @@ fn spawn(
             continue;
         }
         let path = PathBuf::from(&grant.path);
+        let must_reach_it =
+            must_reach.iter().any(|folder| path.starts_with(folder));
+        if grant.kind == GrantKind::Kept {
+            // The same label runs already, and could change the folder under our hands
+            if prepared.is_given(grant) {
+                continue;
+            }
+            let left = keep::give(grant, prepared.desired_effective())?;
+            if must_reach_it {
+                refused.extend(left);
+            } else if left.contains(&strip_verbatim_prefix(&path)) {
+                return Err(SandboxError::ElevationNeeded(
+                    strip_verbatim_prefix(&path),
+                )
+                .into());
+            } else if !left.is_empty() {
+                tracing::warn!(
+                    "the permissions of {left:?} can't be changed, so they stay as they are for sandboxes"
+                );
+            }
+            continue;
+        }
         if is_own
             && grant.kind == GrantKind::File
             && grant.permission != PermissionType::Traverse
-            && must_reach.iter().any(|folder| path.starts_with(folder))
+            && must_reach_it
         {
             refused.extend(apply_grant_to_all(grant)?);
             continue;
@@ -657,7 +698,7 @@ fn spawn(
         .finalize_pruning(&not_revoked)
         .context("finalizing AppContainer ACL pruning")?;
 
-    let job = Job::create(command.die_with_parent)
+    let job = Job::create(command.die_with_parent, command.memory_limit)
         .context("creating the sandbox's job object")?;
     let lock = ProcessLock::new(&label)?;
     let (pipes, child) = super::spawn(
@@ -671,6 +712,7 @@ fn spawn(
         job.clone(),
         &lock,
         env.null_device.clone(),
+        desktop,
         attribute_list,
     )
     .context("spawning child")?;
@@ -719,14 +761,9 @@ fn spawn(
         _drag_intercept: child
             .process()
             .and_then(|process| {
-                DragInterceptHandle::start(
-                    process,
-                    &saved.windows.name,
-                    handle.clone(),
-                )
+                intercept_drags(process, &saved.windows.name, &handle)
             })
-            .inspect_err(warn_of_no_drops)
-            .ok(),
+            .unwrap_or_else(warn_of_no_drops),
         _relay: relay,
     };
 
@@ -768,13 +805,8 @@ pub(crate) fn resume(
         _ => None,
     };
     let helpers = Helpers {
-        _drag_intercept: DragInterceptHandle::start(
-            running,
-            name,
-            handle.clone(),
-        )
-        .inspect_err(warn_of_no_drops)
-        .ok(),
+        _drag_intercept: intercept_drags(running, name, &handle)
+            .unwrap_or_else(warn_of_no_drops),
         _relay: relay,
     };
     Ok((SandboxHandle::AppContainer(handle), helpers))
@@ -798,6 +830,11 @@ pub(super) fn label_sid(command: &SandboxCommand) -> Result<Sid> {
     name.push(".sandbox.");
     name.push(label);
     Sid::of_capability(name)
+}
+
+/// See [`SandboxCommand::sid`].
+pub(crate) fn sid(command: &SandboxCommand) -> Result<String> {
+    label_sid(command)?.to_text()
 }
 
 /// The identities an administrator did not help since this program started. Asking again on every
@@ -840,8 +877,21 @@ fn run_elevated(
     Ok(())
 }
 
-fn warn_of_no_drops(err: &anyhow::Error) {
+/// Nobody can drop a file on a hidden desktop.
+fn intercept_drags(
+    process: OwnedHandle,
+    name: &str,
+    sandbox: &WindowsSandboxHandle,
+) -> Result<Option<DragInterceptHandle>> {
+    if hidden_station()?.is_some() {
+        return Ok(None);
+    }
+    DragInterceptHandle::start(process, name, sandbox.clone()).map(Some)
+}
+
+fn warn_of_no_drops(err: anyhow::Error) -> Option<DragInterceptHandle> {
     tracing::error!("unable to start drag intercept: {err:#}");
+    None
 }
 
 /// The part of a [`SavedSandbox`] that only Windows has.
@@ -858,12 +908,14 @@ pub struct SavedAppContainer {
 }
 
 impl SavedAppContainer {
-    pub(crate) fn end_all(&self) {
+    pub(crate) fn end_all(&self) -> Result<()> {
+        ensure!(self.open()?.is_none(), "the sandbox still runs");
         let ended =
             Sid::parse(&self.run).and_then(|run| super::lock::end_all(&run));
         if let Err(err) = ended {
             tracing::warn!("unable to end what a sandbox started: {err:#}");
         }
+        Ok(())
     }
 
     pub(super) fn open(&self) -> Result<Option<OwnedHandle>> {
@@ -1147,7 +1199,7 @@ pub(super) fn create_app_container(
 }
 
 /// The identity with this name, whether it exists yet or not.
-pub(super) fn app_container_sid(name: &OsStr) -> Result<Sid> {
+fn app_container_sid(name: &OsStr) -> Result<Sid> {
     let name = wide(name);
     let sid = unsafe {
         DeriveAppContainerSidFromAppContainerName(PCWSTR(name.as_ptr()))
@@ -1157,73 +1209,6 @@ pub(super) fn app_container_sid(name: &OsStr) -> Result<Sid> {
         unsafe { FreeSid(sid) };
     }
     unsafe { Sid::copy_from(sid) }
-}
-
-/// Whether the sandbox may connect to every program on this computer. `allow` lets it, which only an
-/// administrator can.
-pub(super) fn reaches_this_computer(
-    app_container: &PSID,
-    allow: bool,
-) -> Result<bool> {
-    let mut current_count: u32 = 0;
-    let mut current_containers: *mut SID_AND_ATTRIBUTES = std::ptr::null_mut();
-
-    let result = unsafe {
-        NetworkIsolationGetAppContainerConfig(
-            &mut current_count,
-            &mut current_containers,
-        )
-    };
-    scopeguard::defer! {
-        // https://learn.microsoft.com/en-us/windows/win32/api/netfw/nf-netfw-networkisolationgetappcontainerconfig
-        let process_heap = unsafe { GetProcessHeap() };
-        if let Ok(process_heap) = process_heap {
-            for index in 0..current_count {
-                let sid = unsafe { current_containers.offset(index as isize).read() }.Sid;
-                let _ = unsafe { HeapFree(process_heap, HEAP_FLAGS(0), Some(sid.0)) };
-            }
-            if !current_containers.is_null() {
-                let _ = unsafe { HeapFree(process_heap, HEAP_FLAGS(0), Some(current_containers as *mut _)) };
-            }
-        }
-    }
-
-    if result != 0 {
-        return Err(windows::core::Error::from_hresult(HRESULT::from_win32(
-            result,
-        ))
-        .into());
-    }
-
-    let mut new_containers = Vec::with_capacity(current_count as usize + 1);
-    for index in 0..current_count {
-        let sid_and_attributes =
-            unsafe { current_containers.offset(index as isize).read() };
-        if unsafe { EqualSid(sid_and_attributes.Sid, *app_container) }.is_ok() {
-            return Ok(true);
-        }
-
-        new_containers.push(sid_and_attributes);
-    }
-    if !allow {
-        return Ok(false);
-    }
-    new_containers.push(SID_AND_ATTRIBUTES {
-        Sid: *app_container,
-        Attributes: 0,
-    });
-
-    let result = unsafe {
-        NetworkIsolationSetAppContainerConfig(new_containers.as_slice())
-    };
-    if result != 0 {
-        return Err(windows::core::Error::from_hresult(HRESULT::from_win32(
-            result,
-        ))
-        .into());
-    }
-
-    Ok(true)
 }
 
 pub(super) fn is_access_denied(err: &anyhow::Error) -> bool {
@@ -1246,19 +1231,38 @@ fn add_writeattributes_to_winsta(app_container: &PSID) -> Result<()> {
             (READ_CONTROL | WRITE_DAC).0,
         )
     }?;
+    // Allows use of ClipCursor / SetCursorPos / etc.
+    grant_on_window_object(
+        HANDLE(winsta.0),
+        app_container,
+        WINSTA_WRITEATTRIBUTES as u32,
+    )
+}
+
+/// Adds these rights on a window station or a desktop to the ones that are there.
+pub(super) fn grant_on_window_object(
+    object: HANDLE,
+    to: &PSID,
+    rights: u32,
+) -> Result<()> {
     let mut old_acl = std::ptr::null_mut();
+    let mut descriptor = PSECURITY_DESCRIPTOR::default();
     let err = unsafe {
         GetSecurityInfo(
-            HANDLE(winsta.0),
+            object,
             SE_WINDOW_OBJECT,
             DACL_SECURITY_INFORMATION,
             None,
             None,
             Some(&mut old_acl),
             None,
-            None,
+            Some(&mut descriptor),
         )
     };
+    // What `old_acl` points into
+    scopeguard::defer! {
+        unsafe { LocalFree(Some(windows::Win32::Foundation::HLOCAL(descriptor.0))) };
+    }
     if err != ERROR_SUCCESS {
         return Err(windows::core::Error::from_hresult(HRESULT::from_win32(
             err.0,
@@ -1268,11 +1272,11 @@ fn add_writeattributes_to_winsta(app_container: &PSID) -> Result<()> {
 
     let mut ea = EXPLICIT_ACCESS_W::default();
     ea.grfAccessMode = GRANT_ACCESS;
-    ea.grfAccessPermissions = WINSTA_WRITEATTRIBUTES as u32; // Allows use of ClipCursor / SetCursorPos / etc.
+    ea.grfAccessPermissions = rights;
     ea.grfInheritance = NO_INHERITANCE;
     ea.Trustee.MultipleTrusteeOperation = NO_MULTIPLE_TRUSTEE;
     ea.Trustee.pMultipleTrustee = std::ptr::null_mut();
-    ea.Trustee.ptstrName = windows::core::PWSTR(app_container.0 as *mut u16);
+    ea.Trustee.ptstrName = windows::core::PWSTR(to.0 as *mut u16);
     ea.Trustee.TrusteeForm = TRUSTEE_IS_SID;
     ea.Trustee.TrusteeType = TRUSTEE_IS_GROUP;
 
@@ -1297,14 +1301,14 @@ fn add_writeattributes_to_winsta(app_container: &PSID) -> Result<()> {
         Ok(false) => {}
         Err(err) => {
             tracing::error!(
-                "Error comparing ACL for winsta0, updating acl anyways: {err}"
+                "Error comparing ACL of a window station or desktop, updating acl anyways: {err}"
             );
         }
     }
 
     let err = unsafe {
         SetSecurityInfo(
-            HANDLE(winsta.0),
+            object,
             SE_WINDOW_OBJECT,
             DACL_SECURITY_INFORMATION,
             None,
@@ -1323,7 +1327,7 @@ fn add_writeattributes_to_winsta(app_container: &PSID) -> Result<()> {
     Ok(())
 }
 
-fn access_rights(permission: PermissionType) -> u32 {
+pub(super) fn access_rights(permission: PermissionType) -> u32 {
     const TRAVERSE: u32 = FILE_GENERIC_READ.0 | FILE_TRAVERSE.0;
     const READ: u32 = TRAVERSE | FILE_GENERIC_EXECUTE.0;
     const WRITE: u32 = READ | FILE_GENERIC_WRITE.0 | DELETE.0;
@@ -1718,7 +1722,7 @@ pub(super) fn apply_grant(grant: &Grant) -> Result<()> {
     let sid = Sid::parse(&grant.sid)?;
     let path = Path::new(&grant.path);
     match grant.kind {
-        GrantKind::File => {
+        GrantKind::File | GrantKind::Kept => {
             set_acl(&sid.as_psid(), path, grant.permission, None)
         }
         GrantKind::RegistryKey => set_registry_acl(&sid.as_psid(), path),
@@ -1764,7 +1768,7 @@ pub(super) fn is_grant_listed(grant: &Grant) -> Result<bool> {
 
 fn object_type(kind: GrantKind) -> SE_OBJECT_TYPE {
     match kind {
-        GrantKind::File => SE_FILE_OBJECT,
+        GrantKind::File | GrantKind::Kept => SE_FILE_OBJECT,
         GrantKind::RegistryKey => SE_REGISTRY_KEY,
     }
 }
@@ -1929,7 +1933,6 @@ fn acl_eq(first: *const ACL, second: *const ACL) -> Result<bool> {
 #[derive(Debug, Deserialize, Serialize)]
 struct ElevatedChanges {
     identity: String,
-    allow_localhost: bool,
     /// Reading files that are the same for all, such as a Java that belongs to an administrator.
     apply: Vec<Grant>,
 }
@@ -1977,14 +1980,7 @@ pub fn run_helper(
         .apply
         .iter()
         .inspect(|_| tried += 1)
-        .try_for_each(apply_grant)
-        .and_then(|()| {
-            if changes.allow_localhost {
-                let identity = Sid::parse(&changes.identity)?;
-                reaches_this_computer(&identity.as_psid(), true)?;
-            }
-            Ok(())
-        });
+        .try_for_each(apply_grant);
     if let Err(err) = applied {
         // Only an administrator can take these back, which nobody is asked for later
         for grant in &changes.apply[..tried] {

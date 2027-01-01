@@ -1,8 +1,10 @@
 use crate::Engine;
 use crate::api::instance::CONFIG_DIRECTORY;
-use crate::changes;
 use crate::feeds::{Feeds, emit_warning};
-use crate::state::{Instance, InstanceInstallStage, ProjectType};
+use ::instances::{
+    Instance, InstanceInstallStage, ProjectType,
+    adapters::sqlite::instance_rows, changes,
+};
 use copal_files::TX_FOLDER;
 use dashmap::{DashMap, mapref::entry::Entry};
 use futures::StreamExt;
@@ -19,8 +21,6 @@ use std::sync::{Arc, Weak};
 use std::task::Poll;
 use std::time::Duration;
 use tokio::sync::mpsc::{Receiver, Sender, channel};
-
-use super::adapters::sqlite::instance_rows;
 
 /// Changes within this time of the first are told together: a save is many of them.
 const GATHER: Duration = Duration::from_secs(1);
@@ -587,12 +587,11 @@ fn crash_task(instance_id: String, pool: SqliteClient, feeds: Feeds) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::state::instances::adapters::sqlite::content_rows;
-    use crate::state::instances::commands::set_instance_install_stage;
     use crate::state::tests::{add_instance, engine, link_dir, write};
-    use crate::state::{
+    use ::instances::{
         ClientConfig, InstanceKind, LauncherFeatureVersion, ReleaseChannel,
-        ServerConfig,
+        ServerConfig, adapters::sqlite::content_rows,
+        commands::set_instance_install_stage,
     };
 
     /// Each invalidation of `key` from now on. The list it opens with is read before this answers.
@@ -638,7 +637,8 @@ mod tests {
         let root = engine.directories.instances_dir().join("Survival");
         std::fs::create_dir_all(&root).unwrap();
         let mut synced =
-            invalidations(&engine, crate::changes::keys::instance("a")).await;
+            invalidations(&engine, ::instances::changes::keys::instance("a"))
+                .await;
         let client = InstanceKind::Client(ClientConfig {});
         watch_instance_folder(
             &instance(client, "a", "Survival"),
@@ -830,7 +830,8 @@ mod tests {
         let mods = engine.directories.instances_dir().join("Survival/mods");
         std::fs::create_dir_all(&mods).unwrap();
         let mut synced =
-            invalidations(&engine, crate::changes::keys::instance("a")).await;
+            invalidations(&engine, ::instances::changes::keys::instance("a"))
+                .await;
         let client = InstanceKind::Client(ClientConfig {});
         watch_instance_folder(
             &instance(client, "a", "Survival"),
@@ -884,7 +885,8 @@ mod tests {
             .unwrap();
 
             let mut files =
-                invalidations(&b, crate::changes::keys::files("same")).await;
+                invalidations(&b, ::instances::changes::keys::files("same"))
+                    .await;
             queue_content_sync("same".to_string(), Arc::clone(&a));
             queue_content_sync("same".to_string(), Arc::clone(&b));
             futures::StreamExt::next(&mut files).await;
@@ -907,7 +909,8 @@ mod tests {
         let engine = engine(tmp.path().to_path_buf()).await;
         add_instance(&engine, "a", "Survival").await;
         let mut files =
-            invalidations(&engine, crate::changes::keys::files("a")).await;
+            invalidations(&engine, ::instances::changes::keys::files("a"))
+                .await;
 
         // Nothing watches the folder, so only the sync can say its files changed.
         queue_content_sync("a".to_string(), Arc::clone(&engine));

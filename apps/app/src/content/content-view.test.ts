@@ -5,13 +5,6 @@ import { applyGroupChange, GroupChange } from './content-groups.ts'
 import { defaultContentView, layOut } from './content-view.ts'
 import { toEntry } from './content.ts'
 
-const names = {
-	projects: new Map(),
-	versions: new Map(),
-	teams: new Map(),
-	organizations: new Map(),
-}
-
 const entry = (row: Partial<ContentRow> & Pick<ContentRow, 'file_name'>) =>
 	toEntry(
 		{
@@ -29,7 +22,6 @@ const entry = (row: Partial<ContentRow> & Pick<ContentRow, 'file_name'>) =>
 			embedded_metadata: null,
 			...row,
 		},
-		names,
 		{ member: false, locked: false },
 	)
 

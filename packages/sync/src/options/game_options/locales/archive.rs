@@ -89,13 +89,13 @@ pub(super) fn inspect(
     expected_hash: &str,
 ) -> engine::Result<ArchiveIndex> {
     let mut file =
-        std::fs::File::open(path).map_err(engine::util::io::IOError::from)?;
+        std::fs::File::open(path).map_err(instances::io::IOError::from)?;
     let mut hasher = sha1_smol::Sha1::new();
     let mut buffer = vec![0; 64 * 1024].into_boxed_slice();
     loop {
         let count = file
             .read(&mut buffer)
-            .map_err(engine::util::io::IOError::from)?;
+            .map_err(instances::io::IOError::from)?;
         if count == 0 {
             break;
         }
@@ -106,7 +106,7 @@ pub(super) fn inspect(
             "locale source changed before it could be indexed".to_string(),
         ));
     }
-    file.rewind().map_err(engine::util::io::IOError::from)?;
+    file.rewind().map_err(instances::io::IOError::from)?;
     let mut index = ArchiveIndex {
         version: 2,
         ..Default::default()
@@ -140,7 +140,7 @@ fn read_entry<R: Read + Seek>(
         .by_ref()
         .take(limit as u64 + 1)
         .read_to_end(&mut bytes)
-        .map_err(engine::util::io::IOError::from)?;
+        .map_err(instances::io::IOError::from)?;
     if bytes.len() > limit {
         bail!(ErrorKind::InputError(
             "locale archive entry exceeds size limit".to_string()

@@ -13,8 +13,8 @@ use crate::install::{
     InstallPhaseDetails as Details, InstallPhaseId as Phase,
     InstallProgressReporter,
 };
-use crate::state::InstanceInstallStage;
 use crate::{Engine, ErrorKind};
+use ::instances::InstanceInstallStage;
 
 rsfx::import!({
     CopyInstance, InstallFailed, WorkflowName, WorkflowRun, WorkflowStatus
@@ -76,7 +76,7 @@ async fn source(
     payload: &CopyInstance,
 ) -> crate::Result<NewInstance> {
     let source =
-        crate::state::get_instance(&payload.source_instance_id, &engine.pool)
+        ::instances::get_instance(&payload.source_instance_id, &engine.pool)
             .await?
             .ok_or(ErrorKind::InputError("unknown instance".to_string()))?;
     if source.instance.kind.is_server() {
@@ -136,13 +136,12 @@ async fn copy(
                 &worlds,
             )
             .await?;
-            let context =
-                crate::state::instances::commands::get_instance_launch_context(
-                    id,
-                    &engine.pool,
-                )
-                .await?
-                .ok_or(ErrorKind::InputError("unknown instance".to_string()))?;
+            let context = ::instances::commands::get_instance_launch_context(
+                id,
+                &engine.pool,
+            )
+            .await?
+            .ok_or(ErrorKind::InputError("unknown instance".to_string()))?;
             engine
                 .games
                 .install(
@@ -152,7 +151,7 @@ async fn copy(
                 )
                 .await?;
             worlds.move_in(engine).await?;
-            crate::changes::instance(&engine.pool, id);
+            ::instances::changes::instance(&engine.pool, id);
             Ok(())
         })
         .await

@@ -8,12 +8,12 @@ use anyhow::Context;
 use chrono::{DateTime, Utc};
 use engine::ErrorKind;
 use engine::state::DirectoryInfo;
-use engine::state::instances::adapters::sqlite::instance_rows::{
-    self, InstanceScreenshotSource,
-};
-use engine::util::content_hash::sha1_file_async;
-use engine::util::io::IOError;
 use futures::stream::{self, StreamExt, TryStreamExt};
+use instances::{
+    adapters::sqlite::instance_rows::{self, InstanceScreenshotSource},
+    content_hash::sha1_file_async,
+    io::IOError,
+};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use uuid::Uuid;

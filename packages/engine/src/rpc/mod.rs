@@ -32,12 +32,12 @@ use rsfx::rpc::{Failure, RpcContext, RpcServerBuilder, RpcServerOptions};
 use self::shared::{die, fail};
 
 use crate::failure::defect;
-use crate::state::instances::adapters::sqlite::instance_rows;
 use crate::{
     Engine, EngineRpcs,
     access::{Access, Caller},
     engine_rpcs, kinds,
 };
+use ::instances::adapters::sqlite::instance_rows;
 
 import!({
     Conflict, EngineError, EngineFailure, EngineFailureKind, Forbidden, InstanceNotFound,
@@ -421,7 +421,7 @@ fn reason(error: &crate::Error) -> String {
 fn inside_instance(path: &str) -> Result<&str, InvalidPath> {
     let relative = path.trim_start_matches('/');
     if relative.is_empty()
-        || crate::state::content_store::validate_relative(relative).is_ok()
+        || ::instances::paths::validate_relative(relative).is_ok()
     {
         Ok(path)
     } else {

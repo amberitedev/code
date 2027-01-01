@@ -9,18 +9,19 @@ use crate::api::pack::sandboxed_install::{
     instance_dir, instance_metadata, open_folder, pack_kind, place_turned_on,
     repair_server_pack,
 };
-use crate::changes::keys;
 use crate::saved::Freshness;
-use crate::state::instances::adapters::sqlite::content_rows::{
-    self, EntrySides, SkippedFile, TrackedFile,
-};
-use crate::state::instances::adapters::sqlite::instance_rows;
-use crate::state::{
+use crate::state::Engine;
+use ::instances::{
     ContentFile, ContentItem, ContentProblem, ContentRequirement, ContentSet,
-    ContentSourceKind, Engine, InstanceInstallCandidate, InstanceInstallTarget,
+    ContentSourceKind, InstanceInstallCandidate, InstanceInstallTarget,
     InstanceLink, InstanceMetadata, LinkedModpackInfo, ProjectType,
+    adapters::sqlite::{
+        content_rows::{self, EntrySides, SkippedFile, TrackedFile},
+        instance_rows,
+    },
+    addon_files::server_addon_type,
+    changes::keys,
 };
-use ::instances::addon_files::server_addon_type;
 use copal_files::Folder;
 
 rsfx::import!({ Dependency } from "@amberite/contracts/modrinth");
@@ -30,7 +31,7 @@ rsfx::import!({ ContentRow } from "@amberite/contracts/engine");
 pub async fn sync_content_files(
     state: &Engine,
     instance_id: &str,
-) -> crate::Result<Vec<crate::state::instances::InstanceFile>> {
+) -> crate::Result<Vec<::instances::InstanceFile>> {
     Ok(state.content_files.sync_content_files(instance_id).await?)
 }
 
@@ -82,14 +83,18 @@ pub async fn get_install_candidates(
 }
 
 /// The instance's content outside its linked modpack, now and again after each change to the
-/// instance or its files. `None` once the instance is gone. An error ends the stream.
+/// instance, its files or their names. `None` once the instance is gone. An error ends the stream.
 pub fn watch_content(
     state: &Arc<Engine>,
     instance_id: &str,
 ) -> impl Stream<Item = crate::Result<Option<Vec<ContentRow>>>> + Send + use<> {
     let (engine, id) = (Arc::clone(state), instance_id.to_owned());
     state.pool.reactive(
-        [keys::instance(instance_id), keys::files(instance_id)],
+        [
+            keys::instance(instance_id),
+            keys::files(instance_id),
+            keys::CONTENT_NAMES.to_owned(),
+        ],
         move || {
             let (engine, id) = (Arc::clone(&engine), id.clone());
             async move {
@@ -236,7 +241,7 @@ fn server_first(metadata: &InstanceMetadata) -> crate::Result<()> {
 }
 
 fn changed(state: &Engine, instance_id: &str, path: &str) {
-    crate::changes::paths(
+    ::instances::changes::paths(
         state.pool(),
         state.feeds.paths(),
         instance_id,

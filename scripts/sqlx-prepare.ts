@@ -1,10 +1,9 @@
 #!/usr/bin/env node
 
-// `vp run sqlx:prepare`: writes the `.sqlx` folders of the instances, the engine, sync and the App
-// again, after a query or a migration changed. Each crate's queries are checked against a database
-// made from its own migrations, the instances' against the engine's and sync's against the App's,
-// where their tables are. It is the build of `check`, so it compiles only what changed since then,
-// and it changes nothing when that build fails.
+// `vp run sqlx:prepare`: writes every `.sqlx` folder again after a query or a migration changed. Each
+// crate is checked against a database made from the migrations of whoever has its tables: the engine's
+// for instances, the App's for sync. It is the build of `check`, so it compiles only what changed, and
+// it changes nothing when that build fails.
 
 import * as NodeChildProcess from 'node:child_process'
 import * as NodeFS from 'node:fs'

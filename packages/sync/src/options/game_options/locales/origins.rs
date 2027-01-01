@@ -3,7 +3,7 @@ use super::{Observation, Origin, is_plain_label, mod_translation_key};
 use crate::state::SyncedOptions;
 use anyhow::bail;
 use engine::ErrorKind;
-use engine::util::io;
+use instances::io;
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 

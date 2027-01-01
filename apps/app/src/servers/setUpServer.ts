@@ -276,7 +276,7 @@ export class CreateServer extends Command.Service<CreateServer>()('servers/Creat
 					)
 				}).pipe(
 					Effect.tapCause((cause) => Effect.logError('Could not create the server', cause)),
-					Effect.mapError(({ _tag }) => new NotCreated({ problem: followProblem(_tag) })),
+					Effect.mapError((error) => new NotCreated({ problem: followProblem(error) })),
 				)
 		}),
 	)

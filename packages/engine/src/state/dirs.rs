@@ -222,6 +222,13 @@ impl DirectoryInfo {
         run_folder(&self.config_dir, instance_id)
     }
 
+    /// What the next start of this program needs for the sandbox of the instance's game. Not in the run
+    /// folder, as the game gets parts of that.
+    pub fn sandbox_file(&self, instance_id: &str) -> PathBuf {
+        self.run_folder(instance_id)
+            .with_added_extension("sandbox.json")
+    }
+
     #[inline]
     pub fn synced_options_dir(&self) -> PathBuf {
         self.config_dir.join(SYNCED_OPTIONS_FOLDER_NAME)
@@ -281,7 +288,7 @@ impl DirectoryInfo {
             .as_ref()
             .is_some_and(|root| root != &destination_root);
         let pending_move =
-            super::content_store::setting(pool, "store_directory_move")
+            ::instances::content_store::setting(pool, "store_directory_move")
                 .await?
                 .filter(|checkpoint| !checkpoint.is_empty())
                 .map(|checkpoint| {
@@ -303,8 +310,10 @@ impl DirectoryInfo {
             let root = fs::canonicalize(root).await?;
             if locked_roots.insert(root.clone()) {
                 move_locks.push(
-                    super::content_store::ContentStore::lock_process(&root)
-                        .await?,
+                    ::instances::content_store::ContentStore::lock_process(
+                        &root,
+                    )
+                    .await?,
                 );
             }
         }
