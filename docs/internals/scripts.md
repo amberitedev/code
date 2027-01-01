@@ -118,8 +118,10 @@ settings. `scripts/prewarm.ts` names the version we use and installs it in the p
 - The App and Core build in one Cargo run and stay in the primary checkout's `target/dev-bin/<key>/`,
   by everything that goes into them. A checkout whose Rust matches a key starts them without Cargo.
   Built apart, Cargo picks dependency features for each and compiles about 250 crates twice.
-- Each checkout compiles in its own `target/dev`, which starts as a copy of the closest checkout's. A
-  plain `cargo` run uses `target`, shares nothing with it and starts empty.
+- Each checkout compiles in its own `target/dev`, which starts as a copy of the closest checkout's. It
+  is copied again when the lockfile or rsfx moved and another checkout has compiled most of it since. A
+  plain `cargo` run uses `target`, shares nothing with it and starts empty. prewarm then copies nothing
+  into that checkout until `target/debug` is gone: plain Cargo could miss changes after a copy.
 - `prewarm.toml` lists what the build reads outside the crates (`inputs`) and which variables it
   compiles in (`env`). A missing one leaves a stale program, the worst outcome. `prewarm build` warns
   about a missing input, but nothing can warn about a missing variable.
