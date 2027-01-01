@@ -368,6 +368,72 @@ async fn each_rule_allows_one_thing_and_nothing_works_without_one() {
     registry.delete_subkey(registry_key(&fixture)).unwrap();
 }
 
+/// Each thing that a default was opened for, and the nearest thing that stays closed: whether a game
+/// has it, and a server.
+fn default_rows() -> Vec<(String, bool, bool)> {
+    let variable = |name| action("variable", name);
+    #[cfg_attr(windows, expect(unused_mut, reason = "it has no others"))]
+    let mut rows = vec![
+        (variable("SteamGameId"), true, false),
+        (variable("SteamAppUser"), false, false),
+    ];
+    // What is in it depends on the player: `a_game_gets_no_keyboard_that_the_player_can_read`
+    #[cfg(target_os = "linux")]
+    rows.push((action("list", "/dev/input"), true, false));
+    #[cfg(target_os = "macos")]
+    for root in ["/opt/homebrew", "/usr/local"] {
+        for (folder, open) in [("Cellar", true), ("var", false)] {
+            let folder = Path::new(root).join(folder);
+            if folder.exists() {
+                rows.push((action("list", folder.display()), open, open));
+            }
+        }
+    }
+    rows
+}
+
+/// Runs itself again with what Steam sets for a program that it starts.
+#[cfg_attr(target_os = "linux", ignore = "needs `bwrap` and `xdg-dbus-proxy`")]
+#[tokio::test]
+async fn the_defaults_open_what_mods_need_and_nothing_next_to_it() {
+    const AGAIN: &str = "COPAL_SANDBOX_TEST_BY_STEAM";
+    let fixture = Fixture::new();
+    if std::env::var_os(AGAIN).is_none() {
+        let output = std::process::Command::new(
+            std::env::current_exe().unwrap(),
+        )
+        .args([
+            "--exact",
+            "backend::tests::the_defaults_open_what_mods_need_and_nothing_next_to_it",
+            "--include-ignored",
+        ])
+        .envs([(AGAIN, "1"), ("SteamGameId", "1"), ("SteamAppUser", "me")])
+        .output()
+        .unwrap();
+        let text = String::from_utf8_lossy(&output.stdout);
+        assert!(text.contains("1 passed"), "{output:?}");
+        return;
+    }
+
+    let rows = default_rows();
+    let actions = rows.iter().map(|row| row.0.clone()).collect::<Vec<_>>();
+    let game = SandboxRules {
+        // A test leaves the player's documents alone.
+        folders: Vec::new(),
+        ..SandboxRules::game()
+    };
+    let game = fixture.results(game, &actions).await;
+    let server = fixture.results(SandboxRules::server(), &actions).await;
+    for (index, (action, in_game, in_server)) in rows.iter().enumerate() {
+        let results = [&game[index], &server[index]];
+        assert_eq!(
+            results.map(|result| result == OK),
+            [*in_game, *in_server],
+            "{action} in a game and a server: {results:?}"
+        );
+    }
+}
+
 #[cfg_attr(target_os = "linux", ignore = "needs `bwrap`")]
 #[tokio::test]
 async fn blocks_beat_what_the_command_gives() {
