@@ -73,7 +73,7 @@ pub async fn server_command(
             &folders,
             version,
             &info,
-            content_set.loader.on_launcher_meta(),
+            crate::games::on_launcher_meta(content_set.loader),
             &java.architecture,
         )?
     };

@@ -14,8 +14,19 @@ const MODRINTH = 'https://github.com/modrinth/code.git'
 
 // Folders we renamed. The engine's files are rewritten and hash-named, so git cannot pair them by
 // similarity; Modrinth's Tauri host is our `apps/desktop`, and our `apps/app` is another program.
-// A file we moved on its own still looks like Modrinth's, and git pairs it.
-const MOVED = { 'packages/app-lib': 'packages/engine', 'apps/app': 'apps/desktop' }
+// A file we moved on its own often still looks like Modrinth's, and git pairs it. Those that hardly
+// do are named. The longest path wins.
+const MOVED = {
+	'packages/app-lib': 'packages/engine',
+	'packages/app-lib/src/state/content_store': 'packages/instances/src/content_store',
+	'packages/app-lib/src/state/content_store/domain/paths.rs': 'packages/instances/src/paths.rs',
+	'packages/app-lib/src/state/instances/adapters': 'packages/instances/src/adapters',
+	'packages/app-lib/src/state/instances/model': 'packages/instances/src/model',
+	'packages/app-lib/src/state/settings.rs': 'packages/instances/src/settings.rs',
+	'packages/app-lib/src/util/content_hash.rs': 'packages/instances/src/content_hash.rs',
+	'packages/app-lib/src/util/io.rs': 'packages/instances/src/io.rs',
+	'apps/app': 'apps/desktop',
+}
 
 // Files nobody merges by hand. When both sides changed one, this side wins.
 const SIDES = [

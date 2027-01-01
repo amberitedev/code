@@ -6,7 +6,6 @@ use crate::api::pack::sandboxed_install::{kept_pack, open_folder};
 use crate::state::content_store::{
     ContentStore, PathError, file_path_on_disk, is_content_path,
 };
-use crate::state::instances::adapters::filesystem::server_addon_type;
 use crate::state::instances::adapters::sqlite::content_rows::ContentEntryRow;
 use crate::state::instances::adapters::sqlite::{content_rows, instance_rows};
 use crate::state::{
@@ -16,6 +15,7 @@ use crate::state::{
 };
 use crate::util::io::{IoSemaphore, sync_files};
 use crate::workflows::Runs;
+use ::instances::addon_files::server_addon_type;
 use anyhow::{Context, bail};
 use async_walkdir::WalkDir;
 use chrono::Utc;

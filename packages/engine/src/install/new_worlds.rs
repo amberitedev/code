@@ -15,10 +15,10 @@ use super::recovery::name_on_disk;
 use crate::api::pack::sandboxed_install::{
     instance_dir, instance_metadata, open_folder,
 };
-use crate::state::instances::adapters::filesystem::server_addon_type;
 use crate::state::{Engine, ProjectType};
 use crate::util::io::{before_change, sync_files};
 use crate::util::server_files;
+use ::instances::addon_files::server_addon_type;
 
 /// Holds the worlds still being gathered. Minecraft lists a folder only by the `level.dat` directly
 /// in it, so it does not show these.

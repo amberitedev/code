@@ -74,7 +74,7 @@ normal browser tab.
   to the sqlx pool, or through another client, reaches no watcher.
 - **Live data is a whole value on a stream,** not "something changed" events the screen refetches
   on (#279), and never a list of row changes the screen merges. Data in the database is a
-  `sql.reactive` query on Reactivity keys ([`changes.rs`](../../packages/engine/src/changes.rs)),
+  `sql.reactive` query on Reactivity keys ([`changes.rs`](../../packages/instances/src/changes.rs)),
   as settings are: a write invalidates its keys, and each watching query reads the whole list
   again. A write that skips the `changes` functions reaches no watcher. Data only in memory, such
   as running games, loading bars and install runs, is a `SubscriptionRef`. Messages, such as game

@@ -1,0 +1,247 @@
+use crate::RecordError;
+use crate::adapters::sqlite::{content_rows, instance_rows};
+use crate::{
+    ContentSetRemoteRef, ContentSetRemoteRefType, ContentSetSyncProvider,
+    ContentSetSyncState, ContentSetSyncStatus, InstanceLink,
+    SharedInstanceAttachment, SharedInstanceAttachmentInput,
+    SharedInstanceRole,
+};
+use chrono::Utc;
+use rsfx::sql_sqlite::SqliteClient;
+
+pub async fn attach_shared_instance(
+    instance_id: &str,
+    input: SharedInstanceAttachmentInput,
+    pool: &SqliteClient,
+) -> Result<(), RecordError> {
+    let metadata =
+        instance_rows::get_instance_metadata_by_id(instance_id, pool)
+            .await?
+            .ok_or(RecordError::NoInstance)?;
+    let content_set_id = metadata.applied_content_set.id;
+    let attachment = SharedInstanceAttachment::from(input);
+    let sync_state =
+        shared_sync_state(&content_set_id, &attachment, Some(Utc::now()));
+
+    pool.with_transaction(async |tx| {
+        instance_rows::set_shared_instance_attachment(
+            instance_id,
+            Some(&attachment),
+            &mut *tx,
+        )
+        .await?;
+        content_rows::upsert_content_set_remote_ref(
+            &ContentSetRemoteRef {
+                content_set_id: content_set_id.clone(),
+                ref_type: ContentSetRemoteRefType::SharedContentSet,
+                ref_id: attachment.id.clone(),
+            },
+            &mut *tx,
+        )
+        .await?;
+        content_rows::upsert_content_set_sync_state(&sync_state, &mut *tx)
+            .await?;
+        Ok::<_, RecordError>(())
+    })
+    .await?;
+
+    Ok(())
+}
+
+pub async fn clear_shared_instance(
+    instance_id: &str,
+    pool: &SqliteClient,
+) -> Result<(), RecordError> {
+    let Some(metadata) =
+        instance_rows::get_instance_metadata_by_id(instance_id, pool).await?
+    else {
+        return Ok(());
+    };
+    let content_set_id = metadata.applied_content_set.id;
+    let retained_modpack_link = match metadata.link {
+        InstanceLink::SharedInstance {
+            modpack_project_id: Some(project_id),
+            modpack_version_id: Some(version_id),
+        } => Some(InstanceLink::ModrinthModpack {
+            project_id,
+            version_id,
+        }),
+        _ => None,
+    };
+
+    pool.with_transaction(async |tx| {
+        instance_rows::set_shared_instance_attachment(
+            instance_id,
+            None,
+            &mut *tx,
+        )
+        .await?;
+        if let Some(link) = retained_modpack_link.as_ref() {
+            instance_rows::upsert_instance_link(instance_id, link, &mut *tx)
+                .await?;
+        }
+        content_rows::delete_content_set_remote_ref(
+            &content_set_id,
+            ContentSetRemoteRefType::SharedContentSet,
+            &mut *tx,
+        )
+        .await?;
+        content_rows::delete_content_set_sync_state(&content_set_id, &mut *tx)
+            .await?;
+        // The next share it is linked to can be at the same version number.
+        sqlx::query(
+            "DELETE FROM shared_instance_applied_files WHERE instance_id = ?",
+        )
+        .bind(instance_id)
+        .execute(&mut *tx)
+        .await?;
+        Ok::<_, RecordError>(())
+    })
+    .await?;
+
+    Ok(())
+}
+
+pub async fn set_shared_instance_quarantined(
+    instance_id: &str,
+    quarantined: bool,
+    pool: &SqliteClient,
+) -> Result<(), RecordError> {
+    pool.with_transaction(async |tx| {
+        instance_rows::set_instance_quarantined(
+            instance_id,
+            quarantined,
+            &mut *tx,
+        )
+        .await?;
+        Ok::<_, RecordError>(())
+    })
+    .await?;
+
+    Ok(())
+}
+
+pub async fn set_shared_instance_restored_from_remote(
+    instance_id: &str,
+    restored_from_remote: bool,
+    pool: &SqliteClient,
+) -> Result<(), RecordError> {
+    instance_rows::set_shared_instance_restored_from_remote(
+        instance_id,
+        restored_from_remote,
+        pool,
+    )
+    .await
+}
+
+pub async fn shared_instance_pushed_version(
+    instance_id: &str,
+    pool: &SqliteClient,
+) -> Result<Option<String>, RecordError> {
+    instance_rows::shared_instance_pushed_version(instance_id, pool).await
+}
+
+pub async fn set_shared_instance_pushed_version(
+    instance_id: &str,
+    versions: Option<&str>,
+    pool: &SqliteClient,
+) -> Result<(), RecordError> {
+    instance_rows::set_shared_instance_pushed_version(
+        instance_id,
+        versions,
+        pool,
+    )
+    .await
+}
+
+pub async fn set_shared_instance_sync_status(
+    instance_id: &str,
+    status: ContentSetSyncStatus,
+    applied_version: Option<i32>,
+    latest_version: Option<i32>,
+    pool: &SqliteClient,
+) -> Result<(), RecordError> {
+    let metadata =
+        instance_rows::get_instance_metadata_by_id(instance_id, pool)
+            .await?
+            .ok_or(RecordError::NoInstance)?;
+    let Some(mut attachment) = metadata.shared_instance else {
+        return Ok(());
+    };
+
+    attachment.status = status;
+    attachment.applied_version = applied_version;
+    attachment.latest_version = latest_version;
+
+    let sync_state = shared_sync_state(
+        &metadata.applied_content_set.id,
+        &attachment,
+        Some(Utc::now()),
+    );
+    pool.with_transaction(async |tx| {
+        content_rows::upsert_content_set_sync_state(&sync_state, &mut *tx)
+            .await?;
+        Ok::<_, RecordError>(())
+    })
+    .await?;
+
+    Ok(())
+}
+
+pub async fn mark_shared_instance_stale(
+    instance_id: &str,
+    pool: &SqliteClient,
+) -> Result<(), RecordError> {
+    if let Some(sync_state) = stale_sync_state(instance_id, pool).await? {
+        pool.with_transaction(async |tx| {
+            content_rows::upsert_content_set_sync_state(&sync_state, &mut *tx)
+                .await?;
+            Ok::<_, RecordError>(())
+        })
+        .await?;
+    }
+    Ok(())
+}
+
+pub async fn stale_sync_state(
+    instance_id: &str,
+    pool: &SqliteClient,
+) -> Result<Option<ContentSetSyncState>, RecordError> {
+    let Some(metadata) =
+        instance_rows::get_instance_metadata_by_id(instance_id, pool).await?
+    else {
+        return Ok(None);
+    };
+    let Some(mut attachment) = metadata.shared_instance else {
+        return Ok(None);
+    };
+    if attachment.role != SharedInstanceRole::Owner {
+        return Ok(None);
+    }
+    attachment.status = ContentSetSyncStatus::Stale;
+    Ok(Some(shared_sync_state(
+        &metadata.applied_content_set.id,
+        &attachment,
+        Some(Utc::now()),
+    )))
+}
+
+fn shared_sync_state(
+    content_set_id: &str,
+    attachment: &SharedInstanceAttachment,
+    checked_at: Option<chrono::DateTime<Utc>>,
+) -> ContentSetSyncState {
+    ContentSetSyncState {
+        content_set_id: content_set_id.to_string(),
+        provider: ContentSetSyncProvider::SharedInstance,
+        applied_update_id: attachment
+            .applied_version
+            .map(|value| value.to_string()),
+        applied_backtrack_version: attachment.applied_backtrack_version.clone(),
+        latest_available_update_id: attachment
+            .latest_version
+            .map(|value| value.to_string()),
+        checked_at,
+        status: attachment.status,
+    }
+}
