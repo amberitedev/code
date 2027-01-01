@@ -57,20 +57,6 @@ pub trait SandboxEnv: Debug + Send + Sync {
         &self,
         command: SandboxCommand,
     ) -> Result<crate::SandboxChild>;
-
-    /// See [`crate::SandboxEnv::this_computer_is_allowed`].
-    fn this_computer_is_allowed(&self, _name: &OsStr) -> Result<bool> {
-        Ok(true)
-    }
-
-    /// See [`crate::SandboxEnv::allow_this_computer`].
-    async fn allow_this_computer(
-        &self,
-        _name: &OsStr,
-        _description: &OsStr,
-    ) -> Result<()> {
-        Ok(())
-    }
 }
 
 /// Does for a sandbox what the program that started it did, with the service at `api`.

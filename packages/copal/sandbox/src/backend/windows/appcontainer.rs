@@ -18,10 +18,6 @@ use windows::{
             ERROR_PATH_NOT_FOUND, ERROR_SUCCESS, GENERIC_EXECUTE, GENERIC_READ,
             HANDLE, LocalFree,
         },
-        NetworkManagement::WindowsFirewall::{
-            NetworkIsolationGetAppContainerConfig,
-            NetworkIsolationSetAppContainerConfig,
-        },
         Security::{
             ACCESS_ALLOWED_ACE, ACCESS_DENIED_ACE, ACE_HEADER, ACL,
             Authorization::{
@@ -55,7 +51,6 @@ use windows::{
             WRITE_DAC,
         },
         System::{
-            Memory::{GetProcessHeap, HEAP_FLAGS, HeapFree},
             Registry::KEY_READ,
             StationsAndDesktops::OpenWindowStationW,
             SystemServices::{
@@ -165,26 +160,6 @@ impl SandboxEnv for AppContainerEnv {
             repair(refused).await?;
         }
     }
-
-    fn this_computer_is_allowed(&self, name: &OsStr) -> Result<bool> {
-        reaches_this_computer(&app_container_sid(name)?.as_psid(), false)
-    }
-
-    async fn allow_this_computer(
-        &self,
-        name: &OsStr,
-        description: &OsStr,
-    ) -> Result<()> {
-        let identity = create_app_container(name, description)?;
-        let changes = ElevatedChanges {
-            identity: identity.to_text()?,
-            allow_localhost: true,
-            apply: Vec::new(),
-        };
-        let make_helper = self.make_helper;
-        tokio::task::spawn_blocking(move || run_elevated(make_helper, &changes))
-            .await?
-    }
 }
 
 enum Started {
@@ -213,7 +188,7 @@ fn spawn(
         registry_keys,
         environment: _,
         internet,
-        // Only for Java. Everything else needs `allow_this_computer`, which is for the identity
+        // Only for Java
         this_computer,
         // Every AppContainer has these
         desktop: _,
@@ -456,7 +431,6 @@ fn spawn(
         .context("preparing AppContainer ACL instance")?;
     let mut to_elevate = ElevatedChanges {
         identity: identity_text.clone(),
-        allow_localhost: false,
         apply: Vec::new(),
     };
     let mut not_revoked = Vec::new();
@@ -1157,73 +1131,6 @@ pub(super) fn app_container_sid(name: &OsStr) -> Result<Sid> {
         unsafe { FreeSid(sid) };
     }
     unsafe { Sid::copy_from(sid) }
-}
-
-/// Whether the sandbox may connect to every program on this computer. `allow` lets it, which only an
-/// administrator can.
-pub(super) fn reaches_this_computer(
-    app_container: &PSID,
-    allow: bool,
-) -> Result<bool> {
-    let mut current_count: u32 = 0;
-    let mut current_containers: *mut SID_AND_ATTRIBUTES = std::ptr::null_mut();
-
-    let result = unsafe {
-        NetworkIsolationGetAppContainerConfig(
-            &mut current_count,
-            &mut current_containers,
-        )
-    };
-    scopeguard::defer! {
-        // https://learn.microsoft.com/en-us/windows/win32/api/netfw/nf-netfw-networkisolationgetappcontainerconfig
-        let process_heap = unsafe { GetProcessHeap() };
-        if let Ok(process_heap) = process_heap {
-            for index in 0..current_count {
-                let sid = unsafe { current_containers.offset(index as isize).read() }.Sid;
-                let _ = unsafe { HeapFree(process_heap, HEAP_FLAGS(0), Some(sid.0)) };
-            }
-            if !current_containers.is_null() {
-                let _ = unsafe { HeapFree(process_heap, HEAP_FLAGS(0), Some(current_containers as *mut _)) };
-            }
-        }
-    }
-
-    if result != 0 {
-        return Err(windows::core::Error::from_hresult(HRESULT::from_win32(
-            result,
-        ))
-        .into());
-    }
-
-    let mut new_containers = Vec::with_capacity(current_count as usize + 1);
-    for index in 0..current_count {
-        let sid_and_attributes =
-            unsafe { current_containers.offset(index as isize).read() };
-        if unsafe { EqualSid(sid_and_attributes.Sid, *app_container) }.is_ok() {
-            return Ok(true);
-        }
-
-        new_containers.push(sid_and_attributes);
-    }
-    if !allow {
-        return Ok(false);
-    }
-    new_containers.push(SID_AND_ATTRIBUTES {
-        Sid: *app_container,
-        Attributes: 0,
-    });
-
-    let result = unsafe {
-        NetworkIsolationSetAppContainerConfig(new_containers.as_slice())
-    };
-    if result != 0 {
-        return Err(windows::core::Error::from_hresult(HRESULT::from_win32(
-            result,
-        ))
-        .into());
-    }
-
-    Ok(true)
 }
 
 pub(super) fn is_access_denied(err: &anyhow::Error) -> bool {
@@ -1929,7 +1836,6 @@ fn acl_eq(first: *const ACL, second: *const ACL) -> Result<bool> {
 #[derive(Debug, Deserialize, Serialize)]
 struct ElevatedChanges {
     identity: String,
-    allow_localhost: bool,
     /// Reading files that are the same for all, such as a Java that belongs to an administrator.
     apply: Vec<Grant>,
 }
@@ -1977,14 +1883,7 @@ pub fn run_helper(
         .apply
         .iter()
         .inspect(|_| tried += 1)
-        .try_for_each(apply_grant)
-        .and_then(|()| {
-            if changes.allow_localhost {
-                let identity = Sid::parse(&changes.identity)?;
-                reaches_this_computer(&identity.as_psid(), true)?;
-            }
-            Ok(())
-        });
+        .try_for_each(apply_grant);
     if let Err(err) = applied {
         // Only an administrator can take these back, which nobody is asked for later
         for grant in &changes.apply[..tried] {

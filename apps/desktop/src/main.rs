@@ -37,7 +37,6 @@ mod logger;
 mod onboarding;
 mod presence;
 mod reactions;
-mod sandbox;
 mod screenshots;
 mod settings;
 mod skins;
