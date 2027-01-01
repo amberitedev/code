@@ -479,7 +479,7 @@ async fn it_ends_with_its_first_process() {
 
 /// Runs itself again with nothing of this desktop, as a service has it.
 #[cfg(target_os = "linux")]
-#[ignore = "needs `bwrap`"]
+#[cfg_attr(target_os = "linux", ignore = "needs `bwrap`")]
 #[tokio::test]
 async fn a_service_starts_one_with_its_own_bubblewrap() {
     const BUBBLEWRAP: &str = "COPAL_SANDBOX_TEST_BUBBLEWRAP";
