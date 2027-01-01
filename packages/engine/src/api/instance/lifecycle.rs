@@ -95,21 +95,28 @@ pub async fn remove(state: &Engine, instance_id: &str) -> crate::Result<()> {
             .await?;
     state.links.ensure_no_servers(instance_id).await?;
     state.workflows.cancel_for_instance(instance_id).await;
-    if instance_rows::get_instance_by_id(instance_id, &state.pool)
-        .await?
-        .is_some()
-    {
-        state.instances.remove(instance_id).await?;
+    let removed = async {
+        if instance_rows::get_instance_by_id(instance_id, &state.pool)
+            .await?
+            .is_some()
+        {
+            state.instances.remove(instance_id).await?;
+        }
+        crate::api::pack::sandboxed_install::forget_server_pack(
+            state,
+            instance_id,
+        )
+        .await
     }
-    crate::api::pack::sandboxed_install::forget_server_pack(state, instance_id)
-        .await?;
+    .await;
 
+    // Also when a file could not be deleted: the instance can be gone from the list by then.
     if let Some(instance) = instance {
         crate::changes::instance(&state.pool, &instance.id);
         crate::changes::content_groups(&state.pool, &instance.id);
     }
 
-    Ok(())
+    removed
 }
 
 #[cfg(test)]

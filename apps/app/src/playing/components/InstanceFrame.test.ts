@@ -1,6 +1,7 @@
 import type { Instance } from '@amberite/contracts/engine'
 import { TrackRows } from '@amberite/ui/components/base/page-header/metadata/index'
 import { I18n } from '@amberite/ui/providers/i18n'
+import { NotificationChange, Notifications } from '@amberite/ui/providers/notifications'
 import { expect, it } from '@effect/vitest'
 import * as Effect from 'effect/Effect'
 import * as Schema from 'effect/Schema'
@@ -12,7 +13,7 @@ import { englishIntl } from '../../i18n.ts'
 import { clientSettings } from '../../settings/fixtures.ts'
 import { CheckShare } from '../../sharing/checkShare.ts'
 import { UpdateModal } from '../../sharing/components/UpdateModal.ts'
-import { PlayInstance, RemoveInstance } from '../commands.ts'
+import { ActionFailed, PlayInstance, RemoveInstance } from '../commands.ts'
 import { InstanceSettings } from '../openInstanceSettings.ts'
 import { instance } from '../testInstance.ts'
 import { DeleteInstanceModal, DeleteInstanceModalEvents } from './DeleteInstanceModal.ts'
@@ -130,7 +131,7 @@ it.effect('leaves the Share tab once the instance is locked', () =>
 	}),
 )
 
-it.effect('deleting from the settings popup removes the instance and goes home', () =>
+it.effect('a refused delete from the settings popup says why, on the page of the instance', () =>
 	frame('content', (scene) =>
 		scene
 			.shared(InstanceSettings, { open: true, section: 'general', run: 0 })
@@ -139,9 +140,19 @@ it.effect('deleting from the settings popup removes the instance and goes home',
 			.expectMount(TrackRows({}))
 			.childEmit(InstanceSettingsModal, 'settings:0', { _tag: 'Delete' })
 			.childEmit(DeleteInstanceModal, 'delete', DeleteInstanceModalEvents.Confirmed())
-			.expectExact(RemoveInstance.make({ instanceId: 'Survival' }), GoHome.make())
-			.resolve(RemoveInstance, Component.noop)
-			.resolve(GoHome, Component.noop),
+			.expectExact(RemoveInstance.make({ instanceId: 'Survival' }))
+			.fail(RemoveInstance, new ActionFailed({ reason: 'The game is running.' }))
+			.sent(
+				Notifications,
+				NotificationChange.Added({
+					notification: {
+						title: 'An error occurred',
+						text: 'The game is running.',
+						type: 'error',
+					},
+				}),
+			)
+			.expectNone(),
 	),
 )
 
