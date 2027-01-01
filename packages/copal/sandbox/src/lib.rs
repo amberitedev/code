@@ -51,7 +51,7 @@ pub use saved::{ResumedSandbox, SavedSandbox};
 pub use util::SandboxArg;
 
 use crate::{
-    backend::{SandboxChildOp, SandboxHandleOp},
+    backend::{SandboxChildOp, SandboxHandleOp, Surroundings},
     helper::MakeHelper,
 };
 
@@ -124,7 +124,29 @@ impl SandboxEnv {
     /// `make_helper` must create a command whose process calls
     /// [`helper::run_default`] during startup. See [`helper`] for details.
     pub async fn with_helper(make_helper: MakeHelper) -> Result<Self> {
-        backend::create_env(make_helper).await.map(|imp| Self {
+        Self::create(make_helper, Surroundings::Desktop).await
+    }
+
+    /// For a program that runs where no desktop is, such as a service. With Bubblewrap, its sandboxes
+    /// can't have [`SandboxRules::desktop`].
+    ///
+    /// `bubblewrap` is the path of the Bubblewrap to use, `None` for the one in `PATH`. Only Linux
+    /// needs one. Some systems let only a program at a path that an administrator chose make a sandbox.
+    ///
+    /// # Errors
+    ///
+    /// The same as [`SandboxEnv::new`].
+    pub async fn without_desktop(bubblewrap: Option<PathBuf>) -> Result<Self> {
+        let surroundings = Surroundings::NoDesktop { bubblewrap };
+        Self::create(helper::make_default, surroundings).await
+    }
+
+    async fn create(
+        make_helper: MakeHelper,
+        surroundings: Surroundings,
+    ) -> Result<Self> {
+        let imp = backend::create_env(make_helper, surroundings).await?;
+        Ok(Self {
             imp: Arc::from(imp),
         })
     }
@@ -479,7 +501,8 @@ impl SandboxHandle {
     /// # Errors
     ///
     /// Errors if the path is blocked by [`SandboxCommand::rules`], or if the
-    /// backend can't expose paths after the sandbox has started.
+    /// backend can't expose paths after the sandbox has started. Bubblewrap can only with
+    /// [`SandboxRules::desktop`].
     pub fn expose_path(
         &self,
         path: &Path,

@@ -5,7 +5,7 @@ use std::{
     ffi::{OsStr, OsString},
     fmt::Debug,
     net::SocketAddr,
-    path::Path,
+    path::{Path, PathBuf},
     sync::OnceLock,
 };
 
@@ -95,10 +95,27 @@ pub(crate) fn resume(
     }
 }
 
+/// Where the program that starts sandboxes runs.
+#[cfg_attr(
+    not(target_os = "linux"),
+    expect(dead_code, reason = "only Linux needs to know")
+)]
+pub enum Surroundings {
+    Desktop,
+    /// See [`crate::SandboxEnv::without_desktop`].
+    NoDesktop {
+        bubblewrap: Option<PathBuf>,
+    },
+}
+
 /// See [`crate::SandboxEnv::new`].
 pub async fn create_env(
     make_helper: MakeHelper,
+    surroundings: Surroundings,
 ) -> Result<Box<dyn SandboxEnv>> {
+    #[cfg(not(all(target_os = "linux", feature = "os-sandbox")))]
+    let _ = surroundings;
+
     #[cfg(not(feature = "os-sandbox"))]
     {
         let _ = make_helper;
@@ -118,7 +135,7 @@ pub async fn create_env(
         {
             linux::flatpak::Flatpak::init(make_helper).await
         } else {
-            linux::bubblewrap::Bubblewrap::init(make_helper).await
+            linux::bubblewrap::init(surroundings).await
         }
     }
 

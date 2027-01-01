@@ -18,8 +18,8 @@ use uuid::Uuid;
 use crate::{
     ExposedPath, SandboxRules, SavedSandbox,
     backend::{
-        Backend, SandboxChild, SandboxChildOp, SandboxCommand, SandboxEnv,
-        SandboxExitStatus, SandboxHandle, SandboxHandleOp,
+        SandboxChild, SandboxChildOp, SandboxCommand, SandboxEnv,
+        SandboxExitStatus, SandboxHandle, SandboxHandleOp, Surroundings,
         linux::{
             WritableMemoryFile, dbus_proxy::DbusProxy,
             file_sharing::FileSharing, find_command,
@@ -31,38 +31,42 @@ use crate::{
     util::SandboxArg,
 };
 
-#[derive(Debug)]
-pub struct Bubblewrap;
-
-#[async_trait]
-impl Backend for Bubblewrap {
-    async fn init(
-        _make_helper: crate::helper::MakeHelper,
-    ) -> Result<Box<dyn SandboxEnv>> {
-        init().await.map(|env| Box::new(env) as Box<dyn SandboxEnv>)
-    }
-}
-
-async fn init() -> Result<BubblewrapEnv> {
-    let bwrap = find_command("bwrap")
-        .await
-        .context("searching for `bwrap` executable")?;
-    let xdg_dbus_proxy = find_command("xdg-dbus-proxy")
-        .await
-        .context("searching for `xdg-dbus-proxy` executable")?;
+pub async fn init(surroundings: Surroundings) -> Result<Box<dyn SandboxEnv>> {
+    let (bwrap, xdg_dbus_proxy) = match surroundings {
+        Surroundings::Desktop => {
+            let proxy = find_command("xdg-dbus-proxy")
+                .await
+                .context("searching for `xdg-dbus-proxy` executable")?;
+            (None, Some(proxy))
+        }
+        Surroundings::NoDesktop { bubblewrap } => (bubblewrap, None),
+    };
+    let bwrap = match bwrap {
+        Some(bwrap) => {
+            anyhow::ensure!(
+                bwrap.is_absolute() && bwrap.exists(),
+                "there is no Bubblewrap at {bwrap:?}"
+            );
+            bwrap
+        }
+        None => find_command("bwrap")
+            .await
+            .context("searching for `bwrap` executable")?,
+    };
     let dev_null = unix::open_dev_null().context("opening /dev/null")?;
-    Ok(BubblewrapEnv {
+    Ok(Box::new(BubblewrapEnv {
         bwrap,
         xdg_dbus_proxy,
         dev_null,
-    })
+    }))
 }
 
 #[derive(Debug, Clone)]
 #[debug("BubblewrapEnv")]
 pub struct BubblewrapEnv {
     bwrap: PathBuf,
-    xdg_dbus_proxy: PathBuf,
+    /// `None` without a desktop.
+    xdg_dbus_proxy: Option<PathBuf>,
     dev_null: libc::c_int,
 }
 
@@ -368,30 +372,9 @@ fn spawn(
     } = command.rules.clone();
     let mut builder = BubblewrapCommandBuilder::default();
 
-    let Some(directories) = directories::BaseDirs::new() else {
-        return Err(anyhow!("unable to determine base directories"));
-    };
+    let desktop = desktop.then(|| Desktop::find(env)).transpose()?;
 
     let mut environment = command.take_environment();
-
-    let xdg_runtime_dir = directories
-        .runtime_dir()
-        .context("XDG_RUNTIME_DIR is not set")?;
-
-    let file_sharing_mountpoint = xdg_runtime_dir
-        .join(format!("modrinth-file-sharing-{}", Uuid::now_v7()));
-    let file_sharing = match super::file_sharing::mount(
-        file_sharing_mountpoint.clone(),
-    ) {
-        Ok(file_sharing) => Some(file_sharing),
-        Err(err) => {
-            tracing::warn!(
-                "Unable to start file sharing, some features may be unavailable: {}",
-                err
-            );
-            None
-        }
-    };
 
     // Namespaces
     builder.push("--unshare-all");
@@ -438,7 +421,7 @@ fn spawn(
     for device in SYSTEM_DEVICES {
         builder.bind_if_exists(BindBehaviour::Device, Path::new(*device));
     }
-    if desktop {
+    if desktop.is_some() {
         for device in DESKTOP_DEVICES {
             builder.bind_if_exists(BindBehaviour::Device, Path::new(*device));
         }
@@ -455,13 +438,15 @@ fn spawn(
 
     // Bind everything in $PATH
     if let Some(path) = std::env::var_os("PATH") {
-        let home = directories.home_dir();
-        let home = home.canonicalize().unwrap_or_else(|_| home.to_path_buf());
+        let home = std::env::home_dir()
+            .map(|home| home.canonicalize().unwrap_or(home));
         for path in std::env::split_paths(&path) {
             if !path.is_absolute() {
                 continue;
             }
-            if path.canonicalize().is_ok_and(|path| home.starts_with(path)) {
+            if home.as_ref().is_some_and(|home| {
+                path.canonicalize().is_ok_and(|path| home.starts_with(path))
+            }) {
                 tracing::warn!(
                     "not exposing {path:?} from PATH, since it contains the home directory"
                 );
@@ -471,26 +456,30 @@ fn spawn(
         }
     }
 
-    // Bind files in xdg runtime dir
-    builder.create_dir(xdg_runtime_dir.to_path_buf(), 0o700);
+    let mut file_sharing = None;
+    if let Some(desktop) = &desktop {
+        // Bind files in xdg runtime dir
+        builder.create_dir(desktop.runtime_dir.clone(), 0o700);
+        bind_desktop(&mut builder, desktop, &mut environment);
 
-    if desktop {
-        bind_desktop(
-            &mut builder,
-            &directories,
-            xdg_runtime_dir,
-            &mut environment,
-        );
-    }
-
-    // Bind our file-sharing
-    if file_sharing.is_some() {
-        // We could bind it to $XDG_RUNTIME_DIR/modrinth-file-sharing, but it's
-        // simpler just to bind it to the real location on disk
-        builder.bind_if_exists(
-            BindBehaviour::NoFollowWrite,
-            &file_sharing_mountpoint,
-        );
+        let mountpoint = desktop
+            .runtime_dir
+            .join(format!("modrinth-file-sharing-{}", Uuid::now_v7()));
+        match super::file_sharing::mount(mountpoint.clone()) {
+            Ok(sharing) => {
+                // We could bind it to $XDG_RUNTIME_DIR/modrinth-file-sharing, but it's
+                // simpler just to bind it to the real location on disk
+                builder
+                    .bind_if_exists(BindBehaviour::NoFollowWrite, &mountpoint);
+                file_sharing = Some(sharing);
+            }
+            Err(err) => {
+                tracing::warn!(
+                    "Unable to start file sharing, some features may be unavailable: {}",
+                    err
+                );
+            }
+        }
     }
 
     // Bind executable
@@ -513,95 +502,68 @@ fn spawn(
 
     let (mut arguments, path_set) = builder.finish();
 
-    let flatpak_instances_dir = xdg_runtime_dir.join(".flatpak");
-    let mut instance_id = rand::random::<u32>() & 0x7FFFFFFF;
-    let mut instance_dir = flatpak_instances_dir.join(instance_id.to_string());
-    _ = std::fs::create_dir_all(&flatpak_instances_dir);
-    for attempt in 0..=100 {
-        if std::fs::create_dir(&instance_dir).is_ok() {
-            break;
-        }
+    let mut leftovers = Vec::new();
+    let mut pass_fds = Vec::new();
 
-        if attempt == 100 {
-            return Err(anyhow!(
-                "Unable to find unique instance-id for .flatpak-info"
-            ));
-        } else {
-            instance_id = rand::random::<u32>() & 0x7FFFFFFF;
-            instance_dir = flatpak_instances_dir.join(instance_id.to_string());
-        }
-    }
-
-    // Set up /.flatpak-info
-    let flatpak_info = format!(
-        "
-[Application]
-name={FAKE_FLATPAK_APP_NAME}
-
-[Instance]
-instance-id={instance_id}
-\0"
-    );
-    let flatpak_info: CString =
-        CString::from_vec_with_nul(flatpak_info.into_bytes())?;
-    let flatpak_info_fd1 =
-        WritableMemoryFile::open(c"modrinth-sandbox-bwrap-flatpak-info1")?;
-    let flatpak_info_fd1 = flatpak_info_fd1.write(flatpak_info.as_c_str())?;
-    let flatpak_info_fd2 =
-        WritableMemoryFile::open(c"modrinth-sandbox-bwrap-flatpak-info2")?;
-    let flatpak_info_fd2 = flatpak_info_fd2.write(flatpak_info.as_c_str())?;
-
-    arguments.push("--file".into());
-    arguments.push(format!("{}", flatpak_info_fd1.as_raw_fd()).into());
-    arguments.push("/.flatpak-info".into());
-    arguments.push("--ro-bind-data".into());
-    arguments.push(format!("{}", flatpak_info_fd2.as_raw_fd()).into());
-    arguments.push("/.flatpak-info".into());
-
-    // Set up $XDG_RUNTIME_DIR/.flatpak/{instance_id}/bwrapinfo.json
-    let mut bwrapinfo =
-        std::fs::File::create(instance_dir.join("bwrapinfo.json"))?;
+    // Tells which process Bubblewrap started
     let (mut info_read, info_write) = std::io::pipe()?;
     let info_write = OwnedFd::from(info_write);
     arguments.push("--info-fd".into());
     arguments.push(format!("{}", info_write.as_raw_fd()).into());
+    pass_fds.push(info_write);
 
-    // Set up xdg-dbus-proxy
-    let dbus_proxy = match desktop.then(|| {
-        start_dbus_proxy(env, xdg_runtime_dir, &flatpak_info, &portals)
-    }) {
-        None => None,
-        Some(Ok(dbus_proxy)) => {
-            arguments.push("--bind".into());
-            arguments.push(dbus_proxy.socket_path().to_path_buf().into());
-            let mapped_bus_dir = xdg_runtime_dir.join("bus");
-            arguments.push(mapped_bus_dir.clone().into());
+    let mut bwrapinfo = None;
+    let mut dbus_proxy = None;
+    if let Some(desktop) = &desktop {
+        let FlatpakInstance { dir, info } =
+            FlatpakInstance::new(&desktop.runtime_dir)?;
+        // Set up $XDG_RUNTIME_DIR/.flatpak/{instance_id}/bwrapinfo.json
+        bwrapinfo = Some(std::fs::File::create(dir.join("bwrapinfo.json"))?);
+        leftovers.push(dir);
 
-            let mut dbus_session_bus_address = OsString::new();
-            dbus_session_bus_address.push("unix:path=");
-            dbus_session_bus_address.push(mapped_bus_dir);
+        // Set up /.flatpak-info
+        let info_fd1 =
+            WritableMemoryFile::open(c"modrinth-sandbox-bwrap-flatpak-info1")?
+                .write(&info)?;
+        let info_fd2 =
+            WritableMemoryFile::open(c"modrinth-sandbox-bwrap-flatpak-info2")?
+                .write(&info)?;
+        arguments.push("--file".into());
+        arguments.push(format!("{}", info_fd1.as_raw_fd()).into());
+        arguments.push("/.flatpak-info".into());
+        arguments.push("--ro-bind-data".into());
+        arguments.push(format!("{}", info_fd2.as_raw_fd()).into());
+        arguments.push("/.flatpak-info".into());
+        pass_fds.extend([info_fd1, info_fd2]);
 
-            environment.insert(
-                "DBUS_SESSION_BUS_ADDRESS".into(),
-                dbus_session_bus_address.into(),
-            );
+        // Set up xdg-dbus-proxy
+        match start_dbus_proxy(env, desktop, &info, &portals) {
+            Ok(proxy) => {
+                arguments.push("--bind".into());
+                arguments.push(proxy.socket_path().to_path_buf().into());
+                let mapped_bus_dir = desktop.runtime_dir.join("bus");
+                arguments.push(mapped_bus_dir.clone().into());
 
-            Some(dbus_proxy)
+                let mut dbus_session_bus_address = OsString::new();
+                dbus_session_bus_address.push("unix:path=");
+                dbus_session_bus_address.push(mapped_bus_dir);
+
+                environment.insert(
+                    "DBUS_SESSION_BUS_ADDRESS".into(),
+                    dbus_session_bus_address.into(),
+                );
+
+                leftovers.push(proxy.socket_path().to_path_buf());
+                // The proxy runs for as long as anyone has this, so the sandbox keeps it when we are gone
+                pass_fds.push(proxy.keep_alive()?);
+                dbus_proxy = Some(proxy);
+            }
+            Err(err) => {
+                tracing::warn!(
+                    "Unable to start dbus proxy, some functionality may be broken: {err}"
+                );
+            }
         }
-        Some(Err(err)) => {
-            tracing::warn!(
-                "Unable to start dbus proxy, some functionality may be broken: {err}"
-            );
-            None
-        }
-    };
-
-    let mut leftovers = vec![instance_dir];
-    let mut pass_fds = Vec::new();
-    if let Some(dbus_proxy) = &dbus_proxy {
-        leftovers.push(dbus_proxy.socket_path().to_path_buf());
-        // The proxy runs for as long as anyone has this, so the sandbox keeps it when we are gone
-        pass_fds.push(dbus_proxy.keep_alive()?);
     }
 
     // Set up seccomp filtering
@@ -615,12 +577,7 @@ instance-id={instance_id}
         arguments.push(arg);
     }
 
-    pass_fds.extend([
-        flatpak_info_fd1,
-        flatpak_info_fd2,
-        info_write,
-        seccomp_fd,
-    ]);
+    pass_fds.push(seccomp_fd);
     let (pipes, child) = unix::spawn(
         env.bwrap.clone().into(),
         arguments,
@@ -639,9 +596,13 @@ instance-id={instance_id}
     // Nothing here may fail, because the child runs. Without the information Bubblewrap ends by itself,
     // and says why in its output.
     let mut info = Vec::new();
-    if let Err(err) = info_read
-        .read_to_end(&mut info)
-        .and_then(|_| bwrapinfo.write_all(&info))
+    if let Err(err) =
+        info_read
+            .read_to_end(&mut info)
+            .and_then(|_| match &mut bwrapinfo {
+                Some(file) => file.write_all(&info),
+                None => Ok(()),
+            })
     {
         tracing::warn!("Unable to pass on what Bubblewrap started: {err}");
     }
@@ -690,25 +651,89 @@ pub fn resume(saved: &SavedSandbox) -> SandboxHandle {
     })
 }
 
+/// What the `desktop` rule needs of this computer.
+struct Desktop<'a> {
+    dbus_proxy: &'a Path,
+    directories: directories::BaseDirs,
+    runtime_dir: PathBuf,
+}
+
+impl<'a> Desktop<'a> {
+    fn find(env: &'a BubblewrapEnv) -> Result<Self> {
+        let dbus_proxy = env
+            .xdg_dbus_proxy
+            .as_deref()
+            .context("this `SandboxEnv` was made without a desktop")?;
+        let directories = directories::BaseDirs::new()
+            .context("unable to determine base directories")?;
+        let runtime_dir = directories
+            .runtime_dir()
+            .context("XDG_RUNTIME_DIR is not set")?
+            .to_path_buf();
+        Ok(Self {
+            dbus_proxy,
+            directories,
+            runtime_dir,
+        })
+    }
+}
+
+/// Makes the services of the desktop take the sandbox for a Flatpak.
+struct FlatpakInstance {
+    dir: PathBuf,
+    /// What is in `/.flatpak-info`.
+    info: CString,
+}
+
+impl FlatpakInstance {
+    fn new(runtime_dir: &Path) -> Result<Self> {
+        let instances = runtime_dir.join(".flatpak");
+        _ = std::fs::create_dir_all(&instances);
+        for _ in 0..=100 {
+            let id = rand::random::<u32>() & 0x7FFFFFFF;
+            let dir = instances.join(id.to_string());
+            if std::fs::create_dir(&dir).is_ok() {
+                let info = format!(
+                    "
+[Application]
+name={FAKE_FLATPAK_APP_NAME}
+
+[Instance]
+instance-id={id}
+"
+                );
+                return Ok(Self {
+                    dir,
+                    info: CString::new(info)?,
+                });
+            }
+        }
+        bail!("Unable to find unique instance-id for .flatpak-info")
+    }
+}
+
 /// The sockets and settings of the display, the sound server and dropped files.
 fn bind_desktop(
     builder: &mut BubblewrapCommandBuilder,
-    directories: &directories::BaseDirs,
-    xdg_runtime_dir: &Path,
+    Desktop {
+        directories,
+        runtime_dir,
+        ..
+    }: &Desktop<'_>,
     environment: &mut BTreeMap<SandboxArg, SandboxArg>,
 ) {
-    let wayland_display_path = xdg_runtime_dir.join(
+    let wayland_display_path = runtime_dir.join(
         std::env::var_os("WAYLAND_DISPLAY")
             .as_deref()
             .unwrap_or(OsStr::new("wayland-0")),
     );
     builder.bind_if_exists(BindBehaviour::FollowRead, &wayland_display_path);
 
-    let pipewire_path = xdg_runtime_dir.join("pipewire-0");
+    let pipewire_path = runtime_dir.join("pipewire-0");
     builder.bind_if_exists(BindBehaviour::FollowRead, &pipewire_path);
 
     // Set up flatpak document portal
-    let document_portal_path = xdg_runtime_dir.join("doc");
+    let document_portal_path = runtime_dir.join("doc");
     let document_portal_path_by_app = document_portal_path
         .join("by-app")
         .join(FAKE_FLATPAK_APP_NAME);
@@ -722,7 +747,7 @@ fn bind_desktop(
     builder.push("/run/flatpak/doc");
     builder.push(document_portal_path);
 
-    let pulse_path = xdg_runtime_dir.join("pulse");
+    let pulse_path = runtime_dir.join("pulse");
     builder.create_dir(pulse_path.clone(), 0o700);
 
     if let Some(pulse_server) = std::env::var_os("PULSE_SERVER") {
@@ -875,7 +900,7 @@ impl SandboxHandleOp for BubblewrapSandboxHandle {
         }
         let Some(file_sharing) = &self.file_sharing else {
             bail!(
-                "file cannot be shared because the file sharing filesystem did not start, or ended with the program that started the sandbox"
+                "file cannot be shared because the sandbox has no desktop, or the file sharing filesystem did not start or ended with the program that started the sandbox"
             );
         };
 
@@ -898,7 +923,11 @@ impl SandboxHandleOp for BubblewrapSandboxHandle {
 
 fn start_dbus_proxy(
     env: &BubblewrapEnv,
-    runtime_dir: &Path,
+    Desktop {
+        dbus_proxy,
+        runtime_dir,
+        ..
+    }: &Desktop<'_>,
     flatpak_info: &CStr,
     portals: &[String],
 ) -> Result<DbusProxy> {
@@ -939,14 +968,14 @@ fn start_dbus_proxy(
     arguments.push("/.flatpak-info".into());
 
     arguments.push("--".into());
-    arguments.push(env.xdg_dbus_proxy.clone().into());
+    arguments.push(dbus_proxy.to_path_buf().into());
 
     DbusProxy::start(
         env.bwrap.clone(),
         portals,
         arguments,
         socket_path,
-        runtime_dir.to_path_buf(),
+        runtime_dir.clone(),
         vec![flatpak_info_fd1, flatpak_info_fd2],
         env.dev_null,
     )

@@ -83,12 +83,12 @@ impl Fixture {
     }
 
     pub async fn start(&self, command: SandboxCommand) -> Running {
-        let mut child = SandboxEnv::new()
-            .await
-            .unwrap()
-            .spawn(command)
-            .await
-            .unwrap();
+        let env = if command.rules.desktop {
+            SandboxEnv::new().await
+        } else {
+            SandboxEnv::without_desktop(None).await
+        };
+        let mut child = env.unwrap().spawn(command).await.unwrap();
         Running {
             results: BufReader::new(child.stdout.take().unwrap()),
             stdin: child.stdin.take(),
@@ -368,7 +368,7 @@ async fn each_rule_allows_one_thing_and_nothing_works_without_one() {
     registry.delete_subkey(registry_key(&fixture)).unwrap();
 }
 
-#[cfg_attr(target_os = "linux", ignore = "needs `bwrap` and `xdg-dbus-proxy`")]
+#[cfg_attr(target_os = "linux", ignore = "needs `bwrap`")]
 #[tokio::test]
 async fn blocks_beat_what_the_command_gives() {
     let fixture = Fixture::new();
@@ -385,11 +385,11 @@ async fn blocks_beat_what_the_command_gives() {
     let mut command = fixture.command("a", &[]);
     command.read_only_paths.push(folder.clone());
     command.rules.never = vec![PathRule::HardBlock(folder)];
-    let env = SandboxEnv::new().await.unwrap();
+    let env = SandboxEnv::without_desktop(None).await.unwrap();
     env.spawn(command).await.unwrap_err();
 }
 
-#[cfg_attr(target_os = "linux", ignore = "needs `bwrap` and `xdg-dbus-proxy`")]
+#[cfg_attr(target_os = "linux", ignore = "needs `bwrap`")]
 #[tokio::test]
 async fn output_goes_to_a_file_that_no_rule_gives() {
     let fixture = Fixture::new();
@@ -407,7 +407,7 @@ async fn output_goes_to_a_file_that_no_rule_gives() {
         ],
     );
     command.stdout = SandboxStdio::File(output);
-    let mut child = SandboxEnv::new()
+    let mut child = SandboxEnv::without_desktop(None)
         .await
         .unwrap()
         .spawn(command)
@@ -421,7 +421,7 @@ async fn output_goes_to_a_file_that_no_rule_gives() {
 }
 
 #[cfg(unix)]
-#[cfg_attr(target_os = "linux", ignore = "needs `bwrap` and `xdg-dbus-proxy`")]
+#[cfg_attr(target_os = "linux", ignore = "needs `bwrap`")]
 #[tokio::test]
 async fn its_process_group_is_the_whole_sandbox() {
     let fixture = Fixture::new();
@@ -444,6 +444,8 @@ async fn what_it_leaves_behind_stays_until_it_has_ended() {
     let mut command = fixture.command("a", &["hold".into()]);
     // On macOS it runs on either way.
     command.die_with_parent = cfg!(target_os = "macos");
+    // Without it Bubblewrap leaves nothing.
+    command.rules.desktop = true;
     let mut sandbox = fixture.start(command).await;
     assert_eq!(sandbox.next(), "holding");
     let Running {
@@ -453,8 +455,8 @@ async fn what_it_leaves_behind_stays_until_it_has_ended() {
     } = sandbox;
     let saved = child.saved().unwrap().clone();
     drop(child);
-    assert!(!saved.leftovers.is_empty());
-    assert!(saved.leftovers.iter().all(|path| path.exists()));
+    // On Linux the second one is a socket, which goes at once. The sandbox has its own hold on it.
+    assert!(saved.leftovers[0].exists());
 
     drop(stdin);
     results.read_to_end(&mut Vec::new()).unwrap();
@@ -463,7 +465,7 @@ async fn what_it_leaves_behind_stays_until_it_has_ended() {
 }
 
 #[cfg(target_os = "linux")]
-#[cfg_attr(target_os = "linux", ignore = "needs `bwrap` and `xdg-dbus-proxy`")]
+#[cfg_attr(target_os = "linux", ignore = "needs `bwrap`")]
 #[tokio::test]
 async fn it_ends_with_its_first_process() {
     let fixture = Fixture::new();
@@ -473,6 +475,54 @@ async fn it_ends_with_its_first_process() {
     // The sleeper has it too, and never ends by itself.
     sandbox.results.read_to_end(&mut Vec::new()).unwrap();
     assert!(sandbox.child.wait().await.unwrap().success());
+}
+
+/// Runs itself again with nothing of this desktop, as a service has it.
+#[cfg(target_os = "linux")]
+#[cfg_attr(target_os = "linux", ignore = "needs `bwrap`")]
+#[tokio::test]
+async fn a_service_starts_one_with_its_own_bubblewrap() {
+    const BUBBLEWRAP: &str = "COPAL_SANDBOX_TEST_BUBBLEWRAP";
+    let Some(bubblewrap) = std::env::var_os(BUBBLEWRAP) else {
+        let bubblewrap = super::linux::find_command("bwrap")
+            .await
+            .unwrap()
+            .into_os_string();
+        let output = std::process::Command::new(
+            std::env::current_exe().unwrap(),
+        )
+        .args([
+            "--exact",
+            "backend::tests::a_service_starts_one_with_its_own_bubblewrap",
+            "--ignored",
+        ])
+        .env_clear()
+        .env(BUBBLEWRAP, bubblewrap)
+        .output()
+        .unwrap();
+        let text = String::from_utf8_lossy(&output.stdout);
+        assert!(text.contains("1 passed"), "{output:?}");
+        return;
+    };
+    let fixture = Fixture::new();
+    let env = SandboxEnv::without_desktop(Some(bubblewrap.into()))
+        .await
+        .unwrap();
+    let folder = fixture.folder("folder");
+    let mut command = fixture.command("a", &[write(&folder)]);
+    command.rules = SandboxRules::server();
+    command.read_write_paths.push(folder);
+    command.die_with_parent = false;
+    let mut child = env.spawn(command).await.unwrap();
+    let mut results = BufReader::new(child.stdout.take().unwrap());
+    assert_eq!(next_result(&mut results), OK);
+    assert!(child.saved().unwrap().leftovers.is_empty());
+    assert!(child.wait().await.unwrap().success());
+
+    let mut command = fixture.command("a", &[]);
+    command.rules.desktop = true;
+    let error = env.spawn(command).await.unwrap_err();
+    assert!(error.to_string().contains("without a desktop"), "{error}");
 }
 
 #[cfg(target_os = "linux")]
