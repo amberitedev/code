@@ -29,6 +29,7 @@ public class DesktopTransformation {
         it.add(new JumpInsnNode(Opcodes.IFEQ, after)); // If false, jump to after to skip early return
         it.add(new InsnNode(Opcodes.RETURN));
         it.add(after);
+        Transformation.addFrame(it);
         return true;
     }
 
