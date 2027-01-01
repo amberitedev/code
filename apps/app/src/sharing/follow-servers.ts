@@ -1,4 +1,3 @@
-import { isCallFailed } from '@amberite/client-runtime/calls'
 import { Cores } from '@amberite/client-runtime/core'
 import { defineMessages, type VIntl } from '@amberite/ui/composables/i18n'
 import * as Effect from 'effect/Effect'
@@ -6,14 +5,6 @@ import * as Schema from 'effect/Schema'
 import { Command } from 'effect/ui'
 
 const messages = defineMessages({
-	coreOffline: {
-		id: 'instance.linked-servers.push-failed.offline',
-		defaultMessage: 'Check that your Core is running, then try again.',
-	},
-	backendUnreached: {
-		id: 'instance.linked-servers.push-failed.backend-unreached',
-		defaultMessage: 'Could not reach Amberite. Check your connection and try again.',
-	},
 	coreSignedOut: {
 		id: 'instance.linked-servers.push-failed.signed-out',
 		defaultMessage: 'Your Core is not signed in to this account. Add it again from Core settings.',
@@ -24,21 +15,21 @@ const messages = defineMessages({
 	},
 })
 
-/** Why a Core would not do what was asked. */
-export const FollowProblem = Schema.Literals([
-	'coreOffline',
-	'backendUnreached',
-	'coreSignedOut',
-	'coreProblem',
+/** Why a Core would not do what was asked: one the App words itself, or a sentence. */
+export const FollowProblem = Schema.Union([
+	Schema.Literals(['coreSignedOut', 'coreProblem']),
+	Schema.Struct({ sentence: Schema.String }),
 ])
 
-export const followProblem = (error: { readonly _tag: string }): typeof FollowProblem.Type => {
-	if (isCallFailed(error) && error.unreached)
-		return error.callee === 'backend' ? 'backendUnreached' : 'coreOffline'
-	return error._tag === 'SessionEnded' || error._tag === 'Forbidden'
-		? 'coreSignedOut'
-		: 'coreProblem'
-}
+export const followProblem = (error: {
+	readonly _tag: string
+	readonly message: string
+}): typeof FollowProblem.Type =>
+	error._tag === 'RpcClientError'
+		? { sentence: error.message }
+		: error._tag === 'SessionEnded' || error._tag === 'Forbidden'
+			? 'coreSignedOut'
+			: 'coreProblem'
 
 /** Has each server apply the share's latest version. Answers the ones that would not. */
 export class FollowServers extends Command.Service<FollowServers>()('sharing/FollowServers', {
@@ -80,4 +71,4 @@ export class FollowServers extends Command.Service<FollowServers>()('sharing/Fol
 
 /** What to do about a Core that would not do what was asked. */
 export const followProblemText = (intl: VIntl, problem: typeof FollowProblem.Type) =>
-	intl.formatMessage(messages[problem])
+	typeof problem === 'string' ? intl.formatMessage(messages[problem]) : problem.sentence

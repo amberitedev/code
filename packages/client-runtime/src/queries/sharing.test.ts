@@ -4,6 +4,7 @@ import { ProjectNotFound, VersionNotFound } from '@amberite/contracts/modrinth'
 import { it } from '@effect/vitest'
 import * as Cause from 'effect/Cause'
 import * as Effect from 'effect/Effect'
+import * as Fiber from 'effect/Fiber'
 import * as Layer from 'effect/Layer'
 import * as Option from 'effect/Option'
 import * as Queue from 'effect/Queue'
@@ -11,6 +12,7 @@ import * as Stream from 'effect/Stream'
 import * as SubscriptionRef from 'effect/SubscriptionRef'
 import * as AsyncResult from 'effect/reactivity/AsyncResult'
 import { RpcClientError } from 'effect/rpc'
+import * as TestClock from 'effect/testing/TestClock'
 import { Socket } from 'effect/socket'
 import { Query } from 'effect/ui'
 import { expect } from 'vite-plus/test'
@@ -21,7 +23,13 @@ import { Desktop } from '../desktop.ts'
 import { Engine } from '../engine.ts'
 import { Modrinth } from '../modrinth.ts'
 import { knownAccount } from './account.testing.ts'
-import { AccessibleShares, NotInstalledContent, ShareHistory, ShareJoinPreview } from './sharing.ts'
+import {
+	AccessibleShares,
+	NotInstalledContent,
+	ShareHistory,
+	ShareInviteLinks,
+	ShareJoinPreview,
+} from './sharing.ts'
 
 const share = (id: string, ownerId: string): SharedInstanceSummary => ({
 	id,
@@ -94,6 +102,35 @@ it.effect(
 		)
 	},
 )
+
+it.effect("this machine's share feeds start again when their connection is lost", () => {
+	let asked = 0
+	const lost = new RpcClientError.RpcClientError({
+		reason: new Socket.SocketReadError({ cause: 'closed' }),
+	})
+	const engine = Layer.succeed(Engine, {
+		WatchSharedInstanceInvites: () =>
+			Stream.suspend(() => {
+				asked += 1
+				return asked === 1 ? Stream.fail(lost) : Stream.concat(Stream.make([]), Stream.never)
+			}),
+	} as unknown as Engine['Service'])
+	return Effect.gen(function* () {
+		const links = yield* Effect.forkScoped(
+			ShareInviteLinks.changes({ instanceId: 'survival' }).pipe(
+				Stream.filter(AsyncResult.isSuccess),
+				Stream.runHead,
+			),
+		)
+		yield* TestClock.adjust('2 seconds')
+		expect(Option.isSome(yield* Fiber.join(links))).toBe(true)
+		expect(asked).toBe(2)
+	}).pipe(
+		Effect.provide(
+			Layer.merge(ShareInviteLinks.layer, Query.layer()).pipe(Layer.provideMerge(engine)),
+		),
+	)
+})
 
 it.effect("lists a share's files, without the versions Modrinth no longer has", () => {
 	const modrinth = Layer.succeed(Modrinth, {

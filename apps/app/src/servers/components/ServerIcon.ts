@@ -1,3 +1,4 @@
+import { coreKeys } from '@amberite/client-runtime/core'
 import { Server } from '@amberite/contracts/core'
 import MinecraftServerIcon from '@modrinth/assets/external/illustrations/minecraft_server_icon.png?url'
 import * as Effect from 'effect/Effect'
@@ -17,6 +18,7 @@ class ServerIconImage extends Query.Service<ServerIconImage>()('servers/ServerIc
 		serverId: Schema.String,
 		hash: Schema.String,
 	},
+	reactivityKeys: ({ coreId }) => coreKeys(coreId),
 	success: Schema.String,
 	error: Schema.String,
 	staleTime: 'Infinity',

@@ -22,6 +22,7 @@ import {
 } from '@amberite/contracts/engine'
 import * as Effect from 'effect/Effect'
 import * as Option from 'effect/Option'
+import * as Predicate from 'effect/Predicate'
 import * as Schedule from 'effect/Schedule'
 import * as Schema from 'effect/Schema'
 import * as Stream from 'effect/Stream'
@@ -36,6 +37,17 @@ import { Engine } from '../engine.ts'
 import { engineAt, feedKeys, Where } from '../instances.ts'
 import { Modrinth } from '../modrinth.ts'
 import { ManagedContentItem } from './content/InstanceContent.ts'
+
+/** Starts one of this machine's feeds again when its connection is lost. Its other errors stay. */
+const reconnecting = <A, E, R>(feed: Stream.Stream<A, E, R>) =>
+	Stream.retry(
+		feed,
+		Schedule.spaced('2 seconds').pipe(
+			Schedule.while(({ input }: { readonly input: E }) =>
+				Predicate.isTagged(input, 'RpcClientError'),
+			),
+		),
+	)
 
 /** What reading about a share fails with. */
 const ReadError = Schema.Union([EngineError, RpcClientError.RpcClientError])
@@ -396,6 +408,7 @@ export class ShareMembers extends Query.StreamService<ShareMembers>()('sharing/S
 			(engine) =>
 				({ instanceId }) =>
 					engine.WatchSharedInstanceUsers({ instanceId }).pipe(
+						reconnecting,
 						Stream.map(({ users }) =>
 							users.map((user) => ({
 								id: user.id,
@@ -426,7 +439,7 @@ export class ShareInviteLinks extends Query.StreamService<ShareInviteLinks>()(
 			Engine,
 			(engine) =>
 				({ instanceId }) =>
-					engine.WatchSharedInstanceInvites({ instanceId }),
+					engine.WatchSharedInstanceInvites({ instanceId }).pipe(reconnecting),
 		),
 	)
 }
@@ -472,7 +485,7 @@ export class ShareUpdatePreview extends Query.StreamService<ShareUpdatePreview>(
 			Engine,
 			(engine) =>
 				({ instanceId }) =>
-					engine.WatchSharedInstanceUpdatePreview({ instanceId }),
+					engine.WatchSharedInstanceUpdatePreview({ instanceId }).pipe(reconnecting),
 		),
 	)
 }
@@ -495,7 +508,11 @@ export class ShareHistory extends Query.StreamService<ShareHistory>()('sharing/S
 						Effect.map(engineAt(where), (engine) =>
 							engine.WatchSharedInstanceHistory({ instanceId }),
 						),
-					).pipe(Stream.provideContext(context)),
+					).pipe(
+						// A Core's starts again through its `reactivityKeys`, and says meanwhile that it is off.
+						(feed) => (where._tag === 'Local' ? reconnecting(feed) : feed),
+						Stream.provideContext(context),
+					),
 		),
 	)
 }

@@ -8,6 +8,8 @@ import { Socket } from 'effect/socket'
 import { expect, it } from '@effect/vitest'
 
 import { explaining } from './calls.ts'
+import { AccountLocked } from '@amberite/contracts/backend'
+import { SignInRefused } from '@amberite/contracts/core'
 import { CoreNotOnAccount } from './core.ts'
 
 type Callee = Parameters<typeof explaining>[0]
@@ -51,9 +53,20 @@ it.effect('a Core that could not be opened for want of the backend blames the ba
 	Effect.gen(function* () {
 		const backendOff = yield* failure('backend', Cause.fail(http('TransportError')))
 		expect(yield* sentence('core', socketClosed(backendOff))).toBe(BACKEND_OFF)
-		expect(yield* sentence('core', socketClosed(new CoreNotOnAccount({ coreId: 'home' })))).toBe(
-			'This Core is not on your account.',
-		)
+	}),
+)
+
+it.effect('a Core that is not let in says why, not that it is off', () =>
+	Effect.gen(function* () {
+		for (const refusal of [
+			new CoreNotOnAccount({ coreId: 'home' }),
+			new SignInRefused({ problem: 'clockWrong' }),
+			new AccountLocked({ message: 'This account is locked.' }),
+		])
+			expect(yield* failure('core', Cause.fail(socketClosed(refusal)))).toMatchObject({
+				unreached: false,
+				message: refusal.message,
+			})
 	}),
 )
 

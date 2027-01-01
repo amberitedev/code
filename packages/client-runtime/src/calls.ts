@@ -1,7 +1,6 @@
 import * as Cause from 'effect/Cause'
 import * as Effect from 'effect/Effect'
 import * as Option from 'effect/Option'
-import * as Predicate from 'effect/Predicate'
 import * as Schema from 'effect/Schema'
 import * as Stream from 'effect/Stream'
 import { RpcClientError } from 'effect/rpc'
@@ -41,6 +40,16 @@ export class CallFailed extends RpcClientError.RpcClientError.extend<CallFailed>
 	}
 }
 
+/** What a Core or the backend says no with while a Core is opened, so both were reached. */
+const SAID_NO = new Set([
+	'AccountChanged',
+	'AccountLocked',
+	'CoreNotOnAccount',
+	'InvalidCredentials',
+	'SignInRefused',
+	'TooManySignIns',
+])
+
 const isUnanswered = Schema.is(RpcClientError.RpcClientError)
 export const isCallFailed = Schema.is(CallFailed)
 
@@ -51,8 +60,8 @@ const unanswered = (callee: Callee, { reason }: RpcClientError.RpcClientError) =
 		const { cause } = reason
 		// Opening a Core's socket can ask the backend, which may be what was not reached.
 		if (isCallFailed(cause) && cause.callee === 'backend') return cause
-		if (Predicate.isTagged(cause, 'CoreNotOnAccount') && cause instanceof Error)
-			return new CallFailed({ callee, unreached: true, sentence: cause.message, reason })
+		if (cause instanceof Error && '_tag' in cause && SAID_NO.has(String(cause._tag)))
+			return new CallFailed({ callee, unreached: false, sentence: cause.message, reason })
 	}
 	return CallFailed.unreached(callee, reason)
 }
