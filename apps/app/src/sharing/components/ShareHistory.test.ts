@@ -1,9 +1,8 @@
-import type { Where } from '@amberite/client-runtime/instances'
+import { CoreOffline, type Where } from '@amberite/client-runtime/instances'
 import type { ListedCore } from '@amberite/contracts/backend'
-import {
-	EngineFailure,
-	type SharedInstanceAttachment,
-	type SharedInstanceHistoryEntry,
+import type {
+	SharedInstanceAttachment,
+	SharedInstanceHistoryEntry,
 } from '@amberite/contracts/engine'
 import { AvatarGroupFan } from '@amberite/ui/components/base/AvatarGroup'
 import { ConfirmModal } from '@amberite/ui/components/modal/ConfirmModal'
@@ -136,11 +135,10 @@ it.effect('a server whose Core cannot be reached says so, not that it has no ver
 	scene({ _tag: 'Core', coreId: 'home', name: 'Home' }, 'survival', (s) =>
 		s
 			.loaded('servers', { coreId: 'home' }, [onCore('survival').server])
-			.loadFailed(
-				'history',
-				new EngineFailure({ kind: 'network', message: 'The Core is not running.' }),
-			)
+			.loadFailed('history', new CoreOffline({ coreId: 'home' }))
 			.expect(Locator.text('Unable to load history'))
+			.toExist()
+			.expect(Locator.text(/^Can't reach your Core/))
 			.toExist()
 			.expect(Locator.text('No versions'))
 			.toBeAbsent(),

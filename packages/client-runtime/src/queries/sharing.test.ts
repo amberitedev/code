@@ -2,21 +2,27 @@ import type { SharedInstanceSummary } from '@amberite/contracts/backend'
 import type { AccountState } from '@amberite/contracts/desktop'
 import { ProjectNotFound, VersionNotFound } from '@amberite/contracts/modrinth'
 import { it } from '@effect/vitest'
+import * as Cause from 'effect/Cause'
 import * as Effect from 'effect/Effect'
 import * as Layer from 'effect/Layer'
+import * as Option from 'effect/Option'
 import * as Queue from 'effect/Queue'
 import * as Stream from 'effect/Stream'
 import * as SubscriptionRef from 'effect/SubscriptionRef'
 import * as AsyncResult from 'effect/reactivity/AsyncResult'
+import { RpcClientError } from 'effect/rpc'
+import { Socket } from 'effect/socket'
 import { Query } from 'effect/ui'
 import { expect } from 'vite-plus/test'
 
 import { Backend } from '../backend.ts'
+import { Cores } from '../core.ts'
 import { Desktop } from '../desktop.ts'
 import { Engine } from '../engine.ts'
+import { CoreOffline } from '../instances.ts'
 import { Modrinth } from '../modrinth.ts'
 import { knownAccount } from './account.testing.ts'
-import { AccessibleShares, NotInstalledContent, ShareJoinPreview } from './sharing.ts'
+import { AccessibleShares, NotInstalledContent, ShareHistory, ShareJoinPreview } from './sharing.ts'
 
 const share = (id: string, ownerId: string): SharedInstanceSummary => ({
 	id,
@@ -59,6 +65,37 @@ it.effect('lists the shares of whoever is signed in, live, and which they own', 
 			expect(yield* Queue.take(lists)).toEqual([])
 		}).pipe(Effect.provide(layer))
 	}),
+)
+
+it.effect(
+	'the history of a server on a Core that is off fails, and does not crash its page',
+	() => {
+		const off = new RpcClientError.RpcClientError({
+			reason: new Socket.SocketOpenError({ kind: 'Unknown', cause: 'refused' }),
+		})
+		const cores = Layer.mock(Cores)({
+			client: () => Effect.succeed({ WatchSharedInstanceHistory: () => Stream.fail(off) } as never),
+		})
+		return Effect.gen(function* () {
+			const failure = yield* ShareHistory.changes({
+				where: { _tag: 'Core', coreId: 'home', name: 'Home' },
+				instanceId: 'survival',
+			}).pipe(
+				Stream.filter(AsyncResult.isFailure),
+				Stream.runHead,
+				Effect.flatMap(Effect.fromOption),
+			)
+			expect(Cause.findErrorOption(failure.cause)).toEqual(
+				Option.some(new CoreOffline({ coreId: 'home' })),
+			)
+		}).pipe(
+			Effect.provide(
+				Layer.merge(ShareHistory.layer, Query.layer()).pipe(
+					Layer.provideMerge(Layer.merge(cores, Layer.mock(Engine)({}))),
+				),
+			),
+		)
+	},
 )
 
 it.effect("lists a share's files, without the versions Modrinth no longer has", () => {
