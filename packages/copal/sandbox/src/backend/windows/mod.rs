@@ -27,7 +27,8 @@ use windows::Win32::{
             GetStdHandle, STD_ERROR_HANDLE, STD_INPUT_HANDLE, STD_OUTPUT_HANDLE,
         },
         JobObjects::{
-            CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+            CreateJobObjectW, JOB_OBJECT_LIMIT_JOB_MEMORY,
+            JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
             JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
             JobObjectExtendedLimitInformation, SetInformationJobObject,
             TerminateJobObject,
@@ -55,6 +56,7 @@ use crate::{
 
 mod acl;
 pub(crate) mod appcontainer;
+mod desktop;
 mod drag_intercept;
 mod home;
 mod lock;
@@ -673,7 +675,10 @@ pub(crate) struct Job {
 }
 
 impl Job {
-    pub fn create(dies_with_us: bool) -> Result<Self> {
+    pub fn create(
+        dies_with_us: bool,
+        memory_limit: Option<u64>,
+    ) -> Result<Self> {
         let handle = to_owned_handle(unsafe {
             CreateJobObjectW(None, windows::core::PCWSTR::default())?
         })?;
@@ -681,13 +686,17 @@ impl Job {
             handle: Arc::new(handle),
             dies_with_us,
         };
-        if !dies_with_us {
-            return Ok(job);
-        }
 
         let mut info = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
-        info.BasicLimitInformation.LimitFlags =
-            JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+        if dies_with_us {
+            info.BasicLimitInformation.LimitFlags |=
+                JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+        }
+        if let Some(limit) = memory_limit {
+            info.BasicLimitInformation.LimitFlags |=
+                JOB_OBJECT_LIMIT_JOB_MEMORY;
+            info.JobMemoryLimit = usize::try_from(limit)?;
+        }
         unsafe {
             SetInformationJobObject(
                 job.handle(),

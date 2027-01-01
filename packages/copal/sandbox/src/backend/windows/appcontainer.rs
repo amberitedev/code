@@ -99,6 +99,7 @@ use super::{
         AppliedAclLedger, Grant, GrantKind, PermissionType, ProcessIdentity,
         paths_equal,
     },
+    desktop::share_hidden_desktop,
     drag_intercept::DragInterceptHandle,
     home::link_into_sandbox_home,
     lock::ProcessLock,
@@ -322,19 +323,21 @@ fn spawn(
     // but for some reason this triggers a bug in chrome.
     // See https://github.com/Moulberry/PandoraLauncher/issues/415
 
-    let clip_cursor = Sid::of_capability(
-        "modrinth.grantWinstaWriteAttributesCapability_ikU1gY09aHdb3PsX",
-    )
-    .and_then(|sid| {
+    let hidden = share_hidden_desktop(&identity.as_psid())?;
+    let clip_cursor = (!hidden).then(|| {
+        let sid = Sid::of_capability(
+            "modrinth.grantWinstaWriteAttributesCapability_ikU1gY09aHdb3PsX",
+        )?;
         add_writeattributes_to_winsta(&sid.as_psid())?;
-        Ok(sid)
+        anyhow::Ok(sid)
     });
     match &clip_cursor {
-        Ok(sid) => capabilities.push(SID_AND_ATTRIBUTES {
+        None => {}
+        Some(Ok(sid)) => capabilities.push(SID_AND_ATTRIBUTES {
             Sid: sid.as_psid(),
             Attributes: SE_GROUP_ENABLED as u32,
         }),
-        Err(err) => {
+        Some(Err(err)) => {
             tracing::error!("Unable to set WINSTA_WRITEATTRIBUTES: {err:#}");
         }
     }
@@ -630,7 +633,7 @@ fn spawn(
         .finalize_pruning(&not_revoked)
         .context("finalizing AppContainer ACL pruning")?;
 
-    let job = Job::create(command.die_with_parent)
+    let job = Job::create(command.die_with_parent, command.memory_limit)
         .context("creating the sandbox's job object")?;
     let lock = ProcessLock::new(&label)?;
     let (pipes, child) = super::spawn(
@@ -1214,10 +1217,24 @@ fn add_writeattributes_to_winsta(app_container: &PSID) -> Result<()> {
             (READ_CONTROL | WRITE_DAC).0,
         )
     }?;
+    // Allows use of ClipCursor / SetCursorPos / etc.
+    grant_on_window_object(
+        HANDLE(winsta.0),
+        app_container,
+        WINSTA_WRITEATTRIBUTES as u32,
+    )
+}
+
+/// Adds these rights on a window station or a desktop to the ones that are there.
+pub(super) fn grant_on_window_object(
+    object: HANDLE,
+    to: &PSID,
+    rights: u32,
+) -> Result<()> {
     let mut old_acl = std::ptr::null_mut();
     let err = unsafe {
         GetSecurityInfo(
-            HANDLE(winsta.0),
+            object,
             SE_WINDOW_OBJECT,
             DACL_SECURITY_INFORMATION,
             None,
@@ -1236,11 +1253,11 @@ fn add_writeattributes_to_winsta(app_container: &PSID) -> Result<()> {
 
     let mut ea = EXPLICIT_ACCESS_W::default();
     ea.grfAccessMode = GRANT_ACCESS;
-    ea.grfAccessPermissions = WINSTA_WRITEATTRIBUTES as u32; // Allows use of ClipCursor / SetCursorPos / etc.
+    ea.grfAccessPermissions = rights;
     ea.grfInheritance = NO_INHERITANCE;
     ea.Trustee.MultipleTrusteeOperation = NO_MULTIPLE_TRUSTEE;
     ea.Trustee.pMultipleTrustee = std::ptr::null_mut();
-    ea.Trustee.ptstrName = windows::core::PWSTR(app_container.0 as *mut u16);
+    ea.Trustee.ptstrName = windows::core::PWSTR(to.0 as *mut u16);
     ea.Trustee.TrusteeForm = TRUSTEE_IS_SID;
     ea.Trustee.TrusteeType = TRUSTEE_IS_GROUP;
 
@@ -1265,14 +1282,14 @@ fn add_writeattributes_to_winsta(app_container: &PSID) -> Result<()> {
         Ok(false) => {}
         Err(err) => {
             tracing::error!(
-                "Error comparing ACL for winsta0, updating acl anyways: {err}"
+                "Error comparing ACL of a window station or desktop, updating acl anyways: {err}"
             );
         }
     }
 
     let err = unsafe {
         SetSecurityInfo(
-            HANDLE(winsta.0),
+            object,
             SE_WINDOW_OBJECT,
             DACL_SECURITY_INFORMATION,
             None,

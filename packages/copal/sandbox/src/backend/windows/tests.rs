@@ -16,7 +16,8 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use windows::{
     Win32::{
         Foundation::{
-            CloseHandle, HANDLE, WAIT_OBJECT_0, WAIT_TIMEOUT, WIN32_ERROR,
+            CloseHandle, GENERIC_ALL, HANDLE, WAIT_OBJECT_0, WAIT_TIMEOUT,
+            WIN32_ERROR,
         },
         Security::{
             Isolation::DeleteAppContainerProfile, SECURITY_CAPABILITIES,
@@ -30,6 +31,10 @@ use windows::{
                 JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
                 JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
                 JobObjectExtendedLimitInformation, SetInformationJobObject,
+            },
+            StationsAndDesktops::{
+                CreateDesktopW, CreateWindowStationW,
+                GetUserObjectInformationW, SetProcessWindowStation, UOI_NAME,
             },
             SystemServices::SE_GROUP_ENABLED,
             Threading::{
@@ -45,7 +50,7 @@ use windows::{
             },
         },
     },
-    core::PCWSTR,
+    core::{PCWSTR, PWSTR, w},
 };
 use winreg::{RegKey, enums::HKEY_CURRENT_USER};
 
@@ -603,6 +608,112 @@ fn windows_lets_every_sandbox_read_program_files() {
     assert!(appcontainer::is_already_granted(&grant).unwrap());
 }
 
+/// Runs itself again on a hidden desktop, which every service has.
+#[tokio::test]
+async fn a_service_starts_one_from_its_hidden_desktop() {
+    const NAME: &str =
+        "backend::windows::tests::a_service_starts_one_from_its_hidden_desktop";
+    const STAGE: &str = "COPAL_SANDBOX_TEST_STAGE";
+    const RESULT: &str = "COPAL_SANDBOX_TEST_RESULT";
+    let program = std::env::current_exe().unwrap();
+    match std::env::var(STAGE).as_deref() {
+        Ok("desktop") => {
+            // For the next one, which starts with what this one has
+            unsafe { std::env::set_var(STAGE, "service") };
+            run_on_a_hidden_desktop(&format!(
+                "\"{}\" --exact {NAME}",
+                program.display()
+            ));
+        }
+        Ok(_) => {
+            let fixture = Fixture::new();
+            let env = SandboxEnv::without_desktop(None).await.unwrap();
+            let checked = env.check(fixture.command("a", &[])).await;
+            let result = std::env::var_os(RESULT).unwrap();
+            std::fs::write(result, format!("{checked:?}")).unwrap();
+        }
+        Err(_) => {
+            // Also so that no other test changes the same folders
+            let fixture = Fixture::new();
+            let result = fixture.dir.path().join("result");
+            let done = Command::new(program)
+                .args(["--exact", NAME])
+                .env(STAGE, "desktop")
+                .env(RESULT, &result)
+                .output()
+                .unwrap();
+            let result = std::fs::read_to_string(&result);
+            assert_eq!(result.ok().as_deref(), Some("Ok(())"), "{done:?}");
+        }
+    }
+}
+
+/// Waits for its end. Moves this whole program to that desktop.
+fn run_on_a_hidden_desktop(command: &str) {
+    const ALL: u32 = GENERIC_ALL.0;
+    unsafe {
+        let station =
+            CreateWindowStationW(PCWSTR::null(), 0, ALL, None).unwrap();
+        SetProcessWindowStation(station).unwrap();
+        CreateDesktopW(
+            w!("Default"),
+            PCWSTR::null(),
+            None,
+            Default::default(),
+            ALL,
+            None,
+        )
+        .unwrap();
+        let mut name = [0u16; 128];
+        GetUserObjectInformationW(
+            HANDLE(station.0),
+            UOI_NAME,
+            Some(name.as_mut_ptr().cast()),
+            size_of_val(&name) as u32,
+            None,
+        )
+        .unwrap();
+        let name = PCWSTR(name.as_ptr()).to_string().unwrap();
+        let mut desktop = wide(&format!(r"{name}\Default"));
+        let startup = STARTUPINFOW {
+            cb: size_of::<STARTUPINFOW>() as u32,
+            lpDesktop: PWSTR(desktop.as_mut_ptr()),
+            ..Default::default()
+        };
+        let mut process = PROCESS_INFORMATION::default();
+        CreateProcessW(
+            PCWSTR::null(),
+            Some(PWSTR(wide(command).as_mut_ptr())),
+            None,
+            None,
+            false,
+            CREATE_NO_WINDOW,
+            None,
+            PCWSTR::null(),
+            &startup,
+            &mut process,
+        )
+        .unwrap();
+        WaitForSingleObject(process.hProcess, INFINITE);
+    }
+}
+
+#[tokio::test]
+async fn a_sandbox_gets_no_more_memory_than_its_limit() {
+    const MIB: u64 = 1024 * 1024;
+    let fixture = Fixture::new();
+    let mut command = fixture.command(
+        "a",
+        &[action("allocate", 64 * MIB), action("allocate", 512 * MIB)],
+    );
+    command.memory_limit = Some(256 * MIB);
+    let mut sandbox = fixture.start(command).await;
+    assert_eq!(sandbox.next(), OK);
+    let refused = sandbox.next();
+    assert!(refused.contains("out of memory"), "{refused}");
+    sandbox.finish().await;
+}
+
 /// How the program that started a sandbox goes away.
 #[derive(Clone, Copy, Debug)]
 enum Ending {
@@ -745,6 +856,12 @@ pub(in crate::backend) fn act(action: &str) -> std::io::Result<String> {
                 let runtime = tokio::runtime::Runtime::new()?;
                 let _runtime = runtime.enter();
                 copal_run::Pipe::listen(argument, "S-1-15-3-1")?;
+            }
+            "allocate" => {
+                let size = argument.parse().unwrap();
+                Vec::<u8>::new()
+                    .try_reserve_exact(size)
+                    .map_err(|_| std::io::ErrorKind::OutOfMemory)?;
             }
             "end-console" => {
                 GenerateConsoleCtrlEvent(CTRL_BREAK_EVENT, 0)
