@@ -110,13 +110,13 @@ What every sandbox on Windows still shares:
 
 On Windows a sandbox can't connect to a program outside of it on the same computer, also not by the computer's network address. For the few it needs, such as the launcher itself, put them in `local_programs` and use the address that `LocalPrograms::allow` returns. Our Java agent listens at that address inside of the sandbox, and passes each connection on over a pipe that only this sandbox can open. Another sandbox can connect to that address too if it knows it, so let these programs check who they talk to. So this works only for a program with `is_jvm`, and for as long as the program that started the sandbox runs. The next run of that program can only make its own service work again, with `SavedSandbox::resume`.
 
-With `SandboxRules::this_computer`, Java in a sandbox reaches every other program on the computer too, over TCP. Our agent changes the places in Java that all connections go through, and asks a process of ours beside the sandbox about each connection to this computer, over such a pipe too. That process:
+With `SandboxRules::this_computer`, Java in a sandbox reaches every other program on the computer too, over TCP and UDP. Our agent changes the places in Java that connections and packets go through, and asks a process of ours beside the sandbox about each connection to this computer, over such a pipe too. A program that Java talks to over UDP has an address inside of the sandbox that stands for it, and Java still hears the real one. That process:
 
 - is a copy of the launcher's own program in `helper_dir`, started with `helper::run_default`. It is a copy because Windows can't replace a program that runs. It runs from the start of the sandbox to its end, so connections stay when the launcher closes. When it crashes, only these connections stop.
-- decides alone, because mods run in the same Java as the agent. It never connects to another computer, nor to one of `closed_programs`. It looks up who listens for each connection, as a program can come back on another port.
+- decides alone, because mods run in the same Java as the agent. It never connects to another computer, nor to one of `closed_programs`. It looks up who listens for each connection, and every second for UDP, as a program can come back on another port.
 - lets Java connect to itself and to other sandboxes directly, which Windows allows.
 
-Not over UDP yet, and not for `AsynchronousSocketChannel`, native code, or programs that the sandbox starts and that are not Java. A port that Windows itself passes on without a program that listens, as WSL can do, counts as closed.
+Not for `AsynchronousSocketChannel`, native code, or programs that the sandbox starts and that are not Java. Not for UDP to a program that listens only at the computer's network address, from a socket that connected before anyone listened, or in Java 8 from a `MulticastSocket` or with `java.net.preferIPv4Stack`. A port that Windows itself passes on without a program that listens, as WSL can do, counts as closed.
 
 An administrator has to allow this, once per `app_container_name`:
 
