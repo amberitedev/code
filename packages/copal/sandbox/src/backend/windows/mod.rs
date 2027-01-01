@@ -135,6 +135,7 @@ fn spawn(
     job: Job,
     lock: &lock::ProcessLock,
     null_device: HANDLE,
+    mut desktop: Option<desktop::Desktop>,
     mut attributes: Vec<ProcThreadAttribute>,
 ) -> Result<(Pipes, WindowsChild)> {
     let program = resolve_path(&program).context("resolving program path")?;
@@ -300,6 +301,9 @@ fn spawn(
 
     let mut si: STARTUPINFOW = Default::default();
     si.cb = size_of::<STARTUPINFOW>() as u32;
+    if let Some(desktop) = &mut desktop {
+        si.lpDesktop = desktop.name();
+    }
 
     let mut handle_list = Vec::new();
     if let Some(stdin_read) = stdin_read {
@@ -397,7 +401,11 @@ fn spawn(
         job: Some(job),
         exit_status: None,
     };
-    if let Err(err) = lock.lock_token(child.process_handle).and_then(|()| {
+    let given = desktop
+        .as_ref()
+        .map_or(Ok(()), |desktop| desktop.give_to(child.process_handle));
+    let locked = given.and_then(|()| lock.lock_token(child.process_handle));
+    if let Err(err) = locked.and_then(|()| {
         let resumed = unsafe { ResumeThread(HANDLE(thread.as_raw_handle())) };
         if resumed == u32::MAX {
             return Err(std::io::Error::last_os_error())
@@ -407,7 +415,7 @@ fn spawn(
     }) {
         child
             .terminate()
-            .context("stopping a process that could not be locked")?;
+            .context("stopping a process that could not be prepared")?;
         return Err(err);
     }
 

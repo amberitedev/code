@@ -99,7 +99,7 @@ use super::{
         AppliedAclLedger, Grant, GrantKind, PermissionType, ProcessIdentity,
         paths_equal,
     },
-    desktop::share_hidden_desktop,
+    desktop::{Desktop, hidden_station},
     drag_intercept::DragInterceptHandle,
     home::link_into_sandbox_home,
     lock::ProcessLock,
@@ -323,8 +323,8 @@ fn spawn(
     // but for some reason this triggers a bug in chrome.
     // See https://github.com/Moulberry/PandoraLauncher/issues/415
 
-    let hidden = share_hidden_desktop(&identity.as_psid())?;
-    let clip_cursor = (!hidden).then(|| {
+    let desktop = Desktop::for_sandbox(&identity, &label)?;
+    let clip_cursor = desktop.is_none().then(|| {
         let sid = Sid::of_capability(
             "modrinth.grantWinstaWriteAttributesCapability_ikU1gY09aHdb3PsX",
         )?;
@@ -647,6 +647,7 @@ fn spawn(
         job.clone(),
         &lock,
         env.null_device.clone(),
+        desktop,
         attribute_list,
     )
     .context("spawning child")?;
@@ -690,14 +691,9 @@ fn spawn(
         _drag_intercept: child
             .process()
             .and_then(|process| {
-                DragInterceptHandle::start(
-                    process,
-                    &saved.windows.name,
-                    handle.clone(),
-                )
+                intercept_drags(process, &saved.windows.name, &handle)
             })
-            .inspect_err(warn_of_no_drops)
-            .ok(),
+            .unwrap_or_else(warn_of_no_drops),
         _relay: relay,
     };
 
@@ -739,13 +735,8 @@ pub(crate) fn resume(
         _ => None,
     };
     let helpers = Helpers {
-        _drag_intercept: DragInterceptHandle::start(
-            running,
-            name,
-            handle.clone(),
-        )
-        .inspect_err(warn_of_no_drops)
-        .ok(),
+        _drag_intercept: intercept_drags(running, name, &handle)
+            .unwrap_or_else(warn_of_no_drops),
         _relay: relay,
     };
     Ok((SandboxHandle::AppContainer(handle), helpers))
@@ -820,8 +811,21 @@ fn run_elevated(
     Ok(())
 }
 
-fn warn_of_no_drops(err: &anyhow::Error) {
+/// Nobody can drop a file on a hidden desktop.
+fn intercept_drags(
+    process: OwnedHandle,
+    name: &str,
+    sandbox: &WindowsSandboxHandle,
+) -> Result<Option<DragInterceptHandle>> {
+    if hidden_station()?.is_some() {
+        return Ok(None);
+    }
+    DragInterceptHandle::start(process, name, sandbox.clone()).map(Some)
+}
+
+fn warn_of_no_drops(err: anyhow::Error) -> Option<DragInterceptHandle> {
     tracing::error!("unable to start drag intercept: {err:#}");
+    None
 }
 
 /// The part of a [`SavedSandbox`] that only Windows has.
@@ -1241,6 +1245,7 @@ pub(super) fn grant_on_window_object(
     rights: u32,
 ) -> Result<()> {
     let mut old_acl = std::ptr::null_mut();
+    let mut descriptor = PSECURITY_DESCRIPTOR::default();
     let err = unsafe {
         GetSecurityInfo(
             object,
@@ -1250,9 +1255,13 @@ pub(super) fn grant_on_window_object(
             None,
             Some(&mut old_acl),
             None,
-            None,
+            Some(&mut descriptor),
         )
     };
+    // What `old_acl` points into
+    scopeguard::defer! {
+        unsafe { LocalFree(Some(windows::Win32::Foundation::HLOCAL(descriptor.0))) };
+    }
     if err != ERROR_SUCCESS {
         return Err(windows::core::Error::from_hresult(HRESULT::from_win32(
             err.0,

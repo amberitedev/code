@@ -300,7 +300,7 @@ pub struct SandboxCommand {
     /// terminates. macOS has nothing for this, so there it runs on.
     pub die_with_parent: bool,
     /// (Windows only) How many bytes of memory everything in the sandbox may use together. What
-    /// asks for more does not get it.
+    /// asks for more does not get it, and Java ends by that. It needs more than its heap.
     pub memory_limit: Option<u64>,
     /// Default io behaviour for stdin.
     pub stdin: SandboxStdio,
