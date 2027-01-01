@@ -252,6 +252,7 @@ impl MrpackZipReader {
         }
         let (temporary, size, hash) = task.await??;
         // Keep publication in this task so cancellation cannot detach a pending rename.
+        io::before_change();
         #[expect(
             clippy::disallowed_methods,
             reason = "each caller puts what it placed on disk before it goes on"
@@ -1409,6 +1410,7 @@ pub async fn remove_all_related_files(
 
 /// On this task: another thread would still delete it after a cancel, while the undo puts it back.
 pub(crate) fn remove_file(path: &Path) -> crate::Result<()> {
+    io::before_change();
     match std::fs::remove_file(path) {
         Err(error) if error.kind() != ErrorKind::NotFound => {
             Err(io::IOError::with_path(error, path).into())

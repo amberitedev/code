@@ -329,17 +329,18 @@ impl Steps {
     ) -> impl Future<Output = Result<T, InstallFailed>> + Send {
         let steps = self.clone();
         async move {
-            CURRENT_INSTALL
-                .scope((), Box::pin(work))
-                .await
-                .map_err(|error| {
-                    tracing::warn!("Install step failed: {error:#}");
-                    InstallFailed {
-                        phase: steps.runs.phase(&steps.execution_id),
-                        kind: crate::rpc::failure_kind(&error),
-                        cause: crate::failure::cause(&error),
-                    }
-                })
+            crate::util::io::before_change();
+            let done = CURRENT_INSTALL.scope((), Box::pin(work)).await;
+            // Between the step's work and its place in the run's journal.
+            crate::util::io::before_change();
+            done.map_err(|error| {
+                tracing::warn!("Install step failed: {error:#}");
+                InstallFailed {
+                    phase: steps.runs.phase(&steps.execution_id),
+                    kind: crate::rpc::failure_kind(&error),
+                    cause: crate::failure::cause(&error),
+                }
+            })
         }
     }
 }

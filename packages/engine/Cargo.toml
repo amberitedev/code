@@ -106,6 +106,7 @@ whoami = { workspace = true }
 zip = { workspace = true }
 
 [dev-dependencies]
+copal-files = { workspace = true, features = ["crash-test"] }
 sharing = { workspace = true, features = ["testing"] }
 tokio = { workspace = true, features = ["test-util"] }
 

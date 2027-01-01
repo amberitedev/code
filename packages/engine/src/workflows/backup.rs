@@ -82,6 +82,7 @@ pub(super) async fn begin(
 
 /// Lets another run begin on the instance: `owner` finished, or put back what it changed.
 pub(super) async fn end(engine: &Engine, owner: &str) -> crate::Result<()> {
+    crate::util::io::before_change();
     match tokio::fs::remove_file(begun(owner, engine)).await {
         Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
             Err(error.into())
