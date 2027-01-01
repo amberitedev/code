@@ -8,9 +8,9 @@ use super::selection_compatibility;
 use super::{PackLibrary, PackPlacement, SyncedPack};
 use crate::state::SyncedInstance;
 use crate::state::SyncedOptions;
-use engine::state::instances::adapters::sqlite::content_rows;
-use engine::state::{
+use instances::{
     ContentSourceKind, InstanceMetadata, ProjectType, SyncedOption,
+    adapters::sqlite::content_rows,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;

@@ -24,17 +24,16 @@ use crate::api::pack::install_mrpack::{
 use crate::api::pack::sandboxed_install::{instance_dir, open_folder};
 use crate::install::new_worlds::NewWorlds;
 use crate::install::recovery::without_linked;
-use crate::state::content_store::validate_relative;
-use crate::state::instances::adapters::sqlite::{
-    content_rows, instance_rows, modpack_rows,
-};
-use crate::state::{
-    ClientConfig, ContentSourceKind, Engine, InstanceInstallStage,
-    InstanceKind, InstanceLink, ModLoader, ProjectType,
-};
+use crate::state::Engine;
 use crate::util::fetch::DownloadReason;
-use crate::util::server_files;
 use crate::workflows::RunProgress;
+use ::instances::{
+    ClientConfig, ContentSourceKind, InstanceInstallStage, InstanceKind,
+    InstanceLink, ModLoader, ProjectType,
+    adapters::sqlite::{content_rows, instance_rows, modpack_rows},
+    paths::validate_relative,
+    server_files,
+};
 use anyhow::bail;
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
@@ -63,7 +62,7 @@ impl NewInstance {
         id: Option<String>,
         folder: Option<String>,
         stage: InstanceInstallStage,
-    ) -> crate::Result<crate::state::InstanceMetadata> {
+    ) -> crate::Result<::instances::InstanceMetadata> {
         Box::pin(crate::api::instance::create_in_stage(
             state,
             InstanceKind::Client(ClientConfig {}),
@@ -207,7 +206,7 @@ pub(crate) async fn apply_post_install_edit(
         .instances
         .edit(
             instance_id,
-            crate::state::EditInstance {
+            ::instances::EditInstance {
                 name: edit.name,
                 icon_path: edit.icon_path,
                 link: edit.link,
@@ -215,7 +214,7 @@ pub(crate) async fn apply_post_install_edit(
             },
         )
         .await?;
-    crate::changes::instance(&state.pool, instance_id);
+    ::instances::changes::instance(&state.pool, instance_id);
 
     Ok(())
 }
@@ -238,12 +237,10 @@ pub(crate) async fn remove_existing_pack_content(
     state: &Engine,
     instance_id: &str,
 ) -> crate::Result<HashSet<String>> {
-    let metadata = crate::state::instances::commands::get_instance_metadata(
-        instance_id,
-        &state.pool,
-    )
-    .await?
-    .ok_or(ErrorKind::InputError("unknown instance".to_string()))?;
+    let metadata =
+        ::instances::commands::get_instance_metadata(instance_id, &state.pool)
+            .await?
+            .ok_or(ErrorKind::InputError("unknown instance".to_string()))?;
     // A server's pack install plans the update over the files it tracks.
     if metadata.instance.kind.is_server() {
         return Ok(HashSet::new());
@@ -290,7 +287,7 @@ pub(crate) async fn remove_existing_pack_content(
 
 async fn remove_pack_content_entries(
     instance_id: &str,
-    metadata: &crate::state::InstanceMetadata,
+    metadata: &::instances::InstanceMetadata,
     state: &Engine,
 ) -> crate::Result<()> {
     let entries = content_rows::get_content_entries(
@@ -477,7 +474,7 @@ async fn install_pack_inner(
 
     let preserve_icon = preserve_icon
         || keep_instance_icon
-            && crate::state::get_instance(&instance_id, &state.pool)
+            && ::instances::get_instance(&instance_id, &state.pool)
                 .await?
                 .is_some_and(|instance| instance.instance.icon_path.is_some());
 
@@ -537,7 +534,7 @@ pub(crate) fn content_folders() -> Vec<String> {
 pub(crate) async fn pack_backup_scope(
     report: &RunProgress,
     state: &Engine,
-    metadata: &crate::state::InstanceMetadata,
+    metadata: &::instances::InstanceMetadata,
     location: &CreatePackLocation,
 ) -> crate::Result<Vec<String>> {
     let mut paths = content_folders();
@@ -562,7 +559,7 @@ pub(crate) async fn pack_backup_scope(
 pub(crate) async fn shared_update_backup_scope(
     report: &RunProgress,
     state: &Engine,
-    metadata: &crate::state::InstanceMetadata,
+    metadata: &::instances::InstanceMetadata,
     data: &SharedInstanceInstallData,
 ) -> crate::Result<Vec<String>> {
     let mut paths = content_folders();
@@ -674,21 +671,18 @@ pub(crate) async fn undone_paths(
 async fn instance_metadata(
     instance_id: &str,
     state: &Engine,
-) -> crate::Result<crate::state::InstanceMetadata> {
-    crate::state::instances::commands::get_instance_metadata(
-        instance_id,
-        &state.pool,
-    )
-    .await?
-    .ok_or_else(|| {
-        crate::ErrorKind::InputError("Unknown instance".to_string()).into()
-    })
+) -> crate::Result<::instances::InstanceMetadata> {
+    ::instances::commands::get_instance_metadata(instance_id, &state.pool)
+        .await?
+        .ok_or_else(|| {
+            crate::ErrorKind::InputError("Unknown instance".to_string()).into()
+        })
 }
 
 async fn linked_pack(
     report: &RunProgress,
     state: &Engine,
-    metadata: &crate::state::InstanceMetadata,
+    metadata: &::instances::InstanceMetadata,
 ) -> crate::Result<Option<CreatePack>> {
     let Some((project_id, version_id)) = linked_version(metadata) else {
         return Ok(None);
@@ -716,7 +710,7 @@ async fn linked_pack(
 }
 
 fn linked_version(
-    metadata: &crate::state::InstanceMetadata,
+    metadata: &::instances::InstanceMetadata,
 ) -> Option<(&str, &str)> {
     match &metadata.link {
         InstanceLink::ModrinthModpack {
@@ -733,7 +727,7 @@ fn linked_version(
 }
 
 async fn recorded_pack_paths(
-    metadata: &crate::state::InstanceMetadata,
+    metadata: &::instances::InstanceMetadata,
     state: &Engine,
 ) -> crate::Result<Vec<String>> {
     let Some((_, version_id)) = linked_version(metadata) else {
@@ -762,13 +756,13 @@ pub(crate) async fn lock_instance(
                 .to_string(),
         ));
             }
-            crate::state::instances::commands::set_instance_install_stage(
+            ::instances::commands::set_instance_install_stage(
                 instance_id,
                 InstanceInstallStage::MinecraftInstalling,
                 &state.pool,
             )
             .await?;
-            crate::changes::instance(&state.pool, instance_id);
+            ::instances::changes::instance(&state.pool, instance_id);
 
             Ok(())
         })
@@ -872,7 +866,7 @@ mod tests {
             .unwrap();
 
         for (id, own) in [("client", "client.txt"), ("server", "server.txt")] {
-            let link = crate::state::EditInstance {
+            let link = ::instances::EditInstance {
                 link: Some(InstanceLink::ModrinthModpack {
                     project_id: "project".to_string(),
                     version_id: "version".to_string(),

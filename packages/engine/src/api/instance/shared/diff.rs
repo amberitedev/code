@@ -6,7 +6,7 @@ use super::content::remote_shared_content;
 use super::publish::*;
 use super::types::*;
 use super::*;
-use crate::util::io::open_instance_folder;
+use ::instances::io::open_instance_folder;
 use shared::content::parse_content_type;
 use sharing::diff::{
     DiffError, DiffOptions, Disabled, Names, ShareContent, VersionName,
@@ -70,7 +70,7 @@ async fn diff(
 /// A member's update: their instance's shared content, then `version`. `configs` is what the
 /// update does to their config files ([`unedited_configs`] of what left the share is removed).
 pub(super) async fn shared_instance_update_diffs(
-    metadata: &crate::state::InstanceMetadata,
+    metadata: &::instances::InstanceMetadata,
     version: &SharedVersion,
     written: &[ExternalFile],
     removed: &[ExternalFile],
@@ -203,7 +203,7 @@ pub(super) async fn shared_version_diffs(
 
 /// An owner's push: `version`, the latest, then what a push of the instance sends now.
 pub(super) async fn shared_instance_publish_diffs(
-    metadata: &crate::state::InstanceMetadata,
+    metadata: &::instances::InstanceMetadata,
     version: &SharedVersion,
     snapshot: &CurrentPublishSnapshot,
     state: &Engine,
@@ -271,7 +271,7 @@ pub(super) async fn shared_instance_publish_diffs(
 }
 
 fn local_configuration(
-    metadata: &crate::state::InstanceMetadata,
+    metadata: &::instances::InstanceMetadata,
 ) -> ContentSetConfiguration {
     ContentSetConfiguration {
         modpack_version_id: shared_modpack_id(&metadata.link)

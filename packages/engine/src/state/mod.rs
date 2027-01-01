@@ -4,20 +4,20 @@ use crate::api::metadata::GameVersions;
 use crate::feeds::Feeds;
 use crate::games::{Games, LimitedDownloads};
 use crate::install::recovery::UpdateBackups;
-use crate::instances::content::{ContentFiles, FileHashes};
-use crate::instances::content_groups::ContentGroups;
 use crate::instances::diagnostics::{Diagnostics, NoSecrets, Secrets};
 use crate::instances::files::{Files, Uploads};
-use crate::instances::links::Links;
 use crate::instances::worlds::{LocalServerLists, ServerLists, Worlds};
-pub use crate::instances::{
-    AppliedContentSetPatch, CreateInstance, EditInstance,
-    InstanceLaunchOverridesPatch, ServerConfigPatch,
-};
-use crate::instances::{Icons, Instances};
 use crate::modrinth_content::{Installed, ModrinthContent};
 use crate::util::fetch::FetchSemaphore;
-use crate::util::io::IoSemaphore;
+use ::instances::{
+    InstanceLocks, Instances,
+    content::{ContentFiles, FileHashes},
+    content_groups::ContentGroups,
+    content_store,
+    icons::Icons,
+    io::IoSemaphore,
+    links::Links,
+};
 use copal_sandbox::SandboxEnv;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -35,8 +35,8 @@ rsfx::import!({ ContentRow } from "@amberite/contracts/engine");
 mod dirs;
 pub use self::dirs::*;
 
-pub mod instances;
-pub use self::instances::*;
+pub(crate) mod instances;
+use self::instances::refresh_all_instances;
 
 mod process;
 pub use self::process::*;
@@ -47,7 +47,6 @@ pub use self::java_globals::*;
 mod sharing_problem;
 pub use self::sharing_problem::*;
 
-pub use ::instances::content_store;
 pub(crate) mod runtime_cache;
 
 mod installs;
@@ -66,7 +65,7 @@ pub mod db;
 pub mod db_backup;
 
 /// The program an engine runs in. What an instance is comes from its own
-/// [`InstanceKind`](instances::InstanceKind).
+/// [`InstanceKind`](::instances::InstanceKind).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Host {
     App,
@@ -637,8 +636,12 @@ impl Engine {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use crate::state::instances::adapters::sqlite::{
-        content_rows, instance_rows,
+    use ::instances::{
+        ClientConfig, ContentSet, ContentSetStatus, ContentSourceKind,
+        Instance, InstanceInstallStage, InstanceKind, InstanceLaunchOverrides,
+        InstanceLink, LauncherFeatureVersion, ModLoader, ReleaseChannel,
+        ServerConfig,
+        adapters::sqlite::{content_rows, instance_rows},
     };
     use std::path::Path;
 

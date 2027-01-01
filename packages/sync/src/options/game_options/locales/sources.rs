@@ -3,8 +3,7 @@ use super::archive::{self, ArchiveIndex};
 use crate::state::SyncedOptions;
 use anyhow::bail;
 use engine::ErrorKind;
-use engine::state::InstanceMetadata;
-use engine::util::{content_hash, io};
+use instances::{InstanceMetadata, content_hash, io};
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
@@ -52,11 +51,10 @@ pub(super) async fn snapshot_instance(
         .directories
         .instances_dir()
         .join(&metadata.instance.path);
-    let scanned =
-        engine::state::instances::adapters::filesystem::scan_content_files(
-            &state.directories.instances_dir(),
-            &metadata.instance.path,
-        )?;
+    let scanned = instances::adapters::filesystem::scan_content_files(
+        &state.directories.instances_dir(),
+        &metadata.instance.path,
+    )?;
     let scanned: Vec<_> = scanned
         .into_iter()
         .filter(|f| f.enabled && f.relative_path.starts_with("mods/"))

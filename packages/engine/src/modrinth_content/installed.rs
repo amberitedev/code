@@ -14,9 +14,9 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 
 use super::list::{ResolvedMetadata, resolve_owner};
-use crate::changes;
 use crate::modrinth::Modrinth;
 use crate::saved::{Dated, Freshness, Saved};
+use ::instances::changes;
 
 rsfx::import!({
     Organization, Project, TeamMember, Version, VersionV3

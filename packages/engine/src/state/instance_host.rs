@@ -1,9 +1,9 @@
+use super::InstanceHooks;
 use super::instances::watcher::{
     FileWatcher, unwatch_instance_folder, watch_instance_folder,
 };
-use super::{Instance, InstanceHooks};
 use crate::access::BoxFuture;
-use crate::instances::InstanceHost;
+use ::instances::{Instance, InstanceHost};
 use std::path::PathBuf;
 use std::sync::Arc;
 

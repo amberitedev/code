@@ -1,13 +1,8 @@
 use crate::Engine;
-use crate::state::LauncherFeatureVersion;
-
-use crate::instances::EditInstance;
+use ::instances::{EditInstance, LauncherFeatureVersion};
 
 pub(crate) async fn refresh_all_instances(state: &Engine) -> crate::Result<()> {
-    let instances = crate::state::instances::adapters::sqlite::instance_rows::list_instances(
-		&state.pool,
-	)
-	.await?;
+    let instances = ::instances::load_instance_rows(&state.pool).await?;
 
     for instance in instances {
         let launcher_feature_version = (instance.launcher_feature_version

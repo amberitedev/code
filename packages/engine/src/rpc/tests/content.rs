@@ -27,7 +27,7 @@ use super::{
 use crate::Engine;
 use crate::saved::Freshness;
 use crate::state::tests::{add_instance, engine};
-use crate::state::{EditInstance, InstanceInstallStage, InstanceLink};
+use ::instances::{EditInstance, InstanceInstallStage, InstanceLink};
 
 rsfx::import!({
     ContentGroup, ContentRow, ContentSide, ContentType, DownloadReason, ProjectType
@@ -162,7 +162,7 @@ async fn access_fails_as_each_call_declares() {
 async fn an_instance_that_installs_keeps_its_content() {
     let dir = tempfile::tempdir().unwrap();
     let (engine, client, _) = modrinth_host(dir.path(), Side::Client).await;
-    crate::state::instances::commands::set_instance_install_stage(
+    ::instances::commands::set_instance_install_stage(
         "mine",
         InstanceInstallStage::PackInstalling,
         &engine.pool,
@@ -385,8 +385,8 @@ async fn an_addon_of_a_server_is_named_as_it_is() {
     std::fs::create_dir_all(&packs).unwrap();
     std::fs::write(packs.join("mine.mrpack"), "").unwrap();
     assert_eq!(failed(client.call(repair()).await), "FollowsNoPack");
-    let share_without_pack = crate::state::EditInstance {
-        link: Some(crate::state::InstanceLink::SharedInstance {
+    let share_without_pack = ::instances::EditInstance {
+        link: Some(::instances::InstanceLink::SharedInstance {
             modpack_project_id: None,
             modpack_version_id: None,
         }),

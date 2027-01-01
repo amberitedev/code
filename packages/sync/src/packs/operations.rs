@@ -9,12 +9,11 @@ use crate::state::SyncedInstance;
 use crate::state::SyncedOptions;
 use anyhow::{Context, bail};
 use bytes::Bytes;
-use engine::state::content_store::{PathError, StoreError};
-use engine::state::{
-    ContentItem, ContentSourceKind, InstanceMetadata, ProjectType, SyncedOption,
-};
-use engine::util::io::IOError;
 use engine::{ErrorKind, InvalidPack};
+use instances::{
+    ContentItem, ContentSourceKind, InstanceMetadata, ProjectType,
+    SyncedOption, content_store::StoreError, io::IOError, paths::PathError,
+};
 use std::io::{Cursor, Read};
 use uuid::Uuid;
 
@@ -70,7 +69,7 @@ pub(super) async fn pack_from_item(
     {
         bail!(ErrorKind::InvalidPack(InvalidPack::InvalidPath));
     }
-    let file = engine::state::instances::adapters::sqlite::content_rows::get_instance_file_by_relative_path(&metadata.instance.id, &item.file_path, state.pool()).await?
+    let file = instances::adapters::sqlite::content_rows::get_instance_file_by_relative_path(&metadata.instance.id, &item.file_path, state.pool()).await?
 		.ok_or(ErrorKind::InvalidPack(InvalidPack::NotRegistered))?;
     let source = state
         .content_store
@@ -102,7 +101,7 @@ pub(super) async fn pack_from_item(
     } else {
         vec![metadata.applied_content_set.game_version.clone()]
     };
-    let sha1 = engine::util::content_hash::sha1_async(bytes.clone()).await?;
+    let sha1 = instances::content_hash::sha1_async(bytes.clone()).await?;
     let sha512 = cache_bytes(bytes, state).await?;
     let selected = if item.project_type == ProjectType::ResourcePack {
         match super::selection::selected_in_instance(
@@ -436,7 +435,7 @@ async fn sync_pack_once(
         );
     }
     apply_all(&mut library, state).await?;
-    engine::changes::content(state.pool(), instance_id);
+    instances::changes::content(state.pool(), instance_id);
     Ok(())
 }
 

@@ -29,7 +29,7 @@ async fn setup() -> Setup {
         servers.engine(),
         &server,
         &crate::servers::platform::Platform {
-            loader: engine::state::ModLoader::Vanilla,
+            loader: instances::ModLoader::Vanilla,
             game_version: "1.21.1".into(),
             loader_version: None,
         },

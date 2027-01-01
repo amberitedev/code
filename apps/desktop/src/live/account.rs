@@ -7,7 +7,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 use engine::Sessions;
-use engine::changes::ShareChange;
+use engine::share_changes::ShareChange;
 use rsfx::SubscriptionRef;
 use sharing::backend::{Backend, BackendCallError};
 

@@ -15,10 +15,13 @@ use super::recovery::name_on_disk;
 use crate::api::pack::sandboxed_install::{
     instance_dir, instance_metadata, open_folder,
 };
-use crate::state::{Engine, ProjectType};
-use crate::util::io::{before_change, sync_files};
-use crate::util::server_files;
-use ::instances::addon_files::server_addon_type;
+use crate::state::Engine;
+use ::instances::{
+    ProjectType,
+    addon_files::server_addon_type,
+    io::{before_change, sync_files},
+    server_files,
+};
 
 /// Holds the worlds still being gathered. Minecraft lists a folder only by the `level.dat` directly
 /// in it, so it does not show these.
@@ -242,7 +245,7 @@ impl NewWorlds {
     /// Moves in the gathered worlds, once all their files are placed.
     pub(crate) async fn move_in(&self, state: &Engine) -> crate::Result<()> {
         self.move_in_gathered().await?;
-        crate::changes::worlds(&state.pool, &self.instance_id);
+        ::instances::changes::worlds(&state.pool, &self.instance_id);
         Ok(())
     }
 

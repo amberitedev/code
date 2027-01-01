@@ -9,8 +9,8 @@ use std::{
 
 use color_eyre::eyre::{Result, eyre};
 use copal_files::{Folder, patient};
-pub use engine::server_files::property_key;
 use engine::{Engine, games::JavaProgress, server::ServerCommand};
+pub use instances::server_files::property_key;
 
 use super::{java::Launch, platform::Platform, server_rows::ServerRow};
 use crate::daemon::{folders, paths::Paths};

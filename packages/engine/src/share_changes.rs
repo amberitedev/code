@@ -1,5 +1,7 @@
-use super::keys;
+//! What a write tells whoever watches the shares of instances.
+
 use crate::state::Engine;
+use ::instances::changes::keys;
 
 rsfx::import!({
     ShareList, SharedInstanceSummary

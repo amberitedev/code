@@ -1,28 +1,25 @@
 use super::ModrinthContent;
 use super::updates::file_updates;
 use crate::ErrorKind;
-use crate::instances::content::project_type_for_file;
 use crate::modrinth::{
     FileUpdates, ModrinthFile, environment, release_channel, team_owner,
 };
 use crate::pack::install_from::CreatePackFile;
 use crate::pack::install_mrpack::record_modpack_files;
 use crate::saved::Freshness;
-use crate::state::content_store::content_file_path;
-use crate::state::instances::adapters::sqlite;
-use crate::state::instances::adapters::sqlite::content_rows::EntrySides;
-use crate::state::instances::adapters::sqlite::modpack_rows::{
-    ModpackFiles, get_modpack_files, save_modpack_files,
-};
-use crate::state::instances::{
-    ContentEntry, ContentSet, ContentSourceKind, Instance,
-    InstanceInstallCandidate, InstanceInstallTarget, InstanceLink,
-};
-use crate::state::{
-    ContentFile, ContentItem, LinkedModpackInfo, ModLoader, ProjectType,
-    ReleaseChannel,
-};
 use crate::util::fetch::{DownloadMeta, DownloadReason};
+use ::instances::{
+    ContentEntry, ContentFile, ContentItem, ContentSet, ContentSourceKind,
+    Instance, InstanceInstallCandidate, InstanceInstallTarget, InstanceLink,
+    LinkedModpackInfo, ModLoader, ProjectType, ReleaseChannel,
+    adapters::sqlite::{
+        self,
+        content_rows::EntrySides,
+        modpack_rows::{ModpackFiles, get_modpack_files, save_modpack_files},
+    },
+    content::project_type_for_file,
+    paths::content_file_path,
+};
 use anyhow::bail;
 use dashmap::DashMap;
 use rsfx::sql_sqlite::SqliteClient;
@@ -315,7 +312,7 @@ impl ModrinthContent {
             ContentFilter::ExcludeSourceKind {
                 source_kind: ContentSourceKind::ImportedModpack,
                 exclude_untracked: resolved.instance.install_stage
-                    != crate::state::InstanceInstallStage::Installed,
+                    != ::instances::InstanceInstallStage::Installed,
             }
         } else if let Some(ids) = modpack_ids.as_ref() {
             ContentFilter::ExcludeModpack(ids)
@@ -502,7 +499,7 @@ impl ModrinthContent {
                 },
                 include_untracked: !shared_instance_scope
                     && resolved.instance.install_stage
-                        != crate::state::InstanceInstallStage::Installed,
+                        != ::instances::InstanceInstallStage::Installed,
             }));
         }
 
@@ -564,7 +561,7 @@ impl ModrinthContent {
             project
         };
         let project =
-            project.ok_or(crate::state::ContentProblem::ProjectMissing)?;
+            project.ok_or(::instances::ContentProblem::ProjectMissing)?;
         let owner = self.installed.owner(&project).await?;
         let update_version = match &version {
             Some(version) => {
@@ -1152,7 +1149,7 @@ impl Sides {
                     && recorded.is_some_and(EntrySides::off_for_server)),
             disabled_player: recorded.is_some_and(|sides| {
                 sides.client_requirement
-                    == crate::state::ContentRequirement::Unsupported
+                    == ::instances::ContentRequirement::Unsupported
             }),
             sides_unlocked: recorded.is_some_and(|sides| sides.unlocked),
             server_override: recorded
@@ -1335,7 +1332,7 @@ fn content_item_project(project: &Project) -> ContentItemProject {
 fn file_metadata_from_entry_or_cache(
     entry: Option<&ContentEntry>,
     cached: Option<ModrinthFile>,
-) -> Option<crate::state::FileMetadata> {
+) -> Option<::instances::FileMetadata> {
     let project_id = entry
         .and_then(|entry| entry.project_id.clone())
         .or_else(|| cached.as_ref().map(|file| file.project_id.clone()))?;
@@ -1343,7 +1340,7 @@ fn file_metadata_from_entry_or_cache(
         .and_then(|entry| entry.version_id.clone())
         .or_else(|| cached.as_ref().map(|file| file.version_id.clone()))?;
 
-    Some(crate::state::FileMetadata {
+    Some(::instances::FileMetadata {
         project_id,
         version_id,
     })

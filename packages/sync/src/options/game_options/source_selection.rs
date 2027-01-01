@@ -16,7 +16,7 @@ use crate::state::{
 use anyhow::bail;
 use chrono::Utc;
 use engine::ErrorKind;
-use engine::state::InstanceMetadata;
+use instances::InstanceMetadata;
 
 /// Uses the selected instance's `options.txt` as the initial shared settings.
 pub(crate) async fn initialize_from_source_instance(

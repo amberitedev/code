@@ -26,12 +26,10 @@ use crate::api::metadata::GameVersions;
 use crate::api::pack::sandboxed_install::repair_server_pack;
 use crate::saved::Freshness;
 use crate::self_hosted::accounts::AccountEndpoints;
-use crate::state::instances::adapters::sqlite::instance_rows;
 use crate::state::tests::{add_instance, add_server, engine};
-use crate::state::{
-    BackendSession, BackendSessionKind, ContentSourceKind, EngineConfig,
-};
+use crate::state::{BackendSession, BackendSessionKind, EngineConfig};
 use crate::workflows::stub::{self, Install};
+use ::instances::{ContentSourceKind, adapters::sqlite::instance_rows};
 use sharing::backend::fake::FakeBackend;
 
 rsfx::import!({
@@ -454,13 +452,13 @@ async fn a_finished_run_leaves_the_list_and_the_instance_installed() {
         .await
         .unwrap();
     watch_until(&client, gone(&execution_id)).await;
-    let done = crate::state::get_instance("local:done", &engine.pool)
+    let done = ::instances::get_instance("local:done", &engine.pool)
         .await
         .unwrap()
         .unwrap();
     assert_eq!(
         done.instance.install_stage,
-        crate::state::InstanceInstallStage::Installed
+        ::instances::InstanceInstallStage::Installed
     );
 }
 
@@ -666,7 +664,7 @@ async fn a_cancel_keeps_a_new_instance_that_someone_put_a_world_in() {
     assert_eq!(std::fs::read_dir(&saves).unwrap().count(), 1);
     assert_eq!(
         stage(&engine, id).await,
-        crate::state::InstanceInstallStage::NotInstalled
+        ::instances::InstanceInstallStage::NotInstalled
     );
     let warning =
         tokio::time::timeout(Duration::from_secs(10), warnings.next())
@@ -708,7 +706,7 @@ async fn a_server_projects_instance_is_linked_as_it_is_made() {
     .await;
 
     let link = async |id| {
-        crate::state::get_instance(id, &engine.pool)
+        ::instances::get_instance(id, &engine.pool)
             .await
             .unwrap()
             .unwrap()
@@ -716,11 +714,11 @@ async fn a_server_projects_instance_is_linked_as_it_is_made() {
     };
     assert!(matches!(
         link("local:vanilla").await,
-        crate::state::InstanceLink::ServerProject { project_id } if project_id == "server"
+        ::instances::InstanceLink::ServerProject { project_id } if project_id == "server"
     ));
     assert!(matches!(
         link("local:modded").await,
-        crate::state::InstanceLink::ServerProjectModpack { content_version_id, .. }
+        ::instances::InstanceLink::ServerProjectModpack { content_version_id, .. }
             if content_version_id == "v1"
     ));
 }
@@ -782,7 +780,7 @@ async fn a_shared_instance_is_attached_to_its_share_and_a_cancel_deletes_it() {
 
     watch_until(&client, |rows| failed_with(rows, &execution_id).is_some())
         .await;
-    let metadata = crate::state::get_instance("local:joined", &engine.pool)
+    let metadata = ::instances::get_instance("local:joined", &engine.pool)
         .await
         .unwrap()
         .expect("a failed install keeps the instance");
@@ -842,7 +840,7 @@ async fn a_share_that_is_gone_or_not_as_it_was_shown_makes_nothing() {
 
 #[tokio::test]
 async fn an_import_is_named_after_its_folder_and_a_cancel_deletes_it() {
-    use crate::state::InstanceInstallStage::PackInstalling;
+    use ::instances::InstanceInstallStage::PackInstalling;
     let dir = tempfile::tempdir().unwrap();
     let engine = engine(dir.path().to_path_buf()).await;
     let client = serve(Arc::clone(&engine), Arc::new(Host));
@@ -879,7 +877,7 @@ async fn an_import_is_named_after_its_folder_and_a_cancel_deletes_it() {
 
 #[tokio::test]
 async fn a_copy_takes_its_own_folder_and_a_cancel_leaves_the_source() {
-    use crate::state::InstanceInstallStage::PackInstalling;
+    use ::instances::InstanceInstallStage::PackInstalling;
     let dir = tempfile::tempdir().unwrap();
     let engine = engine(dir.path().to_path_buf()).await;
     let client = serve(Arc::clone(&engine), Arc::new(Host));
@@ -912,9 +910,9 @@ async fn a_copy_takes_its_own_folder_and_a_cancel_leaves_the_source() {
 /// The vanilla instance `local:played`, and its world's folder.
 async fn played_instance(engine: &Engine) -> std::path::PathBuf {
     add_instance(engine, "local:played", "played").await;
-    let vanilla = crate::state::EditInstance {
-        content_set_patch: Some(crate::state::AppliedContentSetPatch {
-            loader: Some(crate::state::ModLoader::Vanilla),
+    let vanilla = ::instances::EditInstance {
+        content_set_patch: Some(::instances::AppliedContentSetPatch {
+            loader: Some(::instances::ModLoader::Vanilla),
             ..Default::default()
         }),
         ..Default::default()
@@ -1035,11 +1033,8 @@ printf '%s\n' 'java.specification.version = 1.8' 'java.version = 1.8.0' 'os.arch
     assert!(!saves.join(".amberite-installing").exists());
 }
 
-async fn stage(
-    engine: &Engine,
-    id: &str,
-) -> crate::state::InstanceInstallStage {
-    crate::state::get_instance(id, &engine.pool)
+async fn stage(engine: &Engine, id: &str) -> ::instances::InstanceInstallStage {
+    ::instances::get_instance(id, &engine.pool)
         .await
         .unwrap()
         .unwrap()
@@ -1049,7 +1044,7 @@ async fn stage(
 
 #[tokio::test]
 async fn each_install_of_an_instance_runs_and_a_cancel_puts_its_stage_back() {
-    use crate::state::InstanceInstallStage::{Installed, MinecraftInstalling};
+    use ::instances::InstanceInstallStage::{Installed, MinecraftInstalling};
     let dir = tempfile::tempdir().unwrap();
     let engine = engine(dir.path().to_path_buf()).await;
     let client = serve(Arc::clone(&engine), Arc::new(Host));
@@ -1110,14 +1105,14 @@ async fn a_host_learns_how_its_install_ended() {
 #[tokio::test]
 async fn opening_the_engine_resets_only_the_install_stages_no_run_will_finish()
 {
-    use crate::state::InstanceInstallStage::{
+    use ::instances::InstanceInstallStage::{
         MinecraftInstalling, NotInstalled,
     };
     let dir = tempfile::tempdir().unwrap();
     let engine = engine(dir.path().to_path_buf()).await;
     add_instance(&engine, "local:left", "left").await;
     add_instance(&engine, "local:paused", "paused").await;
-    crate::state::instances::commands::set_instance_install_stage(
+    ::instances::commands::set_instance_install_stage(
         "local:left",
         MinecraftInstalling,
         &engine.pool,
@@ -1296,7 +1291,7 @@ async fn a_paused_pack_install_blocks_launching_and_a_cancel_restores_its_backup
     assert!(!engine.workflows.runs.paused(over.id));
     assert_eq!(
         stage(&engine, over.id).await,
-        crate::state::InstanceInstallStage::Installed
+        ::instances::InstanceInstallStage::Installed
     );
 }
 
@@ -1447,8 +1442,8 @@ async fn a_pack_update_its_retry_and_its_cancel_leave_played_worlds_alone() {
 
     let id = "local:played";
     add_instance(&engine, id, "played").await;
-    let link = crate::state::EditInstance {
-        link: Some(crate::state::InstanceLink::ModrinthModpack {
+    let link = ::instances::EditInstance {
+        link: Some(::instances::InstanceLink::ModrinthModpack {
             project_id: "p".into(),
             version_id: "v1".into(),
         }),
@@ -1641,7 +1636,7 @@ async fn same_pack_update(
     has_packs(&modrinth, &api, [("pack", pack)]);
 
     add_instance(&engine, id, "same").await;
-    let link = crate::state::InstanceLink::SharedInstance {
+    let link = ::instances::InstanceLink::SharedInstance {
         modpack_project_id: Some("p".into()),
         modpack_version_id: Some("pack".into()),
     };
@@ -1722,7 +1717,7 @@ async fn a_small_share_update_leaves_a_linked_folder_of_the_pack_alone() {
             "helper.jar",
             "helper".into(),
             None,
-            Some(crate::state::ProjectType::Mod),
+            Some(::instances::ProjectType::Mod),
             ContentSourceKind::ModrinthModpack,
             None,
             None,
@@ -2085,7 +2080,7 @@ async fn a_reinstall_that_waited_for_one_that_failed_changes_nothing() {
     }
     assert_eq!(
         stage(&engine, id).await,
-        crate::state::InstanceInstallStage::Installed
+        ::instances::InstanceInstallStage::Installed
     );
 }
 
@@ -2116,7 +2111,7 @@ async fn a_resumed_pack_install_restores_its_backup_before_trying_again() {
     assert!(!backup.exists());
     assert_eq!(
         stage(&engine, over.id).await,
-        crate::state::InstanceInstallStage::Installed
+        ::instances::InstanceInstallStage::Installed
     );
 }
 
@@ -2360,13 +2355,10 @@ async fn a_pack_that_never_downloaded_leaves_the_game_version_alone() {
     modrinth.answer("/v2/files/v2.jar", 500, "down");
     let game_version = async || {
         let metadata =
-            crate::state::instances::commands::get_instance_metadata(
-                id,
-                &engine.pool,
-            )
-            .await
-            .unwrap()
-            .unwrap();
+            ::instances::commands::get_instance_metadata(id, &engine.pool)
+                .await
+                .unwrap()
+                .unwrap();
         metadata.applied_content_set.game_version
     };
     assert_eq!(game_version().await, "1.21.1");
@@ -2579,7 +2571,7 @@ async fn place(
             &format!("a-{id}.jar"),
             id.to_owned().into(),
             None,
-            Some(crate::state::ProjectType::Mod),
+            Some(::instances::ProjectType::Mod),
             source,
             Some(project),
             Some(id),
@@ -2592,7 +2584,7 @@ async fn place(
 async fn own(
     engine: &Engine,
     instance_id: &str,
-    link: &crate::state::InstanceLink,
+    link: &::instances::InstanceLink,
     version: i32,
 ) {
     engine
@@ -2602,17 +2594,17 @@ async fn own(
         })
         .await
         .unwrap();
-    crate::state::attach_shared_instance(
+    ::instances::commands::attach_shared_instance(
         instance_id,
-        crate::state::SharedInstanceAttachmentInput {
+        ::instances::SharedInstanceAttachmentInput {
             id: "share".into(),
-            role: crate::state::SharedInstanceRole::Owner,
+            role: ::instances::SharedInstanceRole::Owner,
             restored_from_remote: false,
             manager_id: None,
             server_manager_name: None,
             server_manager_icon_url: None,
             linked_user_id: Some("me".into()),
-            status: crate::state::ContentSetSyncStatus::UpToDate,
+            status: ::instances::ContentSetSyncStatus::UpToDate,
             applied_version: Some(version),
             applied_backtrack_version: None,
             latest_version: Some(version),
@@ -2667,7 +2659,7 @@ async fn an_owners_push_after_restoring_a_version_holds_what_it_restored() {
     std::fs::create_dir_all(engine.directories.instances_dir().join("owner"))
         .unwrap();
     // As an earlier restore left it. Its first one installs Minecraft again.
-    let link = crate::state::InstanceLink::SharedInstance {
+    let link = ::instances::InstanceLink::SharedInstance {
         modpack_project_id: None,
         modpack_version_id: None,
     };
@@ -2750,7 +2742,7 @@ async fn a_share_provides_the_files_of_the_modpack_it_was_made_from() {
         crate::api::instance::get_linked_modpack_content_counts(&engine, id)
             .await
             .unwrap();
-    assert_eq!(provided[&crate::state::ProjectType::Mod], 2);
+    assert_eq!(provided[&::instances::ProjectType::Mod], 2);
 }
 
 #[tokio::test]
@@ -2782,7 +2774,7 @@ async fn a_push_lists_a_modpacks_own_file_only_once_it_is_removed() {
     let (engine, _fake) = owners_app(dir.path(), 1, content).await;
     let id = "local:packed";
     add_instance(&engine, id, "packed").await;
-    let link = crate::state::InstanceLink::ModrinthModpack {
+    let link = ::instances::InstanceLink::ModrinthModpack {
         project_id: "packs".into(),
         version_id: "pack".into(),
     };
@@ -2794,7 +2786,7 @@ async fn a_push_lists_a_modpacks_own_file_only_once_it_is_removed() {
             "helper.jar",
             "helper".into(),
             None,
-            Some(crate::state::ProjectType::Mod),
+            Some(::instances::ProjectType::Mod),
             ContentSourceKind::ModrinthModpack,
             None,
             None,
@@ -2834,7 +2826,7 @@ async fn the_first_push_of_a_modpack_never_read_here_lists_the_owners_files() {
     let (engine, _fake) = owners_app(dir.path(), 1, content).await;
     let id = "local:never-read";
     add_instance(&engine, id, "never-read").await;
-    let link = crate::state::InstanceLink::ModrinthModpack {
+    let link = ::instances::InstanceLink::ModrinthModpack {
         project_id: "packs".into(),
         version_id: "pack".into(),
     };

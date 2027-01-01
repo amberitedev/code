@@ -16,8 +16,8 @@ use crate::install::new_worlds::NewWorlds;
 use crate::install::runner::{
     NewInstance, install_pack, modpack_details, modpack_instance,
 };
-use crate::state::InstanceInstallStage;
 use crate::util::fetch::DownloadReason;
+use ::instances::InstanceInstallStage;
 
 rsfx::import!({
     CreateModpackInstance, InstallFailed, PackLocation, WorkflowName,

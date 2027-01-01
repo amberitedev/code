@@ -9,18 +9,19 @@ use crate::api::pack::sandboxed_install::{
     instance_dir, instance_metadata, open_folder, pack_kind, place_turned_on,
     repair_server_pack,
 };
-use crate::changes::keys;
 use crate::saved::Freshness;
-use crate::state::instances::adapters::sqlite::content_rows::{
-    self, EntrySides, SkippedFile, TrackedFile,
-};
-use crate::state::instances::adapters::sqlite::instance_rows;
-use crate::state::{
+use crate::state::Engine;
+use ::instances::{
     ContentFile, ContentItem, ContentProblem, ContentRequirement, ContentSet,
-    ContentSourceKind, Engine, InstanceInstallCandidate, InstanceInstallTarget,
+    ContentSourceKind, InstanceInstallCandidate, InstanceInstallTarget,
     InstanceLink, InstanceMetadata, LinkedModpackInfo, ProjectType,
+    adapters::sqlite::{
+        content_rows::{self, EntrySides, SkippedFile, TrackedFile},
+        instance_rows,
+    },
+    addon_files::server_addon_type,
+    changes::keys,
 };
-use ::instances::addon_files::server_addon_type;
 use copal_files::Folder;
 
 rsfx::import!({ Dependency } from "@amberite/contracts/modrinth");
@@ -30,7 +31,7 @@ rsfx::import!({ ContentRow } from "@amberite/contracts/engine");
 pub async fn sync_content_files(
     state: &Engine,
     instance_id: &str,
-) -> crate::Result<Vec<crate::state::instances::InstanceFile>> {
+) -> crate::Result<Vec<::instances::InstanceFile>> {
     Ok(state.content_files.sync_content_files(instance_id).await?)
 }
 
@@ -240,7 +241,7 @@ fn server_first(metadata: &InstanceMetadata) -> crate::Result<()> {
 }
 
 fn changed(state: &Engine, instance_id: &str, path: &str) {
-    crate::changes::paths(
+    ::instances::changes::paths(
         state.pool(),
         state.feeds.paths(),
         instance_id,

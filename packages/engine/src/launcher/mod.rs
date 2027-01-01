@@ -4,13 +4,13 @@ use crate::launcher::quick_play_version::{
     QuickPlayServerVersion, QuickPlayVersion,
 };
 use crate::server_address::{ServerAddress, parse_server_address};
-use crate::state::{
-    DirectoryInfo, InstanceInstallStage, InstanceLaunchContext, InstanceLink,
-    MemorySettings, ProcessMetadata, SandboxSettings, WindowSize,
-};
-use crate::util::io;
+use crate::state::{DirectoryInfo, ProcessMetadata};
 use crate::util::rpc::RpcServerBuilder;
 use crate::{Engine, ErrorKind};
+use ::instances::{
+    InstanceInstallStage, InstanceLaunchContext, InstanceLink, MemorySettings,
+    SandboxSettings, WindowSize, io,
+};
 use anyhow::{Context, bail};
 use chrono::Utc;
 use copal_install::download::Existing;
@@ -340,7 +340,7 @@ pub async fn launch_minecraft(
         .context("syncing instance content files")?;
     state.instance_locks.content(&instance.id, async {
         let current =
-			crate::state::instances::adapters::sqlite::instance_rows::get_instance_by_id(
+			::instances::adapters::sqlite::instance_rows::get_instance_by_id(
 				&instance.id, &state.pool,
 			)
 			.await?
@@ -433,7 +433,7 @@ pub async fn launch_minecraft(
             &env_args,
         )?;
 
-        crate::state::instances::commands::set_instance_last_played(
+        ::instances::commands::set_instance_last_played(
             &instance.id,
             Utc::now(),
             &state.pool,

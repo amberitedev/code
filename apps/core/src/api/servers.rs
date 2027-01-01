@@ -6,8 +6,8 @@ use std::{
     sync::Arc,
 };
 
-use engine::state::{InstanceLink, SharedInstanceRole};
 use futures::{Stream, StreamExt, future};
+use instances::{InstanceLink, SharedInstanceRole};
 use rsfx::rpc::{Failure, RpcContext, RpcServerBuilder};
 use shared::ApiError;
 
@@ -81,7 +81,7 @@ impl Core {
             move |here| {
                 let sql = core.engine.pool().clone();
                 sql.reactive(
-                    [servers::LIST, engine::changes::keys::INSTANCES],
+                    [servers::LIST, instances::changes::keys::INSTANCES],
                     move || {
                         let core = core.clone();
                         async move { core.server_list(here).await }
@@ -161,7 +161,7 @@ impl Core {
         call: RpcContext,
     ) -> Result<(), Failure<EditServerError>> {
         let caller = self.on_server(&call, &id).await?;
-        let edit = engine::state::EditInstance {
+        let edit = instances::EditInstance {
             name: name
                 .as_deref()
                 .map(server_name)
@@ -668,7 +668,7 @@ pub(super) async fn finish_job(
     let id = hold.id().to_owned();
     engine::install::idle(&state.engine, &id).await;
     drop(hold);
-    engine::changes::instance(state.engine.pool(), &id);
+    instances::changes::instance(state.engine.pool(), &id);
 }
 
 #[cfg(test)]

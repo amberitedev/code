@@ -25,15 +25,17 @@ use self::saves::SavedWorld;
 pub(crate) use self::server_lists::LocalServerLists;
 pub use self::server_lists::{ServerJoins, ServerLists};
 use crate::api::server_list::{self, ServerRecord};
-use crate::changes::{self, keys};
 use crate::failure::defect;
 use crate::server_address::parse_server_address;
-use crate::state::instances::RecordError;
-use crate::state::instances::adapters::sqlite::instance_rows;
-use crate::state::instances::commands::set_applied_content_set_protocol_version;
-use crate::state::{InstanceInstallStage, InstanceMetadata, ServerJoin};
-use crate::util::io;
+use crate::state::ServerJoin;
 use crate::util::protocol_version::{OLD_PROTOCOL_VERSIONS, ProtocolVersion};
+use ::instances::{
+    InstanceInstallStage, InstanceMetadata, RecordError,
+    adapters::sqlite::instance_rows,
+    changes::{self, keys},
+    commands::set_applied_content_set_protocol_version,
+    io,
+};
 
 rsfx::import!({
     DisplayStatus, InstanceWorld, InvalidWorld, InvalidWorldName, ServerPackStatus, ServerSource,
@@ -102,7 +104,7 @@ impl Worlds {
         limit: usize,
         joins: &HashMap<String, ServerJoins>,
     ) -> Result<Vec<(String, InstanceWorld)>, WorldsError> {
-        let mut instances = crate::state::list_instances(&self.pool).await?;
+        let mut instances = ::instances::list_instances(&self.pool).await?;
         instances.sort_by_key(|x| Reverse(x.instance.last_played));
 
         let mut result = Vec::with_capacity(limit);
@@ -505,7 +507,7 @@ impl Worlds {
         instance_id: &str,
     ) -> Result<InstanceMetadata, WorldsError> {
         let instance =
-            crate::state::get_instance(instance_id, &self.pool).await?;
+            ::instances::get_instance(instance_id, &self.pool).await?;
         Ok(instance.ok_or(RecordError::NoInstance)?)
     }
 }

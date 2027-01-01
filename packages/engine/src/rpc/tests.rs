@@ -382,14 +382,14 @@ async fn play_time_saved_during_a_game_reaches_the_instance_list() {
     let mut instances = client.stream(WatchInstances);
     instances.next().await.unwrap().unwrap();
 
-    crate::state::instances::commands::add_instance_recent_playtime(
+    ::instances::commands::add_instance_recent_playtime(
         "mine",
         60,
         &engine.pool,
     )
     .await
     .unwrap();
-    crate::changes::play(engine.pool());
+    ::instances::changes::play(engine.pool());
     list_until(&mut instances, |rows| rows[0].recent_time_played == 60).await;
 }
 

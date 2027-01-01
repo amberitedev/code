@@ -6,9 +6,9 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
-use engine::data::ProjectType;
-use engine::state::{InstanceMetadata, ProcessMetadata};
+use engine::state::ProcessMetadata;
 use futures::{Stream, StreamExt};
+use instances::{InstanceMetadata, ProjectType};
 use tauri::{AppHandle, Manager};
 
 use crate::presence::{Presence, show_playing, start_presence};
@@ -26,7 +26,7 @@ pub fn start(
     engine: &Desktop,
     presence: Arc<Presence>,
     app: AppHandle,
-    paths: impl Stream<Item = engine::ChangedPaths> + Send + 'static,
+    paths: impl Stream<Item = instances::changes::ChangedPaths> + Send + 'static,
 ) {
     tauri::async_runtime::spawn(start_presence(
         engine.clone(),
@@ -58,9 +58,7 @@ pub fn start(
 
 /// What instances changed while the App was closed.
 async fn catch_up(engine: Desktop) {
-    if let Ok(instances) =
-        engine::state::instances::load_instance_rows(engine.pool()).await
-    {
+    if let Ok(instances) = instances::load_instance_rows(engine.pool()).await {
         for instance in instances {
             if let Err(error) =
                 crate::screenshots::reconcile_screenshots(&engine, &instance.id)
@@ -142,10 +140,10 @@ fn instance_lists(
     let pool = engine.pool().clone();
     engine
         .pool()
-        .reactive([engine::keys::INSTANCES], move || {
+        .reactive([instances::changes::keys::INSTANCES], move || {
             let pool = pool.clone();
             async move {
-                let listed = engine::state::list_instances(&pool).await;
+                let listed = instances::list_instances(&pool).await;
                 if let Err(error) = &listed {
                     tracing::warn!("Failed to read the instances: {error}");
                 }
@@ -339,9 +337,9 @@ fn change_window(app: &AppHandle, change: WindowChange) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use engine::data::{ClientConfig, InstanceKind, InstanceLink, ModLoader};
     use engine::instance;
     use engine::state::Stop;
+    use instances::{ClientConfig, InstanceKind, InstanceLink, ModLoader};
 
     rsfx::import!({ IconBackground, IconConfig } from "@amberite/contracts/icons");
 

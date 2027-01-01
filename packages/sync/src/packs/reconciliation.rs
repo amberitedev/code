@@ -7,14 +7,13 @@ use crate::state::SyncedInstance;
 use crate::state::SyncedOptions;
 use anyhow::bail;
 use engine::ErrorKind;
-use engine::instances::content;
 use engine::modrinth_content;
-use engine::state::content_store::{StoredFileHandle, file_path_on_disk};
-use engine::state::{
-    ContentItem, ContentSourceKind, InstanceMetadata, ProjectType,
-    SyncedOption, SyncedPackInfo,
-};
 use engine::util::fetch;
+use instances::{
+    ContentItem, ContentSourceKind, InstanceMetadata, ProjectType,
+    SyncedOption, SyncedPackInfo, content, content_store::StoredFileHandle,
+    paths::file_path_on_disk,
+};
 use std::collections::BTreeMap;
 
 use super::super::options::{
@@ -143,7 +142,7 @@ async fn owns_file(
     if placement.path.is_empty() {
         return Ok(false);
     }
-    let Some(file) = engine::state::instances::adapters::sqlite::content_rows::get_instance_file_by_relative_path(&metadata.instance.id, &placement.path, state.pool()).await? else { return Ok(false); };
+    let Some(file) = instances::adapters::sqlite::content_rows::get_instance_file_by_relative_path(&metadata.instance.id, &placement.path, state.pool()).await? else { return Ok(false); };
     let kind = state
         .content_files
         .content_source_kind_for_project_path(
@@ -157,9 +156,8 @@ async fn owns_file(
     if file.sha1 != placement.sha1 {
         return Ok(false);
     }
-    let engine::state::content_store::FileContent::Stored {
-        stored_file, ..
-    } = state.content_store.file_content(&file).await?
+    let instances::content_store::FileContent::Stored { stored_file, .. } =
+        state.content_store.file_content(&file).await?
     else {
         return Ok(false);
     };
@@ -167,7 +165,7 @@ async fn owns_file(
         .content_store
         .instance_file_matches(
             &instance_dir(metadata, state)
-                .join(engine::state::content_store::content_file_path(&file)),
+                .join(instances::paths::content_file_path(&file)),
             &stored_file.sha512,
         )
         .await?)
@@ -463,7 +461,7 @@ async fn apply_pack(
                 cached.enabled = pack.item.enabled;
             }
             if changed || joined {
-                engine::changes::content(state.pool(), instance_id);
+                instances::changes::content(state.pool(), instance_id);
             }
             return Ok(());
         }
@@ -484,7 +482,7 @@ async fn apply_pack(
                 .remove_project(instance_id, &previous.path)
                 .await?;
             items.retain(|item| item.file_path != previous.path);
-            engine::changes::content(state.pool(), instance_id);
+            instances::changes::content(state.pool(), instance_id);
         }
         library
             .instances
@@ -580,7 +578,7 @@ async fn apply_pack(
         }
     }
     let size = stored_file.size();
-    let sha1 = engine::util::content_hash::sha1_file_async(stored_file.path())
+    let sha1 = instances::content_hash::sha1_file_async(stored_file.path())
         .await?
         .1;
     let path = state
@@ -643,7 +641,7 @@ async fn apply_pack(
                 ..Default::default()
             },
         );
-    engine::changes::content(state.pool(), instance_id);
+    instances::changes::content(state.pool(), instance_id);
     Ok(())
 }
 
@@ -670,7 +668,7 @@ pub(super) async fn run_queued(
     )
     .await?;
     write_library(&library, state).await?;
-    engine::changes::content(state.pool(), instance_id);
+    instances::changes::content(state.pool(), instance_id);
     Ok(())
 }
 
@@ -915,7 +913,7 @@ async fn apply_instance_inner(
                 .content_files
                 .remove_project(&metadata.instance.id, &placement.path)
                 .await?;
-            engine::changes::content(state.pool(), &metadata.instance.id);
+            instances::changes::content(state.pool(), &metadata.instance.id);
         }
         removed_ids.push(id);
     }

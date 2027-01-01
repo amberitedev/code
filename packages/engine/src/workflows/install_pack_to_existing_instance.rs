@@ -19,9 +19,9 @@ use crate::install::{
     InstallPhaseDetails as Details, InstallPhaseId as Phase,
     InstallPostInstallEdit,
 };
-use crate::state::{InstanceLink, InstanceMetadata};
 use crate::util::fetch::DownloadReason;
 use crate::{Engine, ErrorKind};
+use ::instances::{InstanceLink, InstanceMetadata};
 
 rsfx::import!({
     InstallFailed, InstallPackToExistingInstance, WorkflowName, WorkflowRun,
@@ -81,7 +81,7 @@ async fn instance(
     engine: &Engine,
     payload: &InstallPackToExistingInstance,
 ) -> crate::Result<InstanceMetadata> {
-    let metadata = crate::state::instances::commands::get_instance_metadata(
+    let metadata = ::instances::commands::get_instance_metadata(
         &payload.instance_id,
         &engine.pool,
     )

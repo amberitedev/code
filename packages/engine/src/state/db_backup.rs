@@ -2,7 +2,7 @@
 //! database backups.
 
 use crate::ErrorKind;
-use crate::util::io::sync_files;
+use ::instances::io::sync_files;
 use sqlx::sqlite::SqliteConnection;
 use std::path::{Path, PathBuf};
 
@@ -13,11 +13,11 @@ pub async fn copy_db_files(
     db_path: &Path,
     backup_path: &Path,
 ) -> crate::Result<()> {
-    crate::util::io::copy_whole(db_path, backup_path).await?;
+    ::instances::io::copy_whole(db_path, backup_path).await?;
 
     let db_wal_path = wal_path(db_path);
     if db_wal_path.try_exists()? {
-        crate::util::io::copy_whole(&db_wal_path, wal_path(backup_path))
+        ::instances::io::copy_whole(&db_wal_path, wal_path(backup_path))
             .await?;
     }
 
@@ -26,7 +26,7 @@ pub async fn copy_db_files(
 
 pub async fn remove_partial_backup(backup_path: &Path) {
     for path in [backup_path.to_path_buf(), wal_path(backup_path)] {
-        if let Err(err) = crate::util::io::remove_file(&path).await
+        if let Err(err) = ::instances::io::remove_file(&path).await
             && err.kind() != std::io::ErrorKind::NotFound
         {
             tracing::warn!(

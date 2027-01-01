@@ -5,9 +5,9 @@ use std::{
     sync::{Arc, LazyLock, Weak},
 };
 
-use crate::state::instances::adapters::sqlite::content_rows;
-use crate::state::{
-    DirectoryInfo, Engine, JavaVersion, SandboxMode, SandboxSettings,
+use crate::state::{DirectoryInfo, Engine, JavaVersion};
+use ::instances::{
+    SandboxMode, SandboxSettings, adapters::sqlite::content_rows,
 };
 use copal_install::meta::minecraft::{LoggingConfiguration, LoggingSide};
 use copal_install::version::ResolvedVersion as VersionInfo;

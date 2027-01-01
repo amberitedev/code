@@ -13,15 +13,16 @@ pub fn watch_screenshots(
     desktop: &Desktop,
 ) -> impl Stream<Item = engine::Result<Vec<Screenshot>>> + Send + use<> {
     let reader = desktop.clone();
-    desktop
-        .pool()
-        .reactive([engine::keys::SCREENSHOTS], move || {
+    desktop.pool().reactive(
+        [instances::changes::keys::SCREENSHOTS],
+        move || {
             let desktop = reader.clone();
             async move {
                 let all = list_all_screenshots(&desktop).await?;
                 Ok(all.into_iter().map(screenshot).collect())
             }
-        })
+        },
+    )
 }
 
 fn screenshot(screenshot: InstanceScreenshot) -> Screenshot {
@@ -55,7 +56,7 @@ mod tests {
         screenshots.next().await.unwrap().unwrap();
         sync::set_global_synced_option(
             desktop.synced_options(),
-            engine::data::InstanceSyncedOption::Screenshots,
+            instances::InstanceSyncedOption::Screenshots,
             false,
             None,
         )
@@ -87,7 +88,7 @@ mod tests {
         assert_eq!(names, ["a.png"]);
 
         std::fs::write(folder.join("b.png"), b"png").unwrap();
-        engine::changes::screenshots(desktop.pool());
+        instances::changes::screenshots(desktop.pool());
         let joined = async {
             loop {
                 let rows = screenshots.next().await.unwrap().unwrap();
