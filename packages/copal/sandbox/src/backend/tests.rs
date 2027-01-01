@@ -565,6 +565,8 @@ async fn a_local_program_can_be_reached_without_the_rest_of_this_computer() {
     for internet in [true, false] {
         let mut command = fixture.command("a", &actions);
         command.rules.internet = internet;
+        // As a game has it.
+        command.rules.desktop = internet;
         command.local_programs.allow(given);
         let mut sandbox = fixture.start(command).await;
         assert_eq!(sandbox.next(), OK, "with the internet: {internet}");
