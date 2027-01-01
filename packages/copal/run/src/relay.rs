@@ -127,7 +127,9 @@ impl Relay {
                         continue;
                     }
                     let from = made_up(key, real.ip());
-                    if is_crowded(known.values().map(|one| &one.from), from) {
+                    if !shares_address(real.ip())
+                        && is_crowded(known.values().map(|one| &one.from), from)
+                    {
                         continue;
                     }
                     let (packets, said) = mpsc::channel(PACKETS_WAITING);
@@ -183,9 +185,12 @@ pub struct Place<'a> {
 }
 
 impl<'a> Place<'a> {
-    pub fn take(here: &'a Here, from: Ipv4Addr) -> Option<Self> {
+    /// `from` is what was made up for `real`.
+    pub fn take(here: &'a Here, real: IpAddr, from: Ipv4Addr) -> Option<Self> {
         let mut taken = held(here);
-        if taken.len() >= MOST_AT_ONCE || is_crowded(&*taken, from) {
+        if taken.len() >= MOST_AT_ONCE
+            || (!shares_address(real) && is_crowded(&*taken, from))
+        {
             return None;
         }
         taken.push(from);
@@ -200,6 +205,11 @@ impl Drop for Place<'_> {
             taken.swap_remove(at);
         }
     }
+}
+
+/// A tunnel on this computer brings everybody in from the same address.
+fn shares_address(real: IpAddr) -> bool {
+    real.to_canonical().is_loopback()
 }
 
 fn is_crowded<'a>(
@@ -305,14 +315,24 @@ mod tests {
     #[test]
     fn one_address_does_not_take_every_place() {
         let here = Mutex::default();
-        let from = |last| Ipv4Addr::new(127, 1, 1, last);
+        let take = |real: [u8; 4]| {
+            let real = IpAddr::from(real);
+            Place::take(&here, real, made_up(b"key", real))
+        };
         let mut places: Vec<_> = (0..MOST_FROM_ONE)
-            .map(|_| Place::take(&here, from(1)).unwrap())
+            .map(|_| take([203, 0, 113, 5]).unwrap())
             .collect();
-        assert!(Place::take(&here, from(1)).is_none());
-        assert!(Place::take(&here, from(2)).is_some());
+        assert!(take([203, 0, 113, 5]).is_none());
+        assert!(take([203, 0, 113, 6]).is_some());
         drop(places.pop());
-        assert!(Place::take(&here, from(1)).is_some());
+        places.push(take([203, 0, 113, 5]).unwrap());
+
+        places.extend(
+            (MOST_FROM_ONE..MOST_AT_ONCE).map(|_| {
+                take([127, 0, 0, 1]).expect("a tunnel on this computer")
+            }),
+        );
+        assert!(take([127, 0, 0, 1]).is_none());
     }
 
     #[tokio::test(start_paused = true)]

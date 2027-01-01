@@ -1,0 +1,160 @@
+//! The ports that servers listen on, besides the one for Minecraft.
+//!
+//! Every server runs as Core's account, and macOS lets programs of one account share a port: the one
+//! with the more exact address gets the visitors. So a server may not listen on what belongs to Core
+//! or to another server.
+
+use std::{
+    collections::BTreeSet,
+    io::{self, Read},
+    path::Path,
+};
+
+use color_eyre::eyre::Result;
+use copal_files::Folder;
+
+use super::{Servers, launch, properties, server_rows};
+use crate::network::firewall::SERVER_PORTS;
+
+/// Simple Voice Chat's, when its file does not name one.
+const VOICE_PORT: u16 = 24454;
+
+/// The port of Simple Voice Chat in the server folder `dir`, if it is there. Over UDP.
+pub fn voice(dir: &Path, game: u16) -> Option<u16> {
+    let folder = Folder::open(dir).ok()?;
+    let text = [
+        "config/voicechat/voicechat-server.properties",
+        "plugins/voicechat/voicechat-server.properties",
+    ]
+    .iter()
+    .find_map(|file| read(&folder, file).ok().flatten())?;
+    let port = properties::values(&text)
+        .remove("port")
+        .and_then(|port| port.parse::<i32>().ok());
+    match port {
+        None => Some(VOICE_PORT),
+        // The same as Minecraft.
+        Some(-1) => Some(game),
+        Some(port) => u16::try_from(port).ok().filter(|port| *port != 0),
+    }
+}
+
+/// Written by mods, so at most 1 MB of it.
+fn read(folder: &Folder, file: &str) -> io::Result<Option<String>> {
+    let Some(file) = folder.open_file(file)? else {
+        return Ok(None);
+    };
+    let mut bytes = Vec::new();
+    file.take(1024 * 1024).read_to_end(&mut bytes)?;
+    Ok(Some(launch::server_file_text(bytes)))
+}
+
+/// What the files in the server folder `dir` have it listen on, besides `game`.
+fn extra(dir: &Path, game: u16) -> BTreeSet<u16> {
+    let properties = properties::read(dir).unwrap_or_default();
+    let on = |enabled: &str, port: &str| {
+        (properties.get(enabled)?.trim() == "true")
+            .then(|| properties.get(port)?.trim().parse().ok())?
+    };
+    [
+        on("enable-rcon", "rcon.port"),
+        on("enable-query", "query.port"),
+        voice(dir, game),
+    ]
+    .into_iter()
+    .flatten()
+    .filter(|port| *port != game)
+    .collect()
+}
+
+/// What a server on `game` may not listen on. `extra` is what else it has, `claimed` what Core and the
+/// other servers have, and `running` what else those that run have.
+fn closed(
+    game: u16,
+    extra: &BTreeSet<u16>,
+    claimed: &BTreeSet<u16>,
+    running: &BTreeSet<u16>,
+) -> BTreeSet<u16> {
+    // A server that is made while this one runs gets one of these.
+    let later = SERVER_PORTS.filter(|port| !extra.contains(port));
+    let mut closed: BTreeSet<u16> = later.collect();
+    closed.extend(claimed);
+    closed.extend(running);
+    closed.remove(&game);
+    closed
+}
+
+impl Servers {
+    /// Every port that the server `id` may not listen on, as it starts.
+    pub(super) async fn closed_ports(&self, id: &str) -> Result<BTreeSet<u16>> {
+        let servers = server_rows::list(&self.db, &self.engine).await?;
+        let live: Vec<String> = self.live().keys().cloned().collect();
+        let mut claimed = BTreeSet::from([self.core_port]);
+        let mut running = BTreeSet::new();
+        let mut own = (0, BTreeSet::new());
+        for server in servers {
+            let Ok(game) = u16::try_from(server.port) else {
+                continue;
+            };
+            let extra = || extra(&self.paths.server(&server.id), game);
+            if server.id == id {
+                own = (game, extra());
+                continue;
+            }
+            claimed.insert(game);
+            if live.contains(&server.id) {
+                running.extend(extra());
+            }
+        }
+        Ok(closed(own.0, &own.1, &claimed, &running))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn ports<const N: usize>(ports: [u16; N]) -> BTreeSet<u16> {
+        BTreeSet::from(ports)
+    }
+
+    #[test]
+    fn a_server_listens_on_its_own_ports_and_nobody_elses() {
+        let closed = closed(
+            25565,
+            &ports([25575, 25566, 24454]),
+            &ports([16662, 25566]),
+            &ports([24454]),
+        );
+        // Its own, and its remote console.
+        assert!(!closed.contains(&25565) && !closed.contains(&25575));
+        // Core's, another server's, one for a server to come, and a voice chat that runs already.
+        for port in [16662, 25566, 25570, 24454] {
+            assert!(closed.contains(&port), "{port}");
+        }
+        assert!(!closed.contains(&8123));
+    }
+
+    #[test]
+    fn the_extra_ports_come_from_the_servers_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let write = |file: &str, text: &str| {
+            let file = dir.path().join(file);
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(file, text).unwrap();
+        };
+        assert!(extra(dir.path(), 25565).is_empty());
+        write(
+            "server.properties",
+            "enable-rcon=true\nrcon.port=25575\nenable-query=false\nquery.port=25580\n",
+        );
+        assert_eq!(extra(dir.path(), 25565), ports([25575]));
+        let voice_file = "config/voicechat/voicechat-server.properties";
+        write(voice_file, "#Simple Voice Chat\n");
+        assert_eq!(voice(dir.path(), 25565), Some(VOICE_PORT));
+        write(voice_file, "port=-1\n");
+        assert_eq!(voice(dir.path(), 25565), Some(25565));
+        write(voice_file, "port = 30000\n");
+        assert_eq!(extra(dir.path(), 25565), ports([25575, 30000]));
+    }
+}

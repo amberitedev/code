@@ -19,8 +19,12 @@ pub fn read(dir: &Path) -> io::Result<BTreeMap<String, String>> {
         Err(error) if error.kind() == io::ErrorKind::NotFound => String::new(),
         Err(error) => return Err(error),
     };
-    Ok(text
-        .lines()
+    Ok(values(&text))
+}
+
+/// Every key and value in the text of a `.properties` file.
+pub fn values(text: &str) -> BTreeMap<String, String> {
+    text.lines()
         .filter_map(|line| {
             let key = property_key(line)?;
             let value = line.trim_start()[key.len()..]
@@ -29,20 +33,22 @@ pub fn read(dir: &Path) -> io::Result<BTreeMap<String, String>> {
                 .unwrap_or_default();
             Some((key.to_owned(), value.trim_start().to_owned()))
         })
-        .collect())
+        .collect()
 }
 
-/// Whether the server takes connections at 127.0.0.1: its owner's `server-ip` can name one other
-/// address to listen on.
+/// Whether someone on this computer joins the server at 127.0.0.1: its owner's `server-ip` can name
+/// one other address to listen on. On Windows Core listens there for it (see `here`).
 pub fn listens_on_loopback(dir: &Path) -> bool {
     let Ok(properties) = read(dir) else {
         return false;
     };
     let ip = properties.get("server-ip").map_or("", |ip| ip.trim());
     ip.is_empty()
-        || ip
-            .parse::<IpAddr>()
-            .is_ok_and(|ip| ip.is_unspecified() || ip == Ipv4Addr::LOCALHOST)
+        || ip.parse::<IpAddr>().is_ok_and(|ip| {
+            ip.is_unspecified()
+                || ip == Ipv4Addr::LOCALHOST
+                || (cfg!(windows) && ip.is_ipv4() && ip.is_loopback())
+        })
 }
 
 /// Change the server folder's `server.properties` as [`patched`] does.

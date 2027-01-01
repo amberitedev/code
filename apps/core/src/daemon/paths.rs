@@ -176,6 +176,12 @@ impl Paths {
         self.run(server_id).join("sandbox.json")
     }
 
+    /// What the addresses that a server sees of its players are made from. See `servers::here`.
+    #[cfg(windows)]
+    pub fn relay_key(&self, server_id: &str) -> PathBuf {
+        self.run(server_id).join("relay-key")
+    }
+
     /// What the server ran before the version it is changing to. See `servers::platform`.
     pub fn platform_before(&self, server_id: &str) -> PathBuf {
         self.run(server_id).join("platform-before.json")

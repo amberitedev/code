@@ -399,10 +399,7 @@ pub fn uninstall(ui: &Ui, removal: Removal) -> Result<Done> {
     }
 
     account::remove()?;
-    ui.say(
-        Mark::Done,
-        format!("User on this computer: removed {CORE}"),
-    );
+    ui.say(Mark::Done, format!("User on this computer: removed {CORE}"));
 
     let mut left = None;
     if remove_data {

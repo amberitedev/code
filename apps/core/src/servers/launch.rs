@@ -2,6 +2,7 @@
 //! and the command line: the engine's command for the server, after Core's own JVM flags.
 
 use std::{
+    collections::BTreeSet,
     io::{self, Read},
     net::IpAddr,
     path::{Path, PathBuf},
@@ -13,7 +14,7 @@ use engine::{Engine, games::JavaProgress, server::ServerCommand};
 pub use instances::server_files::property_key;
 
 use super::{java::Launch, platform::Platform, server_rows::ServerRow};
-use crate::daemon::{folders, paths::Paths};
+use crate::daemon::paths::Paths;
 
 /// Why a server cannot start yet.
 #[derive(Debug, thiserror::Error)]
@@ -34,8 +35,7 @@ pub async fn prepare(
     platform.ok_or(NotReady::NotInstalled)?;
 
     let dir = paths.server(&server.id);
-    folders::create_server_folder(&dir)?;
-    folders::create_server_folder(&dir.join("tmp"))?;
+    std::fs::create_dir_all(&dir)?;
     write_server_file(
         &dir.join("eula.txt"),
         b"eula=true
@@ -47,42 +47,76 @@ pub async fn prepare(
         .await
         .map_err(|error| eyre!("{error:#}"))?;
     let java = java_for(engine, server, &command).await?;
-    Ok(launch(paths, server, java, command))
+    Ok(launch(server, java, command, warnings(&dir, server.port)))
 }
 
 /// What the server runs: `java`, Core's flags, then the engine's arguments, in the engine's
 /// folder.
 fn launch(
-    paths: &Paths,
     server: &ServerRow,
     java: PathBuf,
     command: ServerCommand,
+    warnings: Vec<String>,
 ) -> Launch {
     Launch {
+        id: server.id.clone(),
         java,
-        args: args(paths, server, command.args),
+        args: args(server, command.args),
         dir: command.cwd,
         memory_limit_mb: memory_limit(server.memory_mb),
+        never_listen: BTreeSet::new(),
+        warnings,
     }
 }
 
-/// The arguments after `java`: the heap, the server's JVM flags (or the tuned ones), the
-/// temporary folder and home, then `server_args`, which the loader starts from.
-pub fn args(
-    paths: &Paths,
-    server: &ServerRow,
-    server_args: Vec<String>,
-) -> Vec<String> {
-    let dir = paths.server(&server.id);
+/// What will not work once the server in `dir` runs, for its console.
+fn warnings(dir: &Path, port: i64) -> Vec<String> {
+    let mut warnings = Vec::new();
+    for (name, folder) in worlds_elsewhere(dir) {
+        warnings.push(format!(
+            "The folder {name} is really {}. A server can only use files in its own folder, so it cannot open that world. Move the world into the server's folder.",
+            folder.display()
+        ));
+    }
+    #[cfg(windows)]
+    if u16::try_from(port).is_ok_and(|port| !super::here::is_free(port)) {
+        warnings.push(format!(
+            "Another program uses 127.0.0.1:{port}, so nobody on this computer can join until it ends. Others can."
+        ));
+    }
+    #[cfg(not(windows))]
+    let _ = port;
+    warnings
+}
+
+/// The worlds of the server in `dir` that are a link to somewhere else, such as a bigger disk, and
+/// where they are.
+fn worlds_elsewhere(dir: &Path) -> Vec<(String, PathBuf)> {
+    let level = super::properties::read(dir)
+        .ok()
+        .and_then(|mut properties| properties.remove("level-name"))
+        .filter(|level| !level.trim().is_empty())
+        .unwrap_or_else(|| "world".to_owned());
+    let Ok(own) = dunce::canonicalize(dir) else {
+        return Vec::new();
+    };
+    ["", "_nether", "_the_end"]
+        .into_iter()
+        .filter_map(|dimension| {
+            let name = format!("{level}{dimension}");
+            let folder = dunce::canonicalize(dir.join(&name)).ok()?;
+            (!folder.starts_with(&own)).then_some((name, folder))
+        })
+        .collect()
+}
+
+/// The arguments after `java`: the heap, the server's JVM flags (or the tuned ones), then
+/// `server_args`, which the loader starts from.
+pub fn args(server: &ServerRow, server_args: Vec<String>) -> Vec<String> {
     let mut args = super::memory::jvm(server.memory_mb);
     if let Some(flags) = &server.jvm_flags {
         super::memory::use_flags(&mut args, flags.clone());
     }
-    args.extend([
-        format!("-Djava.io.tmpdir={}", dir.join("tmp").display()),
-        // `amberite-servers` has no home folder.
-        format!("-Duser.home={}", dir.display()),
-    ]);
     args.extend(server_args);
     args
 }
@@ -141,14 +175,16 @@ pub fn invocation(args: &[String]) -> String {
         .join(" ")
 }
 
-/// The job object's cap on Windows: the heap, plus room for what Java keeps outside it.
+/// The most memory it gets on Windows: the heap, plus room for what Java keeps outside it.
 pub fn memory_limit(heap_mb: i64) -> u64 {
     let heap = heap_mb.max(0) as u64;
     heap + (heap / 2).max(1024)
 }
 
 /// Set `server-port` in `server.properties`, and `server-ip` for a local-only Core so Minecraft
-/// listens on loopback too. Every other line stays, otherwise the owner's `server-ip` included.
+/// listens on loopback too. Every other line stays, otherwise the owner's `server-ip` included. On
+/// Windows 127.0.0.1 is where Core listens for the server, so there Minecraft gets another address of
+/// this computer (see `here`).
 fn set_address(
     dir: &Path,
     port: i64,
@@ -160,6 +196,17 @@ fn set_address(
         Err(error) if error.kind() == io::ErrorKind::NotFound => String::new(),
         Err(error) => return Err(error),
     };
+    #[cfg(windows)]
+    let local_only = {
+        let owners = super::properties::values(&text)
+            .remove("server-ip")
+            .and_then(|ip| ip.trim().parse().ok());
+        local_only.or(owners).filter(|ip| {
+            local_only.is_some()
+                || *ip == IpAddr::V4(std::net::Ipv4Addr::LOCALHOST)
+        })
+    }
+    .map(|_| IpAddr::V4(super::here::MINECRAFT));
     let ours = |key: &str| {
         key == "server-port" || (key == "server-ip" && local_only.is_some())
     };
@@ -281,9 +328,20 @@ mod tests {
         );
         set_address(dir.path(), 25570, Some(Ipv4Addr::LOCALHOST.into()))
             .unwrap();
+        let ip = if cfg!(windows) {
+            "127.0.0.2"
+        } else {
+            "127.0.0.1"
+        };
+        let local = format!("motd=Hi\nserver-port=25570\nserver-ip={ip}\n");
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), local);
+        // As an owner can write it on a Core for everybody.
+        let owners = "motd=Hi\nserver-ip=127.0.0.1\nserver-port=25570\n";
+        std::fs::write(&path, owners).unwrap();
+        set_address(dir.path(), 25570, None).unwrap();
         assert_eq!(
             std::fs::read_to_string(&path).unwrap(),
-            "motd=Hi\nserver-port=25570\nserver-ip=127.0.0.1\n"
+            if cfg!(windows) { &local } else { owners }
         );
     }
 
@@ -356,7 +414,6 @@ mod tests {
 
     #[test]
     fn a_server_runs_the_engines_command_after_cores_flags() {
-        let paths = Paths::new("data");
         let server = ServerRow {
             id: "a".into(),
             name: "A".into(),
@@ -367,15 +424,9 @@ mod tests {
             java_path: None,
             java_version: None,
         };
-        let dir = paths.server("a");
         let core_flags = |flags: &[&str]| {
             let mut args = vec!["-Xms512M".to_owned(), "-Xmx2048M".to_owned()];
             args.extend(flags.iter().map(|flag| (*flag).to_owned()));
-            args.push(format!(
-                "-Djava.io.tmpdir={}",
-                dir.join("tmp").display()
-            ));
-            args.push(format!("-Duser.home={}", dir.display()));
             args
         };
         let vanilla = ["-jar", "/meta/versions/1.21.1/server.jar", "--nogui"];
@@ -398,8 +449,12 @@ mod tests {
                 jvm_flags: flags.clone(),
                 ..server.clone()
             };
-            let launch =
-                launch(&paths, &server, command.java.clone(), command.clone());
+            let launch = launch(
+                &server,
+                command.java.clone(),
+                command.clone(),
+                Vec::new(),
+            );
             let mut expected = match flags {
                 Some(_) => core_flags(&["-XX:+UseZGC"]),
                 None => core_flags(&super::super::memory::TUNED_FLAGS),
@@ -409,6 +464,28 @@ mod tests {
             assert_eq!(launch.args, expected);
             assert_eq!(launch.dir, command.cwd);
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_world_on_another_disk_is_named() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dunce::canonicalize(dir.path()).unwrap();
+        let [server, disk] = ["server", "disk"].map(|name| root.join(name));
+        for folder in [&server.join("moved"), &server.join("games"), &disk] {
+            std::fs::create_dir_all(folder).unwrap();
+        }
+        std::fs::write(server.join("server.properties"), "level-name=games\n")
+            .unwrap();
+        let link = |to: &Path, name: &str| {
+            std::os::unix::fs::symlink(to, server.join(name)).unwrap();
+        };
+        link(&server.join("moved"), "games_nether");
+        link(&disk, "games_the_end");
+        assert_eq!(
+            worlds_elsewhere(&server),
+            [("games_the_end".to_owned(), disk)]
+        );
     }
 
     #[test]

@@ -178,6 +178,7 @@ pub async fn serve(stop: impl Future<Output = ()>) -> Result<Exit> {
         paths.clone(),
         db.clone(),
         Arc::clone(&engine),
+        config.port,
         config.local_only(),
     )
     .await?;

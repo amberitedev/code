@@ -568,7 +568,8 @@ impl Server {
     /// Brings a player who connected to your program to a server in a [`sandbox`](Start::sandbox),
     /// which nobody on the same computer can connect to, except from another sandbox. Turn off the
     /// delay of a TCP connection first. It goes on until one of them ends it, or until you drop this.
-    /// [`RemoteError::Full`] when there are too many already, in all or from one address.
+    /// [`RemoteError::Full`] when there are too many already, in all or from one address that is not
+    /// of this computer.
     ///
     /// `minecraft` is a 127.x.y.z where Minecraft listens. When it listens on every address, and your
     /// program on 127.0.0.1 with the same port, that is 127.0.0.2: 127.0.0.1 would lead back to you.
@@ -585,7 +586,8 @@ impl Server {
         key: &[u8],
     ) -> Result<(), RemoteError> {
         let from = made_up(key, real);
-        let _place = Place::take(&self.here, from).ok_or(RemoteError::Full)?;
+        let _place =
+            Place::take(&self.here, real, from).ok_or(RemoteError::Full)?;
         self.relay(minecraft).await?.tcp(player, from).await
     }
 

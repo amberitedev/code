@@ -100,11 +100,7 @@ impl Core {
                         jvm_flags: None,
                         ..row.clone()
                     };
-                    launch::invocation(&launch::args(
-                        self.servers.paths(),
-                        &tuned,
-                        command.args,
-                    ))
+                    launch::invocation(&launch::args(&tuned, command.args))
                 });
         Ok(Startup {
             java_version,

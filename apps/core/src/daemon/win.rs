@@ -5,9 +5,7 @@
 use std::{ffi::OsStr, io, os::windows::ffi::OsStrExt, path::Path, ptr};
 
 use windows_sys::Win32::{
-    Foundation::{
-        CloseHandle, ERROR_CANCELLED, HANDLE, LocalFree,
-    },
+    Foundation::{CloseHandle, ERROR_CANCELLED, HANDLE, LocalFree},
     Security::{
         Authorization::{
             ConvertSidToStringSidW,
@@ -16,10 +14,8 @@ use windows_sys::Win32::{
         },
         DACL_SECURITY_INFORMATION, GetSecurityDescriptorDacl,
         GetTokenInformation, LookupAccountNameW,
-        PROTECTED_DACL_SECURITY_INFORMATION,
-        PSECURITY_DESCRIPTOR, PSID, SECURITY_ATTRIBUTES,
-        TOKEN_QUERY, TOKEN_USER,
-        TokenUser,
+        PROTECTED_DACL_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, PSID,
+        SECURITY_ATTRIBUTES, TOKEN_QUERY, TOKEN_USER, TokenUser,
     },
     System::{
         Console::{STD_ERROR_HANDLE, STD_OUTPUT_HANDLE, SetStdHandle},

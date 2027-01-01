@@ -179,6 +179,18 @@ const PERSISTENT_ENVIRONMENT: &[(&str, &str)] = &[
 /// to play for.
 const MAX_LAUNCHER_JAR_AGE: Duration = Duration::from_secs(7 * 24 * 60 * 60);
 
+/// Every folder that the Java in `home` needs to read. Some installations have links to folders
+/// elsewhere, such as Arch for `conf`, `legal` and `man`.
+pub fn java_folders(home: &Path) -> Vec<PathBuf> {
+    let linked = [
+        "bin", "conf", "demo", "include", "jmods", "legal", "lib", "man",
+    ]
+    .into_iter()
+    .filter_map(|folder| home.join(folder).canonicalize().ok())
+    .filter(|folder| !folder.starts_with(home));
+    std::iter::once(home.to_owned()).chain(linked).collect()
+}
+
 pub async fn setup_minecraft_command(
     minecraft: MinecraftCommand,
 ) -> Result<SandboxCommand> {
@@ -212,23 +224,9 @@ pub async fn setup_minecraft_command(
 
     let skins_path = minecraft.assets_path.join("skins");
     let mut classpath = minecraft.classpath;
-    let mut shared_read_only_paths = vec![
-        minecraft.jre_path.clone(),
-        minecraft.natives_path.clone(),
-        minecraft.assets_path,
-    ];
-
-    // Some java installations will contain symlinks to external folders (e.g. arch symlinks conf, legal and man)
-    for folder in [
-        "bin", "conf", "demo", "include", "jmods", "legal", "lib", "man",
-    ] {
-        let real_dir = minecraft.jre_path.join(folder).canonicalize();
-        if let Ok(real_dir) = real_dir
-            && !real_dir.starts_with(&minecraft.jre_path)
-        {
-            shared_read_only_paths.push(real_dir);
-        }
-    }
+    let mut shared_read_only_paths = java_folders(&minecraft.jre_path);
+    shared_read_only_paths
+        .extend([minecraft.natives_path.clone(), minecraft.assets_path]);
 
     shared_read_only_paths.extend(classpath.clone());
 

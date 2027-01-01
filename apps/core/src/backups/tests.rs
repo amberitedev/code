@@ -649,9 +649,7 @@ async fn files_are_listed_after_the_save_so_what_it_wrote_is_kept() {
         std::fs::write(&flushed, "flushed").unwrap();
         Ok(None)
     };
-    copy(folder, &destination, |_| {}, save)
-        .await
-        .unwrap();
+    copy(folder, &destination, |_| {}, save).await.unwrap();
     assert!(entries(&destination).contains(&"world/region/r.1.0.mca".into()));
 }
 
@@ -684,13 +682,8 @@ async fn a_copy_that_may_not_be_on_disk_fails_and_leaves_nothing() {
     // Files can be made in it, but it cannot be opened to sync it.
     std::fs::set_permissions(&backups, std::fs::Permissions::from_mode(0o300))
         .unwrap();
-    let result = copy(
-        folder,
-        &backups.join("x.zip"),
-        |_| {},
-        async { Ok(None) },
-    )
-    .await;
+    let result =
+        copy(folder, &backups.join("x.zip"), |_| {}, async { Ok(None) }).await;
     std::fs::set_permissions(&backups, std::fs::Permissions::from_mode(0o700))
         .unwrap();
     assert!(matches!(result, Err(Error::Io(_))));
