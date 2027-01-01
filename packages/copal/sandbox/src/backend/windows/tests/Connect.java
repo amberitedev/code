@@ -21,9 +21,12 @@ import java.util.List;
 /**
  * Says which pipe its agent opens first. Then, for each line it gets, says {@code SAY} to each address
  * it is given, several at once, and what comes back until the end. The addresses are those of the line,
- * or its arguments when that is empty. {@code itself} is a server of its own, {@code udp/} uses UDP, and {@code again/} asks from a second Java with the same options.
+ * or its arguments when that is empty. {@code itself} is a server of its own, {@code udp/} uses UDP, and
+ * {@code again/} asks from a second Java with the same options.
  */
 public class Connect {
+    private static final int TIMEOUT_MILLIS = 5000;
+
     public static void main(String[] args) throws Exception {
         System.out.println("result:" + System.getProperty("modrinth.sandboxagent.relay.pipe"));
         BufferedReader lines = new BufferedReader(new InputStreamReader(System.in));
@@ -52,6 +55,9 @@ public class Connect {
         }
         if (address.startsWith("nio/")) {
             return connectLikeMinecraft(address.substring(4));
+        }
+        if (address.equals("udp/itself")) {
+            return talkToItself();
         }
         if (address.startsWith("udp/")) {
             return talkWithoutTcp(address.substring(4));
@@ -85,14 +91,34 @@ public class Connect {
         }
     }
 
+    private static String talkToItself() {
+        try (DatagramSocket server = new DatagramSocket(0, InetAddress.getByName("127.0.0.1"))) {
+            new Thread(() -> {
+                DatagramPacket packet = new DatagramPacket(new byte[100], 100);
+                try {
+                    while (true) {
+                        server.receive(packet);
+                        server.send(packet);
+                    }
+                } catch (IOException e) {
+                    // Closed, when all is said
+                }
+            }).start();
+            return talkWithoutTcp("127.0.0.1:" + server.getLocalPort());
+        } catch (IOException e) {
+            return e.getClass().getSimpleName();
+        }
+    }
+
     /** What each way to use UDP hears, or only the error when it is the same for all. */
     private static String talkWithoutTcp(String address) {
         String[] parts = address.split(":");
         InetSocketAddress to = new InetSocketAddress(parts[0], Integer.parseInt(parts[1]));
         byte[] hello = System.getenv("SAY").getBytes();
         StringBuilder heard = new StringBuilder();
-        try (DatagramSocket socket = new DatagramSocket(); DatagramChannel channel = DatagramChannel.open()) {
-            socket.setSoTimeout(2000);
+        try (DatagramSocket socket = new DatagramSocket(); DatagramChannel channel = DatagramChannel.open();
+                Selector selector = Selector.open()) {
+            socket.setSoTimeout(TIMEOUT_MILLIS);
             for (boolean isConnected : new boolean[] {false, true}) {
                 if (isConnected) {
                     socket.connect(to);
@@ -103,7 +129,10 @@ public class Connect {
                 heard.append(new String(answer.getData(), 0, answer.getLength()));
                 heard.append(to.equals(answer.getSocketAddress()) ? " " : " from " + answer.getSocketAddress());
             }
+            channel.configureBlocking(false);
+            channel.register(selector, SelectionKey.OP_READ);
             channel.send(ByteBuffer.wrap(hello), to);
+            selector.select(TIMEOUT_MILLIS);
             ByteBuffer answer = ByteBuffer.allocate(100);
             heard.append(to.equals(channel.receive(answer)) ? "" : "from another ");
             return heard.append(new String(answer.array(), 0, answer.position())).toString();
@@ -136,7 +165,7 @@ public class Connect {
             channel.configureBlocking(false);
             channel.connect(to);
             channel.register(selector, SelectionKey.OP_CONNECT);
-            selector.select(5000);
+            selector.select(TIMEOUT_MILLIS);
             return channel.finishConnect() && to.equals(channel.getRemoteAddress()) ? "connected" : "not yet";
         } catch (IOException e) {
             return e.getClass().getSimpleName();

@@ -573,6 +573,7 @@ async fn java_reaches_this_computer_for_as_long_as_the_sandbox_runs() {
         &format!("again/{program}"),
         &format!("udp/{udp}"),
         &format!("udp/{nobody}"),
+        "udp/itself",
         &nobody.to_string(),
         &format!("nio/{nobody}"),
         "itself",
@@ -585,6 +586,7 @@ async fn java_reaches_this_computer_for_as_long_as_the_sandbox_runs() {
         &heard,
         "hello hello hello",
         "SocketTimeoutException",
+        "hello hello hello",
         "ConnectException",
         "ConnectException",
         "itself!",
@@ -616,11 +618,15 @@ async fn java_never_reaches_a_closed_program() {
     // Only now, like a launcher that starts again during a game.
     for _ in 0..2 {
         let address = local_program("launcher").await.to_string();
-        let udp = format!("udp/{}", local_udp_program());
+        let program = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let udp = format!("udp/{}", program.local_addr().unwrap());
         assert_eq!(
             java.ask([&address, &udp]),
             ["ConnectException", "SocketTimeoutException"]
         );
+        program.set_nonblocking(true).unwrap();
+        let heard = program.recv_from(&mut [0; 100]).unwrap_err();
+        assert_eq!(heard.kind(), std::io::ErrorKind::WouldBlock);
         java.child = None;
     }
     assert_eq!(java.ask(["itself"]), ["itself!"]);

@@ -8,7 +8,7 @@
 
 use std::{
     ffi::{OsStr, OsString, c_void},
-    io::{self, BufRead, Write},
+    io::{self, BufRead, ErrorKind, Write},
     net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr},
     os::windows::{
         io::{AsRawHandle, OwnedHandle},
@@ -16,7 +16,7 @@ use std::{
     },
     path::{Path, PathBuf},
     process::{ChildStdin, Stdio},
-    sync::{Arc, Mutex},
+    sync::Arc,
     time::{Duration, UNIX_EPOCH},
 };
 
@@ -25,7 +25,7 @@ use serde::{Deserialize, Serialize};
 use tokio::{
     io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt},
     net::{TcpStream, UdpSocket},
-    sync::Semaphore,
+    sync::{Notify, Semaphore},
     time::Instant,
 };
 use windows::{
@@ -63,7 +63,8 @@ use crate::helper::MakeHelper;
 
 pub(super) const HELPER: &str = "localhost";
 
-/// More than any game has at once, and few enough to never use up what one process can open.
+/// Of each protocol. More than any game has at once, and few enough to never use up what one process
+/// can open.
 const MAX_CONNECTIONS: usize = 256;
 /// Something listens there, so it only takes long when that is stuck.
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(2);
@@ -75,7 +76,6 @@ const ITSELF: IpAddr = IpAddr::V4(Ipv4Addr::new(127, 0, 0, 2));
 const DECIDE_AGAIN: Duration = Duration::from_secs(1);
 /// Longer than anything waits that still uses its socket, such as voice chat.
 const QUIET: Duration = Duration::from_secs(60);
-const AFTER_AN_ERROR: Duration = Duration::from_millis(20);
 const LARGEST_PACKET: usize = u16::MAX as usize;
 
 // What the agent asks for.
@@ -198,7 +198,8 @@ pub(super) fn run_helper() -> Result<()> {
             target: Target::ThisComputer(Arc::new(ThisComputer {
                 run: setup.run,
                 closed_programs: setup.closed_programs,
-                connections: Semaphore::new(MAX_CONNECTIONS),
+                tcp: Semaphore::new(MAX_CONNECTIONS),
+                udp: Semaphore::new(MAX_CONNECTIONS),
             })),
         };
         let ended = tokio::task::spawn_blocking(|| -> Result<()> {
@@ -224,7 +225,9 @@ pub(super) struct ThisComputer {
     /// The capability of this one sandbox.
     run: String,
     closed_programs: Vec<PathBuf>,
-    connections: Semaphore,
+    tcp: Semaphore,
+    /// Its own, because nothing says when Java is done with one.
+    udp: Semaphore,
 }
 
 impl ThisComputer {
@@ -243,7 +246,11 @@ impl ThisComputer {
             write_ip(&mut sandbox, ip).await?;
             return sandbox.flush().await;
         }
-        let permit = self.connections.try_acquire().ok();
+        let connections = match protocol {
+            Protocol::Tcp => &self.tcp,
+            Protocol::Udp => &self.udp,
+        };
+        let permit = connections.try_acquire().ok();
         if protocol == Protocol::Udp && permit.is_some() {
             return self.carry_packets(asked, decision, sandbox).await;
         }
@@ -288,18 +295,14 @@ impl ThisComputer {
         sandbox.flush().await?;
 
         let (mut from_sandbox, mut to_sandbox) = tokio::io::split(sandbox);
-        let last = Mutex::new(Instant::now());
-        let last_packet = || *last.lock().expect("nothing panics with it");
-        let is_used = || {
-            *last.lock().expect("nothing panics with it") = Instant::now();
-        };
+        let used = Notify::new();
         let send = async {
             let mut packet = vec![0; LARGEST_PACKET];
             let mut decided = Instant::now();
             loop {
                 let length = usize::from(from_sandbox.read_u16().await?);
                 from_sandbox.read_exact(&mut packet[..length]).await?;
-                is_used();
+                used.notify_one();
                 if decided.elapsed() > DECIDE_AGAIN {
                     decision = self.decide(Protocol::Udp, asked)?;
                     decided = Instant::now();
@@ -318,21 +321,22 @@ impl ThisComputer {
         let answer = async {
             let mut packet = vec![0; 2 + LARGEST_PACKET];
             loop {
-                let Ok(length) = program.recv(&mut packet[2..]).await else {
-                    // Nobody listens there right now.
-                    tokio::time::sleep(AFTER_AN_ERROR).await;
-                    continue;
+                let length = match program.recv(&mut packet[2..]).await {
+                    Ok(length) => length,
+                    // Nobody listened there for one of the packets.
+                    Err(err) if err.kind() == ErrorKind::ConnectionReset => {
+                        continue;
+                    }
+                    Err(err) => break Err(err),
                 };
-                is_used();
+                used.notify_one();
                 packet[..2].copy_from_slice(&(length as u16).to_be_bytes());
                 to_sandbox.write_all(&packet[..2 + length]).await?;
                 to_sandbox.flush().await?;
             }
         };
         let quiet = async {
-            while last_packet().elapsed() < QUIET {
-                tokio::time::sleep_until(last_packet() + QUIET).await;
-            }
+            while tokio::time::timeout(QUIET, used.notified()).await.is_ok() {}
         };
         tokio::select! {
             ended = send => ended,
@@ -346,20 +350,12 @@ impl ThisComputer {
         protocol: Protocol,
         asked: SocketAddr,
     ) -> io::Result<Decision> {
-        let listeners = listeners(protocol)?;
-        let decide = |asked| {
-            decide(asked, &listeners, is_ours, |process| self.owner(process))
+        let decide = match protocol {
+            Protocol::Tcp => decide,
+            Protocol::Udp => decide_udp,
         };
-        Ok(match (protocol, decide(asked)) {
-            // What `carry_packets` sends to.
-            (Protocol::Udp, Decision::Carry(to)) if to != here(asked) => {
-                match decide(here(asked)) {
-                    carry @ Decision::Carry(_) => carry,
-                    _ => Decision::Refused,
-                }
-            }
-            (_, decision) => decision,
-        })
+        let owner = |process| self.owner(process);
+        Ok(decide(asked, &listeners(protocol)?, &is_ours, &owner))
     }
 
     fn owner(&self, process: u32) -> Owner {
@@ -418,8 +414,8 @@ struct Listener {
 fn decide(
     asked: SocketAddr,
     listeners: &[Listener],
-    is_ours: impl Fn(IpAddr) -> bool,
-    owner: impl Fn(u32) -> Owner,
+    is_ours: &dyn Fn(IpAddr) -> bool,
+    owner: &dyn Fn(u32) -> Owner,
 ) -> Decision {
     let ip = asked.ip().to_canonical();
     // No address of a program, and every listener would fit it.
@@ -457,6 +453,26 @@ fn decide(
         Decision::Refused
     } else {
         Decision::Carry(SocketAddr::new(ip, asked.port()))
+    }
+}
+
+/// For UDP, which is carried to [`here`] instead. So only to a program that listens there as well.
+fn decide_udp(
+    asked: SocketAddr,
+    listeners: &[Listener],
+    is_ours: &dyn Fn(IpAddr) -> bool,
+    owner: &dyn Fn(u32) -> Owner,
+) -> Decision {
+    match decide(asked, listeners, is_ours, owner) {
+        Decision::Carry(to) if to != here(asked) => {
+            // Another program could be the one that listens here.
+            let is_only_there = listeners.iter().any(|it| it.address == to);
+            match decide(here(asked), listeners, is_ours, owner) {
+                carry @ Decision::Carry(_) if !is_only_there => carry,
+                _ => Decision::Refused,
+            }
+        }
+        decision => decision,
     }
 }
 
@@ -586,7 +602,9 @@ fn listeners(protocol: Protocol) -> io::Result<Vec<Listener>> {
     let v4 = |ip: u32, port, process| {
         at(Ipv4Addr::from(ip.to_ne_bytes()).into(), port, process)
     };
-    let v6 = |ip: [u8; 16], port, process| at(ip.into(), port, process);
+    let v6 = |ip: [u8; 16], port, process| {
+        at(IpAddr::from(ip).to_canonical(), port, process)
+    };
     let (four, six) = (get(AF_INET)?, get(AF_INET6)?);
     // SAFETY: Windows filled the tables with these rows.
     Ok(unsafe {
@@ -688,6 +706,14 @@ mod tests {
     const LAN: &str = "192.168.1.5:80";
 
     fn asked(to: &str, listeners: &[(&str, Owner)]) -> Decision {
+        asked_over(Protocol::Tcp, to, listeners)
+    }
+
+    fn asked_over(
+        protocol: Protocol,
+        to: &str,
+        listeners: &[(&str, Owner)],
+    ) -> Decision {
         let all = listeners
             .iter()
             .enumerate()
@@ -696,11 +722,15 @@ mod tests {
                 process: at as u32,
             })
             .collect::<Vec<_>>();
+        let decide = match protocol {
+            Protocol::Tcp => decide,
+            Protocol::Udp => decide_udp,
+        };
         decide(
             to.parse().unwrap(),
             &all,
-            |ip| ip.to_string() == "192.168.1.5",
-            |process| listeners[process as usize].1,
+            &|ip| ip.to_string() == "192.168.1.5",
+            &|process| listeners[process as usize].1,
         )
     }
 
@@ -774,6 +804,76 @@ mod tests {
             asked("127.0.0.1:80", &[("127.0.0.1:80", Owner::Sandbox)]),
             itself("127.0.0.1")
         );
+    }
+
+    #[test]
+    fn packets_go_to_no_other_program_than_asked_for() {
+        use Owner::{Closed, Other};
+        let here = "127.0.0.1:80";
+        let asked =
+            |to, listeners: &[_]| asked_over(Protocol::Udp, to, listeners);
+        assert_eq!(asked(here, &[(here, Other)]), carried(here));
+        assert_eq!(asked(LAN, &[("0.0.0.0:80", Other)]), carried(here));
+        for listeners in [
+            &[(LAN, Other)][..],
+            &[(LAN, Other), (here, Other)],
+            &[(LAN, Other), ("0.0.0.0:80", Other)],
+            &[("0.0.0.0:80", Other), (here, Closed)],
+        ] {
+            assert_eq!(asked(LAN, listeners), Decision::Refused);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_packet_goes_to_who_listens_by_now() {
+        let ourselves = full_path(&std::env::current_exe().unwrap());
+        for closed_programs in [Vec::new(), vec![ourselves]] {
+            let is_closed = !closed_programs.is_empty();
+            let computer = ThisComputer {
+                run: "S-1-15-3-1".to_owned(),
+                closed_programs,
+                tcp: Semaphore::new(1),
+                udp: Semaphore::new(1),
+            };
+            let address = {
+                let free = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+                free.local_addr().unwrap()
+            };
+            let (mut java, sandbox) = tokio::io::duplex(2 * LARGEST_PACKET);
+            let talk = async {
+                java.write_all(&[UDP, 4, 127, 0, 0, 1]).await?;
+                java.write_u16(address.port()).await?;
+                assert_eq!(java.read_u8().await?, CARRIED);
+
+                let program = UdpSocket::bind(address).await?;
+                tokio::time::sleep(DECIDE_AGAIN * 2).await;
+                // The smallest and the largest there are.
+                for length in [0, 65507] {
+                    let sent = vec![7; length];
+                    java.write_u16(length as u16).await?;
+                    java.write_all(&sent).await?;
+                    let mut packet = vec![0; LARGEST_PACKET];
+                    if is_closed {
+                        let wait = Duration::from_millis(500);
+                        let heard = program.recv_from(&mut packet);
+                        let heard = tokio::time::timeout(wait, heard).await;
+                        assert!(heard.is_err());
+                        continue;
+                    }
+                    let (heard, from) = program.recv_from(&mut packet).await?;
+                    assert!(packet[..heard] == sent);
+                    program.send_to(&sent, from).await?;
+                    assert_eq!(usize::from(java.read_u16().await?), length);
+                    java.read_exact(&mut packet[..length]).await?;
+                    assert!(packet[..length] == sent);
+                }
+                io::Result::Ok(())
+            };
+            tokio::select! {
+                ended = computer.answer(sandbox) => panic!("{ended:?}"),
+                talked = talk => talked.unwrap(),
+            }
+        }
     }
 
     #[test]
