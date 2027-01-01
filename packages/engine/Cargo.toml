@@ -121,7 +121,7 @@ windows = { workspace = true, features = ["Win32_Foundation", "Win32_Storage_Fil
 
 [features]
 # `install::stub`, for the App's and Core's tests.
-testing = ["tokio/rt"]
+testing = ["instances/crash-test", "tokio/rt"]
 
 [lints]
 workspace = true
