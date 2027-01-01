@@ -31,8 +31,11 @@ const ICON: &str = "icon.png";
 /// The index is small; a pack claiming a larger one is refused.
 const MAX_INDEX: u64 = 32 * 1024 * 1024;
 
+/// Whether paths that differ only in case are one file, as they are on most disks of this system.
+pub(super) const IGNORES_CASE: bool = cfg!(any(windows, target_os = "macos"));
+
 /// What both of a pack's kinds of link place. An update can turn one into the other.
-const PLACED: [ContentSourceKind; 2] = [
+pub(super) const PLACED: [ContentSourceKind; 2] = [
     ContentSourceKind::ModrinthModpack,
     ContentSourceKind::ImportedModpack,
 ];
@@ -64,7 +67,7 @@ pub(crate) enum PackError {
     )]
     Path(String),
     #[error(
-        "This modpack cannot be installed: it uses \"{0}\" both as a file and as a folder."
+        "This cannot be installed: it uses \"{0}\" both as a file and as a folder."
     )]
     FileAndFolder(String),
     #[error("This modpack does not say where to download \"{0}\".")]
@@ -94,7 +97,7 @@ pub(crate) async fn wanted(
         pack: file.sha512.parse()?,
         by,
         brings_icon: description.icon.is_none(),
-        ignores_case: cfg!(any(windows, target_os = "macos")),
+        ignores_case: IGNORES_CASE,
     };
     let path = file.path().to_owned();
     let Contents { index, mut files } =
@@ -147,10 +150,7 @@ impl Reading {
             return Err(ArchiveError::TooMany(LIMITS.max_entries).into());
         }
         let index = read_index(&mut archive)?;
-        let mut files = Files {
-            by_folded: BTreeMap::new(),
-            ignores_case: self.ignores_case,
-        };
+        let mut files = Files::new(self.ignores_case);
         for file in &index.files {
             if is_for_players(file) {
                 let path = path_in_instance(file.path.as_str())?;
@@ -330,15 +330,27 @@ fn is_for_players(file: &PackFile) -> bool {
         != Some(&SideSupport::Unsupported)
 }
 
-/// A pack's files. Two spellings of a path are one file where the file system ignores case, and
-/// the one that was added last stays.
-struct Files {
+/// The files of a pack or a share. Two spellings of a path are one file where the file system
+/// ignores case, and the one that was added last stays.
+pub(super) struct Files {
     by_folded: BTreeMap<String, (String, WantedFile)>,
     ignores_case: bool,
 }
 
 impl Files {
-    fn add(&mut self, path: &str, mut file: WantedFile) {
+    pub(super) fn new(ignores_case: bool) -> Self {
+        Self {
+            by_folded: BTreeMap::new(),
+            ignores_case,
+        }
+    }
+
+    pub(super) fn has(&self, path: &str) -> bool {
+        self.by_folded.contains_key(&fold(path, self.ignores_case))
+    }
+
+    /// Adds the file at `path`. Content whose name says it is turned off is wanted off.
+    pub(super) fn add(&mut self, path: &str, mut file: WantedFile) {
         let mut path = path;
         if is_managed_content_path(path) {
             let on = path.trim_end_matches(".disabled");
@@ -351,7 +363,9 @@ impl Files {
             .insert(fold(path, self.ignores_case), (path.to_owned(), file));
     }
 
-    fn checked(self) -> Result<BTreeMap<String, WantedFile>, PackError> {
+    pub(super) fn checked(
+        self,
+    ) -> Result<BTreeMap<String, WantedFile>, PackError> {
         for folded in self.by_folded.keys() {
             for (end, _) in folded.match_indices('/') {
                 if let Some((path, _)) = self.by_folded.get(&folded[..end]) {
@@ -386,6 +400,26 @@ fn versions(
     })
 }
 
+/// The version `wanted` of a loader for `game_version`, or its stable one when that does not exist.
+pub(super) async fn loader_version(
+    state: &Engine,
+    game_version: &str,
+    loader: ModLoader,
+    wanted: &str,
+    side: Side,
+) -> crate::Result<Option<String>> {
+    for version in [wanted, "stable"] {
+        let picked = state
+            .games
+            .loader(game_version, loader, Some(version), side)
+            .await?;
+        if let Some(picked) = picked {
+            return Ok(Some(picked.id));
+        }
+    }
+    Ok(None)
+}
+
 async fn details(
     state: &Engine,
     index: &PackFormat,
@@ -393,25 +427,19 @@ async fn details(
 ) -> crate::Result<EditInstance> {
     let (game_version, loader, wanted) = versions(&index.dependencies)?;
     let loader_version = match wanted {
-        Some(version) => {
-            let pick = |version| {
-                state.games.loader(
-                    game_version,
-                    loader,
-                    Some(version),
-                    Side::Client,
-                )
-            };
-            let picked = match pick(version).await? {
-                Some(picked) => picked,
-                None => pick("stable").await?.ok_or_else(|| {
-                    PackError::NoLoader {
-                        loader,
-                        game_version: game_version.to_owned(),
-                    }
-                })?,
-            };
-            Some(picked.id)
+        Some(wanted) => {
+            let found = loader_version(
+                state,
+                game_version,
+                loader,
+                wanted,
+                Side::Client,
+            )
+            .await?;
+            Some(found.ok_or_else(|| PackError::NoLoader {
+                loader,
+                game_version: game_version.to_owned(),
+            })?)
         }
         None => None,
     };
