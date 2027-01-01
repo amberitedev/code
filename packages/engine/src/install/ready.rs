@@ -53,6 +53,8 @@ pub(crate) enum ReadyError {
     },
     #[error("{0} is no longer in the instance, and there is nowhere to get it")]
     Gone(String),
+    #[error("the saved copy of {0} is damaged")]
+    Damaged(String),
     #[error("the modpack's file is missing or damaged")]
     NoPack(Sha512),
     #[error("the modpack has no {0}")]
@@ -485,6 +487,13 @@ impl Downloads<'_> {
         // The library checks only the SHA-512, and everything after this goes by the SHA-1.
         let (_, sha1) = sha1_file_async(stored.path()).await?;
         if !sha1.eq_ignore_ascii_case(&file.sha1) {
+            if let Source::Shared(shared) = &file.from
+                && shared.local.is_some()
+            {
+                return Err(
+                    ReadyError::Damaged(shared.file_name.clone()).into()
+                );
+            }
             bail!(ErrorKind::HashError(file.sha1.clone(), sha1));
         }
         let held = [stored.sha512.clone()];
@@ -1097,6 +1106,20 @@ mod tests {
             Some(ReadyError::NoRoom { .. })
         ));
         assert!(site.asked().is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_damaged_saved_copy_is_named() {
+        let pc = Pc::new(false).await;
+        let plan = plan([("config/a.toml", pc.saved("saved"))]);
+        std::fs::write(pc.dir.path().join("saved"), "other").unwrap();
+        for _ in 0..2 {
+            let error = pc.get(&plan).await.unwrap_err();
+            assert!(matches!(
+                error.downcast_ref(),
+                Some(ReadyError::Damaged(name)) if name == "saved"
+            ));
+        }
     }
 
     #[tokio::test]
