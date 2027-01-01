@@ -45,7 +45,12 @@ impl Games {
         };
         let reason = match &self.sandbox_env {
             Ok(env) => {
-                let runner = runner(env.clone());
+                let mut runner = runner(env.clone());
+                // `javaw.exe` shows an error in a window, and waits until somebody closes it.
+                let console = java.with_file_name("java.exe");
+                if cfg!(windows) && console.is_file() {
+                    runner.java = console;
+                }
                 match runner.check().await {
                     Ok(()) => return Ok(runner),
                     Err(error) => format!("{error:#}"),
