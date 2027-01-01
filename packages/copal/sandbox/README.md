@@ -93,7 +93,7 @@ The backends only translate the rules. Each one names every rule, so a new one d
 
 # One sandbox cannot reach another
 
-On Linux and macOS each process gets its own rules. On Windows every sandbox has the same AppContainer identity, because two identities can't connect to each other and a game could then not join a server on the same computer. What keeps them apart is a label per game or server:
+On Linux and macOS each process gets its own rules. macOS lets programs of one account share a port, so name the ports of your launcher and of other servers in `SandboxRules::never_listen`, or a server could take their visitors. On Windows every sandbox has the same AppContainer identity, because two identities can't connect to each other and a game could then not join a server on the same computer. What keeps them apart is a label per game or server:
 
 - Folders are given to the label.
 - The process, its threads, its token and the processes it starts can be opened only by its label.

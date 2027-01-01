@@ -208,6 +208,7 @@ fn spawn(
     let SandboxRules {
         paths: _,
         never: _,
+        never_listen: _,
         folders: _,
         registry_keys,
         environment: _,
