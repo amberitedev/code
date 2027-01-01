@@ -11,8 +11,7 @@
 mod listing;
 
 pub use listing::{
-    DiskFolder, FolderEntry, ShareFolder, ShareableFile, ShareableFiles,
-    list_shareable,
+    FolderEntry, ShareFolder, ShareableFile, ShareableFiles, list_shareable,
 };
 
 rsfx::import!({ ContentType } from "@amberite/contracts/engine");

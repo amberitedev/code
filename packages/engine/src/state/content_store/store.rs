@@ -1,7 +1,8 @@
 use super::{
     InstanceFileStorage, StoreError, adapters::verified_files::VerifiedFiles,
 };
-use crate::state::DirectoryInfo;
+use crate::state::InstanceFolders;
+use crate::util::io::open_instance_folder;
 use copal_library::{Library, Stored};
 use fs4::tokio::AsyncFileExt;
 use rsfx::Semaphore;
@@ -19,8 +20,6 @@ pub struct ContentStore {
     pub(crate) profiles: PathBuf,
     pub(crate) pool: SqliteClient,
     pub(super) cleanup_lock: Arc<RwLock<()>>,
-    /// Held by a clean-up, so that another waits for it. The engine starts one by itself.
-    pub(super) cleaning: Mutex<()>,
     /// Held while the library is told who uses what, so that an older list never comes last.
     pub(super) settling: Mutex<()>,
     pub(crate) runtime_cache_lock: RwLock<()>,
@@ -61,13 +60,13 @@ impl ContentStore {
     }
 
     pub(crate) async fn new(
-        dirs: &DirectoryInfo,
+        folders: &InstanceFolders,
         pool: SqliteClient,
         process_lock: File,
     ) -> Result<Self, StoreError> {
-        fs::create_dir_all(dirs.content_store_dir()).await?;
-        fs::create_dir_all(dirs.instances_dir()).await?;
-        let root = dunce::canonicalize(dirs.content_store_dir())?;
+        fs::create_dir_all(folders.content_store()).await?;
+        fs::create_dir_all(&folders.instances).await?;
+        let root = dunce::canonicalize(folders.content_store())?;
         // Where the files were before the library kept them, some perhaps nowhere else.
         let (before, files) = (root.join("objects"), root.join("files"));
         if fs::try_exists(&before).await? {
@@ -79,10 +78,9 @@ impl ContentStore {
         }
         Ok(Self {
             library: Library::open(&root).await?,
-            profiles: fs::canonicalize(dirs.instances_dir()).await?,
+            profiles: fs::canonicalize(&folders.instances).await?,
             pool,
             cleanup_lock: Arc::new(RwLock::new(())),
-            cleaning: Mutex::new(()),
             settling: Mutex::new(()),
             runtime_cache_lock: RwLock::new(()),
             download_locks: std::array::from_fn(|_| Mutex::new(())),
@@ -134,15 +132,25 @@ pub enum FileContent {
 
 #[derive(Clone, Debug)]
 pub enum ReadableContent {
-    Local(PathBuf),
+    /// The file at `path` in the instance folder `root`, where the game or server writes too.
+    Local {
+        root: PathBuf,
+        path: String,
+    },
     Stored(StoredFileHandle),
 }
 
 impl ReadableContent {
-    pub fn path(&self) -> &Path {
+    /// Opens it without following a link the game or server put in its place.
+    pub fn open(&self) -> std::io::Result<std::fs::File> {
         match self {
-            Self::Local(path) => path,
-            Self::Stored(stored_file) => stored_file.path(),
+            Self::Local { root, path } => open_instance_folder(root)?
+                .open_file(path)?
+                .map(cap_std::fs::File::into_std)
+                .ok_or_else(|| std::io::ErrorKind::NotFound.into()),
+            Self::Stored(stored_file) => {
+                std::fs::File::open(stored_file.path())
+            }
         }
     }
 }

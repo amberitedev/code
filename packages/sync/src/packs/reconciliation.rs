@@ -581,7 +581,7 @@ async fn apply_pack(
         }
     }
     let size = stored_file.size();
-    let sha1 = engine::util::fetch::sha1_file_async(stored_file.path())
+    let sha1 = engine::util::content_hash::sha1_file_async(stored_file.path())
         .await?
         .1;
     let path = state

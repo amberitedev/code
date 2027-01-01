@@ -22,16 +22,16 @@ use crate::Host;
 use crate::instances::content::ContentFiles;
 use crate::modrinth::Modrinth;
 use crate::state::content_store::ContentStore;
-use crate::state::{DirectoryInfo, InstanceHooks, Sessions};
+use crate::state::{InstanceHooks, Sessions};
 use crate::util::fetch::{
     DownloadMeta, DownloadedFile, FetchProgressFn, FetchSemaphore,
+    download_to_store,
 };
 
 pub struct ModrinthContent {
     pub(crate) files: Arc<ContentFiles>,
     pub(crate) host: Host,
     pub(crate) pool: SqliteClient,
-    pub(crate) directories: DirectoryInfo,
     pub(crate) content_store: Arc<ContentStore>,
     pub(crate) hooks: Arc<dyn InstanceHooks>,
     pub(crate) modrinth: Modrinth,
@@ -48,18 +48,17 @@ impl ModrinthContent {
         meta: Option<&DownloadMeta>,
         progress: Option<&mut FetchProgressFn<'_>>,
     ) -> crate::Result<DownloadedFile> {
-        let file = self
-            .content_store
-            .get_or_download_file(
-                mirrors,
-                sha512,
-                size,
-                meta,
-                &self.fetch_semaphore,
-                &self.sessions,
-                progress,
-            )
-            .await?;
+        let file = download_to_store(
+            &self.content_store,
+            mirrors,
+            sha512,
+            size,
+            meta,
+            &self.fetch_semaphore,
+            &self.sessions,
+            progress,
+        )
+        .await?;
         Ok(DownloadedFile::from_stored_file(
             file.stored_file,
             file.reused,

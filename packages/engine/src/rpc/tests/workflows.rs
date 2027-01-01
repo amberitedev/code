@@ -1342,11 +1342,85 @@ async fn minecraft_at(engine: &Engine, url: String) {
     engine.games.versions.save_minecraft(catalog).await;
 }
 
+/// Modrinth at `api` has these packs, by version id.
+fn has_packs<'a>(
+    modrinth: &FakeModrinth,
+    api: &str,
+    packs: impl IntoIterator<Item = (&'a str, Vec<u8>)>,
+) {
+    use sha1::Digest;
+
+    let versions = packs.into_iter().map(|(id, bytes)| {
+        let mut version = modrinth_version(api, id, "", "2026-01-01T00:00:00Z");
+        version["files"][0]["size"] = bytes.len().into();
+        version["files"][0]["hashes"] = serde_json::json!({
+            "sha1": hex::encode(sha1::Sha1::digest(&bytes)),
+            "sha512": hex::encode(sha2::Sha512::digest(&bytes)),
+        });
+        modrinth.answer_bytes(&format!("/v2/files/{id}.jar"), 200, bytes);
+        version
+    });
+    let versions = serde_json::Value::Array(versions.collect());
+    modrinth.answer("/v2/versions", 200, versions);
+}
+
+/// The update stops at Minecraft, after it placed the pack's files.
+#[tokio::test]
+async fn a_shares_new_pack_leaves_the_configs_the_share_has_its_own_of() {
+    crate::install_crypto_provider();
+    let dir = tempfile::tempdir().unwrap();
+    let modrinth = FakeModrinth::default();
+    let api = modrinth.serve().await;
+    let mut config = config(dir.path().to_path_buf()).await;
+    config.modrinth_api = Some(api.clone());
+    let engine = Engine::new(config).await.unwrap();
+    minecraft_never_downloads(&engine, &api).await;
+    let pack =
+        pack_with(&[("config/own.txt", "pack"), ("config/pack.txt", "pack")]);
+    has_packs(&modrinth, &api, [("v2", pack)]);
+    let data = serde_json::from_value(serde_json::json!({
+        "shared_instance_id": "share", "manager_id": null,
+        "name": "Friends", "version": 2, "modrinth_ids": [],
+        // The update writes none of them, so this one did not change in the share.
+        "external_files": [],
+        "applied_files": [{
+            "fileName": "config/own.txt", "fileType": "config", "fileSize": 1,
+            "sha1": "0".repeat(40), "sha256": "0".repeat(64),
+            "object": "0".repeat(64), "objectSize": 1,
+        }],
+        "modpack": {
+            "project_id": "p", "version_id": "v2", "title": "Pack",
+            "icon_url": null,
+        },
+        "game_version": "1.21.1", "loader": "vanilla", "loader_version": null,
+    }))
+    .unwrap();
+
+    let ids = ["local:own-player", "own-server"];
+    add_instance(&engine, ids[0], "player").await;
+    add_server(&engine, ids[1], "server", 25565).await;
+    for (id, folder) in ids.into_iter().zip(["player", "server"]) {
+        let config = engine.directories.instances_dir().join(folder);
+        let config = config.join("config");
+        std::fs::create_dir_all(&config).unwrap();
+        for file in ["own.txt", "pack.txt"] {
+            std::fs::write(config.join(file), "mine").unwrap();
+        }
+        let progress = engine.workflows.runs.progress(id);
+        let update =
+            crate::install::shared_instance::apply_shared_instance_update(
+                &progress, &engine, id, &data,
+            );
+        update.await.unwrap_err();
+        let read = |file| std::fs::read_to_string(config.join(file)).unwrap();
+        assert_eq!(read("pack.txt"), "pack", "{folder}");
+        assert_eq!(read("own.txt"), "mine", "{folder}");
+    }
+}
+
 /// The update stops at Minecraft, after it removed the old pack and placed the new one's files.
 #[tokio::test]
 async fn a_pack_update_its_retry_and_its_cancel_leave_played_worlds_alone() {
-    use sha1::Digest;
-
     crate::install_crypto_provider();
     let dir = tempfile::tempdir().unwrap();
     let modrinth = FakeModrinth::default();
@@ -1376,18 +1450,7 @@ async fn a_pack_update_its_retry_and_its_cancel_leave_played_worlds_alone() {
             ]),
         ),
     ];
-    let versions = packs.map(|(id, bytes)| {
-        let mut version =
-            modrinth_version(&api, id, "", "2026-01-01T00:00:00Z");
-        version["files"][0]["size"] = bytes.len().into();
-        version["files"][0]["hashes"] = serde_json::json!({
-            "sha1": hex::encode(sha1::Sha1::digest(&bytes)),
-            "sha512": hex::encode(sha2::Sha512::digest(&bytes)),
-        });
-        modrinth.answer_bytes(&format!("/v2/files/{id}.jar"), 200, bytes);
-        version
-    });
-    modrinth.answer("/v2/versions", 200, serde_json::json!(versions));
+    has_packs(&modrinth, &api, packs);
 
     let id = "local:played";
     add_instance(&engine, id, "played").await;

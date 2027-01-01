@@ -5,6 +5,7 @@ use crate::instances::files::FilesError;
 use crate::instances::worlds::WorldsError;
 use crate::instances::{IconError, InstanceError};
 use crate::server_list::ServerListError;
+use crate::state::ContentProblem;
 use crate::state::content_store::{PathError, StoreError};
 use crate::state::instances::RecordError;
 use crate::util;
@@ -401,19 +402,11 @@ pub fn error_kinds(error: &Error) -> impl Iterator<Item = &ErrorKind> {
     })
 }
 
-/// The host's own failure that one of our errors carries, or else `error`. Such an error is
+/// The host's own failure that a server list error carries, or else `error`. Such an error is
 /// transparent, so neither `downcast_ref` nor `chain` finds what is inside it.
 fn host_error(error: &Error) -> &Error {
-    match (
-        server_list_error(error),
-        error.chain().find_map(store_error),
-        error.downcast_ref(),
-        error.downcast_ref(),
-    ) {
-        (Some(ServerListError::Host(inner)), ..)
-        | (_, Some(StoreError::Host(inner)), ..)
-        | (_, _, Some(InstanceError::Host(inner)), _)
-        | (.., Some(ContentError::Host(inner))) => host_error(inner),
+    match server_list_error(error) {
+        Some(ServerListError::Host(inner)) => host_error(inner),
         _ => error,
     }
 }
@@ -441,6 +434,15 @@ fn project_type_error<'a>(
     match error.downcast_ref() {
         Some(ContentError::ProjectType(error)) => Some(error),
         _ => error.downcast_ref(),
+    }
+}
+
+/// What the caller of a content call can act on, when `error` is that.
+pub(crate) fn content_problem(error: &Error) -> Option<ContentProblem> {
+    match (error.downcast_ref(), error.downcast_ref()) {
+        (Some(ContentError::Problem(problem)), _)
+        | (_, Some(InstanceError::Content(problem))) => Some(*problem),
+        _ => error.downcast_ref().copied(),
     }
 }
 
@@ -492,10 +494,7 @@ pub fn error_code(error: &Error) -> &'static str {
         }
     } else if error.is::<LabrinthError>() {
         "api_error"
-    } else if error.is::<reqwest::Error>()
-        || error.is::<NetError>()
-        || matches!(error.downcast_ref(), Some(IconError::Download(_)))
-    {
+    } else if error.is::<reqwest::Error>() || error.is::<NetError>() {
         "network_error"
     } else if let Some(error) = error.downcast_ref::<copal_run::JavaError>() {
         match error {
@@ -712,14 +711,9 @@ mod tests {
     fn the_hosts_failure_is_found_inside_our_own_errors() {
         let offline = || Error::new(ErrorKind::ApiIsDownError(1));
         for error in [
-            Error::new(ContentError::Host(offline())),
-            Error::new(ContentError::Host(offline())).context("adding a mod"),
-            Error::new(StoreError::Host(offline())),
-            Error::new(ContentError::Store(StoreError::Host(offline())))
-                .context("adding a mod"),
-            Error::new(InstanceError::Host(
-                ContentError::Host(offline()).into(),
-            )),
+            Error::new(ServerListError::Host(offline())),
+            Error::new(WorldsError::Servers(ServerListError::Host(offline())))
+                .context("adding a server"),
         ] {
             assert_eq!(error_code(&error), "network_error", "{error:?}");
             assert!(
@@ -727,7 +721,7 @@ mod tests {
                     .any(|kind| matches!(kind, ErrorKind::ApiIsDownError(_)))
             );
         }
-        let paused = Error::new(ContentError::Host(offline()))
+        let paused = Error::new(ServerListError::Host(offline()))
             .context(ErrorKind::InstallPaused);
         assert_eq!(error_code(&paused), "install_paused");
     }

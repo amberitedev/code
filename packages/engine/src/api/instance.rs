@@ -39,7 +39,6 @@ pub use self::install::get_recommended_java_version;
 pub(crate) use self::lifecycle::create_in_stage;
 pub use self::lifecycle::{create, remove};
 pub use self::paths::{get_full_path, get_mod_full_path};
-pub(crate) use self::projects::ensure_installation_content_unlocked;
 pub use self::projects::{
     InstallProjectWithDependenciesRequest, add_project_from_path,
     add_project_from_version, ensure_metadata_content_unlocked,

@@ -22,6 +22,8 @@ use std::sync::Arc;
 
 mod args;
 pub(crate) mod hooks;
+#[cfg(windows)]
+pub(crate) mod repair;
 
 mod sandbox;
 pub(crate) use sandbox::SANDBOX_NAME;
@@ -127,9 +129,7 @@ pub async fn launch_minecraft(
     let instance = &context.instance;
     let content_set = &context.applied_content_set;
 
-    if instance.install_stage == InstanceInstallStage::PackInstalling
-        || instance.install_stage == InstanceInstallStage::MinecraftInstalling
-    {
+    if instance.install_stage.is_installing() {
         bail!(ErrorKind::LauncherError(
             "instance is still installing".to_string()
         ));
@@ -362,6 +362,8 @@ pub async fn launch_minecraft(
         }
         state.content_store.with_files(async {
         let _store_lease = state.content_store.lease().await;
+        #[cfg(windows)]
+        repair::undo_unfinished(&state.directories).await?;
         state
             .content_store
             .recover(Some(&instance.id))

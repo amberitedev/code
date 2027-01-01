@@ -605,7 +605,9 @@ async fn install_kept_pack(
         tokio::task::spawn_blocking(move || {
             worlds.brings(wanted.files.keys().map(String::as_str));
             let current = Current::read(&folder, rows, &wanted)?;
-            std::io::Result::Ok(plan::plan(&current, &wanted))
+            let mut plan = plan::plan(&current, &wanted);
+            plan.files.retain(|change| !worlds.keeps(change.path()));
+            std::io::Result::Ok(plan)
         })
         .await??
     };

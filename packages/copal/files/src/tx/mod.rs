@@ -407,6 +407,15 @@ impl Transaction {
         .1
     }
 
+    /// Put a new file or folder in place of the one that is there, with the same in it: for one whose
+    /// permissions or owner this account cannot change. A file is copied with its time and whether it
+    /// is read-only, and the copy is read back; what is in a folder moves into the new one as it is. A
+    /// link is an error. Renew a folder before what is in it.
+    pub async fn renew(&mut self, path: &str) -> Result<(), TxError> {
+        let path = path.to_owned();
+        on(self.open().await, move |open| open.renew(&path)).await.1
+    }
+
     /// Remove a file, a link, or a folder with everything in it. Nothing there is an error.
     pub async fn remove(&mut self, path: &str) -> Result<(), TxError> {
         let path = path.to_owned();

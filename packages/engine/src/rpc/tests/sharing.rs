@@ -766,25 +766,60 @@ async fn a_version_confirmed_after_its_push_failed_is_the_owners() {
     let resumed = publish().await;
     assert!(resumed.contains("a newer version"), "{resumed}");
 
-    // The Push dialog reads the share again.
+    let play_on = async |game_version: &str| {
+        let changed = crate::state::EditInstance {
+            content_set_patch: Some(crate::state::AppliedContentSetPatch {
+                game_version: Some(game_version.into()),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        engine.instances.edit("mine", changed).await.unwrap();
+    };
+    // It is not offered back to the owner, who changed something since.
     engine.shares.forget("share");
+    play_on("1.21.4").await;
+    let preview = crate::api::instance::get_shared_instance_update_preview(
+        &engine, "mine",
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert!(!preview.diffs.is_empty());
+    assert!(!preview.update_available);
+    play_on("1.21.1").await;
+
+    // The Push dialog reads the same.
     crate::api::instance::get_shared_instance_publish_preview(&engine, "mine")
         .await
         .unwrap();
     let unchanged = publish().await;
     assert!(unchanged.contains("Nothing changed"), "{unchanged}");
     assert_eq!(shared(&engine).await.unwrap().applied_version, Some(2));
+    let files = crate::api::instance::all_applied_files("mine", &engine.pool);
+    assert_eq!(files.await.unwrap().map(|(version, _)| version), Some(2));
 
-    let changed = crate::state::EditInstance {
-        content_set_patch: Some(crate::state::AppliedContentSetPatch {
-            game_version: Some("1.21.4".into()),
-            ..Default::default()
-        }),
-        ..Default::default()
-    };
-    engine.instances.edit("mine", changed).await.unwrap();
+    play_on("1.21.4").await;
     let behind = publish().await;
     assert!(behind.contains("a newer version"), "{behind}");
+}
+
+/// They cannot push before they have it, so it is offered with nothing to show too.
+#[tokio::test]
+async fn an_owner_is_offered_every_version_from_their_other_computer() {
+    let dir = tempfile::tempdir().unwrap();
+    let fake = FakeBackend::default();
+    fake.share::<GetShare>(2, "1.21.1", "fabric");
+    let (engine, _) = host(dir.path(), Some(&reads(&fake).await), true).await;
+    attach(&engine, SharedInstanceRole::Owner).await;
+    let preview = crate::api::instance::get_shared_instance_update_preview(
+        &engine, "mine",
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert!(preview.diffs.is_empty());
+    assert!(preview.update_available);
 }
 
 /// The bug this guards: a push whose answer was lost left the owner behind the version it made.

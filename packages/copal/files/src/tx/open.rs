@@ -15,7 +15,7 @@
 //! any of the moves nobody waited for, and lose the rest.
 
 use std::{
-    collections::{BTreeMap, HashMap},
+    collections::{BTreeMap, HashMap, HashSet},
     io::{self, Read},
     path::Path,
     sync::Arc,
@@ -309,7 +309,7 @@ impl Open {
             let slot = open.plan.new_slot();
             let sha256 = open
                 .disk
-                .write(&open.slot(slot), reader)
+                .write(&open.slot(slot), reader, None)
                 .map_err(io_error(METHOD, &path))?;
             if there != There::Nothing {
                 open.plan.remove(&path, spot, there, HashMap::new());
@@ -321,6 +321,157 @@ impl Open {
             });
             Ok(())
         })
+    }
+
+    pub fn renew(&mut self, path: &str) -> Result<(), TxError> {
+        const METHOD: &str = "renew";
+        let path = self.path(METHOD, path)?;
+        self.change(|open| {
+            let (there, spot) = open.found(METHOD, &path)?;
+            let on_disk = match &spot {
+                Spot::Disk(on_disk) => Some(on_disk.clone()),
+                Spot::Item(index) => match &open.plan.items()[*index].origin {
+                    Origin::Disk { path, .. } => Some(path.clone()),
+                    _ => None,
+                },
+                Spot::Nothing | Spot::InFilled => None,
+            };
+            match (there, on_disk) {
+                (There::Nothing, _) => Err(missing(METHOD, &path)),
+                (There::File { size, modified }, Some(on_disk)) => {
+                    let there = There::File { size, modified };
+                    open.renew_file(METHOD, &path, &on_disk, spot, there)
+                }
+                (There::Directory, Some(on_disk))
+                    if !open.plan.has_inside(&path) =>
+                {
+                    open.renew_folder(METHOD, &path, &on_disk, spot)
+                }
+                (There::File { .. } | There::Directory, _) => {
+                    Err(bad_argument(
+                        METHOD,
+                        format!(
+                            "{path} was changed by this transaction before"
+                        ),
+                    ))
+                }
+                (There::Other | There::Blocked, _) => Err(failed(
+                    SystemErrorTag::BadResource,
+                    METHOD,
+                    &path,
+                    "it is a link, or something no one can read whole",
+                )),
+            }
+        })
+    }
+
+    fn renew_file(
+        &mut self,
+        method: &'static str,
+        path: &str,
+        on_disk: &str,
+        spot: Spot,
+        there: There,
+    ) -> Result<(), TxError> {
+        let slot = self.plan.new_slot();
+        let copy = self.slot(slot);
+        let mut original =
+            patient(on_disk, || self.disk.folder.open_file(on_disk))
+                .map_err(io_error(method, path))?
+                .ok_or_else(|| missing(method, path))?
+                .into_std();
+        let like = original.metadata().map_err(io_error(method, path))?;
+        let sha256 = self
+            .disk
+            .write(&copy, &mut original, Some(&like))
+            .map_err(io_error(method, path))?;
+        drop(original);
+        // Whoever changes the original from here on is noticed when it is taken.
+        if !self
+            .disk
+            .is_file(&copy, &sha256)
+            .map_err(io_error(method, path))?
+        {
+            return Err(failed(
+                SystemErrorTag::InvalidData,
+                method,
+                path,
+                "its copy is not the same",
+            ));
+        }
+        self.plan.remove(path, spot, there, HashMap::new());
+        self.plan.add(Item {
+            slot,
+            origin: Origin::Staged { sha256 },
+            place: Some(path.to_owned()),
+        });
+        Ok(())
+    }
+
+    /// Everything in it moves into a new one, so nothing is copied.
+    fn renew_folder(
+        &mut self,
+        method: &'static str,
+        path: &str,
+        on_disk: &str,
+        spot: Spot,
+    ) -> Result<(), TxError> {
+        let names = self
+            .disk
+            .folder
+            .open_dir(Some(on_disk))
+            .and_then(|dir| {
+                dir.entries()?
+                    .map(|entry| {
+                        entry?.file_name().into_string().map_err(|name| {
+                            io::Error::other(format!(
+                                "{} is not a name in Unicode",
+                                name.display()
+                            ))
+                        })
+                    })
+                    .collect::<io::Result<Vec<_>>>()
+            })
+            .map_err(io_error(method, path))?;
+        // Only in the plan: nothing gets this name on disk.
+        let old = format!("{path}.{}", self.id);
+        let renewed = self.change(|open| {
+            open.rename(path, &old)?;
+            open.make_dirs(method, path)?;
+            for name in &names {
+                open.rename(
+                    &format!("{old}/{name}"),
+                    &format!("{path}/{name}"),
+                )?;
+            }
+            let (there, spot) = open.found(method, &old)?;
+            let insides = open
+                .insides(&old, &spot, &there)
+                .map_err(io_error(method, path))?;
+            let moved: HashSet<_> = names.iter().map(Path::new).collect();
+            // Someone put it there after the names were listed, so it would go with the old folder.
+            let missed = insides
+                .get(on_disk)
+                .into_iter()
+                .flat_map(Contents::keys)
+                .find(|inner| {
+                    inner.components().count() == 1
+                        && !moved.contains(inner.as_path())
+                });
+            if let Some(missed) = missed {
+                return Err(TxError::Conflict {
+                    path: format!("{path}/{}", missed.display()),
+                    undone: true,
+                });
+            }
+            open.plan.remove(&old, spot, there, insides);
+            Ok(())
+        });
+        // Its own item is from an earlier change, so it is still there under the other name.
+        if renewed.is_err() && matches!(spot, Spot::Item(_)) {
+            self.plan.rename(&old, spot, There::Directory, path);
+        }
+        renewed
     }
 
     pub fn remove(&mut self, path: &str) -> Result<(), TxError> {
@@ -427,7 +578,7 @@ impl Open {
         let part = format!("{}/journal", self.home());
         let mut touched = Touched::default();
         self.disk
-            .write(&part, &mut journal.as_slice())
+            .write(&part, &mut journal.as_slice(), None)
             .and_then(|_| {
                 let taking = self.journal(Phase::Taking);
                 self.disk.rename(&part, &taking, &mut touched)
@@ -498,22 +649,11 @@ impl Open {
             let inner = inner.to_string_lossy().replace('\\', "/");
             format!("{path}/{inner}")
         };
-        // This transaction took these out before, so what is there now is someone else's.
-        let taken: Vec<_> = self
-            .plan
-            .takes()
-            .into_iter()
-            .filter(|(_, taken)| {
-                self.plan.within(taken, path) && depth(taken) > depth(path)
-            })
-            .collect();
+        // What this transaction took out before is not here. If something is, it is someone else's.
         let before: BTreeMap<_, _> = before
             .iter()
             .filter(|(inner, _)| {
-                let inner = named(inner);
-                !taken
-                    .iter()
-                    .any(|(_, taken)| self.plan.within(&inner, taken))
+                !self.plan.is_taken(&named(inner), depth(path))
             })
             .collect();
         let now = self.disk.contents(&slot)?;
@@ -721,7 +861,7 @@ impl Open {
     /// Write down that `path` could not be undone, for when the rest of going back is cut short.
     fn note_conflict(&self, path: &str) -> io::Result<()> {
         let note = format!("{}/conflict", self.home());
-        match self.disk.write(&note, &mut path.as_bytes()) {
+        match self.disk.write(&note, &mut path.as_bytes(), None) {
             Err(error) if error.kind() != io::ErrorKind::AlreadyExists => {
                 Err(error)
             }

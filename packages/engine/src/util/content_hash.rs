@@ -1,7 +1,9 @@
+use super::io::IOError;
+use bytes::Bytes;
 use sha2::{Digest, Sha512};
 use std::path::Path;
 use tokio::fs::File;
-use tokio::io::{AsyncRead, AsyncWrite, BufReader, copy_buf};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, BufReader, copy_buf};
 use tokio_util::io::InspectReader;
 
 #[derive(Debug, Eq, PartialEq)]
@@ -75,4 +77,54 @@ pub(crate) async fn copy_and_hash(
 
 pub fn encode_hex(bytes: &[u8]) -> String {
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+pub async fn sha1_async(bytes: Bytes) -> std::io::Result<String> {
+    let hash = tokio::task::spawn_blocking(move || {
+        sha1_smol::Sha1::from(bytes).hexdigest()
+    })
+    .await?;
+
+    Ok(hash)
+}
+
+pub async fn sha1_file_async(
+    path: impl AsRef<Path>,
+) -> Result<(u64, String), IOError> {
+    sha1_file_async_with_progress(path, |_, _| Ok(())).await
+}
+
+pub async fn sha1_file_async_with_progress<E: From<IOError>>(
+    path: impl AsRef<Path>,
+    mut progress: impl FnMut(u64, u64) -> Result<(), E>,
+) -> Result<(u64, String), E> {
+    let path = path.as_ref();
+    // Local files can be multi-gigabyte .mrpacks, so hash them without materializing bytes.
+    let mut file = File::open(path)
+        .await
+        .map_err(|e| IOError::with_path(e, path))?;
+    let total = file
+        .metadata()
+        .await
+        .map_err(|e| IOError::with_path(e, path))?
+        .len();
+    let mut hasher = sha1_smol::Sha1::new();
+    let mut size = 0;
+    let mut buffer = vec![0; 262144];
+
+    loop {
+        let bytes_read = file
+            .read(&mut buffer)
+            .await
+            .map_err(|e| IOError::with_path(e, path))?;
+        if bytes_read == 0 {
+            break;
+        }
+
+        hasher.update(&buffer[..bytes_read]);
+        size += bytes_read as u64;
+        progress(size, total)?;
+    }
+
+    Ok((size, hasher.digest().to_string()))
 }

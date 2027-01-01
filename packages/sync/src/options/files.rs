@@ -4,7 +4,7 @@ use engine::ErrorKind;
 pub(crate) use engine::server_list::{
     nbt_from_bytes, nbt_to_bytes, read_nbt_file,
 };
-use engine::state::{InstanceInstallStage, InstanceMetadata, SyncedOption};
+use engine::state::{InstanceMetadata, SyncedOption};
 use engine::util::io;
 use sha1_smol::Sha1;
 use std::path::{Path, PathBuf};
@@ -68,11 +68,7 @@ pub(crate) fn instance_dir(
 }
 
 pub(crate) fn sync_files_are_protected(metadata: &InstanceMetadata) -> bool {
-    matches!(
-        metadata.instance.install_stage,
-        InstanceInstallStage::MinecraftInstalling
-            | InstanceInstallStage::PackInstalling
-    )
+    metadata.instance.install_stage.is_installing()
 }
 
 pub(crate) async fn instance_is_running(

@@ -190,9 +190,8 @@ impl Files {
     ) -> Result<(), FilesError> {
         let parent = destination.parent().ok_or(FilesError::NoSaveFolder)?;
         let canonical_parent = fs::canonicalize(parent).await?;
-        let store = fs::canonicalize(self.directories.store_dir()).await?;
-        let profiles =
-            fs::canonicalize(self.directories.instances_dir()).await?;
+        let store = fs::canonicalize(&self.folders.store).await?;
+        let profiles = fs::canonicalize(&self.folders.instances).await?;
         if canonical_parent.starts_with(&store)
             || canonical_parent.starts_with(&profiles)
         {

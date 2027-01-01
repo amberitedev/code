@@ -25,7 +25,6 @@ pub(crate) use domain::{
     validate_digest,
 };
 pub use error::StoreError;
-pub use model::StoreUsage;
 pub(crate) use model::{FileChangeRequest, InstanceFileStatus};
 pub use model::{FileStorageKind, InstanceFileStorage};
 pub use store::ContentStore;

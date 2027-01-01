@@ -1114,8 +1114,7 @@ impl ModrinthContent {
         instance: &Instance,
         files: &[(String, ContentFile)],
     ) -> crate::Result<Vec<Option<String>>> {
-        let instance_path =
-            self.directories.instances_dir().join(&instance.path);
+        let instance_path = self.files.folders.instances.join(&instance.path);
         let paths = files
             .iter()
             .map(|(_, file)| instance_path.join(&file.on_disk_path))

@@ -63,6 +63,7 @@ pub(crate) mod runas;
 mod sid;
 #[cfg(all(test, feature = "os-sandbox"))]
 pub(super) mod tests;
+mod tree;
 
 pub use appcontainer::WindowsSandboxHandle;
 pub(crate) use appcontainer::{AppContainerChild, Helpers, SavedAppContainer};

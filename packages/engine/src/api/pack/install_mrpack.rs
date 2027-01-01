@@ -227,7 +227,7 @@ impl MrpackZipReader {
         &mut self,
         index: usize,
         path: &Path,
-        semaphore: &crate::util::fetch::IoSemaphore,
+        semaphore: &crate::util::io::IoSemaphore,
         mut progress: Option<&mut ExtractProgressFn<'_>>,
     ) -> crate::Result<(u64, String)> {
         let _permit = semaphore.0.acquire().await?;
@@ -917,7 +917,7 @@ async fn install_zipped_mrpack_files_with_reporter_inner(
                     "Skipping modpack override with an unsupported path: {filename}"
                 );
             }
-            let world_is_there = filename
+            let goes_nowhere = filename
                 .strip_prefix("overrides/")
                 .or_else(|| filename.strip_prefix("client-overrides/"))
                 .is_some_and(|path| worlds.goes(path) == Goes::Nowhere);
@@ -925,7 +925,7 @@ async fn install_zipped_mrpack_files_with_reporter_inner(
                 && !shadowed_sync_override
                 && !ignored_servers
                 && !unsupported_path
-                && !world_is_there)
+                && !goes_nowhere)
                 .then(|| (index, file.clone()))
         })
         .collect::<Vec<_>>();
@@ -1001,6 +1001,7 @@ async fn install_zipped_mrpack_files_with_reporter_inner(
         })
     };
 
+    let mut placed = Vec::new();
     for (index, file) in override_file_entries {
         let relative_override_file_path =
             SafeRelativeUtf8UnixPathBuf::try_from(file.name.to_string())?;
@@ -1097,7 +1098,15 @@ async fn install_zipped_mrpack_files_with_reporter_inner(
                 })
                 .await?;
         }
+        // A new world's files are waited for when it moves in.
+        if !managed && target == relative_override_file_path.as_str() {
+            placed.push(path);
+        }
     }
+    // The undo is deleted after the install, and a power cut could then leave these files empty.
+    let instances = state.directories.instances_dir();
+    tokio::task::spawn_blocking(move || io::sync_files(&instances, &placed))
+        .await??;
 
     let overrides = crate::state::PackOverrides {
         servers: if ignore_modpack_servers {
@@ -1487,7 +1496,7 @@ mod zip_reader_tests {
             let destination = directory.path().join("output.jar");
             std::fs::write(&destination, b"previous contents").unwrap();
             let semaphore =
-                crate::util::fetch::IoSemaphore(tokio::sync::Semaphore::new(1));
+                crate::util::io::IoSemaphore(tokio::sync::Semaphore::new(1));
             assert_eq!(
                 reader
                     .extract_entry(0, &destination, &semaphore, None)
@@ -1516,7 +1525,7 @@ mod zip_reader_tests {
         let destination = directory.path().join("output.jar");
         std::fs::write(&destination, b"previous contents").unwrap();
         let semaphore =
-            crate::util::fetch::IoSemaphore(tokio::sync::Semaphore::new(1));
+            crate::util::io::IoSemaphore(tokio::sync::Semaphore::new(1));
         assert!(
             reader
                 .extract_entry(0, &destination, &semaphore, None)
@@ -1535,7 +1544,7 @@ mod zip_reader_tests {
         let destination = directory.path().join("output.jar");
         std::fs::write(&destination, b"previous contents").unwrap();
         let semaphore =
-            crate::util::fetch::IoSemaphore(tokio::sync::Semaphore::new(1));
+            crate::util::io::IoSemaphore(tokio::sync::Semaphore::new(1));
         let mut progress: Box<ExtractProgressFn<'_>> = Box::new(|_| {
             Box::pin(async { bail!("progress reporting stopped") })
         });
