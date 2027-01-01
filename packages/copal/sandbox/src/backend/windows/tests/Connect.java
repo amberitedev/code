@@ -116,28 +116,36 @@ public class Connect {
         InetSocketAddress to = new InetSocketAddress(parts[0], Integer.parseInt(parts[1]));
         byte[] hello = System.getenv("SAY").getBytes();
         StringBuilder heard = new StringBuilder();
-        try (DatagramSocket socket = new DatagramSocket(); DatagramChannel channel = DatagramChannel.open();
-                Selector selector = Selector.open()) {
-            socket.setSoTimeout(TIMEOUT_MILLIS);
-            for (boolean isConnected : new boolean[] {false, true}) {
-                if (isConnected) {
-                    socket.connect(to);
+        try {
+            // Connecting first, which has to ask again when the last answer is old
+            for (boolean isConnected : new boolean[] {true, false}) {
+                try (DatagramSocket socket = new DatagramSocket()) {
+                    socket.setSoTimeout(TIMEOUT_MILLIS);
+                    if (isConnected) {
+                        socket.connect(to);
+                    }
+                    socket.send(new DatagramPacket(hello, hello.length, to));
+                    DatagramPacket answer = new DatagramPacket(new byte[100], 100);
+                    socket.receive(answer);
+                    heard.append(new String(answer.getData(), 0, answer.getLength()));
+                    heard.append(to.equals(answer.getSocketAddress()) ? " " : " from " + answer.getSocketAddress());
                 }
-                socket.send(new DatagramPacket(hello, hello.length, to));
-                DatagramPacket answer = new DatagramPacket(new byte[100], 100);
-                socket.receive(answer);
-                heard.append(new String(answer.getData(), 0, answer.getLength()));
-                heard.append(to.equals(answer.getSocketAddress()) ? " " : " from " + answer.getSocketAddress());
             }
+            return heard.append(talkOverChannel(to, hello)).toString();
+        } catch (IOException e) {
+            return e.getClass().getSimpleName();
+        }
+    }
+
+    private static String talkOverChannel(InetSocketAddress to, byte[] hello) throws IOException {
+        try (DatagramChannel channel = DatagramChannel.open(); Selector selector = Selector.open()) {
             channel.configureBlocking(false);
             channel.register(selector, SelectionKey.OP_READ);
             channel.send(ByteBuffer.wrap(hello), to);
             selector.select(TIMEOUT_MILLIS);
             ByteBuffer answer = ByteBuffer.allocate(100);
-            heard.append(to.equals(channel.receive(answer)) ? "" : "from another ");
-            return heard.append(new String(answer.array(), 0, answer.position())).toString();
-        } catch (IOException e) {
-            return e.getClass().getSimpleName();
+            String from = to.equals(channel.receive(answer)) ? "" : "from another ";
+            return from + new String(answer.array(), 0, answer.position());
         }
     }
 

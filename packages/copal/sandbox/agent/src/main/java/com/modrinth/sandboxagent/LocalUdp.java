@@ -14,9 +14,11 @@ import java.net.SocketAddress;
 import java.security.GeneralSecurityException;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.Future;
+import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.TimeoutException;
 import java.util.function.UnaryOperator;
 
 /**
@@ -27,7 +29,7 @@ public final class LocalUdp {
     private static final int LARGEST = 65535;
     private static final int RECEIVE_BUFFER = 1 << 20;
     private static final long ASK_AGAIN_NANOS = 1_000_000_000L;
-    private static final int FIRST_ANSWER_MILLIS = 2000;
+    private static final int ANSWER_MILLIS = 2000;
 
     private static final Map<InetSocketAddress, Way> WAYS = new ConcurrentHashMap<>();
     /** What an address inside of the sandbox stands for. */
@@ -41,13 +43,25 @@ public final class LocalUdp {
         public Object apply(Object it) {
             try {
                 if (it instanceof InetSocketAddress) {
-                    return wayTo((InetSocketAddress) it);
+                    return wayTo((InetSocketAddress) it, false);
                 }
                 DatagramPacket packet = (DatagramPacket) it;
                 InetSocketAddress asked = (InetSocketAddress) packet.getSocketAddress();
-                InetSocketAddress to = wayTo(asked);
+                InetSocketAddress to = wayTo(asked, false);
                 return to == asked ? packet : new DatagramPacket(packet.getData(), packet.getOffset(),
                         packet.getLength(), to.getAddress(), to.getPort());
+            } catch (Throwable e) {
+                return it;
+            }
+        }
+    }
+
+    /** Gives the address that Java connects to instead. */
+    public static final class ToConnect implements UnaryOperator<Object> {
+        @Override
+        public Object apply(Object it) {
+            try {
+                return wayTo((InetSocketAddress) it, true);
             } catch (Throwable e) {
                 return it;
             }
@@ -71,23 +85,26 @@ public final class LocalUdp {
         }
     }
 
-    private static InetSocketAddress wayTo(InetSocketAddress asked) {
+    private static InetSocketAddress wayTo(InetSocketAddress asked, boolean isForGood) {
         if (!Localhost.isForHelper(asked) || Thread.currentThread() instanceof Ours) {
             return asked;
         }
-        InetSocketAddress to = WAYS.computeIfAbsent(asked, Way::new).to();
+        InetSocketAddress to = WAYS.computeIfAbsent(asked, Way::new).to(isForGood);
         return to == null ? asked : to;
     }
 
     /**
-     * Where the packets to one address go. It asks again while it is used, because a program can start or
-     * end at any time. Only the first packet waits for the answer.
+     * Where the packets to one address go. A program can start or end at any time, so it asks again while
+     * it is used, without holding up the packets.
      */
     private static final class Way {
+        /** The helper did not answer in time, so nobody waits for it until it does. */
+        private static volatile boolean isStuck;
+
         private final InetSocketAddress asked;
-        private final CountDownLatch isKnown = new CountDownLatch(1);
-        private final AtomicBoolean isAsking = new AtomicBoolean();
-        private volatile long askAt = System.nanoTime();
+        private FutureTask<?> question;
+        private volatile long askAt;
+        private volatile boolean isKnown;
         /** Null for the address itself. */
         private volatile InetSocketAddress to;
         /** Kept for good, because Java can have connected to it. */
@@ -97,22 +114,32 @@ public final class LocalUdp {
             this.asked = asked;
         }
 
-        InetSocketAddress to() {
-            if (System.nanoTime() - askAt >= 0 && isAsking.compareAndSet(false, true)) {
-                new Ours(this::ask).start();
-            }
-            if (isKnown.getCount() > 0) {
+        /** @param isForGood Java keeps to this answer, so it may not be an old one. */
+        InetSocketAddress to(boolean isForGood) {
+            Future<?> newest = ask();
+            if ((isForGood || !isKnown) && !isStuck) {
                 try {
-                    isKnown.await(FIRST_ANSWER_MILLIS, TimeUnit.MILLISECONDS);
+                    newest.get(ANSWER_MILLIS, TimeUnit.MILLISECONDS);
+                } catch (TimeoutException e) {
+                    isStuck = true;
                 } catch (InterruptedException e) {
                     Thread.currentThread().interrupt();
+                } catch (ExecutionException e) {
+                    // What it knows can still be right
                 }
-                isKnown.countDown();
             }
             return to;
         }
 
-        private void ask() {
+        private synchronized Future<?> ask() {
+            if (question == null || question.isDone() && System.nanoTime() - askAt >= 0) {
+                question = new FutureTask<>(this::answer, null);
+                new Ours(question).start();
+            }
+            return question;
+        }
+
+        private void answer() {
             try {
                 InetSocketAddress answer = Localhost.ask(asked, Localhost.UDP, pipe -> {
                     // Each socket that sends to the stand-in gets a pipe of its own
@@ -128,14 +155,15 @@ public final class LocalUdp {
                     PROGRAMS.put(answer, asked);
                 }
                 to = isItself ? null : answer;
+                isStuck = false;
             } catch (ConnectException nobodyListens) {
                 to = null;
+                isStuck = false;
             } catch (IOException | GeneralSecurityException e) {
                 // What it knows can still be right
             } finally {
                 askAt = System.nanoTime() + ASK_AGAIN_NANOS;
-                isAsking.set(false);
-                isKnown.countDown();
+                isKnown = true;
             }
         }
     }
