@@ -3,7 +3,7 @@
 use std::{
     ffi::OsStr,
     io::{BufReader, PipeReader, PipeWriter, Read, Write},
-    net::{Ipv4Addr, SocketAddr, TcpListener},
+    net::{Ipv4Addr, SocketAddr, TcpListener, UdpSocket},
     os::windows::{
         io::{AsRawHandle, OwnedHandle},
         process::CommandExt,
@@ -51,7 +51,7 @@ use winreg::{RegKey, enums::HKEY_CURRENT_USER};
 
 use super::{
     AttributeList, ProcThreadAttribute,
-    acl::{AppliedAclLedger, Grant, PermissionType},
+    acl::{AppliedAclLedger, Grant, GrantKind, PermissionType},
     appcontainer, localhost,
     sid::{Sid, wide},
 };
@@ -217,31 +217,6 @@ async fn a_sandbox_cannot_take_another_ones_label() {
     assert_eq!(thief.next(), DENIED);
     thief.finish().await;
     owner.finish().await;
-}
-
-/// Changes a setting of the whole computer. Without an administrator it fails, and never asks for one.
-#[cfg_attr(windows, ignore = "needs an administrator")]
-#[tokio::test]
-async fn an_administrator_can_let_sandboxes_reach_this_computer() {
-    let fixture = Fixture::new();
-    fixture.sid();
-    let sid =
-        appcontainer::app_container_sid(fixture.identity.as_ref()).unwrap();
-    let env = SandboxEnv::new().await.unwrap();
-    assert!(!env.this_computer_is_allowed(&fixture.identity).unwrap());
-    appcontainer::reaches_this_computer(&sid.as_psid(), true).unwrap();
-    assert!(env.this_computer_is_allowed(&fixture.identity).unwrap());
-
-    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
-    let port = listener.local_addr().unwrap().port();
-    for internet in [true, false] {
-        let mut command = fixture.command("a", &[action("connect", port)]);
-        command.rules.internet = internet;
-        command.rules.this_computer = true;
-        let mut sandbox = fixture.start(command).await;
-        assert_eq!(sandbox.next(), OK, "with the internet: {internet}");
-        sandbox.finish().await;
-    }
 }
 
 #[tokio::test]
@@ -426,10 +401,8 @@ async fn java_reaches_only_the_local_programs_it_is_given() {
     command.read_write_paths.push(folder);
     command.local_programs = local_programs;
     command.extra_environment = [("SAY".into(), "hello".into())].into();
-    // Nobody gave the permission for this, so it starts without it.
+    // Without a folder for the helper it starts without this.
     command.rules.this_computer = true;
-    let env = SandboxEnv::new().await.unwrap();
-    assert!(!env.this_computer_is_allowed(&fixture.identity).unwrap());
     let mut sandbox = fixture.start(command).await;
 
     // Outside of a sandbox a program can be first, but gets nothing and does not keep the game out.
@@ -481,10 +454,11 @@ impl Asking {
             ("PROGRAM".into(), program.into()),
         ]
         .into();
+        // Games have both.
+        command.rules.internet = true;
         command.rules.this_computer = true;
         command.die_with_parent = false;
         let env = SandboxEnv::with_helper(helper_command).await.unwrap();
-        assert!(!env.this_computer_is_allowed(&fixture.identity).unwrap());
         let mut child = env.spawn(command).await.unwrap();
         let mut asking = Self {
             input: child.stdin.take().unwrap(),
@@ -499,6 +473,22 @@ impl Asking {
         writeln!(self.input, "{}", addresses.join(" ")).unwrap();
         addresses.map(|_| next_result(&mut self.output))
     }
+}
+
+/// Says everything back over UDP.
+fn local_udp_program(port: u16) -> SocketAddr {
+    let program = UdpSocket::bind((Ipv4Addr::LOCALHOST, port)).unwrap();
+    let address = program.local_addr().unwrap();
+    std::thread::spawn(move || {
+        let mut packet = [0; 100];
+        // An error is about somebody who did not wait for the answer.
+        loop {
+            if let Ok((length, from)) = program.recv_from(&mut packet) {
+                _ = program.send_to(&packet[..length], from);
+            }
+        }
+    });
+    address
 }
 
 /// This test program, in which [`helper`] is what an App does first.
@@ -545,6 +535,7 @@ async fn java_reaches_this_computer_for_as_long_as_the_sandbox_runs() {
     let fixture = Fixture::new();
     let mut java = Asking::start(&fixture, Vec::new()).await;
     let program = local_program("program").await;
+    let udp = local_udp_program(0);
     let nobody = {
         let free = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
         free.local_addr().unwrap()
@@ -554,8 +545,9 @@ async fn java_reaches_this_computer_for_as_long_as_the_sandbox_runs() {
         &format!("localhost:{}", program.port()),
         &format!("nio/{program}"),
         &format!("again/{program}"),
-        &format!("udp/{program}"),
+        &format!("udp/{udp}"),
         &format!("udp/{nobody}"),
+        "udp/itself",
         &nobody.to_string(),
         &format!("nio/{nobody}"),
         "itself",
@@ -566,17 +558,29 @@ async fn java_reaches_this_computer_for_as_long_as_the_sandbox_runs() {
         &heard,
         "connected",
         &heard,
-        "connected",
-        "connected",
+        "hello hello hello",
+        "PortUnreachableException",
+        "hello hello hello",
         "ConnectException",
         "ConnectException",
         "itself!",
     ];
-    assert!(java.ask(asked) == expected);
+    let check = |java: &mut Asking| {
+        for ((asked, heard), expected) in
+            asked.iter().zip(java.ask(asked)).zip(expected)
+        {
+            assert!(heard == expected, "{asked} gives {heard:.60}");
+        }
+    };
+    check(&mut java);
 
     // Everything that this program does for it.
     java.child = None;
-    assert!(java.ask(asked) == expected);
+    check(&mut java);
+
+    // Java asked before it was there.
+    let late = format!("udp/{}", local_udp_program(nobody.port()));
+    assert_eq!(java.ask([late.as_str()]), ["hello hello hello"]);
 
     let helpers = helpers_of(&fixture);
     let [helper] = helpers[..] else {
@@ -599,7 +603,15 @@ async fn java_never_reaches_a_closed_program() {
     // Only now, like a launcher that starts again during a game.
     for _ in 0..2 {
         let address = local_program("launcher").await.to_string();
-        assert_eq!(java.ask([&address]), ["ConnectException"]);
+        let program = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let udp = format!("udp/{}", program.local_addr().unwrap());
+        assert_eq!(
+            java.ask([&address, &udp]),
+            ["ConnectException", "SocketTimeoutException"]
+        );
+        program.set_nonblocking(true).unwrap();
+        let heard = program.recv_from(&mut [0; 100]).unwrap_err();
+        assert_eq!(heard.kind(), std::io::ErrorKind::WouldBlock);
         java.child = None;
     }
     assert_eq!(java.ask(["itself"]), ["itself!"]);
@@ -700,6 +712,35 @@ async fn a_clean_up_ends_what_the_sandbox_started() {
     assert_eq!(has_ended, WAIT_OBJECT_0);
     assert!(again.child.try_wait().unwrap().is_none());
     again.finish().await;
+}
+
+/// It refuses before it changes anything, so this needs no administrator.
+#[test]
+fn an_administrator_only_lets_one_sandbox_read_files() {
+    const ONE: &str = "S-1-15-2-1-2-3-4-5-6-7";
+    const OTHER: &str = "S-1-15-2-7-6-5-4-3-2-1";
+    const ALL: &str = "S-1-15-2-1";
+    use GrantKind::{File, RegistryKey};
+    use PermissionType::{Read, Traverse, Write};
+    for (identity, sid, kind, permission, expected) in [
+        (ALL, ALL, File, Read, "is not a sandbox"),
+        (ONE, OTHER, File, Read, "can't be asked for"),
+        (ONE, ONE, RegistryKey, Read, "can't be asked for"),
+        (ONE, ONE, File, Write, "can't be asked for"),
+        (ONE, ONE, File, Traverse, "can't be asked for"),
+    ] {
+        let grant = Grant {
+            sid: sid.into(),
+            kind,
+            path: r"C:\nothing-here".into(),
+            permission,
+        };
+        let changes =
+            serde_json::json!({ "identity": identity, "apply": [grant] });
+        let refused = appcontainer::run_helper([changes.to_string().into()]);
+        let refused = refused.unwrap_err().to_string();
+        assert!(refused.contains(expected), "{refused}");
+    }
 }
 
 #[tokio::test]

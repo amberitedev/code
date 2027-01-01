@@ -221,28 +221,6 @@ impl SandboxEnv {
         }
         .into())
     }
-
-    /// Whether [`SandboxRules::this_computer`] works yet for sandboxes with this
-    /// [`app_container_name`](SandboxCommand::app_container_name). Only Windows needs a permission.
-    pub fn this_computer_is_allowed(&self, name: &str) -> Result<bool> {
-        self.imp.this_computer_is_allowed(name.as_ref())
-    }
-
-    /// Asks for that permission, once for all sandboxes with this name. Windows shows a prompt for an
-    /// administrator. Until someone says yes, sandboxes start without it.
-    ///
-    /// # Errors
-    ///
-    /// [`SandboxError::ElevationRefused`] when they say no. Remember that, and don't ask each time.
-    pub async fn allow_this_computer(
-        &self,
-        name: &str,
-        description: &str,
-    ) -> Result<()> {
-        self.imp
-            .allow_this_computer(name.as_ref(), description.as_ref())
-            .await
-    }
 }
 
 /// Configuration for launching a sandboxed process using [`SandboxEnv::spawn`].
@@ -336,7 +314,7 @@ pub struct SandboxCommand {
     ///
     /// Has no default, so that no two launchers share one by accident. Use the same one
     /// for everything a launcher starts. Sandboxes with different ones can't connect to
-    /// each other on this computer, and each one asks for an administrator once.
+    /// each other on this computer.
     ///
     /// Must remain stable and unique, and may be displayed to users, but don't
     /// treat it as a localized string.

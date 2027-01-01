@@ -369,13 +369,13 @@ fn spawn(
         }
         .map(|()| pi)
     };
+    // A console of its own that nobody sees. Without one, `java.exe` would show a window, and closing
+    // one that we are in ends every program in it.
+    let flags = process_creation_flags | CREATE_NO_WINDOW;
     let pi = if job.dies_with_us {
-        create(process_creation_flags)?
+        create(flags)?
     } else {
-        // A console of its own, since closing the one we may be in ends every program in it.
-        let flags = process_creation_flags
-            | CREATE_NO_WINDOW
-            | CREATE_NEW_PROCESS_GROUP;
+        let flags = flags | CREATE_NEW_PROCESS_GROUP;
         // A job this program is in itself may kill the child when it closes. Only a job that allows
         // it can be left, and leaving one that doesn't is refused.
         create(flags | CREATE_BREAKAWAY_FROM_JOB)

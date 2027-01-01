@@ -29,12 +29,10 @@ pub struct SandboxRules {
     /// Every program on this computer. Linux can't tell it from [`internet`](Self::internet), so a
     /// start with only one of them fails there.
     ///
-    /// On Windows this is for Java, over TCP, and needs a
-    /// [`helper_dir`](crate::SandboxCommand::helper_dir). All else needs
-    /// [a permission](crate::SandboxEnv::allow_this_computer), and starts without it until then. Once
-    /// given, it holds for every sandbox with the same `app_container_name`, also without this. Those
-    /// sandboxes reach each other, and
-    /// [`SandboxCommand::local_programs`](crate::SandboxCommand::local_programs), in any case.
+    /// On Windows this is only for Java, and needs a
+    /// [`helper_dir`](crate::SandboxCommand::helper_dir). Sandboxes with the same `app_container_name`
+    /// reach each other, and [`SandboxCommand::local_programs`](crate::SandboxCommand::local_programs),
+    /// also without this.
     pub this_computer: bool,
     /// A window, the graphics card, sound, the microphone, controllers and the services of the
     /// desktop, such as notifications. Windows gives these to every sandbox.

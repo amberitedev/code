@@ -2,9 +2,9 @@
 //!
 //! Call [`run_default`] near the beginning of the executable, before parsing
 //! application arguments or creating a [`crate::SandboxEnv`]. On Windows, the
-//! sandbox may relaunch this helper with elevated privileges to configure
-//! AppContainer ACLs and network isolation. It also runs a copy of it beside a sandbox that may reach
-//! the programs on this computer.
+//! sandbox may relaunch this helper with elevated privileges to let it read
+//! files that belong to an administrator. It also runs a copy of it beside a
+//! sandbox that may reach the programs on this computer.
 //!
 //! [`crate::SandboxEnv::new`] relaunches the current executable by default. Use
 //! [`crate::SandboxEnv::with_helper`] when another executable or additional
