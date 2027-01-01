@@ -112,7 +112,7 @@ A sandbox often can't connect to a program outside of it on the same computer: n
 
 On Linux and macOS the pipes are named pipes in a folder, and not Unix sockets, which Java 8 can't open. The sandbox can't change the folder, and only asks the launcher for new ones.
 
-Every program on macOS can read the command line of each other one, also from a sandbox, and no rule changes that. So with `local_programs`, the secrets of a game are in that folder too: every option that starts with `-Dmodrinth.`, the main class and what it gets.
+Every program on macOS can read the command line of each other one, also from a sandbox, and no rule changes that. So with `local_programs`, the secrets of a game are in that folder too: every option that starts with `-Dmodrinth.`, the main class and what it gets. What a game puts on the command line of a program that it starts itself is not hidden.
 
 On Windows, with `SandboxRules::this_computer`, Java in a sandbox reaches every other program on the computer too, over TCP. Our agent changes the places in Java that all connections go through, and asks a process of ours beside the sandbox about each connection to this computer, over such a pipe too. That process:
 

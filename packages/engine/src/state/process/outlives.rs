@@ -874,6 +874,10 @@ async fn a_sandboxed_game_cannot_take_the_place_of_the_launcher() {
         for hidden in [token, secret("secret"), "ipc.token"] {
             assert!(!listed.contains(hidden), "{hidden} is in {listed}");
         }
+        let folder = saved["relay"]["folder"].as_str().unwrap();
+        let read = format!("read {folder}/command-line");
+        assert_eq!(answer_of(dir, "a", &read).await, "could read it");
+        assert_eq!(answer_of(dir, "b", &read).await, format!("failed: {read}"));
     }
 
     let folder = saved["relay"]["folder"].as_str().unwrap();

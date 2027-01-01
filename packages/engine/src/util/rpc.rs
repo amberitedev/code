@@ -216,7 +216,6 @@ impl RunningRpcServer {
             }
         };
         drop(strangers);
-        drop(listener);
 
         let mut socket = LinesCodec::new().framed(socket);
         loop {
@@ -227,6 +226,9 @@ impl RunningRpcServer {
                     }
                     message
                 },
+                // The sandbox of the game lets it connect here for as long as it runs, so no other
+                // program may get this port.
+                Ok(_) = listener.accept() => None,
                 message = socket.next() => {
                     let message: RpcMessage = match message {
                         None => break,

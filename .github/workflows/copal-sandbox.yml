@@ -73,6 +73,9 @@ jobs:
         run: |
           corepack enable && pnpm install --frozen-lockfile
           cargo test -p engine --features copal-sandbox/os-sandbox --lib --locked a_sandboxed_game -- --include-ignored
+      # The oldest Java that Minecraft runs on. What sandboxes use to reach the launcher has to work there.
+      - if: ${{ !cancelled() && runner.os == 'Linux' }}
+        run: PATH="$JAVA_HOME_8_X64/bin:$PATH" cargo test -p engine --features copal-sandbox/os-sandbox --lib --locked a_sandboxed_game -- --include-ignored
       # After the tests, so that a lint never hides their result.
       - if: ${{ !cancelled() }}
         run: cargo clippy -p copal-sandbox --all-features --all-targets --locked -- -D warnings

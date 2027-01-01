@@ -9,9 +9,12 @@
 use std::{
     ffi::{CString, OsString},
     fs,
-    io::{self, Read, Write},
+    io::{self, Cursor, Read, Write},
     net::{Shutdown, SocketAddr},
-    os::unix::{ffi::OsStrExt, fs::PermissionsExt},
+    os::unix::{
+        ffi::OsStrExt,
+        fs::{OpenOptionsExt, PermissionsExt},
+    },
     path::{Path, PathBuf},
     sync::Arc,
     time::Duration,
@@ -185,21 +188,43 @@ pub(super) fn resume(
 }
 
 fn serve(relay: SavedRelay) -> Result<JoinSet<()>> {
-    let asked = Opened::new(&relay.folder.join(ASK))
-        .context("opening the pipe of the sandbox")?;
+    let ask = relay.folder.join(ASK);
+    let asked = Opened::new(&ask).context("opening the pipe of the sandbox")?;
+    let waiting =
+        read_waiting(&ask).context("reading the pipe of the sandbox")?;
     let mut task = JoinSet::new();
-    task.spawn(relay.run(asked));
+    task.spawn(relay.run(waiting, asked));
     Ok(task)
 }
 
+/// The last ones that asked while no launcher ran. The agent has no more at once, and the ones before have
+/// given up. Another sandbox can have it ask so often that answering each would take minutes.
+fn read_waiting(ask: &Path) -> io::Result<Vec<u8>> {
+    // The most that Linux lets a pipe hold.
+    let mut waiting = vec![0; 1 << 20];
+    let read = fs::File::options()
+        .read(true)
+        .custom_flags(libc::O_NONBLOCK)
+        .open(ask)?
+        .read(&mut waiting);
+    let length = match read {
+        Err(err) if err.kind() == io::ErrorKind::WouldBlock => 0,
+        read => read?,
+    };
+    waiting.truncate(length);
+    let last = MAX_CONNECTIONS * LONGEST_NAME as usize;
+    Ok(waiting.split_off(length.saturating_sub(last)))
+}
+
 impl SavedRelay {
-    async fn run(self, asked: Opened) {
+    async fn run(self, waiting: Vec<u8>, asked: Opened) {
         // Without a writer of our own, it ends each time that nobody asks.
         let Opened {
             reader,
             writer: _ours,
         } = asked;
-        let mut asked = BufReader::new(reader);
+        let mut asked =
+            BufReader::new(AsyncReadExt::chain(Cursor::new(waiting), reader));
         let connections = Arc::new(Semaphore::new(MAX_CONNECTIONS));
         let mut opening = JoinSet::new();
         loop {
@@ -269,10 +294,14 @@ fn carry(
     program: std::net::TcpStream,
 ) {
     std::thread::scope(|scope| {
-        scope.spawn(|| {
+        let asks = std::thread::Builder::new().spawn_scoped(scope, || {
             _ = copy(&from_sandbox, &program);
             _ = program.shutdown(Shutdown::Write);
         });
+        if asks.is_err() {
+            // A sandbox can use up the threads of this user.
+            return;
+        }
         // The agent closes the other pipe once this one ends.
         let to_sandbox = to_sandbox;
         _ = copy(&program, &to_sandbox);
@@ -317,9 +346,12 @@ impl Meeting {
             make_pipe(&file.0)?;
             io::Result::Ok((Opened::new(&file.0)?, file))
         };
-        // The agent looks for the second one, and then expects both.
         let (from_sandbox, out) = make("out")?;
-        let (to_sandbox, in_) = make("in")?;
+        let (to_sandbox, mut in_) = make("new")?;
+        // The agent looks for this one, and then waits until both are open here.
+        let seen = folder.join(format!("{name}-in"));
+        fs::rename(&in_.0, &seen)?;
+        in_.0 = seen;
         Ok(Self {
             from_sandbox,
             to_sandbox,
