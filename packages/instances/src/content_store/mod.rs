@@ -5,7 +5,7 @@ mod error;
 mod model;
 mod store;
 
-pub use crate::content_hash::{FileHashes, hash_file};
+pub use crate::content_hash::{FileHashes, hash_changed_file, hash_file};
 pub use adapters::filesystem::sync_directory;
 pub use adapters::filesystem::{
     remove_instance_file, validate_parent_directories, writable_copy,

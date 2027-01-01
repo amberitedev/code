@@ -158,7 +158,8 @@ pub(crate) async fn prepare_instance_update_backup(
                     continue;
                 }
                 let hashes =
-                    crate::state::content_store::hash_file(&path).await?;
+                    crate::state::content_store::hash_changed_file(&path)
+                        .await?;
                 copied_files.insert(file.id.clone(), hashes.sha512);
             }
                         }
@@ -1185,7 +1186,14 @@ async fn copy_path(
         Some(metadata) if metadata.is_dir() => {
             copy_directory(source, target, skipped, io_semaphore).await
         }
-        Some(_) => crate::util::fetch::copy(source, target, io_semaphore).await,
+        Some(metadata) => {
+            // A server can leave one that takes no room on disk, until it is copied.
+            copal_files::can_be_hashed(
+                metadata.len(),
+                &source.to_string_lossy(),
+            )?;
+            crate::util::fetch::copy(source, target, io_semaphore).await
+        }
         None => Ok(()),
     }
 }

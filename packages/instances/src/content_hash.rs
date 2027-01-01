@@ -1,5 +1,6 @@
-use super::io::IOError;
+use super::io::{IOError, open_plain_file};
 use bytes::Bytes;
+use copal_files::can_be_hashed;
 use sha2::{Digest, Sha512};
 use std::path::Path;
 use tokio::fs::File;
@@ -48,6 +49,15 @@ pub async fn temporary_file(
 
 pub async fn hash_file(path: &Path) -> std::io::Result<FileHashes> {
     hash_file_with_progress(path, &|_| {}).await
+}
+
+/// Like [`hash_file`], for a file that a game or server may have put in place of ours: not a pipe, and
+/// not one that would take hours.
+pub async fn hash_changed_file(path: &Path) -> std::io::Result<FileHashes> {
+    let file = open_plain_file(path).await?;
+    let size = file.metadata().await?.len();
+    can_be_hashed(size, &path.to_string_lossy())?;
+    copy_and_hash(file.take(size), &mut tokio::io::sink(), &|_| {}).await
 }
 
 pub async fn hash_file_with_progress(

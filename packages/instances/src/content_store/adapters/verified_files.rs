@@ -81,14 +81,14 @@ impl FileStamp {
     }
 }
 
-/// The SHA-512 of `file` and how much was read. What is added meanwhile is left out: a program
-/// could make it grow for hours.
+/// The SHA-512 of the first `most` bytes of `file`, and how many there were. `most` is its size when
+/// it was checked: a program could make it grow for hours.
 pub(super) fn hash_open(
     file: &mut File,
+    most: u64,
     on_read: &dyn Fn(u64),
 ) -> io::Result<(String, u64)> {
-    let now = file.metadata()?.len();
-    let mut file = file.take(now);
+    let mut file = file.take(most);
     let mut hasher = Sha512::new();
     let mut buffer = vec![0; 256 * 1024];
     let mut size = 0;
@@ -106,11 +106,12 @@ pub(super) fn hash_open(
 }
 
 impl VerifiedFiles {
-    /// The SHA-512 of `file`, just opened at `path`.
+    /// The SHA-512 of `file`, just opened at `path`. See [`hash_open`] for `most`.
     pub(super) fn hash(
         &self,
         path: &str,
         file: &mut File,
+        most: u64,
         on_read: &dyn Fn(u64),
     ) -> io::Result<String> {
         let before = FileStamp::read(file);
@@ -123,7 +124,7 @@ impl VerifiedFiles {
                 return Ok(verified.sha512.clone());
             }
         }
-        let (sha512, size) = hash_open(file, on_read)?;
+        let (sha512, size) = hash_open(file, most, on_read)?;
         if let Some(stamp) = before
             && FileStamp::read(file).as_ref() == Some(&stamp)
             && size == stamp.size
@@ -166,7 +167,8 @@ mod tests {
         on_read: &dyn Fn(u64),
     ) -> String {
         let mut file = File::open(path).unwrap();
-        cache.hash("mod.jar", &mut file, on_read).unwrap()
+        let size = file.metadata().unwrap().len();
+        cache.hash("mod.jar", &mut file, size, on_read).unwrap()
     }
 
     #[test]

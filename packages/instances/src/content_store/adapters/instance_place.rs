@@ -50,7 +50,7 @@ impl InstancePlace {
         &self,
         most: u64,
     ) -> std::io::Result<InstancePathContent> {
-        self.hashed(most, |_, file| Ok(hash_open(file, &|_| {})?.0))
+        self.hashed(most, |_, file, size| Ok(hash_open(file, size, &|_| {})?.0))
             .await
     }
 
@@ -61,23 +61,27 @@ impl InstancePlace {
         verified: &VerifiedFiles,
     ) -> std::io::Result<InstancePathContent> {
         let verified = verified.clone();
-        self.hashed(most, move |path, file| verified.hash(path, file, &|_| {}))
-            .await
+        self.hashed(most, move |path, file, size| {
+            verified.hash(path, file, size, &|_| {})
+        })
+        .await
     }
 
     async fn hashed(
         &self,
         most: u64,
-        hash: impl FnOnce(&str, &mut File) -> std::io::Result<String>
+        hash: impl FnOnce(&str, &mut File, u64) -> std::io::Result<String>
         + Send
         + 'static,
     ) -> std::io::Result<InstancePathContent> {
         self.blocking(move |folder, path| match folder.open_file(path) {
-            Ok(Some(file)) if file.metadata()?.len() > most => {
-                Ok(InstancePathContent::Conflict)
-            }
             Ok(Some(file)) => {
-                hash(path, &mut file.into_std()).map(InstancePathContent::File)
+                let size = file.metadata()?.len();
+                if size > most {
+                    return Ok(InstancePathContent::Conflict);
+                }
+                hash(path, &mut file.into_std(), size)
+                    .map(InstancePathContent::File)
             }
             Ok(None) => Ok(InstancePathContent::Missing),
             Err(error) if error.kind() == ErrorKind::InvalidInput => {
