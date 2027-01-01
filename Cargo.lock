@@ -177,6 +177,7 @@ dependencies = [
 name = "amberite-core"
 version = "0.1.0"
 dependencies = [
+ "anyhow",
  "axum",
  "base64 0.23.1",
  "bytes",
@@ -189,6 +190,7 @@ dependencies = [
  "console",
  "copal-files",
  "copal-run",
+ "copal-sandbox",
  "dunce",
  "engine",
  "fs4",

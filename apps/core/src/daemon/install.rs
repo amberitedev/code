@@ -1,7 +1,8 @@
 //! `core-cli setup` and `core-cli uninstall`, each run once as admin. Setup creates the two
 //! accounts, the data folder with its permissions, the rights to start Java as `amberite-servers`,
 //! the firewall rules, and the service. Nothing runs as admin after that but
-//! `core-cli doctor fix`, which repairs the firewall rules and starts the service.
+//! `core-cli doctor fix`, which repairs the firewall rules and the permission for the sandbox, and
+//! starts the service.
 
 #[cfg(unix)]
 use std::path::Path;
@@ -16,7 +17,7 @@ use super::{
     config::Config,
     folders,
     paths::Paths,
-    service,
+    sandbox, service,
 };
 use crate::{
     cli::{
@@ -248,6 +249,19 @@ pub fn setup(
     }
     .save(&paths, &created.accounts)?;
 
+    match sandbox::allow(&paths) {
+        Ok(true) => ui.say(
+            Mark::Done,
+            "AppArmor: allowed Amberite Core to run servers in a sandbox",
+        ),
+        Ok(false) => {}
+        Err(error) => ui.say(
+            Mark::Warning,
+            format!(
+                "AppArmor: could not allow Amberite Core to run servers in a sandbox ({error:#}). Try again with: sudo core-cli doctor fix"
+            ),
+        ),
+    }
     for line in firewall::open(config.port)? {
         ui.say(Mark::Done, format!("Firewall: {line}"));
     }
@@ -390,6 +404,10 @@ pub fn uninstall(ui: &Ui, removal: Removal) -> Result<Done> {
     for line in firewall::close(port)? {
         ui.say(Mark::Done, format!("Firewall: {line}"));
     }
+    if sandbox::is_allowed() {
+        sandbox::forbid()?;
+        ui.say(Mark::Done, "AppArmor: removed the profile");
+    }
 
     #[cfg(unix)]
     {
@@ -497,6 +515,9 @@ fn removes(remove_data: bool, port: u16, folder: &str, path: bool) -> String {
     }
     #[cfg(unix)]
     lines.push(format!("  sudoers: {SUDOERS} and its helper {HELPER}"));
+    if sandbox::is_allowed() {
+        lines.push("  AppArmor: the profile for the sandbox".to_owned());
+    }
     if remove_data {
         lines.extend([
             format!(
@@ -565,8 +586,8 @@ fn refuse_older_than_active(paths: &Paths) -> Result<()> {
     Ok(())
 }
 
-/// Setup and uninstall work on this machine's data folder only, never a development one.
-fn refuse_data_dir_override(command: &str) -> Result<()> {
+/// What an admin does works on this machine's data folder only, never a development one.
+pub fn refuse_data_dir_override(command: &str) -> Result<()> {
     if super::dev::active() {
         bail!(
             "in a dev stack the dev runner runs Amberite Core, so core-cli {command} does not run here. Use core start and core stop"
