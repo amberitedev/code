@@ -14,6 +14,7 @@ pub mod model;
 pub(crate) mod new_worlds;
 pub(crate) mod plan;
 pub(crate) mod recovery;
+mod remote_icon;
 pub(crate) mod runner;
 pub(crate) mod shared_instance;
 

@@ -3,8 +3,8 @@
 use crate::feeds::Feeds;
 use crate::launcher::SANDBOX_NAME;
 use crate::state::DirectoryInfo;
+pub use crate::state::StoreUsage;
 use crate::state::content_store::ContentStore;
-pub use crate::state::content_store::StoreUsage;
 pub use crate::{
     Engine,
     state::{Hooks, MemorySettings, SandboxMode, SandboxSettings, WindowSize},
@@ -36,11 +36,11 @@ pub async fn allow_this_computer(state: &Engine) -> crate::Result<()> {
 }
 
 pub async fn store_usage(state: &Engine) -> crate::Result<StoreUsage> {
-    Ok(state.content_store.usage(state).await?)
+    state.storage.usage().await
 }
 
 pub async fn store_cleanup(state: &Engine) -> crate::Result<u64> {
-    Ok(state.content_store.cleanup(state, true).await?)
+    state.storage.cleanup(true).await
 }
 
 pub async fn store_set_cache_limit(

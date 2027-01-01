@@ -11,10 +11,11 @@ use crate::state::{
     AppliedContentSetPatch, ContentSourceKind, EditInstance,
     InstanceInstallStage, InstanceLink,
 };
+use crate::util::content_hash::sha1_file_async_with_progress;
 use crate::util::fetch::{
     DownloadMeta, DownloadReason, FetchProgressFn, fetch,
-    sha1_file_async_with_progress,
 };
+use crate::util::io::IOError;
 use crate::{Engine, ErrorKind};
 use anyhow::bail;
 use serde::{Deserialize, Serialize};
@@ -252,7 +253,7 @@ pub async fn get_instance_from_pack(
                 let (_, hash) =
                     sha1_file_async_with_progress(&path, |current, _| {
                         report_progress(current, 0, "Hashing local modpack");
-                        Ok(())
+                        Ok::<_, IOError>(())
                     })
                     .await?;
                 match state.modrinth.files(&[&hash], Freshness::Any).await {

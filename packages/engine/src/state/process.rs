@@ -1,6 +1,8 @@
 use crate::ErrorKind;
+use crate::access::BoxFuture;
 use crate::changes;
 use crate::feeds::{Feeds, LogEvent, LogPayload};
+use crate::instances::RunningInstances;
 use crate::instances::worlds::Worlds;
 use crate::state::DirectoryInfo;
 use crate::util::io::{IOError, OpenMode, open_no_follow};
@@ -242,6 +244,22 @@ pub struct GameCrash {
     pub instance_id: String,
     pub instance_name: String,
     pub at: DateTime<Utc>,
+}
+
+impl RunningInstances for ProcessManager {
+    fn is_running<'a>(&'a self, instance_id: &'a str) -> BoxFuture<'a, bool> {
+        Box::pin(async move {
+            ProcessManager::is_running(self, instance_id)
+                .await
+                .unwrap_or_else(|error| {
+                    tracing::warn!(
+                        instance_id,
+                        "Could not find out whether the instance runs, so it counts as running: {error:#}"
+                    );
+                    true
+                })
+        })
+    }
 }
 
 impl ProcessManager {
@@ -723,6 +741,41 @@ impl ProcessManager {
             buf.clear();
         }
 
+        let mut command =
+            copal_sandbox::minecraft::setup_minecraft_command(mc_command)
+                .await
+                .map_err(|error| anyhow::Error::from_boxed(error.into()))?;
+        let synced_options_dir = self.directories.synced_options_dir();
+        command.ensure_dirs_exist.push(synced_options_dir.clone());
+        command.read_write_paths.push(synced_options_dir);
+        #[cfg(windows)]
+        crate::launcher::repair::repair_for(
+            &mut command,
+            &self.directories,
+            instance_dir.clone(),
+        );
+        if let Some(mut wrapper) = wrapper {
+            let wrapper_executable = wrapper.remove(0);
+            let java = std::mem::replace(
+                &mut command.executable,
+                PathBuf::from(wrapper_executable),
+            );
+            let mut args =
+                Vec::with_capacity(wrapper.len() + 1 + command.args.len());
+            args.extend(wrapper.into_iter().map(Into::into));
+            args.push(java.into_os_string().into());
+            args.append(&mut command.args);
+            command.args = args;
+        }
+        info!("spawning Minecraft process using sandbox {sandbox_env:?}");
+        let mut mc_proc = sandbox_env
+            .spawn(command)
+            .await
+            .map_err(|error| anyhow::Error::from_boxed(error.into()))?;
+        let child_pid = mc_proc.id();
+
+        // Not before the start: Windows renames no folder with an open file in it, and a repair may
+        // have to rename this one's.
         let log_header = format!(
             "# Minecraft launcher log started at {}\n# Instance: {instance_path} \n\n\n",
             chrono::Local::now().format("%Y-%m-%d %H:%M:%S")
@@ -743,33 +796,6 @@ impl ProcessManager {
             );
         })
         .ok();
-
-        let mut command =
-            copal_sandbox::minecraft::setup_minecraft_command(mc_command)
-                .await
-                .map_err(|error| anyhow::Error::from_boxed(error.into()))?;
-        let synced_options_dir = self.directories.synced_options_dir();
-        command.ensure_dirs_exist.push(synced_options_dir.clone());
-        command.read_write_paths.push(synced_options_dir);
-        if let Some(mut wrapper) = wrapper {
-            let wrapper_executable = wrapper.remove(0);
-            let java = std::mem::replace(
-                &mut command.executable,
-                PathBuf::from(wrapper_executable),
-            );
-            let mut args =
-                Vec::with_capacity(wrapper.len() + 1 + command.args.len());
-            args.extend(wrapper.into_iter().map(Into::into));
-            args.push(java.into_os_string().into());
-            args.append(&mut command.args);
-            command.args = args;
-        }
-        info!("spawning Minecraft process using sandbox {sandbox_env:?}");
-        let mut mc_proc = sandbox_env
-            .spawn(command)
-            .await
-            .map_err(|error| anyhow::Error::from_boxed(error.into()))?;
-        let child_pid = mc_proc.id();
 
         let stdout = mc_proc
             .stdout

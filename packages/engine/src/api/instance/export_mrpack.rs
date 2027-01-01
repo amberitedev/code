@@ -20,15 +20,17 @@ use crate::state::instances::adapters::sqlite::instance_rows;
 use crate::state::{
     ContentRequirement, Engine, InstanceMetadata, ModLoader, ProjectType,
 };
-use crate::util::io::{self, IOError};
+use crate::util::io::{IOError, open_instance_folder};
 use anyhow::{Context, anyhow, bail};
+use cap_std::fs::Metadata;
+use copal_files::Folder;
 use futures::{StreamExt, stream};
 use serde::Serialize;
 use shared::safe_path::SafeRelativeUtf8UnixPathBuf;
 use std::collections::{HashMap, HashSet};
 use std::io::{Read, Seek, Write};
 use std::path::{Path, PathBuf};
-use std::time::UNIX_EPOCH;
+use std::time::{SystemTime, UNIX_EPOCH};
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipWriter};
 
@@ -248,72 +250,54 @@ pub async fn export_mrpack(
             .collect::<HashMap<_, _>>();
     let server_sides = server_export_sides(state, instance_id).await?;
     let mut override_files = Vec::new();
-    let mut directories = vec![instance_base_path.clone()];
-    while let Some(directory) = directories.pop() {
-        let mut read_dir = io::read_dir(&directory).await?;
-        while let Some(entry) = read_dir
-            .next_entry()
-            .await
-            .map_err(|e| IOError::with_path(e, &directory))?
-        {
-            let path = entry.path();
-            let relative_path =
-                pack_get_relative_path(&instance_base_path, &path)?;
-            if !is_path_exportable(&relative_path) {
-                continue;
-            }
-
-            let file_type = entry
-                .file_type()
-                .await
-                .map_err(|e| IOError::with_path(e, &path))?;
-            if file_type.is_dir() {
-                if export_selection.should_visit_directory(&relative_path) {
-                    directories.push(path);
-                }
-                continue;
-            }
-            let logical_path = logical_content_path(&relative_path)?;
-            if (!file_type.is_file() && !file_type.is_symlink())
-                || !export_selection.is_included(&logical_path)
-                || packfile_paths.contains(relative_path.as_str())
-            {
-                continue;
-            }
-            let Some(content) = export_content(
-                state,
-                stored_files.get(relative_path.as_str()),
-                &path,
-                file_type.is_symlink(),
-            )
-            .await?
-            else {
-                continue;
-            };
-            let size = tokio::fs::metadata(content.path()).await?.len();
-            ensure_standard_zip_file_size(size)?;
-            let entry = match &server_sides {
-                Some(sides) => {
-                    let sides = sides
-                        .get(logical_path.as_str())
-                        .copied()
-                        .unwrap_or_else(|| {
-                            ExportSides::of(
-                                logical_path.as_str(),
-                                logical_path.as_str() == relative_path.as_str(),
-                                None,
-                            )
-                        });
-                    format!(
-                        "{}/{}",
-                        sides.folder(),
-                        sides.pack_path(logical_path.as_str())
-                    )
-                }
-                None => format!("overrides/{relative_path}"),
-            };
-            override_files.push((content, entry, size));
+    let root = instance_base_path.clone();
+    let selected = tokio::task::spawn_blocking(move || {
+        selected_files(&root, &export_selection)
+    })
+    .await??;
+    for SelectedFile {
+        path: relative_path,
+        logical_path,
+        metadata,
+    } in selected
+    {
+        if packfile_paths.contains(relative_path.as_str()) {
+            continue;
         }
+        let Some(content) = export_content(
+            state,
+            stored_files.get(relative_path.as_str()),
+            &instance_base_path,
+            &relative_path,
+            metadata.is_symlink(),
+        )
+        .await?
+        else {
+            continue;
+        };
+        let (size, _) = content_size_and_time(&content, &metadata).await?;
+        ensure_standard_zip_file_size(size)?;
+        let entry = match &server_sides {
+            Some(sides) => {
+                let sides = sides
+                    .get(logical_path.as_str())
+                    .copied()
+                    .unwrap_or_else(|| {
+                        ExportSides::of(
+                            logical_path.as_str(),
+                            logical_path.as_str() == relative_path.as_str(),
+                            None,
+                        )
+                    });
+                format!(
+                    "{}/{}",
+                    sides.folder(),
+                    sides.pack_path(logical_path.as_str())
+                )
+            }
+            None => format!("overrides/{relative_path}"),
+        };
+        override_files.push((content, entry, size));
     }
 
     let total_bytes = override_files
@@ -342,6 +326,86 @@ pub async fn export_mrpack(
     Ok(())
 }
 
+struct SelectedFile {
+    path: SafeRelativeUtf8UnixPathBuf,
+    /// Its path while it is on.
+    logical_path: SafeRelativeUtf8UnixPathBuf,
+    metadata: Metadata,
+}
+
+/// The files and links of the instance at `root` that `selection` includes.
+fn selected_files(
+    root: &Path,
+    selection: &ExportSelection,
+) -> crate::Result<Vec<SelectedFile>> {
+    let folder = open_instance_folder(root)
+        .map_err(|error| IOError::with_path(error, root))?;
+    let mut selected = Vec::new();
+    let mut directories = vec![None];
+    while let Some(directory) = directories.pop() {
+        for (path, metadata) in exportable_entries(&folder, directory.as_ref())?
+        {
+            if metadata.is_dir() {
+                if selection.should_visit_directory(&path) {
+                    directories.push(Some(path));
+                }
+                continue;
+            }
+            let logical_path = logical_content_path(&path)?;
+            if (metadata.is_file() || metadata.is_symlink())
+                && selection.is_included(&logical_path)
+            {
+                selected.push(SelectedFile {
+                    path,
+                    logical_path,
+                    metadata,
+                });
+            }
+        }
+    }
+    Ok(selected)
+}
+
+/// What is in `directory` of an instance's folder, or in the folder itself, and may be exported.
+fn exportable_entries(
+    folder: &Folder,
+    directory: Option<&SafeRelativeUtf8UnixPathBuf>,
+) -> crate::Result<Vec<(SafeRelativeUtf8UnixPathBuf, Metadata)>> {
+    let mut entries = Vec::new();
+    let directory_path = directory.map(|path| path.as_str());
+    let found = folder.list(directory_path).map_err(|error| {
+        IOError::with_path(error, directory_path.unwrap_or("."))
+    })?;
+    for (name, metadata) in found {
+        let path = SafeRelativeUtf8UnixPathBuf::try_from(match directory {
+            Some(directory) => format!("{directory}/{name}"),
+            None => name,
+        })?;
+        if is_path_exportable(&path) {
+            entries.push((path, metadata));
+        }
+    }
+    Ok(entries)
+}
+
+/// The size of `content` and when it was last written. `found` is what the instance's folder has
+/// at its path, which for a stored file can be a link.
+async fn content_size_and_time(
+    content: &ReadableContent,
+    found: &Metadata,
+) -> crate::Result<(u64, Option<SystemTime>)> {
+    Ok(match content {
+        ReadableContent::Local { .. } => (
+            found.len(),
+            found.modified().ok().map(|modified| modified.into_std()),
+        ),
+        ReadableContent::Stored(stored_file) => {
+            let metadata = tokio::fs::metadata(stored_file.path()).await?;
+            (metadata.len(), metadata.modified().ok())
+        }
+    })
+}
+
 fn ensure_standard_zip_file_size(size: u64) -> crate::Result<()> {
     if size > zip::ZIP64_BYTES_THR {
         bail!(STANDARD_ZIP_FILE_SIZE_ERROR);
@@ -366,16 +430,16 @@ where
     let mut buffer = vec![0_u8; EXPORT_COPY_BUFFER_SIZE];
 
     for (content, entry, _) in override_files {
-        let path = content.path();
         writer
-            .start_file(entry, options)
+            .start_file(&entry, options)
             .map_err(std::io::Error::from)?;
-        let mut source = std::fs::File::open(path)
-            .map_err(|error| IOError::with_path(error, path))?;
+        let mut source = content
+            .open()
+            .map_err(|error| IOError::with_path(error, &entry))?;
         loop {
             let bytes_read = source
                 .read(&mut buffer)
-                .map_err(|error| IOError::with_path(error, path))?;
+                .map_err(|error| IOError::with_path(error, &entry))?;
             if bytes_read == 0 {
                 break;
             }
@@ -426,43 +490,29 @@ pub async fn get_pack_export_candidates_for_parent(
     instance_id: &str,
     parent: Option<SafeRelativeUtf8UnixPathBuf>,
 ) -> crate::Result<Vec<PackExportCandidate>> {
-    let instance_base_dir = get_full_path(state, instance_id).await?;
-    let parent_dir = if let Some(parent) = parent {
-        if parent.as_str().is_empty() || !is_path_exportable(&parent) {
-            return Ok(Vec::new());
-        }
-
-        instance_base_dir.join(parent.as_str())
-    } else {
-        instance_base_dir.clone()
-    };
-    let parent_dir = io::canonicalize(parent_dir)?;
-    if !parent_dir.starts_with(&instance_base_dir) {
+    if parent.as_ref().is_some_and(|parent| {
+        parent.as_str().is_empty() || !is_path_exportable(parent)
+    }) {
         return Ok(Vec::new());
     }
+    let root = get_full_path(state, instance_id).await?;
+    let entries = tokio::task::spawn_blocking({
+        let root = root.clone();
+        move || {
+            exportable_entries(&open_instance_folder(&root)?, parent.as_ref())
+        }
+    })
+    .await??;
 
-    let mut paths = Vec::new();
-    let mut read_dir = io::read_dir(&parent_dir).await?;
-    while let Some(entry) = read_dir
-        .next_entry()
-        .await
-        .map_err(|e| IOError::with_path(e, &parent_dir))?
-    {
-        paths.push(entry.path());
-    }
-
-    let candidates = stream::iter(paths)
-        .map(|path| {
-            let instance_base_dir = &instance_base_dir;
-            async move {
-                build_pack_export_candidate(
-                    state,
-                    instance_id,
-                    instance_base_dir,
-                    &path,
-                )
-                .await
-            }
+    let candidates = stream::iter(entries)
+        .map(|(path, metadata)| {
+            build_pack_export_candidate(
+                state,
+                instance_id,
+                &root,
+                path,
+                metadata,
+            )
         })
         .buffer_unordered(EXPORT_CANDIDATE_METADATA_CONCURRENCY)
         .collect::<Vec<_>>()
@@ -480,21 +530,20 @@ pub async fn get_pack_export_candidates_for_parent(
 async fn build_pack_export_candidate(
     state: &Engine,
     instance_id: &str,
-    instance_base_dir: &PathBuf,
-    path: &PathBuf,
+    root: &Path,
+    path: SafeRelativeUtf8UnixPathBuf,
+    metadata: Metadata,
 ) -> crate::Result<Option<PackExportCandidate>> {
-    let relative_path = pack_get_relative_path(instance_base_dir, path)?;
-    if !is_path_exportable(&relative_path) {
-        return Ok(None);
-    }
-
-    let metadata = tokio::fs::symlink_metadata(path)
-        .await
-        .map_err(|error| IOError::with_path(error, path))?;
-    let content = if metadata.is_dir() {
-        ReadableContent::Local(path.clone())
-    } else {
-        let logical_path = logical_content_path(&relative_path)?;
+    let (path, kind, size, modified) = if metadata.is_dir() {
+        let modified = metadata.modified().ok();
+        (
+            path,
+            PackExportCandidateType::Directory,
+            None,
+            modified.map(|modified| modified.into_std()),
+        )
+    } else if metadata.is_file() || metadata.is_symlink() {
+        let logical_path = logical_content_path(&path)?;
         let file = content_rows::get_instance_file_by_relative_path(
             instance_id,
             logical_path.as_str(),
@@ -504,40 +553,32 @@ async fn build_pack_export_candidate(
         let Some(content) = export_content(
             state,
             file.as_ref(),
-            path,
-            metadata.file_type().is_symlink(),
+            root,
+            &path,
+            metadata.is_symlink(),
         )
         .await?
         else {
             return Ok(None);
         };
-        content
-    };
-    let metadata = tokio::fs::metadata(content.path()).await?;
-    let relative_path = if metadata.is_file() {
-        logical_content_path(&relative_path)?
+        let (size, modified) =
+            content_size_and_time(&content, &metadata).await?;
+        (
+            logical_path,
+            PackExportCandidateType::File,
+            Some(size),
+            modified,
+        )
     } else {
-        relative_path
-    };
-    if !metadata.is_dir() && !metadata.is_file() {
         return Ok(None);
-    }
-
-    let kind = if metadata.is_dir() {
-        PackExportCandidateType::Directory
-    } else {
-        PackExportCandidateType::File
     };
-    let size = metadata.is_file().then_some(metadata.len());
-    let modified = metadata
-        .modified()
-        .ok()
+    let modified = modified
         .and_then(|modified| modified.duration_since(UNIX_EPOCH).ok())
         .map(|duration| duration.as_secs());
-    let default_selected = is_default_selected_export_candidate(&relative_path);
+    let default_selected = is_default_selected_export_candidate(&path);
 
     Ok(Some(PackExportCandidate {
-        path: relative_path,
+        path,
         kind,
         size,
         modified,
@@ -562,7 +603,8 @@ fn logical_content_path(
 async fn export_content(
     state: &Engine,
     file: Option<&crate::state::InstanceFile>,
-    path: &Path,
+    root: &Path,
+    path: &SafeRelativeUtf8UnixPathBuf,
     is_symlink: bool,
 ) -> crate::Result<Option<ReadableContent>> {
     if let Some(file) = file {
@@ -571,7 +613,10 @@ async fn export_content(
                 if file.missing
                     || !state
                         .content_store
-                        .instance_file_matches(path, &stored_file.sha512)
+                        .instance_file_matches(
+                            &root.join(path.as_str()),
+                            &stored_file.sha512,
+                        )
                         .await?
                 {
                     bail!(ErrorKind::InputError(format!(
@@ -590,7 +635,10 @@ async fn export_content(
             FileContent::Unmanaged => {}
         }
     }
-    Ok((!is_symlink).then(|| ReadableContent::Local(path.to_path_buf())))
+    Ok((!is_symlink).then(|| ReadableContent::Local {
+        root: root.to_owned(),
+        path: path.as_str().to_owned(),
+    }))
 }
 
 fn is_default_selected_export_candidate(
@@ -604,22 +652,6 @@ fn is_default_selected_export_candidate(
                 .strip_prefix(prefix)
                 .is_some_and(|suffix| suffix.starts_with('/'))
     })
-}
-
-fn pack_get_relative_path(
-    instance_path: &PathBuf,
-    path: &PathBuf,
-) -> crate::Result<SafeRelativeUtf8UnixPathBuf> {
-    Ok(SafeRelativeUtf8UnixPathBuf::try_from(
-        path.strip_prefix(instance_path)
-            .context(ErrorKind::FSError(format!(
-                "path {path:?} does not correspond to an instance"
-            )))?
-            .components()
-            .map(|c| c.as_os_str().to_string_lossy())
-            .collect::<Vec<_>>()
-            .join("/"),
-    )?)
 }
 
 /// Which sides take an addon of a server's export.
@@ -851,6 +883,7 @@ pub async fn create_mrpack_json(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::state::tests::link_dir;
 
     fn sides(disabled_server: bool, disabled_player: bool) -> EntrySides {
         let requirement = |off| {
@@ -865,6 +898,40 @@ mod tests {
             client_requirement: requirement(disabled_player),
             ..EntrySides::default()
         }
+    }
+
+    #[test]
+    fn a_link_the_game_made_is_not_exported() {
+        let dir = tempfile::tempdir().unwrap();
+        let (root, elsewhere) =
+            (dir.path().join("instance"), dir.path().join("elsewhere"));
+        for folder in [&root.join("config/a"), &elsewhere] {
+            std::fs::create_dir_all(folder).unwrap();
+            std::fs::write(folder.join("b.txt"), "b").unwrap();
+        }
+        link_dir(&elsewhere, &root.join("config").join("linked"));
+
+        let selection = ExportSelection::new(vec!["config".into()], vec![]);
+        let selected = selected_files(&root, &selection).unwrap();
+        let files = selected
+            .iter()
+            .filter(|file| file.metadata.is_file())
+            .map(|file| file.path.as_str())
+            .collect::<Vec<_>>();
+        assert_eq!(files, ["config/a/b.txt"]);
+
+        // Swapped for a link after it was picked.
+        std::fs::rename(root.join("config/a"), dir.path().join("a")).unwrap();
+        link_dir(&elsewhere, &root.join("config").join("a"));
+        let content = ReadableContent::Local {
+            root,
+            path: "config/a/b.txt".into(),
+        };
+        let files = vec![(content, "overrides/config/a/b.txt".into(), 1)];
+        let archive = std::io::Cursor::new(Vec::new());
+        assert!(
+            write_mrpack_archive(archive, files, b"{}", |_| Ok(())).is_err()
+        );
     }
 
     #[test]

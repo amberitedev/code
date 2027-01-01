@@ -19,7 +19,7 @@ use engine::state::DirectoryInfo;
 use engine::state::instances::adapters::sqlite::instance_rows::{
     self, InstanceScreenshotSource,
 };
-use engine::util::fetch::sha1_file_async;
+use engine::util::content_hash::sha1_file_async;
 use engine::util::io::{self, IOError};
 
 const SCREENSHOTS_DIRECTORY: &str = "screenshots";
@@ -447,7 +447,7 @@ pub async fn save_edited_screenshot(
         }
     }
 
-    engine::changes::screenshots(state);
+    engine::changes::screenshots(state.pool());
 
     Ok(saved.id)
 }

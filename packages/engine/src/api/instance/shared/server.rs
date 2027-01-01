@@ -72,13 +72,12 @@ pub async fn followed_shared_instance_version(
     )
     .await?;
     let version = super::client::latest_version(&read)?.clone();
-    let applied = metadata
+    let attachment = metadata
         .shared_instance
-        .filter(|attachment| attachment.id == shared_instance_id)
-        .and_then(|attachment| attachment.applied_version);
+        .filter(|attachment| attachment.id == shared_instance_id);
     let configs = super::content::remote_config_update(
         Some(instance_id),
-        applied,
+        attachment.as_ref(),
         &version,
         state,
     )

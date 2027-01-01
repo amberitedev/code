@@ -135,16 +135,34 @@ unsafe impl Sync for AppContainerEnv {}
 impl SandboxEnv for AppContainerEnv {
     async fn spawn(
         &self,
-        command: SandboxCommand,
+        mut command: SandboxCommand,
     ) -> Result<crate::SandboxChild> {
-        let env = self.clone();
-        // For the pipes, which belong to it
-        let runtime = tokio::runtime::Handle::current();
-        crate::backend::run_on_spawn_thread(move || {
-            let _runtime = runtime.enter();
-            spawn(&env, command)
-        })
-        .await?
+        let repair = command.repair.take();
+        let mut repaired = HashSet::new();
+        loop {
+            let env = self.clone();
+            // For the pipes, which belong to it
+            let runtime = tokio::runtime::Handle::current();
+            let started = crate::backend::run_on_spawn_thread(move || {
+                let _runtime = runtime.enter();
+                spawn(&env, command)
+            })
+            .await??;
+            let refused = match started {
+                Started::Running(child) => return Ok(*child),
+                Started::Refused(again, refused) => {
+                    command = *again;
+                    refused
+                }
+            };
+            let is_new =
+                refused.iter().all(|path| repaired.insert(path.clone()));
+            let Some(repair) = repair.as_ref().filter(|_| is_new) else {
+                return Err(SandboxError::Unreachable(refused).into());
+            };
+            // Copies whole files. Every sandbox shares the thread that starts them, so not there.
+            repair(refused).await?;
+        }
     }
 
     fn this_computer_is_allowed(&self, name: &OsStr) -> Result<bool> {
@@ -168,10 +186,25 @@ impl SandboxEnv for AppContainerEnv {
     }
 }
 
+enum Started {
+    Running(Box<crate::SandboxChild>),
+    /// What in [`SandboxCommand::must_reach`] did not take the sandbox's access, with the command as
+    /// it came. All access is taken back.
+    Refused(Box<SandboxCommand>, Vec<PathBuf>),
+}
+
 fn spawn(
     env: &AppContainerEnv,
     mut command: SandboxCommand,
-) -> Result<crate::SandboxChild> {
+) -> Result<Started> {
+    // What is taken out of the command before anyone can refuse
+    let asked = (
+        command.read_only_paths.clone(),
+        command.shared_read_only_paths.clone(),
+        command.read_write_paths.clone(),
+        command.rules.clone(),
+        command.extra_environment.clone(),
+    );
     let SandboxRules {
         paths: _,
         never: _,
@@ -407,6 +440,12 @@ fn spawn(
     );
 
     let own_grants = instance_grants.clone();
+    let must_reach: Vec<_> = command
+        .must_reach
+        .iter()
+        .filter_map(|path| path.canonicalize().ok())
+        .collect();
+    let mut refused = Vec::new();
     let locked_acl_ledger = acl_ledger
         .lock()
         .context("locking AppContainer ACL ledger")?;
@@ -453,6 +492,14 @@ fn spawn(
             continue;
         }
         let path = PathBuf::from(&grant.path);
+        if is_own
+            && grant.kind == GrantKind::File
+            && grant.permission != PermissionType::Traverse
+            && must_reach.iter().any(|folder| path.starts_with(folder))
+        {
+            refused.extend(apply_grant_to_all(grant)?);
+            continue;
+        }
         let Err(err) = apply_grant(grant) else {
             continue;
         };
@@ -511,6 +558,20 @@ fn spawn(
             .into());
         }
         to_elevate.apply.push(grant);
+    }
+
+    if !refused.is_empty() {
+        // A folder and one inside it can each have a grant, and then both name what is in there.
+        refused.sort_unstable();
+        refused.dedup();
+        (
+            command.read_only_paths,
+            command.shared_read_only_paths,
+            command.read_write_paths,
+            command.rules,
+            command.extra_environment,
+        ) = asked;
+        return Ok(Started::Refused(Box::new(command), refused));
     }
 
     let mut relay = None;
@@ -655,7 +716,7 @@ fn spawn(
         (on_start)(&mut child);
     }
 
-    Ok(child)
+    Ok(Started::Running(Box::new(child)))
 }
 
 /// Does what [`spawn`] left running in the program that started it.
@@ -1380,10 +1441,12 @@ pub(super) fn is_already_granted(grant: &Grant) -> Result<bool> {
             })))
 }
 
+/// With `refused`, that gets everything inside `path` that did not take it. Otherwise nobody hears.
 fn set_acl(
     app_container: &PSID,
     path: &Path,
     perms: PermissionType,
+    refused: Option<&mut Vec<PathBuf>>,
 ) -> Result<()> {
     let encoded_path = path
         .as_os_str()
@@ -1462,6 +1525,9 @@ fn set_acl(
 
     let err = if ea.grfInheritance == NO_INHERITANCE {
         set_dacl_without_children(&encoded_path, new_acl, old_descriptor)?;
+        ERROR_SUCCESS
+    } else if let Some(refused) = refused {
+        refused.extend(super::tree::set_dacl(&encoded_path, new_acl)?);
         ERROR_SUCCESS
     } else {
         unsafe {
@@ -1620,9 +1686,29 @@ pub(super) fn apply_grant(grant: &Grant) -> Result<()> {
     let sid = Sid::parse(&grant.sid)?;
     let path = Path::new(&grant.path);
     match grant.kind {
-        GrantKind::File => set_acl(&sid.as_psid(), path, grant.permission),
+        GrantKind::File => {
+            set_acl(&sid.as_psid(), path, grant.permission, None)
+        }
         GrantKind::RegistryKey => set_registry_acl(&sid.as_psid(), path),
     }
+}
+
+/// As [`apply_grant`] for a file or folder, and returns what of it did not take the access.
+fn apply_grant_to_all(grant: &Grant) -> Result<Vec<PathBuf>> {
+    let sid = Sid::parse(&grant.sid)?;
+    let path = Path::new(&grant.path);
+    let mut refused = Vec::new();
+    match set_acl(&sid.as_psid(), path, grant.permission, Some(&mut refused)) {
+        Err(err) if is_access_denied(&err) => {
+            refused.push(strip_verbatim_prefix(path));
+        }
+        result => {
+            result.with_context(|| {
+                format!("granting sandbox access to {path:?}")
+            })?;
+        }
+    }
+    Ok(refused)
 }
 
 pub(super) fn revoke_grant(grant: &Grant) -> Result<()> {

@@ -47,7 +47,8 @@ pub(super) struct ExternalFileCandidate {
 #[derive(Clone, Debug)]
 pub(super) enum ExternalFileSource {
     InstanceFile(String),
-    SharedFile(std::path::PathBuf),
+    /// A config, by its path in the instance.
+    SharedFile(String),
 }
 
 /// The loader an instance installs a version with. Servers without a client loader (vanilla,

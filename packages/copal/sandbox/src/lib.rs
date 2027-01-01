@@ -40,6 +40,7 @@ use std::{
 
 use anyhow::Result;
 use derive_more::Debug;
+use futures::future::BoxFuture;
 
 pub use backend::SandboxExitStatus;
 pub use error::{ForbiddenBy, SandboxError};
@@ -298,6 +299,17 @@ pub struct SandboxCommand {
     /// that belongs to an administrator. Windows then shows a prompt. After a no, every start that needs it fails with
     /// [`SandboxError::ElevationRefused`] until this program restarts.
     pub may_elevate: bool,
+    /// (Windows only) The launcher's own folders. The start fails with
+    /// [`SandboxError::Unreachable`] when a file in them can't be given to the sandbox, because its
+    /// permissions belong to someone else. Elsewhere such a file just stays closed.
+    ///
+    /// A file in here that turned inheriting off inherits its folder's permissions again, so never
+    /// name a folder that a person chose, such as their documents.
+    pub must_reach: Vec<PathBuf>,
+    /// (Windows only) Puts other files in place of those that would make the start fail with
+    /// [`SandboxError::Unreachable`]. Then the start is tried again. It gets a folder without what is
+    /// in it, because Windows looks in there only once the folder is good.
+    pub repair: Option<Repair>,
     /// (Windows only) Stable, machine-facing identifier for the [AppContainer]
     /// which this process runs in.
     ///
@@ -342,6 +354,8 @@ impl Default for SandboxCommand {
             stderr: SandboxStdio::Inherit,
             label: SandboxArg::default(),
             may_elevate: true,
+            must_reach: Vec::new(),
+            repair: None,
             app_container_name: SandboxArg::default(),
             app_container_description: SandboxArg::default(),
             on_start: Vec::new(),
@@ -349,6 +363,10 @@ impl Default for SandboxCommand {
         }
     }
 }
+
+/// See [`SandboxCommand::repair`].
+pub type Repair =
+    Box<dyn Fn(Vec<PathBuf>) -> BoxFuture<'static, Result<()>> + Send + Sync>;
 
 /// Describes what to do with a standard I/O stream for a child process when
 /// assigned to the [`stdin`], [`stdout`], and [`stderr`] fields of

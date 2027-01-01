@@ -1,14 +1,18 @@
 // IO error
 // A wrapper around the tokio IO functions that adds the path to the error message, instead of the uninformative std::io::Error.
 
-use copal_files::patient;
+use copal_files::{Folder, patient};
 use std::{
     collections::BTreeSet,
     io::{ErrorKind, Read, Write},
     path::{Path, PathBuf},
 };
 use tempfile::{NamedTempFile, TempPath};
-use tokio::{io::AsyncWriteExt, task::spawn_blocking};
+use tokio::{io::AsyncWriteExt, sync::Semaphore, task::spawn_blocking};
+
+/// How many files are written at once.
+#[derive(Debug)]
+pub struct IoSemaphore(pub Semaphore);
 
 #[derive(Debug, thiserror::Error)]
 pub enum IOError {
@@ -54,6 +58,12 @@ pub fn canonicalize(
         source: e,
         path: path.to_string_lossy().to_string(),
     })
+}
+
+/// An instance's own folder. A player can keep it elsewhere behind a link, which is followed. A
+/// link inside it, which the game or server could have made, is not.
+pub fn open_instance_folder(root: &Path) -> std::io::Result<Folder> {
+    Folder::open(&dunce::canonicalize(root)?)
 }
 
 pub async fn read_dir(

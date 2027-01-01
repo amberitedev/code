@@ -69,13 +69,6 @@ pub(crate) fn infer_project_type_bytes(
     infer_project_type(&mut ZipArchive::new(Cursor::new(&**bytes))?)
 }
 
-fn inspect_content_file(
-    path: &Path,
-    loader: ModLoader,
-) -> Result<ArchiveInspection, ProjectTypeError> {
-    inspect_content_archive(File::open(path)?, Some(loader))
-}
-
 fn inspect_content_archive<R: Read + Seek>(
     reader: R,
     loader: Option<ModLoader>,
@@ -520,10 +513,10 @@ impl ContentFiles {
             else {
                 continue;
             };
-            if let Ok(path) =
+            if let Ok(content) =
                 self.content_store.read_path(tracked, &instance.path).await
             {
-                candidates.insert(file.hash.clone(), path);
+                candidates.insert(file.hash.clone(), content);
             }
         }
         if candidates.is_empty() {
@@ -561,9 +554,9 @@ impl ContentFiles {
             .filter(|(hash, _)| !resolved_hashes.contains(hash))
             .collect::<Vec<_>>();
         let inspected_metadata = stream::iter(pending)
-            .map(|(hash, path)| async move {
+            .map(|(hash, content)| async move {
                 let inspection = tokio::task::spawn_blocking(move || {
-                    inspect_content_file(path.path(), loader)
+                    inspect_content_archive(content.open()?, Some(loader))
                 })
                 .await;
                 let (mut metadata, icon) = match inspection {

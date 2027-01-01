@@ -2,6 +2,7 @@
 //! now, and warnings, game log lines and changed paths, each a `PubSub` of messages. The host
 //! makes the feeds before the engine starts; a `PubSub` reader sees only what is published after
 //! it subscribes, so one that must see the engine's startup subscribes before it starts.
+use crate::changes::ChangedPaths;
 use futures::prelude::*;
 use rsfx::{PubSub, SubscriptionRef};
 use serde::{Deserialize, Serialize};
@@ -71,12 +72,6 @@ impl std::fmt::Debug for Feeds {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Feeds").finish_non_exhaustive()
     }
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ChangedPaths {
-    pub instance_id: String,
-    pub paths: Vec<String>,
 }
 
 #[derive(Serialize, Debug, Clone, PartialEq)]
@@ -341,10 +336,7 @@ where
 {
     let mut f = f;
     // An install lets the files it started finish, instead of dropping them, when one fails.
-    if crate::install::control::CURRENT_INSTALL
-        .try_with(|_| ())
-        .is_ok()
-    {
+    if crate::install::control::is_install() {
         let mut operations = futures::stream::FuturesUnordered::new();
         futures::pin_mut!(stream);
         let limit = limit.filter(|limit| *limit > 0).unwrap_or(usize::MAX);

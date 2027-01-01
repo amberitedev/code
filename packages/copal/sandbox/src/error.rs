@@ -14,6 +14,13 @@ pub enum SandboxError {
     ElevationRefused,
     #[error("only an administrator can give the sandbox access to {0:?}")]
     ElevationNeeded(PathBuf),
+    /// In [`must_reach`](crate::SandboxCommand::must_reach), and still like this after a
+    /// [`repair`](crate::SandboxCommand::repair).
+    #[error(
+        "the sandbox can't be given access to {}, whose permissions this account may not change",
+        named(.0)
+    )]
+    Unreachable(Vec<PathBuf>),
     #[error("Bubblewrap is not installed")]
     NoBubblewrap,
     /// From [`SandboxEnv::check`](crate::SandboxEnv::check), on Linux only.
@@ -40,4 +47,14 @@ pub enum ForbiddenBy {
     Container,
     #[error("this system")]
     System,
+}
+
+fn named(paths: &[PathBuf]) -> String {
+    match paths {
+        [] => String::new(),
+        [path] => path.display().to_string(),
+        [path, others @ ..] => {
+            format!("{} and {} more", path.display(), others.len())
+        }
+    }
 }

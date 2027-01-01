@@ -50,6 +50,7 @@ public final class Agent {
                 instrumentation.addTransformer(new ChunkWriter());
                 instrumentation.addTransformer(new ChunkWriterTransformer());
                 instrumentation.addTransformer(new SafeWriteTransformer());
+                instrumentation.addTransformer(new LoadingTransformer());
                 Remote.thread("copal-run restart script", Minecraft::forgetRestartScript);
             }
             Output.keepSmall(writes, Long.parseLong(settings.getProperty("output-limit")));

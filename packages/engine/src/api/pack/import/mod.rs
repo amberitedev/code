@@ -18,8 +18,8 @@ use crate::{
         InstallProgressReporter, new_worlds::NewWorlds,
     },
     util::{
-        fetch::{self, IoSemaphore},
-        io,
+        fetch,
+        io::{self, IoSemaphore},
     },
 };
 

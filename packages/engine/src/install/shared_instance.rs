@@ -104,7 +104,18 @@ pub(crate) async fn finalize_shared_instance_attachment(
         .and_then(|metadata| metadata.shared_instance)
         .filter(|attachment| attachment.role == SharedInstanceRole::Owner)
     {
-        let latest = owner.latest_version == Some(data.version);
+        // An update brings the latest, also when it is newer than the one known here.
+        let latest = data.restore.is_none()
+            || owner.latest_version == Some(data.version);
+        if latest {
+            keep_applied_files(instance_id, data, state).await?;
+            crate::state::set_shared_instance_pushed_version(
+                instance_id,
+                None,
+                &state.pool,
+            )
+            .await?;
+        }
         return Ok(crate::state::set_shared_instance_sync_status(
             instance_id,
             if latest {
@@ -117,7 +128,11 @@ pub(crate) async fn finalize_shared_instance_attachment(
             } else {
                 owner.applied_version
             },
-            owner.latest_version,
+            if latest {
+                Some(data.version)
+            } else {
+                owner.latest_version
+            },
             &state.pool,
         )
         .await?);
@@ -162,6 +177,14 @@ pub(crate) async fn finalize_shared_instance_attachment(
         &state.pool,
     )
     .await?;
+    keep_applied_files(instance_id, data, state).await
+}
+
+async fn keep_applied_files(
+    instance_id: &str,
+    data: &SharedInstanceInstallData,
+    state: &Engine,
+) -> crate::Result<()> {
     crate::api::instance::set_applied_files(
         instance_id,
         data.version,
@@ -916,6 +939,21 @@ async fn install_shared_instance_base(
     worlds: &NewWorlds,
 ) -> crate::Result<()> {
     if let Some(modpack) = data.modpack.clone() {
+        // The share has its own of these and the update does not write them, so the pack's would
+        // stay over the player's.
+        let written: HashSet<_> = data
+            .external_files
+            .iter()
+            .map(|file| &file.file_name)
+            .collect();
+        let shared = data.applied_files.iter();
+        worlds.keep(
+            shared
+                .filter(|file| file.file_type == CONFIG_FILE_TYPE)
+                .map(|file| &file.file_name)
+                .filter(|path| !written.contains(path))
+                .map(String::as_str),
+        );
         state
             .instances
             .edit(
@@ -1701,7 +1739,7 @@ pub(crate) async fn instance_has_shared_file(
         return Ok(false);
     }
 
-    let (_, sha1) = crate::util::fetch::sha1_file_async(&path).await?;
+    let (_, sha1) = crate::util::content_hash::sha1_file_async(&path).await?;
     Ok(sha1.eq_ignore_ascii_case(expected_sha1))
 }
 
@@ -1903,6 +1941,57 @@ mod tests {
             assert_eq!(server.read(path).as_deref(), Some("own"), "{path}");
         }
         assert_eq!(server.read("config/ops.json").as_deref(), Some("sent"));
+    }
+
+    /// Or it is offered again, and writes over the configs they edited on this computer.
+    #[tokio::test]
+    async fn an_owners_update_is_recorded_with_its_files() {
+        let owner = Member::new(false).await;
+        let pool = &owner.engine.pool;
+        crate::state::attach_shared_instance(
+            MEMBER,
+            SharedInstanceAttachmentInput {
+                id: "share".into(),
+                role: SharedInstanceRole::Owner,
+                restored_from_remote: false,
+                manager_id: None,
+                server_manager_name: None,
+                server_manager_icon_url: None,
+                linked_user_id: None,
+                status: ContentSetSyncStatus::UpToDate,
+                applied_version: Some(1),
+                applied_backtrack_version: None,
+                latest_version: Some(1),
+            },
+            pool,
+        )
+        .await
+        .unwrap();
+        let data = serde_json::from_value(serde_json::json!({
+            "shared_instance_id": "share", "manager_id": null,
+            "name": "Friends", "version": 2, "modrinth_ids": [],
+            "modpack": null, "game_version": "1.21.1", "loader": "vanilla",
+            "loader_version": null,
+        }));
+        finalize_shared_instance_attachment(
+            MEMBER,
+            &data.unwrap(),
+            &owner.engine,
+        )
+        .await
+        .unwrap();
+        let metadata = crate::state::get_instance(MEMBER, pool).await.unwrap();
+        let attachment = metadata.unwrap().shared_instance.unwrap();
+        assert_eq!(attachment.applied_version, Some(2));
+        assert_eq!(attachment.latest_version, Some(2));
+        assert_eq!(attachment.status, ContentSetSyncStatus::UpToDate);
+        let files = || crate::api::instance::all_applied_files(MEMBER, pool);
+        assert_eq!(files().await.unwrap().map(|(version, _)| version), Some(2));
+
+        crate::state::clear_shared_instance(MEMBER, pool)
+            .await
+            .unwrap();
+        assert!(files().await.unwrap().is_none(), "for its next share");
     }
 
     /// A data pack goes in the server's world, and the first one makes the folder. A server gets a

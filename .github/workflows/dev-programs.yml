@@ -73,9 +73,10 @@ jobs:
       - uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
         with:
           node-version-file: .nvmrc
-      # Scanning every file written is most of an install's time here.
+      # Scanning every file written is most of an install's time here. Some machines refuse, and then it is only slower.
       - run: Set-MpPreference -DisableRealtimeMonitoring $true
         shell: pwsh
+        continue-on-error: true
       # `ci-drop-unused.ts` goes by when a file was last read, which Windows does not keep by default.
       - run: fsutil behavior set disablelastaccess 0
       # Without one, everything compiles.
