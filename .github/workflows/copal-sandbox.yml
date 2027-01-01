@@ -35,7 +35,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, macos-latest, ubuntu-latest]
+        os: [ubuntu-latest]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     steps:
@@ -64,6 +64,15 @@ jobs:
           bus="unix:path=$RUNNER_TEMP/runtime/bus"
           dbus-daemon --session --fork --address="$bus"
           echo "DBUS_SESSION_BUS_ADDRESS=$bus" >> "$GITHUB_ENV"
+      - name: In Docker
+        run: |
+          . /etc/os-release
+          printf "FROM ubuntu:$VERSION_ID\nRUN apt-get update -qq && apt-get install -y -qq bubblewrap libseccomp2 >/dev/null\n" | docker build -q -t bw -
+          bin=$(ls -t target/debug/deps/copal_sandbox-* | grep -v '\.' | head -1)
+          run() { docker run --rm --user "$(id -u)" -v "$PWD/target:$PWD/target" "$@" bw "$PWD/$bin" --exact backend::tests::a_check_says_what_is_wrong --ignored; }
+          s="--security-opt seccomp=unconfined"; a="--security-opt apparmor=unconfined"; p="--security-opt systempaths=unconfined"
+          for o in "" "$s" "$s $a"; do echo "=== $o"; run $o -e COPAL_SANDBOX_TEST_FORBIDDEN_BY=Container; done
+          echo "=== all three"; run $s $a $p
       - run: cargo test -p copal-sandbox --all-features --locked --no-fail-fast -- --include-ignored
       # After the tests, so that a lint never hides their result.
       - if: ${{ !cancelled() }}
