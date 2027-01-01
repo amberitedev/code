@@ -5,14 +5,18 @@
 //! can be tricked into making files outside. `core-cli setup` names it once, in an AppArmor
 //! profile for its path, and the Core replaces the file itself when an update brings a newer one.
 
-use std::{fs::File, io, path::Path};
+use std::{
+    fs::File,
+    io,
+    path::{Path, PathBuf},
+};
 
-use color_eyre::eyre::{Result, eyre};
+use color_eyre::eyre::{Result, bail, eyre};
 use copal_sandbox::{
     ForbiddenBy, SandboxCommand, SandboxEnv, SandboxError, SandboxRules,
 };
 
-use super::paths::Paths;
+use super::{config, paths::Paths};
 
 #[cfg(own_bubblewrap)]
 const BUBBLEWRAP: Option<&[u8]> = Some(include_bytes!(env!("CORE_BUBBLEWRAP")));
@@ -112,7 +116,8 @@ fn explain(error: &anyhow::Error, paths: &Paths) -> Problem {
                 ForbiddenBy::System => (
                     "this computer does not let programs make a sandbox",
                     vec![
-                        "Let programs that are not root make user namespaces. Often one of these is off: sysctl kernel.unprivileged_userns_clone (should be 1) or user.max_user_namespaces (should be more than 0).".into(),
+                        "A sandbox needs \"user namespaces\", which are probably off here. On most systems this turns them on until the next restart: sudo sysctl -w user.max_user_namespaces=10000".into(),
+                        "On an older Debian: sudo sysctl -w kernel.unprivileged_userns_clone=1".into(),
                     ],
                 ),
             };
@@ -134,15 +139,24 @@ fn explain(error: &anyhow::Error, paths: &Paths) -> Problem {
 /// What lets a Core in a container make a sandbox.
 fn in_a_container(paths: &Paths) -> Vec<String> {
     let mut fix = vec![
-        "Docker: start it with --security-opt seccomp=unconfined --security-opt apparmor=unconfined --security-opt systempaths=unconfined".to_owned(),
+        "Docker: start the container with --security-opt seccomp=unconfined --security-opt apparmor=unconfined --security-opt systempaths=unconfined. They also let the container itself do more.".to_owned(),
     ];
     // The block of the computer around it counts in the container too, for the path in there.
     if restricted() {
-        let name = "amberite-core-container";
-        let profile = profile(name, &paths.bubblewrap());
-        fix.push(format!(
-            "Docker on Ubuntu: also run this once on the computer itself: echo '{profile}' | sudo tee /etc/apparmor.d/{name} && sudo apparmor_parser --replace /etc/apparmor.d/{name}"
-        ));
+        // A Core on that computer may have the same path, and AppArmor uses neither of two
+        // profiles for one path. So that has to be the same profile.
+        let default = Paths::new(config::default_data_dir());
+        let name = if bubblewrap(paths) == default.bubblewrap() {
+            NAME
+        } else {
+            "amberite-core-container"
+        };
+        if let Ok(profile) = profile(name, paths) {
+            fix.push(format!(
+                "Docker on Ubuntu: also run this once on the computer that runs Docker, not in the container: echo '{}' | sudo tee /etc/apparmor.d/{name} && sudo apparmor_parser --replace /etc/apparmor.d/{name}",
+                profile.trim_end()
+            ));
+        }
     }
     fix.push("LXC: set security.nesting=true".to_owned());
     fix
@@ -155,25 +169,28 @@ const NAME: &str = "amberite-core";
 /// The AppArmor profile that lets our Bubblewrap make sandboxes, and nothing else.
 const PROFILE: &str = "/etc/apparmor.d/amberite-core";
 
-/// A profile named `name` for the program at `path`.
-fn profile(name: &str, path: &Path) -> String {
-    format!(
-        "abi <abi/4.0>, profile {name} \"{}\" flags=(unconfined) {{ userns, }}",
-        path.display()
+/// Our Bubblewrap as AppArmor sees it, which goes by where a file really is: the data folder can
+/// be a link to a bigger disk. The file itself is the Core's, who must not choose what the
+/// profile is for.
+fn bubblewrap(paths: &Paths) -> PathBuf {
+    paths.root().canonicalize().map_or_else(
+        |_| paths.bubblewrap(),
+        |root| Paths::new(root).bubblewrap(),
     )
 }
 
-fn our_profile(paths: &Paths) -> String {
-    // AppArmor goes by where a file really is, and the data folder can be a link to a bigger
-    // disk. The file itself is the Core's, who must not choose what the profile is for.
-    let path = paths.root().canonicalize().map_or_else(
-        |_| paths.bubblewrap(),
-        |root| Paths::new(root).bubblewrap(),
-    );
-    format!(
-        "# Made by `core-cli setup`. Lets Amberite Core run its servers in a sandbox.\n{}\n",
-        profile(NAME, &path)
-    )
+/// The profile `name` for our Bubblewrap. One line, as `doctor` prints it to paste.
+fn profile(name: &str, paths: &Paths) -> Result<String> {
+    let path = bubblewrap(paths).display().to_string();
+    let plain = |c: char| c.is_alphanumeric() || "/-_. ".contains(c);
+    if !path.chars().all(plain) {
+        bail!(
+            "AppArmor cannot take a data folder with special characters: {path}"
+        );
+    }
+    Ok(format!(
+        "abi <abi/4.0>, profile {name} \"{path}\" flags=(unconfined) {{ userns, }}\n"
+    ))
 }
 
 /// Whether AppArmor keeps programs without a profile from making a sandbox: Ubuntu.
@@ -190,7 +207,13 @@ fn wants_profile() -> bool {
     BUBBLEWRAP.is_some()
         && restricted()
         && Path::new("/etc/apparmor.d/abi/4.0").exists()
-        && !Path::new("/run/systemd/container").exists()
+        && ![
+            "/run/systemd/container",
+            "/.dockerenv",
+            "/run/.containerenv",
+        ]
+        .iter()
+        .any(|path| Path::new(path).exists())
 }
 
 /// Whether [`allow`] would change something here. Anyone can ask, and only root sees whether the
@@ -200,7 +223,7 @@ pub fn needs_permission(paths: &Paths) -> bool {
         return false;
     }
     let right = match std::fs::read_to_string(PROFILE) {
-        Ok(there) => there == our_profile(paths),
+        Ok(there) => profile(NAME, paths).is_ok_and(|ours| there == ours),
         Err(error) => error.kind() != io::ErrorKind::NotFound,
     };
     let loaded =
@@ -222,7 +245,7 @@ pub fn allow(paths: &Paths) -> Result<bool> {
     // Everyone may read it, as `doctor` does.
     crate::util::write_private(
         PROFILE.as_ref(),
-        our_profile(paths).as_bytes(),
+        profile(NAME, paths)?.as_bytes(),
         mode(0o644),
     )?;
     if let Err(error) = parser("--replace") {

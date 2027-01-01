@@ -105,6 +105,10 @@ jobs:
         with:
           path: dist
           merge-multiple: true
+      # The licences of what is inside the Core for Linux ask for this next to it.
+      - run: |
+          cp apps/core/THIRD_PARTY.md dist/
+          cp /usr/share/common-licenses/LGPL-2.1 dist/LGPL-2.1.txt
       - name: Write the manifest
         env:
           VERSION: ${{ github.ref_name }}

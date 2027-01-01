@@ -592,14 +592,14 @@ fn checks(
             "service",
             CheckState::Warn,
             "Amberite Core runs by hand, not as a service, so it stops when its terminal closes".into(),
-            vec![set_up],
+            vec![set_up.clone()],
             None,
         ),
         (Err(_), service::State::NotRegistered) => own(
             "service",
             CheckState::Fail,
             "Amberite Core is not set up on this computer yet".into(),
-            vec![set_up],
+            vec![set_up.clone()],
             None,
         ),
         (Err(_), service::State::Stopped) => own(
@@ -723,19 +723,23 @@ fn checks(
     });
     if let Some(sandbox) = sandbox
         && sandbox_forbidden
-        && !never_set_up
     {
-        *sandbox = own(
-            "sandbox",
-            CheckState::Warn,
-            sandbox::FORBIDDEN.into(),
-            vec![fix_with("Allow")],
-            Some(Repair::AllowSandbox),
-        );
-        sandbox.check.details = vec![CheckDetail {
-            label: "A sandbox".into(),
-            value: sandbox::MEANING.into(),
-        }];
+        if !never_set_up {
+            *sandbox = own(
+                "sandbox",
+                CheckState::Warn,
+                sandbox::FORBIDDEN.into(),
+                vec![fix_with("Allow")],
+                Some(Repair::AllowSandbox),
+            );
+            sandbox.check.details = vec![CheckDetail {
+                label: "A sandbox".into(),
+                value: sandbox::MEANING.into(),
+            }];
+        } else if sandbox.check.state == CheckState::Warn {
+            // Setup is what allows it.
+            sandbox.check.fix = vec![set_up];
+        }
     }
     // Stable, so a group keeps the order its checks came in.
     checks.sort_by_key(|check| {
@@ -805,7 +809,10 @@ async fn apply(
                 .map(|_| ())
                 .map_err(|error| format!("{error:#}")),
             Repair::AllowSandbox => {
-                sandbox::allow(&Paths::new(config::data_dir()))
+                install::refuse_data_dir_override("doctor fix")
+                    .and_then(|()| {
+                        sandbox::allow(&Paths::new(config::data_dir()))
+                    })
                     .map(|_| ())
                     .map_err(|error| format!("{error:#}"))
             }

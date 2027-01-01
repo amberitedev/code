@@ -586,8 +586,8 @@ fn refuse_older_than_active(paths: &Paths) -> Result<()> {
     Ok(())
 }
 
-/// Setup and uninstall work on this machine's data folder only, never a development one.
-fn refuse_data_dir_override(command: &str) -> Result<()> {
+/// What an admin does works on this machine's data folder only, never a development one.
+pub fn refuse_data_dir_override(command: &str) -> Result<()> {
     if super::dev::active() {
         bail!(
             "in a dev stack the dev runner runs Amberite Core, so core-cli {command} does not run here. Use core start and core stop"
