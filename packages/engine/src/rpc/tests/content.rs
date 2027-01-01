@@ -7,6 +7,7 @@ use serde_json::json;
 use shared::Side;
 use std::fmt::Debug;
 use std::sync::Arc;
+use std::time::Duration;
 
 use super::super::EngineRpcs;
 use super::super::engine_rpcs::RemoveInstance;
@@ -707,42 +708,74 @@ async fn refresh_lists_new_files_and_the_updates_it_finds() {
     .await;
 }
 
-#[tokio::test]
-async fn new_names_of_installed_content_reach_the_open_list() {
-    let dir = tempfile::tempdir().unwrap();
+/// An engine whose instance `mine` has `sodium.jar`, which `modrinth` knows.
+async fn with_sodium(
+    dir: &std::path::Path,
+    modrinth: &FakeModrinth,
+) -> Arc<Engine> {
     let jar = b"sodium";
-    let modrinth = FakeModrinth::default();
-    sodium(&modrinth, jar);
-    for path in ["/v2/projects", "/v2/versions", "/v3/versions", "/v2/teams"] {
-        modrinth.answer(path, 400, "{}");
-    }
-    let mut config = config(dir.path().to_path_buf()).await;
+    sodium(modrinth, jar);
+    let mut config = config(dir.to_path_buf()).await;
     config.modrinth_api = Some(modrinth.serve().await);
     let engine = Engine::new(config).await.unwrap();
     add_instance(&engine, "mine", "mine").await;
-    let mods = mine(dir.path()).join("mods");
+    let mods = mine(dir).join("mods");
     std::fs::create_dir_all(&mods).unwrap();
     std::fs::write(mods.join("sodium.jar"), jar).unwrap();
+    engine
+}
+
+/// Whether `sodium.jar` is on Modrinth as far as the list knows, with or without its name.
+fn sodium_is_known(rows: &[ContentRow]) -> bool {
+    row(rows, "mods/sodium.jar").is_some_and(|row| row.saved.is_some())
+}
+
+fn sodium_has_its_name(rows: &[ContentRow]) -> bool {
+    row(rows, "mods/sodium.jar")
+        .and_then(|row| row.saved.as_ref()?.project.as_ref())
+        .is_some_and(|project| project.title == "Sodium")
+}
+
+#[tokio::test]
+async fn new_names_of_installed_content_reach_the_open_list() {
+    let dir = tempfile::tempdir().unwrap();
+    let modrinth = FakeModrinth::default();
+    modrinth.answer("/v2/projects", 200, json!([project()]));
+    let held = modrinth.hold("/v2/projects");
+    let engine = with_sodium(dir.path(), &modrinth).await;
     let client = serve(Arc::clone(&engine), Arc::new(super::Host));
     let mut rows = client.stream(watch("mine"));
-    let known = |rows: &[ContentRow]| {
-        row(rows, "mods/sodium.jar").is_some_and(|row| row.saved.is_some())
-    };
-    list_until(&mut rows, known).await;
+    let first = list_until(&mut rows, sodium_is_known).await;
+    assert!(!sodium_has_its_name(&first));
 
-    // The list read after this edit asks Modrinth behind it, and nothing changes after that.
+    held.close();
+    list_until(&mut rows, sodium_has_its_name).await;
+}
+
+#[tokio::test]
+async fn names_reach_the_open_list_once_modrinth_answers_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let modrinth = FakeModrinth::default();
+    modrinth.answer("/v2/projects", 400, "{}");
+    let engine = with_sodium(dir.path(), &modrinth).await;
+    let client = serve(Arc::clone(&engine), Arc::new(super::Host));
+    let mut rows = client.stream(watch("mine"));
+    list_until(&mut rows, sodium_is_known).await;
+
     modrinth.answer("/v2/projects", 200, json!([project()]));
-    let edit = EditInstance {
-        name: Some("Renamed".into()),
-        ..Default::default()
-    };
-    engine.instances.edit("mine", edit).await.unwrap();
-    list_until(&mut rows, |rows| {
-        row(rows, "mods/sodium.jar")
-            .and_then(|row| row.saved.as_ref()?.project.as_ref())
-            .is_some_and(|project| project.title == "Sodium")
-    })
-    .await;
+    // The first request can still be failing, and only then starts the minute until the next.
+    for _ in 0..20 {
+        tokio::time::pause();
+        tokio::time::advance(Duration::from_secs(61)).await;
+        tokio::time::resume();
+        let soon = Duration::from_secs(1);
+        while let Ok(list) = tokio::time::timeout(soon, rows.next()).await {
+            if sodium_has_its_name(&list.expect("the list ended").unwrap()) {
+                return;
+            }
+        }
+    }
+    panic!("the list never got the name");
 }
 
 #[tokio::test]

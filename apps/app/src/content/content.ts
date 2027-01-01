@@ -21,7 +21,6 @@ type ListedProject = Pick<
 	Project,
 	| 'id'
 	| 'slug'
-	| 'projectType'
 	| 'title'
 	| 'iconUrl'
 	| 'categories'
@@ -92,7 +91,6 @@ const named = ({
 				: {
 						id: project.id,
 						slug: project.slug ?? null,
-						projectType: 'mod',
 						title: project.title,
 						iconUrl: project.icon_url,
 						categories: project.categories ?? [],
