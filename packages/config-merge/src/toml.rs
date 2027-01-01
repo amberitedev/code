@@ -31,9 +31,10 @@ fn collect(
 }
 
 fn written(item: &Item) -> Option<Written> {
-    let whole = item.clone().into_value().ok()?;
+    let mut whole = item.clone().into_value().ok()?;
+    whole.decor_mut().clear();
     Some(Written {
-        raw: whole.to_string().trim().to_owned(),
+        raw: whole.to_string(),
         value: value(&whole)?,
     })
 }
