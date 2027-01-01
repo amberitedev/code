@@ -154,12 +154,12 @@ export const SettingsRow = <M, R = never>(
 								.children(
 									h.h3
 										.id(`${id}-label`)
-										.class('m-0 text-base font-semibold text-contrast')
+										.class('m-0 text-lg font-semibold text-contrast')
 										.children(title),
 									info !== undefined && InfoTip(h, { key: `${id}-info`, text: info }),
 								),
 							description !== undefined &&
-								h.div.class('mt-0.5 text-sm leading-5 text-secondary').children(description),
+								h.div.class('mt-1 text-base leading-snug text-secondary').children(description),
 						),
 					control !== undefined && h.div.class('max-w-full shrink-0').children(control),
 				),

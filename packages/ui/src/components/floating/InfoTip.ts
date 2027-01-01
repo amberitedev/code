@@ -12,6 +12,7 @@ export const InfoTip = <M>(
 		key,
 		text,
 		delay: 0,
+		class: 'w-max max-w-72 !leading-snug text-left whitespace-normal',
 		trigger: h.button
 			.attrs({ type: 'button', 'aria-label': text })
 			.class(
