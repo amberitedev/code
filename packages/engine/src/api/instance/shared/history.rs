@@ -30,7 +30,7 @@ impl HistoryStore for AppHistory<'_> {
 
     async fn kept(&self) -> crate::Result<Option<usize>> {
         let setting =
-            crate::state::content_store::setting(&self.0.pool, KEPT_SETTING)
+            ::instances::content_store::setting(&self.0.pool, KEPT_SETTING)
                 .await?;
         Ok(match setting.as_deref() {
             None => Some(history::DEFAULT_KEPT),
@@ -154,9 +154,11 @@ pub(crate) async fn restore_data(
     instance_id: &str,
     version: i32,
 ) -> crate::Result<crate::install::SharedInstanceInstallData> {
-    let metadata = crate::state::get_instance(instance_id, &state.pool)
+    let metadata = ::instances::get_instance(instance_id, &state.pool)
         .await?
-        .ok_or(crate::ErrorKind::InputError("unknown instance".to_string()))?;
+        .ok_or(crate::ErrorKind::InputError(
+        "unknown instance".to_string(),
+    ))?;
     let attachment = owner_attachment(instance_id, state).await?;
     let plan =
         history::restore_plan(&AppHistory(state), &attachment.id, version)
@@ -200,7 +202,7 @@ pub async fn delete_shared_instance_version(
     history::delete_older(&AppHistory(state), &attachment.id, version)
         .await
         .map_err(history_error)?;
-    crate::changes::share(state, instance_id);
+    crate::share_changes::share(state, instance_id);
     Ok(())
 }
 
@@ -223,7 +225,7 @@ pub async fn set_shared_history_kept(
     kept: Option<usize>,
 ) -> crate::Result<SharedHistorySettings> {
     let value = kept.map_or_else(|| "all".to_string(), |kept| kept.to_string());
-    crate::state::content_store::set_setting(&state.pool, KEPT_SETTING, &value)
+    ::instances::content_store::set_setting(&state.pool, KEPT_SETTING, &value)
         .await?;
     let store = AppHistory(state);
     for share_id in history::counts(state.pool.pool()).await?.into_keys() {

@@ -17,9 +17,7 @@ use crate::install::{
     InstallProgressReporter,
 };
 use crate::launcher::read_protocol_version_from_jar;
-use crate::state::instances::commands;
-use crate::state::{InstanceInstallStage, InstanceLaunchContext, ModLoader};
-use crate::util::io;
+use ::instances::{InstanceInstallStage, InstanceLaunchContext, ModLoader, io};
 
 const PROGRESS_STEP_BYTES: u64 = 256 * 1024;
 
@@ -42,11 +40,12 @@ impl Games {
         id: &str,
         reporter: &InstallProgressReporter,
     ) -> crate::Result<()> {
-        let context = commands::get_instance_launch_context(id, &self.pool)
-            .await?
-            .with_context(|| {
-                format!("tried to install a nonexistent instance {id}")
-            })?;
+        let context =
+            ::instances::commands::get_instance_launch_context(id, &self.pool)
+                .await?
+                .with_context(|| {
+                    format!("tried to install a nonexistent instance {id}")
+                })?;
         self.install(&context, false, reporter).await
     }
 
@@ -79,8 +78,11 @@ impl Games {
         id: &str,
         stage: InstanceInstallStage,
     ) -> crate::Result<()> {
-        commands::set_instance_install_stage(id, stage, &self.pool).await?;
-        crate::changes::instance(&self.pool, id);
+        ::instances::commands::set_instance_install_stage(
+            id, stage, &self.pool,
+        )
+        .await?;
+        ::instances::changes::instance(&self.pool, id);
         Ok(())
     }
 
@@ -139,7 +141,7 @@ impl Games {
                 )
                 .await?;
             let version = game.loader.as_ref().map(|loader| loader.id.as_str());
-            commands::set_applied_content_set_loader_version(
+            ::instances::commands::set_applied_content_set_loader_version(
                 id, version, &self.pool,
             )
             .await?;
@@ -185,7 +187,7 @@ impl Games {
                 existing,
             )
             .await?;
-            commands::set_applied_content_set_loader_version(
+            ::instances::commands::set_applied_content_set_loader_version(
                 id,
                 Some(&build),
                 &self.pool,
@@ -216,7 +218,7 @@ impl Games {
             Side::Server => folders.server_jar(game_version),
         };
         let protocol = read_protocol_version_from_jar(jar).await?;
-        commands::set_applied_content_set_protocol_version(
+        ::instances::commands::set_applied_content_set_protocol_version(
             id, protocol, &self.pool,
         )
         .await?;

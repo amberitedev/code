@@ -30,6 +30,8 @@ dependencies {
 
 shadowJar {
     archiveFileName = "SandboxAgent.jar"
+    // Gson has classes for newer Javas, and none of them are in here. Forge 1.17 to 1.20 looks for them and ends
+    addMultiReleaseAttribute = false
     manifest {
         attributes["Premain-Class"] = "com.modrinth.sandboxagent.SandboxAgent"
         attributes["Can-Retransform-Classes"] = "true"

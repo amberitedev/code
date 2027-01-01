@@ -301,7 +301,7 @@ pub(crate) async fn shared_modpack_files(
 }
 
 fn is_content_path(path: &str) -> bool {
-    crate::state::content_store::is_managed_content_path(path)
+    ::instances::paths::is_managed_content_path(path)
         && !path.ends_with(".disabled")
 }
 

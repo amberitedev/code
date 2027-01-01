@@ -7,6 +7,7 @@ use serde_json::json;
 use shared::Side;
 use std::fmt::Debug;
 use std::sync::Arc;
+use std::time::Duration;
 
 use super::super::EngineRpcs;
 use super::super::engine_rpcs::RemoveInstance;
@@ -26,11 +27,12 @@ use super::{
 use crate::Engine;
 use crate::saved::Freshness;
 use crate::state::tests::{add_instance, engine};
-use crate::state::{EditInstance, InstanceInstallStage, InstanceLink};
+use ::instances::{EditInstance, InstanceInstallStage, InstanceLink};
 
 rsfx::import!({
     ContentGroup, ContentRow, ContentSide, ContentType, DownloadReason, ProjectType
 } from "@amberite/contracts/engine");
+rsfx::import!({ Environment } from "@amberite/contracts/modrinth");
 
 /// A client of an engine of `side` that lets its host in everywhere, with the instance `mine`,
 /// and the page Modrinth's answers are cached in.
@@ -160,7 +162,7 @@ async fn access_fails_as_each_call_declares() {
 async fn an_instance_that_installs_keeps_its_content() {
     let dir = tempfile::tempdir().unwrap();
     let (engine, client, _) = modrinth_host(dir.path(), Side::Client).await;
-    crate::state::instances::commands::set_instance_install_stage(
+    ::instances::commands::set_instance_install_stage(
         "mine",
         InstanceInstallStage::PackInstalling,
         &engine.pool,
@@ -383,8 +385,8 @@ async fn an_addon_of_a_server_is_named_as_it_is() {
     std::fs::create_dir_all(&packs).unwrap();
     std::fs::write(packs.join("mine.mrpack"), "").unwrap();
     assert_eq!(failed(client.call(repair()).await), "FollowsNoPack");
-    let share_without_pack = crate::state::EditInstance {
-        link: Some(crate::state::InstanceLink::SharedInstance {
+    let share_without_pack = ::instances::EditInstance {
+        link: Some(::instances::InstanceLink::SharedInstance {
             modpack_project_id: None,
             modpack_version_id: None,
         }),
@@ -491,6 +493,39 @@ fn published(modrinth: &FakeModrinth, content: &str) {
         200,
         json!({ sha512(content): version }),
     );
+}
+
+/// Modrinth knows `jar` as a version of Sodium.
+fn sodium(modrinth: &FakeModrinth, jar: &[u8]) -> serde_json::Value {
+    use sha1::Digest;
+
+    let version = json!({
+        "id": "v", "project_id": "p", "author_id": "a", "name": "Sodium 1",
+        "version_number": "1.0.0", "version_type": "release", "status": "listed",
+        "featured": false, "date_published": "2026-01-01T00:00:00Z", "downloads": 0,
+        "loaders": ["fabric"], "game_versions": ["1.21.1"], "dependencies": [],
+        "files": [],
+    });
+    modrinth.answer(
+        "/v2/version_files",
+        200,
+        json!({ hex::encode(sha1::Sha1::digest(jar)): version }),
+    );
+    version
+}
+
+/// Sodium, as Modrinth has it.
+fn project() -> serde_json::Value {
+    json!({
+        "id": "p", "slug": "sodium", "project_type": "mod", "team": "t",
+        "title": "Sodium", "description": "", "body": "Long page",
+        "icon_url": "https://cdn.modrinth.com/data/p/icon.webp",
+        "status": "approved", "client_side": "required", "server_side": "unsupported",
+        "categories": [], "additional_categories": [], "loaders": [],
+        "game_versions": [], "versions": ["v"], "downloads": 0, "followers": 0,
+        "license": { "id": "MIT", "name": "MIT" }, "gallery": [],
+        "published": "2026-01-01T00:00:00Z", "updated": "2026-01-01T00:00:00Z",
+    })
 }
 
 fn sha512(content: &str) -> String {
@@ -673,29 +708,87 @@ async fn refresh_lists_new_files_and_the_updates_it_finds() {
     .await;
 }
 
+/// An engine whose instance `mine` has `sodium.jar`, which `modrinth` knows.
+async fn with_sodium(
+    dir: &std::path::Path,
+    modrinth: &FakeModrinth,
+) -> Arc<Engine> {
+    let jar = b"sodium";
+    sodium(modrinth, jar);
+    let mut config = config(dir.to_path_buf()).await;
+    config.modrinth_api = Some(modrinth.serve().await);
+    let engine = Engine::new(config).await.unwrap();
+    add_instance(&engine, "mine", "mine").await;
+    let mods = mine(dir).join("mods");
+    std::fs::create_dir_all(&mods).unwrap();
+    std::fs::write(mods.join("sodium.jar"), jar).unwrap();
+    // Nobody watches an instance that did not come from the engine's own calls.
+    engine
+        .content_files
+        .sync_content_files("mine")
+        .await
+        .unwrap();
+    engine
+}
+
+/// Whether `sodium.jar` is on Modrinth as far as the list knows, with or without its name.
+fn sodium_is_known(rows: &[ContentRow]) -> bool {
+    row(rows, "mods/sodium.jar").is_some_and(|row| row.saved.is_some())
+}
+
+fn sodium_has_its_name(rows: &[ContentRow]) -> bool {
+    row(rows, "mods/sodium.jar")
+        .and_then(|row| row.saved.as_ref()?.project.as_ref())
+        .is_some_and(|project| project.title == "Sodium")
+}
+
+#[tokio::test]
+async fn new_names_of_installed_content_reach_the_open_list() {
+    let dir = tempfile::tempdir().unwrap();
+    let modrinth = FakeModrinth::default();
+    modrinth.answer("/v2/projects", 200, json!([project()]));
+    let held = modrinth.hold("/v2/projects");
+    let engine = with_sodium(dir.path(), &modrinth).await;
+    let client = serve(Arc::clone(&engine), Arc::new(super::Host));
+    let mut rows = client.stream(watch("mine"));
+    let first = list_until(&mut rows, sodium_is_known).await;
+    assert!(!sodium_has_its_name(&first));
+
+    held.close();
+    list_until(&mut rows, sodium_has_its_name).await;
+}
+
+#[tokio::test]
+async fn names_reach_the_open_list_once_modrinth_answers_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let modrinth = FakeModrinth::default();
+    modrinth.answer("/v2/projects", 400, "{}");
+    let engine = with_sodium(dir.path(), &modrinth).await;
+    let client = serve(Arc::clone(&engine), Arc::new(super::Host));
+    let mut rows = client.stream(watch("mine"));
+    list_until(&mut rows, sodium_is_known).await;
+
+    modrinth.answer("/v2/projects", 200, json!([project()]));
+    // The first request can still be failing, and only then starts the minute until the next. In
+    // steps, as what waits for the database right now gives up after 30 seconds.
+    for _ in 0..60 {
+        tokio::time::pause();
+        tokio::time::advance(Duration::from_secs(20)).await;
+        tokio::time::resume();
+        let soon = Duration::from_secs(1);
+        while let Ok(list) = tokio::time::timeout(soon, rows.next()).await {
+            if sodium_has_its_name(&list.expect("the list ended").unwrap()) {
+                return;
+            }
+        }
+    }
+    panic!("the list never got the name");
+}
+
 #[tokio::test]
 async fn installed_content_and_its_modpack_keep_their_names_offline() {
-    use sha1::Digest;
-
     let dir = tempfile::tempdir().unwrap();
     let jar = b"sodium";
-    let version = json!({
-        "id": "v", "project_id": "p", "author_id": "a", "name": "Sodium 1",
-        "version_number": "1.0.0", "version_type": "release", "status": "listed",
-        "featured": false, "date_published": "2026-01-01T00:00:00Z", "downloads": 0,
-        "loaders": ["fabric"], "game_versions": ["1.21.1"], "dependencies": [],
-        "files": [],
-    });
-    let project = json!({
-        "id": "p", "slug": "sodium", "project_type": "mod", "team": "t",
-        "title": "Sodium", "description": "", "body": "Long page",
-        "icon_url": "https://cdn.modrinth.com/data/p/icon.webp",
-        "status": "approved", "client_side": "required", "server_side": "unsupported",
-        "categories": [], "additional_categories": [], "loaders": [],
-        "game_versions": [], "versions": ["v"], "downloads": 0, "followers": 0,
-        "license": { "id": "MIT", "name": "MIT" }, "gallery": [],
-        "published": "2026-01-01T00:00:00Z", "updated": "2026-01-01T00:00:00Z",
-    });
     let owner = json!({
         "team_id": "t", "role": "Owner", "accepted": true, "ordering": 0,
         "user": {
@@ -704,12 +797,8 @@ async fn installed_content_and_its_modpack_keep_their_names_offline() {
         },
     });
     let modrinth = FakeModrinth::default();
-    modrinth.answer(
-        "/v2/version_files",
-        200,
-        json!({ hex::encode(sha1::Sha1::digest(jar)): version }),
-    );
-    modrinth.answer("/v2/projects", 200, json!([project]));
+    let version = sodium(&modrinth, jar);
+    modrinth.answer("/v2/projects", 200, json!([project()]));
     modrinth.answer("/v2/versions", 200, json!([version]));
     modrinth.answer("/v2/teams", 200, json!([[owner]]));
     let mut config = config(dir.path().to_path_buf()).await;
@@ -746,6 +835,8 @@ async fn installed_content_and_its_modpack_keep_their_names_offline() {
         Some("https://cdn.modrinth.com/data/p/icon.webp")
     );
     assert_eq!(names.version.unwrap().version_number, "1.0.0");
+    // From the project, since Modrinth gives none for this version.
+    assert_eq!(names.environment, Some(Environment::ClientOnly));
     assert_eq!(names.owner.unwrap().name, "jelly");
     // Pack syncing compares these.
     let versions = engine.modrinth_content.installed_versions(&["v"]).await;

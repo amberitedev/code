@@ -27,7 +27,8 @@ use windows::Win32::{
             GetStdHandle, STD_ERROR_HANDLE, STD_INPUT_HANDLE, STD_OUTPUT_HANDLE,
         },
         JobObjects::{
-            CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+            CreateJobObjectW, JOB_OBJECT_LIMIT_JOB_MEMORY,
+            JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
             JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
             JobObjectExtendedLimitInformation, SetInformationJobObject,
             TerminateJobObject,
@@ -55,8 +56,10 @@ use crate::{
 
 mod acl;
 pub(crate) mod appcontainer;
+mod desktop;
 mod drag_intercept;
 mod home;
+mod keep;
 mod localhost;
 pub(super) mod lock;
 mod relay;
@@ -134,6 +137,7 @@ fn spawn(
     job: Job,
     lock: &lock::ProcessLock,
     null_device: HANDLE,
+    mut desktop: Option<desktop::Desktop>,
     mut attributes: Vec<ProcThreadAttribute>,
 ) -> Result<(Pipes, WindowsChild)> {
     let program = resolve_path(&program).context("resolving program path")?;
@@ -299,6 +303,9 @@ fn spawn(
 
     let mut si: STARTUPINFOW = Default::default();
     si.cb = size_of::<STARTUPINFOW>() as u32;
+    if let Some(desktop) = &mut desktop {
+        si.lpDesktop = desktop.name();
+    }
 
     let mut handle_list = Vec::new();
     if let Some(stdin_read) = stdin_read {
@@ -369,13 +376,13 @@ fn spawn(
         }
         .map(|()| pi)
     };
+    // A console of its own that nobody sees. Without one, `java.exe` would show a window, and closing
+    // one that we are in ends every program in it.
+    let flags = process_creation_flags | CREATE_NO_WINDOW;
     let pi = if job.dies_with_us {
-        create(process_creation_flags)?
+        create(flags)?
     } else {
-        // A console of its own, since closing the one we may be in ends every program in it.
-        let flags = process_creation_flags
-            | CREATE_NO_WINDOW
-            | CREATE_NEW_PROCESS_GROUP;
+        let flags = flags | CREATE_NEW_PROCESS_GROUP;
         // A job this program is in itself may kill the child when it closes. Only a job that allows
         // it can be left, and leaving one that doesn't is refused.
         create(flags | CREATE_BREAKAWAY_FROM_JOB)
@@ -396,7 +403,11 @@ fn spawn(
         job: Some(job),
         exit_status: None,
     };
-    if let Err(err) = lock.lock_token(child.process_handle).and_then(|()| {
+    let given = desktop
+        .as_ref()
+        .map_or(Ok(()), |desktop| desktop.give_to(child.process_handle));
+    let locked = given.and_then(|()| lock.lock_token(child.process_handle));
+    if let Err(err) = locked.and_then(|()| {
         let resumed = unsafe { ResumeThread(HANDLE(thread.as_raw_handle())) };
         if resumed == u32::MAX {
             return Err(std::io::Error::last_os_error())
@@ -406,7 +417,7 @@ fn spawn(
     }) {
         child
             .terminate()
-            .context("stopping a process that could not be locked")?;
+            .context("stopping a process that could not be prepared")?;
         return Err(err);
     }
 
@@ -674,7 +685,10 @@ pub(crate) struct Job {
 }
 
 impl Job {
-    pub fn create(dies_with_us: bool) -> Result<Self> {
+    pub fn create(
+        dies_with_us: bool,
+        memory_limit: Option<u64>,
+    ) -> Result<Self> {
         let handle = to_owned_handle(unsafe {
             CreateJobObjectW(None, windows::core::PCWSTR::default())?
         })?;
@@ -682,13 +696,17 @@ impl Job {
             handle: Arc::new(handle),
             dies_with_us,
         };
-        if !dies_with_us {
-            return Ok(job);
-        }
 
         let mut info = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
-        info.BasicLimitInformation.LimitFlags =
-            JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+        if dies_with_us {
+            info.BasicLimitInformation.LimitFlags |=
+                JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+        }
+        if let Some(limit) = memory_limit {
+            info.BasicLimitInformation.LimitFlags |=
+                JOB_OBJECT_LIMIT_JOB_MEMORY;
+            info.JobMemoryLimit = usize::try_from(limit)?;
+        }
         unsafe {
             SetInformationJobObject(
                 job.handle(),

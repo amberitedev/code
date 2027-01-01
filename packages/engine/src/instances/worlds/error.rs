@@ -1,6 +1,5 @@
 use crate::server_list::ServerListError;
-use crate::state::instances::RecordError;
-use crate::util::io::IOError;
+use ::instances::{RecordError, io::IOError};
 
 /// Why something was not done to an instance's worlds or its server list. What a caller of the
 /// protocol can act on, such as a world in use, is that call's own typed error instead.

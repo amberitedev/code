@@ -72,16 +72,11 @@ pub trait SandboxEnv: Debug + Send + Sync {
         None
     }
 
-    /// See [`crate::SandboxEnv::this_computer_is_allowed`].
-    fn this_computer_is_allowed(&self, _name: &OsStr) -> Result<bool> {
-        Ok(true)
-    }
-
-    /// See [`crate::SandboxEnv::allow_this_computer`].
-    async fn allow_this_computer(
+    /// See [`crate::SandboxEnv::take_back_access`].
+    async fn take_back_access(
         &self,
         _name: &OsStr,
-        _description: &OsStr,
+        _folder: &Path,
     ) -> Result<()> {
         Ok(())
     }

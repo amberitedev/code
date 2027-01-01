@@ -186,9 +186,9 @@ fn watch_groups(
     desktop: &Desktop,
 ) -> impl Stream<Item = engine::Result<Vec<ScreenshotGroup>>> + Send + use<> {
     let reader = desktop.clone();
-    desktop
-        .pool()
-        .reactive([engine::keys::SCREENSHOTS], move || {
+    desktop.pool().reactive(
+        [instances::changes::keys::SCREENSHOTS],
+        move || {
             let desktop = reader.clone();
             async move {
                 Ok(super::list_screenshot_groups(&desktop)
@@ -197,7 +197,8 @@ fn watch_groups(
                     .map(group)
                     .collect())
             }
-        })
+        },
+    )
 }
 
 /// One watch, once the engine is ready.

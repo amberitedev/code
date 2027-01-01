@@ -1,4 +1,5 @@
 use std::{
+    collections::BTreeSet,
     ffi::{CString, OsString},
     fmt::Write as _,
     os::unix::ffi::OsStringExt,
@@ -74,10 +75,11 @@ fn spawn(
         environment: _,
         internet,
         this_computer,
+        never_listen,
         desktop,
         portals: _,
         requests: _,
-    } = command.rules;
+    } = command.rules.clone();
     let resolved_executable = resolve_path(&command.executable)?;
 
     let temp_root = confstr(libc::_CS_DARWIN_USER_TEMP_DIR)
@@ -130,6 +132,7 @@ fn spawn(
         sandbox_profile.push_path(relay.folder.path().as_os_str().into());
         sandbox_profile.push("))\n");
     }
+    sandbox_profile.push(&closed_ports(&never_listen));
 
     if command.is_jvm {
         sandbox_profile.push("(allow file-write* file-read* (prefix ");
@@ -408,6 +411,15 @@ static BASE_PROFILE: &str = r#"
   (subpath "/sbin")
   (subpath "/usr/bin")
   (subpath "/usr/sbin"))
+; Programs from Homebrew, such as the `ffmpeg` that ReplayMod looks for. Not its `etc` and `var`, which
+; hold the passwords and data of databases
+(allow file-read* file-map-executable process-exec
+  (subpath "/opt/homebrew/bin")
+  (subpath "/opt/homebrew/Cellar")
+  (subpath "/opt/homebrew/opt")
+  (subpath "/usr/local/bin")
+  (subpath "/usr/local/Cellar")
+  (subpath "/usr/local/opt"))
 (allow file-read* file-write*
   (subpath "/dev/fd"))
 
@@ -534,6 +546,21 @@ fn network(
             profile,
             "(allow network-outbound (remote ip \"localhost:{port}\"))\n\
              (allow network-bind network-inbound (local ip \"localhost:{port}\"))"
+        );
+    }
+    profile
+}
+
+/// Comes after [`network`], as the last rule that matches counts. `network-bind` alone is not enough:
+/// `connectx` and a bind to port 0 get a port without that check. `network-inbound` then keeps them
+/// from listening or receiving there, and `network-outbound` from connecting a UDP socket first, which
+/// receives without a check.
+fn closed_ports(ports: &BTreeSet<u16>) -> String {
+    let mut profile = String::new();
+    for port in ports {
+        _ = writeln!(
+            profile,
+            "(deny network-bind network-inbound network-outbound (local ip \"*:{port}\"))"
         );
     }
     profile

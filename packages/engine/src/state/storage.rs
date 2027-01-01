@@ -1,8 +1,9 @@
-use super::content_store::ContentStore;
+use super::DirectoryInfo;
 use super::runtime_cache::{self, RuntimeStorage};
-use super::{DirectoryInfo, load_instance_rows};
-use crate::instances::RunningInstances;
 use crate::modrinth::Modrinth;
+use ::instances::{
+    RunningInstances, content_store::ContentStore, load_instance_rows,
+};
 use copal_library::Sha512;
 use rsfx::sql_sqlite::SqliteClient;
 use rsfx::workflow::WorkflowEngine;

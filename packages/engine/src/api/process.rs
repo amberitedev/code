@@ -1,11 +1,8 @@
 //! Theseus process management interface
 
+pub use crate::Engine;
 use crate::ErrorKind;
 use crate::state::ProcessMetadata;
-pub use crate::{
-    Engine,
-    state::{Hooks, MemorySettings, WindowSize},
-};
 
 // Gets each running stored process in the state
 #[tracing::instrument(skip(state))]

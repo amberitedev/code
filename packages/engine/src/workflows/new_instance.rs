@@ -12,10 +12,10 @@ use crate::Engine;
 use crate::feeds::emit_warning;
 use crate::install::new_worlds::{forget_gathered, has_worlds};
 use crate::install::runner::NewInstance;
-use crate::state::instances::adapters::sqlite::instance_rows;
-use crate::state::instances::commands::set_instance_install_stage;
-use crate::state::{Instance, InstanceInstallStage};
-use crate::util::io;
+use ::instances::{
+    Instance, InstanceInstallStage, adapters::sqlite::instance_rows,
+    commands::set_instance_install_stage, io,
+};
 
 rsfx::import!({ InstallFailed } from "@amberite/contracts/engine");
 
@@ -135,7 +135,7 @@ async fn keep(
         &engine.pool,
     )
     .await?;
-    crate::changes::instance(&engine.pool, &instance.id);
+    ::instances::changes::instance(&engine.pool, &instance.id);
     let name = &instance.name;
     emit_warning(
         &engine.feeds,

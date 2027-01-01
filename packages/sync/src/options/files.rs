@@ -4,8 +4,7 @@ use engine::ErrorKind;
 pub(crate) use engine::server_list::{
     nbt_from_bytes, nbt_to_bytes, read_nbt_file,
 };
-use engine::state::{InstanceMetadata, SyncedOption};
-use engine::util::io;
+use instances::{InstanceMetadata, SyncedOption, io};
 use sha1_smol::Sha1;
 use std::path::{Path, PathBuf};
 

@@ -4,7 +4,7 @@ use serde::Serialize;
 
 use crate::Engine;
 use crate::saved::Freshness;
-use crate::state::{
+use ::instances::{
     ContentItem, InstanceMetadata, LinkedModpackInfo, ProjectType,
 };
 

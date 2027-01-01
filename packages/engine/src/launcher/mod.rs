@@ -4,13 +4,13 @@ use crate::launcher::quick_play_version::{
     QuickPlayServerVersion, QuickPlayVersion,
 };
 use crate::server_address::{ServerAddress, parse_server_address};
-use crate::state::{
-    DirectoryInfo, InstanceInstallStage, InstanceLaunchContext, InstanceLink,
-    MemorySettings, ProcessMetadata, SandboxSettings, WindowSize,
-};
-use crate::util::io;
+use crate::state::{DirectoryInfo, ProcessMetadata};
 use crate::util::rpc::RpcServerBuilder;
 use crate::{Engine, ErrorKind};
+use ::instances::{
+    InstanceInstallStage, InstanceLaunchContext, InstanceLink, MemorySettings,
+    SandboxSettings, WindowSize, io,
+};
 use anyhow::{Context, bail};
 use chrono::Utc;
 use copal_install::download::Existing;
@@ -26,7 +26,6 @@ pub(crate) mod hooks;
 pub(crate) mod repair;
 
 pub(crate) mod sandbox;
-pub(crate) use sandbox::SANDBOX_NAME;
 #[cfg(test)]
 pub(crate) use sandbox::tests::{command_for, serve_every_test};
 
@@ -338,21 +337,9 @@ pub async fn launch_minecraft(
         .sync_content_files(&instance.id)
         .await
         .context("syncing instance content files")?;
-    // Before the locks, as it can wait for a person.
-    if sandbox_settings.allow_network
-        && wrapper.is_none()
-        && sandbox::should_sandbox(
-            sandbox_settings,
-            &content_set.id,
-            &state.pool,
-        )
-        .await?
-    {
-        state.hooks().before_sandboxed_launch(state).await;
-    }
     state.instance_locks.content(&instance.id, async {
         let current =
-			crate::state::instances::adapters::sqlite::instance_rows::get_instance_by_id(
+			::instances::adapters::sqlite::instance_rows::get_instance_by_id(
 				&instance.id, &state.pool,
 			)
 			.await?
@@ -445,7 +432,7 @@ pub async fn launch_minecraft(
             &env_args,
         )?;
 
-        crate::state::instances::commands::set_instance_last_played(
+        ::instances::commands::set_instance_last_played(
             &instance.id,
             Utc::now(),
             &state.pool,

@@ -1,7 +1,11 @@
+import { explaining } from '@amberite/client-runtime/calls'
+import { Engine } from '@amberite/client-runtime/engine'
 import { InstanceGroups } from '@amberite/client-runtime/queries/playing/InstanceGroups'
-import { it } from '@effect/vitest'
+import { expect, it } from '@effect/vitest'
+import * as Context from 'effect/Context'
 import * as Deferred from 'effect/Deferred'
 import * as Effect from 'effect/Effect'
+import * as Exit from 'effect/Exit'
 import * as Layer from 'effect/Layer'
 import * as AsyncResult from 'effect/reactivity/AsyncResult'
 import * as Schema from 'effect/Schema'
@@ -11,7 +15,7 @@ import { Html } from 'effect/ui/html'
 import { HtmlPlay } from 'effect/ui/html/testing'
 import { Locator, TestHost } from 'effect/ui/testing'
 
-import { ActionFailed, SetGroupMemberships } from './commands.ts'
+import { ActionFailed, RemoveInstance, SetGroupMemberships } from './commands.ts'
 
 const Message = UiSchema.TaggedEnum({ Moved: {}, Done: {} })
 
@@ -70,4 +74,28 @@ it.effect('a move between groups shows at once, and goes back when it fails', ()
 		yield* Deferred.fail(saving, new ActionFailed({ reason: 'The disk is full' }))
 		yield* group.toHaveText('building')
 	}).pipe(Effect.provide(TestHost.layer())),
+)
+
+it.effect('a delete the engine refuses fails with its reason, not as a crash', () =>
+	Effect.gen(function* () {
+		const remove = yield* RemoveInstance
+		expect(yield* Effect.exit(remove({ instanceId: 'Survival' }))).toEqual(
+			Exit.fail(new ActionFailed({ reason: 'Stop this instance before you delete it.' })),
+		)
+	}).pipe(
+		Effect.provide(
+			RemoveInstance.layer.pipe(
+				Layer.provide(
+					Layer.succeed(
+						Engine,
+						explaining('app', {
+							RemoveInstance: () => Effect.die('Stop this instance before you delete it.'),
+						} as Partial<Engine['Service']> as Engine['Service']),
+					),
+				),
+			),
+		),
+		// The handler uses none of the services a running App adds.
+		Effect.provideContext(Context.empty() as Context.Context<Command.FrameworkService>),
+	),
 )

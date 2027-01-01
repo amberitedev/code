@@ -12,7 +12,7 @@ use crate::state::{
     load_game_options_sync_state, load_shared_game_options,
 };
 use chrono::Utc;
-use engine::state::InstanceMetadata;
+use instances::InstanceMetadata;
 use std::collections::HashSet;
 
 pub(super) fn custom_setting_id(key: &str) -> String {

@@ -13,9 +13,11 @@ pub async fn get_shared_instance_relink_preview(
     instance_id: &str,
     input: &str,
 ) -> crate::Result<SharedInstanceRelinkPreview> {
-    let metadata = crate::state::get_instance(instance_id, &state.pool)
+    let metadata = ::instances::get_instance(instance_id, &state.pool)
         .await?
-        .ok_or(crate::ErrorKind::InputError("unknown instance".to_string()))?;
+        .ok_or(crate::ErrorKind::InputError(
+        "unknown instance".to_string(),
+    ))?;
     let shared_instance_id = resolve_shared_instance_id(input, state).await?;
 
     Ok(relink_target(&metadata, &shared_instance_id, state)
@@ -34,7 +36,7 @@ pub async fn relink_shared_instance(
 ) -> crate::Result<()> {
     let locks = &state.instance_locks;
     let relink = locks.relink(shared_instance_id, async {
-        let metadata = crate::state::get_instance(instance_id, &state.pool)
+        let metadata = ::instances::get_instance(instance_id, &state.pool)
             .await?
             .ok_or(crate::ErrorKind::InputError(
                 "unknown instance".to_string(),
@@ -45,9 +47,9 @@ pub async fn relink_shared_instance(
             bail!(crate::state::SharingProblem::Blocked);
         }
 
-        crate::state::attach_shared_instance(
+        ::instances::commands::attach_shared_instance(
             instance_id,
-            crate::state::SharedInstanceAttachmentInput {
+            ::instances::SharedInstanceAttachmentInput {
                 id: shared_instance_id.to_string(),
                 role: SharedInstanceRole::Owner,
                 restored_from_remote: false,
@@ -63,8 +65,8 @@ pub async fn relink_shared_instance(
             &state.pool,
         )
         .await?;
-        crate::changes::instance(&state.pool, instance_id);
-        crate::changes::share(state, instance_id);
+        ::instances::changes::instance(&state.pool, instance_id);
+        crate::share_changes::share(state, instance_id);
 
         Ok(())
     });
@@ -128,7 +130,7 @@ struct RelinkTarget {
 /// Checks that the local instance can be relinked, then fetches the shared
 /// instance and what would prevent relinking the instance to it.
 async fn relink_target(
-    metadata: &crate::state::InstanceMetadata,
+    metadata: &::instances::InstanceMetadata,
     shared_instance_id: &str,
     state: &Engine,
 ) -> crate::Result<RelinkTarget> {
@@ -159,7 +161,7 @@ async fn relink_target(
     } else if remote.owner_id != user_id {
         Some(SharedInstanceRelinkBlocker::NotOwner)
     } else {
-        crate::state::list_instances(&state.pool)
+        ::instances::list_instances(&state.pool)
             .await?
             .into_iter()
             .find(|instance| {
@@ -192,7 +194,7 @@ async fn relink_target(
 
 /// Checks that a local instance is installed, unlinked and could be shared.
 fn ensure_relinkable_instance(
-    metadata: &crate::state::InstanceMetadata,
+    metadata: &::instances::InstanceMetadata,
 ) -> crate::Result<()> {
     if metadata.shared_instance.is_some()
         || matches!(metadata.link, InstanceLink::SharedInstance { .. })
@@ -211,7 +213,7 @@ fn ensure_relinkable_instance(
         bail!(crate::state::SharingProblem::Quarantined);
     }
     if metadata.instance.install_stage
-        != crate::state::InstanceInstallStage::Installed
+        != ::instances::InstanceInstallStage::Installed
     {
         bail!(crate::state::SharingProblem::NotInstalled);
     }

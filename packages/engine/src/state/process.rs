@@ -1,13 +1,14 @@
 use crate::Engine;
 use crate::ErrorKind;
-use crate::changes;
 use crate::feeds::{Feeds, LogEvent, LogPayload};
-use crate::instances::RunningInstances;
 use crate::instances::worlds::Worlds;
 use crate::launcher::sandbox;
 use crate::state::DirectoryInfo;
-use crate::util::io::{IOError, OpenMode, open_no_follow};
 use crate::util::rpc::RpcServer;
+use ::instances::{
+    RunningInstances, changes,
+    io::{IOError, OpenMode, open_no_follow},
+};
 use anyhow::{Context, bail};
 use chrono::{DateTime, NaiveDateTime, Utc};
 use copal_run::{End, Output, Server, Start};
@@ -655,7 +656,7 @@ impl ProcessManager {
     ) -> crate::Result<()> {
         self.pool
             .with_transaction(async |tx| {
-                crate::state::instances::commands::add_instance_recent_playtime(
+                ::instances::commands::add_instance_recent_playtime(
                     instance_id,
                     unsaved_seconds,
                     &mut *tx,
@@ -900,7 +901,7 @@ impl ProcessManager {
         engine: &Weak<Engine>,
     ) -> crate::Result<()> {
         let Some(instance) =
-            crate::state::instances::adapters::sqlite::instance_rows::get_instance_by_id(
+            ::instances::adapters::sqlite::instance_rows::get_instance_by_id(
                 &row.instance_id,
                 &self.pool,
             )
@@ -1079,7 +1080,7 @@ impl ProcessManager {
         let seconds = u64::try_from(now - counted_until).unwrap_or(0);
         // Both or none, so that no minute counts twice.
         let counted = self.pool.with_transaction(async |tx| {
-            crate::state::instances::commands::add_instance_recent_playtime(
+            ::instances::commands::add_instance_recent_playtime(
                 instance_id,
                 seconds,
                 &mut *tx,

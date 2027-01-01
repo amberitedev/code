@@ -8,8 +8,8 @@ use engine::ErrorKind;
 use engine::server_list::{
     MODPACK_SERVER_PATHS, read_servers, servers_from_bytes, write_servers,
 };
-use engine::state::{InstanceLink, InstanceMetadata};
 use engine::util::fetch::{DownloadMeta, DownloadReason, fetch_mirrors};
+use instances::{InstanceLink, InstanceMetadata};
 use quartz_nbt::NbtCompound;
 use std::io::{Cursor, Read};
 use uuid::Uuid;

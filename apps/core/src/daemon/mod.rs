@@ -7,6 +7,7 @@ pub mod dev;
 pub mod folders;
 pub mod install;
 pub mod paths;
+pub mod sandbox;
 pub mod service;
 #[cfg(windows)]
 pub mod win;
@@ -136,6 +137,9 @@ pub async fn serve(stop: impl Future<Output = ()>) -> Result<Exit> {
     folders::create(&paths, None)?;
     logging(&paths, "core");
     let _lock = lock(&paths)?;
+    if let Err(error) = sandbox::prepare(&paths) {
+        warn!(%error, "could not write our Bubblewrap");
+    }
     engine::install_crypto_provider();
 
     let sql = db::open(&paths.database()).await?;

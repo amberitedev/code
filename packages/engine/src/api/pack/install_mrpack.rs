@@ -7,22 +7,21 @@ use crate::install::{
     InstallPhaseDetails, InstallPhaseId, InstallProgress,
     InstallProgressReporter, InstallProgressSecondary,
 };
-use crate::instances::content::{ContentOrigin, FileStamp, InstallContent};
 use crate::modrinth::ModrinthFile;
 use crate::pack::install_from::{
     EnvType, PackFile, PackFileHash, set_instance_information,
 };
 use crate::saved::Freshness;
 use crate::state::GameOptionsPackSource;
-use crate::state::instances::ContentSourceKind;
-use crate::state::instances::adapters::sqlite::modpack_rows::{
-    ModpackFiles, save_modpack_files,
-};
-use crate::state::{EditInstance, InstanceInstallStage};
 use crate::util::fetch::{
     DownloadMeta, DownloadReason, FetchProgressFn, fetch_content_file,
 };
-use crate::util::io;
+use ::instances::{
+    ContentSourceKind, EditInstance, InstanceInstallStage, ProjectType,
+    adapters::sqlite::modpack_rows::{ModpackFiles, save_modpack_files},
+    content::{ContentOrigin, FileStamp, InstallContent},
+    io,
+};
 use anyhow::{Context, anyhow, bail};
 use futures::StreamExt;
 use rsfx::sql_sqlite::SqliteClient;
@@ -36,7 +35,6 @@ use std::sync::{
 };
 
 use super::install_from::{CreatePack, CreatePackFile, PackFormat};
-use crate::data::ProjectType;
 use std::io::{BufReader, Cursor, ErrorKind, Read, Seek, Write};
 use std::path::Path;
 
@@ -227,7 +225,7 @@ impl MrpackZipReader {
         &mut self,
         index: usize,
         path: &Path,
-        semaphore: &crate::util::io::IoSemaphore,
+        semaphore: &::instances::io::IoSemaphore,
         mut progress: Option<&mut ExtractProgressFn<'_>>,
     ) -> crate::Result<(u64, String)> {
         let _permit = semaphore.0.acquire().await?;
@@ -309,7 +307,7 @@ pub(crate) async fn get_external_files_from_mrpack(
             continue;
         }
         let path = file.path.as_str();
-        if crate::state::content_store::is_managed_content_path(path) {
+        if ::instances::paths::is_managed_content_path(path) {
             let canonical = path.trim_end_matches(".disabled").to_string();
             if let Some(previous) =
                 destinations.insert(canonical, path.to_string())
@@ -328,7 +326,7 @@ pub(crate) async fn get_external_files_from_mrpack(
         else {
             continue;
         };
-        if crate::state::content_store::is_managed_content_path(path) {
+        if ::instances::paths::is_managed_content_path(path) {
             let canonical = path.trim_end_matches(".disabled").to_string();
             if let Some(previous) =
                 destinations.insert(canonical, path.to_string())
@@ -452,8 +450,7 @@ fn is_supported_override_path(path: &str) -> bool {
             .strip_prefix("overrides/")
             .or_else(|| path.strip_prefix("client-overrides/"))
             .is_some_and(|relative_path| {
-                crate::state::content_store::validate_relative(relative_path)
-                    .is_ok()
+                ::instances::paths::validate_relative(relative_path).is_ok()
             })
 }
 
@@ -823,9 +820,7 @@ async fn install_zipped_mrpack_files_with_reporter_inner(
                     }
                 };
 
-                if crate::state::content_store::is_managed_content_path(
-                    &project_path,
-                ) {
+                if ::instances::paths::is_managed_content_path(&project_path) {
                     let project_type =
                         ProjectType::get_from_parent_folder(&project_path)
                             .ok_or(crate::ErrorKind::InputError(
@@ -1025,7 +1020,7 @@ async fn install_zipped_mrpack_files_with_reporter_inner(
             continue;
         };
 
-        let managed = crate::state::content_store::is_managed_content_path(
+        let managed = ::instances::paths::is_managed_content_path(
             relative_override_file_path.as_str(),
         );
         let temporary = if managed {
@@ -1350,9 +1345,7 @@ pub async fn remove_all_related_files(
     // Iterate over all Modrinth project file paths in the json, and remove them
     // (There should be few, but this removes any files the .mrpack intended as Modrinth projects but were unrecognized)
     for file in pack.files {
-        if crate::state::content_store::is_managed_content_path(
-            file.path.as_str(),
-        ) {
+        if ::instances::paths::is_managed_content_path(file.path.as_str()) {
             state
                 .content_files
                 .remove_project(&instance_id, file.path.as_str())
@@ -1386,7 +1379,7 @@ pub async fn remove_all_related_files(
         {
             continue;
         }
-        if crate::state::content_store::is_managed_content_path(
+        if ::instances::paths::is_managed_content_path(
             relative_override_file_path.as_str(),
         ) {
             state
@@ -1432,9 +1425,7 @@ pub(crate) async fn remove_recorded_pack_files(
         };
         if matches!(path.as_str(), "icon.png" | "options.txt")
             || saved_world(path.as_str()).is_some()
-            || crate::state::content_store::is_managed_content_path(
-                path.as_str(),
-            )
+            || ::instances::paths::is_managed_content_path(path.as_str())
         {
             continue;
         }
@@ -1506,7 +1497,7 @@ mod zip_reader_tests {
             let destination = directory.path().join("output.jar");
             std::fs::write(&destination, b"previous contents").unwrap();
             let semaphore =
-                crate::util::io::IoSemaphore(tokio::sync::Semaphore::new(1));
+                ::instances::io::IoSemaphore(tokio::sync::Semaphore::new(1));
             assert_eq!(
                 reader
                     .extract_entry(0, &destination, &semaphore, None)
@@ -1535,7 +1526,7 @@ mod zip_reader_tests {
         let destination = directory.path().join("output.jar");
         std::fs::write(&destination, b"previous contents").unwrap();
         let semaphore =
-            crate::util::io::IoSemaphore(tokio::sync::Semaphore::new(1));
+            ::instances::io::IoSemaphore(tokio::sync::Semaphore::new(1));
         assert!(
             reader
                 .extract_entry(0, &destination, &semaphore, None)
@@ -1554,7 +1545,7 @@ mod zip_reader_tests {
         let destination = directory.path().join("output.jar");
         std::fs::write(&destination, b"previous contents").unwrap();
         let semaphore =
-            crate::util::io::IoSemaphore(tokio::sync::Semaphore::new(1));
+            ::instances::io::IoSemaphore(tokio::sync::Semaphore::new(1));
         let mut progress: Box<ExtractProgressFn<'_>> = Box::new(|_| {
             Box::pin(async { bail!("progress reporting stopped") })
         });

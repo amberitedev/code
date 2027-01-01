@@ -42,7 +42,7 @@ import { AsyncResult } from 'effect/reactivity'
 import { Command, Component, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
-import { coreCauseMessage } from '../../causeMessage.ts'
+import { causeMessage } from '../../causeMessage.ts'
 import {
 	changedItems,
 	changeOf,
@@ -131,7 +131,6 @@ export class ChangeHistory extends Command.Service<ChangeHistory>()('sharing/Cha
 					})
 				}).pipe(
 					Effect.scoped,
-					Effect.catchTags({ RpcClientError: Effect.die }),
 					Effect.match({
 						onSuccess: () => Message.Done(),
 						onFailure: (error) => Message.Failed({ change, reason: error.message }),
@@ -361,7 +360,7 @@ export const ShareHistoryNoDeps = Html.component({
 					: EmptyState(h, {
 							type: 'no-connection',
 							heading: t(messages.failedHeading),
-							description: coreCauseMessage(cause),
+							description: causeMessage(cause),
 						}),
 			onSuccess: ({ value }) => {
 				if (value.length === 0)

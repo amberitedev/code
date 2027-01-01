@@ -1,7 +1,6 @@
-use crate::state::instances::RecordError;
-use crate::state::instances::adapters::sqlite::instance_rows;
-use crate::state::{EditInstance, Engine};
+use crate::state::Engine;
 use crate::util::fetch;
+use ::instances::{EditInstance, RecordError, adapters::sqlite::instance_rows};
 use bytes::Bytes;
 use std::path::Path;
 
@@ -156,7 +155,7 @@ async fn apply_instance_icon(
         );
     }
 
-    crate::changes::instance(&state.pool, &instance.id);
+    ::instances::changes::instance(&state.pool, &instance.id);
 
     Ok(())
 }

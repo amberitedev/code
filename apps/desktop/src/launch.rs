@@ -4,7 +4,7 @@ use engine::data::ProcessMetadata;
 use engine::instance::{
     LaunchCredentials, LaunchDefaults, LaunchRequest, QuickPlayType,
 };
-use engine::state::{
+use instances::{
     Hooks, MemorySettings, SandboxMode, SandboxSettings, WindowSize,
 };
 

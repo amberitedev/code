@@ -507,7 +507,7 @@ export const ManagedContentModal = Html.component({
 									label: t(commonMessages.copyLinkButton),
 									icon: ClipboardCopyIcon,
 									onPick: Message.ClickedCopyLink({
-										url: `https://modrinth.com/${entry.row.project_type}/${project.slug}`,
+										url: `https://modrinth.com/${entry.type}/${project.slug}`,
 									}),
 								},
 							]

@@ -5,10 +5,8 @@ use crate::api::instance::InstanceContentSnapshot;
 use crate::state::db_backup::{
     copy_db_files, create_sqlite_snapshot, remove_partial_backup,
 };
-use crate::state::{
-    InstanceKind, InstanceLaunchOverrides, JAVA_CRASH, java_crash,
-};
-use crate::util::io::IOError;
+use crate::state::{JAVA_CRASH, java_crash};
+use ::instances::{InstanceKind, InstanceLaunchOverrides, io::IOError};
 use cap_std::fs::Metadata;
 use copal_files::Folder;
 use flate2::read::GzDecoder;
@@ -161,6 +159,9 @@ const CONFIG_EXTENSIONS: [&str; 13] = [
 ];
 /// Larger config files are caches and world data, not settings.
 const MAX_CONFIG_FILE_BYTES: u64 = 2 * 1024 * 1024;
+const MAX_LOG_LINE_BYTES: u64 = 1024 * 1024;
+/// What a compressed log may unpack to. A small one can hold terabytes.
+const MAX_UNPACKED_LOG_BYTES: u64 = 256 * 1024 * 1024;
 const OPTIONS_FILES: [&str; 3] =
     ["options.txt", "optionsof.txt", "optionsshaders.txt"];
 const REDACTED: &str = "{REDACTED}";
@@ -312,7 +313,7 @@ impl Diagnostics {
         on_progress(preparing());
         let directories = self.directories.clone();
         let redactor = self.redactor().await?;
-        let mut metadata = crate::state::get_instance(instance_id, &self.pool)
+        let mut metadata = ::instances::get_instance(instance_id, &self.pool)
             .await?
             .ok_or_else(|| {
                 ErrorKind::InputError(format!(
@@ -770,14 +771,22 @@ async fn write_archive(
                         ),
                     )
                     .map_err(std::io::Error::from)?;
-                let mut line = Vec::new();
+                let mut lines = LogLines {
+                    reader,
+                    left: if file.gzip {
+                        MAX_UNPACKED_LOG_BYTES
+                    } else {
+                        u64::MAX
+                    },
+                    in_long_line: false,
+                };
                 loop {
                     if cancel.is_cancelled() {
                         return Ok(false);
                     }
-                    match reader.read_until(b'\n', &mut line) {
-                        Ok(0) => break,
-                        Ok(_) => {}
+                    let line = match lines.next_line() {
+                        Ok(Some(line)) => line,
+                        Ok(None) => break,
                         Err(error) if file.gzip => {
                             tracing::warn!(
                                 "Failed to decompress {} for debug info export, keeping the part read before the error: {error}",
@@ -788,9 +797,8 @@ async fn write_archive(
                         Err(error) => {
                             return Err(failed(error).into());
                         }
-                    }
-                    archive
-                        .write_all(&redactor.apply(std::mem::take(&mut line)))?;
+                    };
+                    archive.write_all(&redactor.apply(line))?;
                 }
                 progress.processed_bytes += file.length;
                 if last_sent.elapsed() >= Duration::from_millis(200) {
@@ -853,6 +861,44 @@ async fn write_archive(
     .await?
 }
 
+/// A log's lines, without what does not fit in memory. A note takes its place, as a part of a line
+/// could end in half a secret, which nothing recognizes.
+struct LogLines<R> {
+    reader: R,
+    /// How many bytes it may still read.
+    left: u64,
+    in_long_line: bool,
+}
+
+impl<R: BufRead> LogLines<R> {
+    /// The next line, empty for more of one that is left out. `None` at the end.
+    fn next_line(&mut self) -> std::io::Result<Option<Vec<u8>>> {
+        if self.left == 0 {
+            return Ok(None);
+        }
+        let mut line = Vec::new();
+        let count = self
+            .reader
+            .by_ref()
+            .take(MAX_LOG_LINE_BYTES)
+            .read_until(b'\n', &mut line)? as u64;
+        if count == 0 {
+            return Ok(None);
+        }
+        self.left = self.left.saturating_sub(count);
+        if self.left == 0 {
+            return Ok(Some(b"{REST_OF_LOG_LEFT_OUT}\n".to_vec()));
+        }
+        let ends = count < MAX_LOG_LINE_BYTES || line.ends_with(b"\n");
+        let started = std::mem::replace(&mut self.in_long_line, !ends);
+        Ok(Some(match (started, ends) {
+            (false, true) => line,
+            (false, false) => b"{LONG_LINE_LEFT_OUT}\n".to_vec(),
+            (true, _) => Vec::new(),
+        }))
+    }
+}
+
 fn file_options() -> SimpleFileOptions {
     SimpleFileOptions::default()
         .compression_method(CompressionMethod::Deflated)
@@ -863,7 +909,7 @@ fn file_options() -> SimpleFileOptions {
 mod tests {
     use super::*;
     use crate::state::tests::{add_instance, add_server, engine, link_dir};
-    use crate::state::{EditInstance, ServerConfigPatch};
+    use ::instances::{EditInstance, ServerConfigPatch};
     use std::collections::BTreeMap;
     use std::fs::File;
 
@@ -883,6 +929,31 @@ mod tests {
     fn write(path: PathBuf, contents: impl AsRef<[u8]>) {
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(path, contents).unwrap();
+    }
+
+    #[test]
+    fn a_log_keeps_its_lines_without_what_does_not_fit_in_memory() {
+        let read = |log: &str, left| {
+            let mut lines = LogLines {
+                reader: log.as_bytes(),
+                left,
+                in_long_line: false,
+            };
+            let mut text = Vec::new();
+            while let Some(line) = lines.next_line().unwrap() {
+                text.extend(line);
+            }
+            String::from_utf8(text).unwrap()
+        };
+        let long = "x".repeat(MAX_LOG_LINE_BYTES as usize * 2 + 1);
+        assert_eq!(
+            read(&format!("one\n{long}\ntwo\nthree"), u64::MAX),
+            "one\n{LONG_LINE_LEFT_OUT}\ntwo\nthree"
+        );
+        assert_eq!(
+            read("one\ntwo\nthree\n", 8),
+            "one\n{REST_OF_LOG_LEFT_OUT}\n"
+        );
     }
 
     #[tokio::test(flavor = "multi_thread")]

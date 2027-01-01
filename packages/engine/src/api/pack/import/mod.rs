@@ -5,10 +5,13 @@ use std::{
 };
 
 use crate::ErrorKind;
-use crate::instances::content::{ContentOrigin, InstallContent};
-use crate::state::content_store::{FileContent, content_file_path};
+use ::instances::{
+    content::{ContentOrigin, InstallContent},
+    content_store::FileContent,
+    io::{self, IOError, IoSemaphore},
+    paths::content_file_path,
+};
 use anyhow::{Context, bail};
-use io::IOError;
 use serde::{Deserialize, Serialize};
 
 use crate::{
@@ -17,10 +20,7 @@ use crate::{
         InstallPhaseDetails, InstallPhaseId, InstallProgress,
         InstallProgressReporter, new_worlds::NewWorlds,
     },
-    util::{
-        fetch,
-        io::{self, IoSemaphore},
-    },
+    util::fetch,
 };
 
 pub mod atlauncher;
@@ -432,7 +432,7 @@ async fn copy_dotminecraft_with_reporter_inner(
             .map(|part| part.as_os_str().to_string_lossy())
             .collect::<Vec<_>>()
             .join("/");
-        if crate::state::content_store::is_managed_content_path(&relative) {
+        if ::instances::paths::is_managed_content_path(&relative) {
             let canonical = relative.trim_end_matches(".disabled").to_string();
             if !content_paths.insert(canonical.clone()) {
                 duplicate_content_paths.insert(canonical);
@@ -443,7 +443,11 @@ async fn copy_dotminecraft_with_reporter_inner(
         tokio::fs::canonicalize(state.directories.instances_dir()).await?;
     let source_instance = if let Ok(path) = dotminecraft.strip_prefix(&profiles)
     {
-        crate::state::instances::adapters::sqlite::instance_rows::get_instance_by_path(&path.to_string_lossy(), &state.pool).await?
+        ::instances::adapters::sqlite::instance_rows::get_instance_by_path(
+            &path.to_string_lossy(),
+            &state.pool,
+        )
+        .await?
     } else {
         None
     };
@@ -457,7 +461,11 @@ async fn copy_dotminecraft_with_reporter_inner(
         let files = state.content_files.sync_content_files(&source.id).await?;
         let entries = if let Some(content_set) = &source.applied_content_set_id
         {
-            crate::state::instances::adapters::sqlite::content_rows::get_content_entries(content_set, &state.pool).await?
+            ::instances::adapters::sqlite::content_rows::get_content_entries(
+                content_set,
+                &state.pool,
+            )
+            .await?
         } else {
             Vec::new()
         };
@@ -478,7 +486,7 @@ async fn copy_dotminecraft_with_reporter_inner(
                 };
             managed_paths.insert(content_file_path(&file));
             let project_type =
-                crate::state::ProjectType::get_from_parent_folder(
+                ::instances::ProjectType::get_from_parent_folder(
                     &file.relative_path,
                 )
                 .ok_or(ErrorKind::InputError(
@@ -496,7 +504,7 @@ async fn copy_dotminecraft_with_reporter_inner(
                         stored_file: &stored_file,
                         project_type,
                         source_kind: entry.map_or(
-                            crate::state::ContentSourceKind::Local,
+                            ::instances::ContentSourceKind::Local,
                             |entry| entry.source_kind,
                         ),
                         origin: entry
@@ -547,13 +555,13 @@ async fn copy_dotminecraft_with_reporter_inner(
             tracing::warn!(path = %source.display(), "Skipping an unmanaged symlink while importing an instance");
             continue;
         }
-        if crate::state::content_store::is_managed_content_path(&relative)
+        if ::instances::paths::is_managed_content_path(&relative)
             && !duplicate_content_paths
                 .contains(relative.trim_end_matches(".disabled"))
         {
             let stored_file = state.content_store.store_file(&source).await?;
             let project_type =
-                crate::state::ProjectType::get_from_parent_folder(&relative)
+                ::instances::ProjectType::get_from_parent_folder(&relative)
                     .ok_or(ErrorKind::InputError(
                         "invalid imported content path".to_string(),
                     ))?;
@@ -565,7 +573,7 @@ async fn copy_dotminecraft_with_reporter_inner(
                         requested_path: &relative,
                         stored_file: &stored_file,
                         project_type,
-                        source_kind: crate::state::ContentSourceKind::Local,
+                        source_kind: ::instances::ContentSourceKind::Local,
                         origin: None,
                         enabled_override: Some(
                             !relative.ends_with(".disabled"),
@@ -575,7 +583,7 @@ async fn copy_dotminecraft_with_reporter_inner(
                 )
                 .await?;
         } else if let Some(placed) = worlds.target(&relative)? {
-            let target_instance = crate::state::instances::adapters::sqlite::instance_rows::get_instance_by_id(instance_id, &state.pool).await?
+            let target_instance = ::instances::adapters::sqlite::instance_rows::get_instance_by_id(instance_id, &state.pool).await?
 				.ok_or(ErrorKind::InputError("unknown destination instance".to_string()))?;
             let target = state
                 .content_store

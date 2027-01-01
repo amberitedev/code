@@ -288,7 +288,7 @@ impl DirectoryInfo {
             .as_ref()
             .is_some_and(|root| root != &destination_root);
         let pending_move =
-            super::content_store::setting(pool, "store_directory_move")
+            ::instances::content_store::setting(pool, "store_directory_move")
                 .await?
                 .filter(|checkpoint| !checkpoint.is_empty())
                 .map(|checkpoint| {
@@ -310,8 +310,10 @@ impl DirectoryInfo {
             let root = fs::canonicalize(root).await?;
             if locked_roots.insert(root.clone()) {
                 move_locks.push(
-                    super::content_store::ContentStore::lock_process(&root)
-                        .await?,
+                    ::instances::content_store::ContentStore::lock_process(
+                        &root,
+                    )
+                    .await?,
                 );
             }
         }

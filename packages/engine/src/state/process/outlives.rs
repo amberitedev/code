@@ -513,7 +513,7 @@ async fn play_time_that_cannot_be_saved_is_counted_later() {
     assert_eq!(seconds_played(&engine).await, 0);
     let pool = engine.pool.clone();
     let mut left = std::pin::pin!(engine.pool.reactive(
-        [crate::changes::keys::INSTANCES],
+        [::instances::changes::keys::INSTANCES],
         move || {
             let pool = pool.clone();
             async move {

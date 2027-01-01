@@ -222,26 +222,25 @@ impl SandboxEnv {
         .into())
     }
 
-    /// Whether [`SandboxRules::this_computer`] works yet for sandboxes with this
-    /// [`app_container_name`](SandboxCommand::app_container_name). Only Windows needs a permission.
-    pub fn this_computer_is_allowed(&self, name: &str) -> Result<bool> {
-        self.imp.this_computer_is_allowed(name.as_ref())
-    }
-
-    /// Asks for that permission, once for all sandboxes with this name. Windows shows a prompt for an
-    /// administrator. Until someone says yes, sandboxes start without it.
+    /// Takes away what sandboxes with this name can do in `folder` and everything inside, also what
+    /// [`keep_access`](SandboxCommand::keep_access) left there. Only Windows leaves something.
+    ///
+    /// For a folder that no sandbox uses any more. Also for one that was copied out of a kept folder
+    /// with its permissions, or moved out of it, before anything else uses it: until this, or until
+    /// another sandbox starts that keeps it, the old sandbox can still use it. A plain copy doesn't
+    /// take permissions along, and a deleted folder needs nothing.
     ///
     /// # Errors
     ///
-    /// [`SandboxError::ElevationRefused`] when they say no. Remember that, and don't ask each time.
-    pub async fn allow_this_computer(
+    /// Takes nothing away while a sandbox that was given the folder runs, or when it is inside of a
+    /// folder that a sandbox keeps. Also errors, after it did the rest, when the permissions of a file
+    /// can't be changed.
+    pub async fn take_back_access(
         &self,
         name: &str,
-        description: &str,
+        folder: &Path,
     ) -> Result<()> {
-        self.imp
-            .allow_this_computer(name.as_ref(), description.as_ref())
-            .await
+        self.imp.take_back_access(name.as_ref(), folder).await
     }
 }
 
@@ -310,6 +309,9 @@ pub struct SandboxCommand {
     /// Whether the spawned child should terminate when the parent process
     /// terminates. macOS has nothing for this, so there it runs on.
     pub die_with_parent: bool,
+    /// (Windows only) How many bytes of memory everything in the sandbox may use together. What
+    /// asks for more does not get it, and Java ends by that. It needs more than its heap.
+    pub memory_limit: Option<u64>,
     /// Default io behaviour for stdin.
     pub stdin: SandboxStdio,
     /// Default io behaviour for stdout.
@@ -331,6 +333,15 @@ pub struct SandboxCommand {
     /// A file in here that turned inheriting off inherits its folder's permissions again, so never
     /// name a folder that a person chose, such as their documents.
     pub must_reach: Vec<PathBuf>,
+    /// (Windows only) Which of the paths above belong to this sandbox alone, such as the folder of a
+    /// server. It keeps its access to them after it has ended. So the next start only looks for files
+    /// that came without it, where it would otherwise change the permissions of every file again.
+    ///
+    /// Only this label can use what is kept, and only as long as the same folder is at the same path.
+    /// Each start takes away what other sandboxes could do in there. What is copied out of it with its
+    /// permissions, or moved out of it, stays open to this one until
+    /// [`SandboxEnv::take_back_access`] closes it.
+    pub keep_access: Vec<PathBuf>,
     /// (Windows only) Puts other files in place of those that would make the start fail with
     /// [`SandboxError::Unreachable`]. Then the start is tried again. It gets a folder without what is
     /// in it, because Windows looks in there only once the folder is good.
@@ -340,7 +351,7 @@ pub struct SandboxCommand {
     ///
     /// Has no default, so that no two launchers share one by accident. Use the same one
     /// for everything a launcher starts. Sandboxes with different ones can't connect to
-    /// each other on this computer, and each one asks for an administrator once.
+    /// each other on this computer.
     ///
     /// Must remain stable and unique, and may be displayed to users, but don't
     /// treat it as a localized string.
@@ -377,12 +388,14 @@ impl Default for SandboxCommand {
             is_jvm: false,
             java_main_args: 0,
             die_with_parent: false,
+            memory_limit: None,
             stdin: SandboxStdio::Null,
             stdout: SandboxStdio::Inherit,
             stderr: SandboxStdio::Inherit,
             label: SandboxArg::default(),
             may_elevate: true,
             must_reach: Vec::new(),
+            keep_access: Vec::new(),
             repair: None,
             app_container_name: SandboxArg::default(),
             app_container_description: SandboxArg::default(),

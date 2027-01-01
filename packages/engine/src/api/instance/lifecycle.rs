@@ -1,8 +1,7 @@
-use crate::instances::Lookups;
-use crate::state::instances::adapters::sqlite::instance_rows;
-use crate::state::{
-    CreateInstance, Engine, InstanceInstallStage, InstanceKind, InstanceLink,
-    InstanceMetadata, ModLoader,
+use crate::state::Engine;
+use ::instances::{
+    CreateInstance, InstanceInstallStage, InstanceKind, InstanceLink,
+    InstanceMetadata, Lookups, ModLoader, adapters::sqlite::instance_rows,
 };
 
 use std::future::Future;
@@ -87,7 +86,7 @@ pub(crate) async fn create_in_stage(
     state.instances.create(input, lookups).await
 }
 
-/// Fails with [`LinkError::HasServers`](crate::instances::links::LinkError) while servers are linked to the instance.
+/// Fails with [`LinkError::HasServers`](instances::links::LinkError) while servers are linked to the instance.
 #[tracing::instrument(skip(state))]
 pub async fn remove(state: &Engine, instance_id: &str) -> crate::Result<()> {
     let instance =
@@ -112,8 +111,8 @@ pub async fn remove(state: &Engine, instance_id: &str) -> crate::Result<()> {
 
     // Also when a file could not be deleted: the instance can be gone from the list by then.
     if let Some(instance) = instance {
-        crate::changes::instance(&state.pool, &instance.id);
-        crate::changes::content_groups(&state.pool, &instance.id);
+        ::instances::changes::instance(&state.pool, &instance.id);
+        ::instances::changes::content_groups(&state.pool, &instance.id);
     }
 
     removed
@@ -122,13 +121,12 @@ pub async fn remove(state: &Engine, instance_id: &str) -> crate::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::instances::InstanceError;
-    use crate::instances::links::{self, LinkError};
-    use crate::state::instances::adapters::sqlite::content_rows;
     use crate::state::tests::{add_instance, add_server, engine, write};
-    use crate::state::{
+    use ::instances::{
         AccessState, AppliedContentSetPatch, AutoStart, ClientConfig,
-        EditInstance, ServerConfig, ServerConfigPatch,
+        EditInstance, InstanceError, ServerConfig, ServerConfigPatch,
+        adapters::sqlite::content_rows,
+        links::{self, LinkError},
     };
 
     #[tokio::test]

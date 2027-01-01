@@ -6,7 +6,3 @@ pub mod worlds;
 
 #[cfg(test)]
 mod tests;
-
-pub use ::instances::icons::{IconError, Icons};
-pub use ::instances::instances::*;
-pub use ::instances::{content, content_groups, links};

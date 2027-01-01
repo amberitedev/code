@@ -2,7 +2,10 @@ use std::{
     collections::BTreeMap,
     ffi::{CStr, CString, OsStr, OsString},
     io::{Read, Write},
-    os::fd::{AsRawFd, OwnedFd},
+    os::{
+        fd::{AsRawFd, OwnedFd},
+        unix::{ffi::OsStrExt, fs::MetadataExt},
+    },
     path::{Path, PathBuf},
     sync::Arc,
 };
@@ -368,6 +371,7 @@ fn spawn(
         internet,
         // The same as `internet`, or the command isn't valid
         this_computer: _,
+        never_listen: _,
         desktop,
         portals,
         requests: _,
@@ -426,6 +430,11 @@ fn spawn(
     if desktop.is_some() {
         for device in DESKTOP_DEVICES {
             builder.bind_if_exists(BindBehaviour::Device, Path::new(*device));
+        }
+        // Games watch the folder, also when it is empty
+        builder.create_dir("/dev/input", 0o755);
+        for device in controllers(Path::new("/dev/input"), is_controller) {
+            builder.bind_if_exists(BindBehaviour::Device, &device);
         }
         for entry in std::fs::read_dir("/dev").into_iter().flatten().flatten() {
             if entry.file_name().as_encoded_bytes().starts_with(b"nvidia") {
@@ -670,6 +679,57 @@ pub fn resume(saved: &SavedSandbox) -> SandboxHandle {
         path_set: Arc::new(saved.path_set.clone()),
         path_rules: Arc::new(saved.path_rules.clone()),
     })
+}
+
+/// What a game gets of `/dev/input`: all of it, so that a controller can be plugged in later. But a
+/// player in the group `input`, which programs that remap keys ask for, can also read and press the keys
+/// of every keyboard there. Then only the controllers of this moment.
+fn controllers(
+    folder: &Path,
+    is_controller: impl Fn(&Path) -> bool,
+) -> Vec<PathBuf> {
+    let (controllers, others): (Vec<_>, Vec<_>) = std::fs::read_dir(folder)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|path| !path.is_dir())
+        .partition(|path| is_controller(path));
+    if others.iter().any(|path| can_open(path)) {
+        controllers
+    } else {
+        vec![folder.to_path_buf()]
+    }
+}
+
+fn can_open(path: &Path) -> bool {
+    let Ok(path) = CString::new(path.as_os_str().as_bytes()) else {
+        return true;
+    };
+    [libc::R_OK, libc::W_OK]
+        .into_iter()
+        .any(|mode| unsafe { libc::access(path.as_ptr(), mode) } == 0)
+}
+
+/// Goes by what udev found out, which is also how the system picks what a player may open.
+fn is_controller(device: &Path) -> bool {
+    // These only ever tell of sticks and their buttons
+    let is_joystick = device
+        .file_name()
+        .is_some_and(|name| name.as_bytes().starts_with(b"js"));
+    if is_joystick {
+        return true;
+    }
+    let Ok(metadata) = device.metadata() else {
+        return false;
+    };
+    let number = metadata.rdev();
+    let (major, minor) = (libc::major(number), libc::minor(number));
+    let found =
+        std::fs::read_to_string(format!("/run/udev/data/c{major}:{minor}"))
+            .unwrap_or_default();
+    let is = |kind| found.lines().any(|line| line == kind);
+    is("E:ID_INPUT_JOYSTICK=1") && !is("E:ID_INPUT_KEYBOARD=1")
 }
 
 /// What the `desktop` rule needs of this computer.
@@ -1448,4 +1508,28 @@ fn create_seccomp_filter() -> Result<std::os::fd::OwnedFd> {
     let fd = WritableMemoryFile::open(c"modrinth-sandbox-seccomp-bpf")?;
     let fd = fd.write_filter(filter)?;
     Ok(fd)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{fs, os::unix::fs::PermissionsExt};
+
+    use super::*;
+
+    #[test]
+    fn a_game_gets_no_keyboard_that_the_player_can_read() {
+        let folder = tempfile::tempdir().unwrap();
+        let folder = folder.path();
+        let [keyboard, controller] =
+            ["event0", "event1"].map(|name| folder.join(name));
+        for device in [&keyboard, &controller] {
+            fs::write(device, "").unwrap();
+        }
+        let given = || controllers(folder, |device| *device == controller);
+        assert_eq!(given(), [controller.as_path()]);
+
+        fs::set_permissions(&keyboard, fs::Permissions::from_mode(0o000))
+            .unwrap();
+        assert_eq!(given(), [folder]);
+    }
 }

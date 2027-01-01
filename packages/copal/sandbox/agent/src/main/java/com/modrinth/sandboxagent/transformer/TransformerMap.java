@@ -53,7 +53,8 @@ public class TransformerMap implements ClassFileTransformer {
                 return null;
             }
 
-            ClassWriter classWriter = new ClassWriter(reader, ClassWriter.COMPUTE_FRAMES | ClassWriter.COMPUTE_MAXS);
+            // Not the frames, see Transformation#addFrame
+            ClassWriter classWriter = new ClassWriter(reader, ClassWriter.COMPUTE_MAXS);
             classNode.accept(classWriter);
             return classWriter.toByteArray();
         } catch (Throwable t) {

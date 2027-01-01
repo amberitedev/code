@@ -50,22 +50,12 @@ use windows::{
 
 use super::sid::{Sid, wide};
 
-pub(super) struct ProcessLock {
-    descriptor: PSECURITY_DESCRIPTOR,
-}
+/// The permissions of something that we make.
+pub(super) struct Descriptor(PSECURITY_DESCRIPTOR);
 
-impl ProcessLock {
-    pub fn new(label: &Sid) -> Result<Self> {
-        // Protected, then full access for the system, the person and the label. A sandboxed process
-        // needs both the person's entry and its label's to match.
-        Self::parse(format!(
-            "D:P(A;;GA;;;SY)(A;;GA;;;{})(A;;GA;;;{})",
-            Sid::of_current_user()?.to_text()?,
-            label.to_text()?,
-        ))
-    }
-
-    fn parse(text: String) -> Result<Self> {
+impl Descriptor {
+    /// `text` is in Microsoft's own language for them, SDDL.
+    pub fn new(text: String) -> Result<Self> {
         let mut descriptor = PSECURITY_DESCRIPTOR::default();
         unsafe {
             ConvertStringSecurityDescriptorToSecurityDescriptorW(
@@ -74,18 +64,44 @@ impl ProcessLock {
                 &mut descriptor,
                 None,
             )
+        }?;
+        Ok(Self(descriptor))
+    }
+
+    pub fn attributes(&self) -> SECURITY_ATTRIBUTES {
+        SECURITY_ATTRIBUTES {
+            nLength: size_of::<SECURITY_ATTRIBUTES>() as u32,
+            lpSecurityDescriptor: self.0.0,
+            bInheritHandle: FALSE,
         }
-        .context("building the lock")?;
-        Ok(Self { descriptor })
+    }
+}
+
+impl Drop for Descriptor {
+    fn drop(&mut self) {
+        unsafe { LocalFree(Some(HLOCAL(self.0.0))) };
+    }
+}
+
+pub(super) struct ProcessLock(Descriptor);
+
+impl ProcessLock {
+    pub fn new(label: &Sid) -> Result<Self> {
+        // Protected, then full access for the system, the person and the label. A sandboxed process
+        // needs both the person's entry and its label's to match.
+        let text = format!(
+            "D:P(A;;GA;;;SY)(A;;GA;;;{})(A;;GA;;;{})",
+            Sid::of_current_user()?.to_text()?,
+            label.to_text()?,
+        );
+        let descriptor =
+            Descriptor::new(text).context("building the process lock")?;
+        Ok(Self(descriptor))
     }
 
     /// For the process and its first thread.
     pub fn attributes(&self) -> SECURITY_ATTRIBUTES {
-        SECURITY_ATTRIBUTES {
-            nLength: size_of::<SECURITY_ATTRIBUTES>() as u32,
-            lpSecurityDescriptor: self.descriptor.0,
-            bInheritHandle: FALSE,
-        }
+        self.0.attributes()
     }
 
     /// The process must not have run yet.
@@ -115,12 +131,8 @@ impl ProcessLock {
                 size_of::<TOKEN_DEFAULT_DACL>() as u32,
             )
             .context("setting the default access of the sandboxed process")?;
-            SetKernelObjectSecurity(
-                token,
-                DACL_SECURITY_INFORMATION,
-                self.descriptor,
-            )
-            .context("locking the sandboxed process's token")?;
+            SetKernelObjectSecurity(token, DACL_SECURITY_INFORMATION, self.0.0)
+                .context("locking the sandboxed process's token")?;
         }
         Ok(())
     }
@@ -131,7 +143,7 @@ impl ProcessLock {
         let mut acl = std::ptr::null_mut();
         unsafe {
             GetSecurityDescriptorDacl(
-                self.descriptor,
+                self.0.0,
                 &mut present,
                 &mut acl,
                 &mut defaulted,
@@ -141,25 +153,20 @@ impl ProcessLock {
     }
 }
 
-impl Drop for ProcessLock {
-    fn drop(&mut self) {
-        unsafe { LocalFree(Some(HLOCAL(self.descriptor.0))) };
-    }
-}
-
 /// See [`create_private`](crate::backend::create_private). A sandbox needs an entry of its own, which
 /// this file has for none.
 pub(crate) fn create_private(path: &Path) -> Result<File> {
-    let lock = ProcessLock::parse(format!(
+    let descriptor = Descriptor::new(format!(
         "D:P(A;;FA;;;SY)(A;;FA;;;{})",
         Sid::of_current_user()?.to_text()?,
-    ))?;
+    ))
+    .context("building the lock of a private file")?;
     let file = unsafe {
         CreateFileW(
             PCWSTR(wide(path).as_ptr()),
             GENERIC_WRITE.0,
             FILE_SHARE_NONE,
-            Some(&lock.attributes()),
+            Some(&descriptor.attributes()),
             CREATE_NEW,
             FILE_ATTRIBUTE_NORMAL,
             None,

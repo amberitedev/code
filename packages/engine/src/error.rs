@@ -1,15 +1,15 @@
 //! Theseus error type
-use crate::data::ModLoader;
-use crate::instances::content::{ContentError, ProjectTypeError};
 use crate::instances::files::FilesError;
 use crate::instances::worlds::WorldsError;
-use crate::instances::{IconError, InstanceError};
 use crate::server_list::ServerListError;
-use crate::state::ContentProblem;
-use crate::state::content_store::{PathError, StoreError};
-use crate::state::instances::RecordError;
-use crate::util;
-use crate::util::io::IOError;
+use ::instances::{
+    ContentProblem, InstanceError, ModLoader, RecordError,
+    content::{ContentError, ProjectTypeError},
+    content_store::StoreError,
+    icons::IconError,
+    io::IOError,
+    paths::PathError,
+};
 use copal_install::InstallError;
 use copal_install::download::DownloadError;
 use data_url::DataUrlError;
@@ -106,7 +106,7 @@ pub enum ErrorKind {
     MetadataError(#[from] anyhow::Error),
 
     #[error("I/O error: {0}")]
-    IOError(#[from] util::io::IOError),
+    IOError(#[from] ::instances::io::IOError),
 
     #[error("I/O (std) error: {0}")]
     StdIOError(#[from] std::io::Error),
