@@ -763,10 +763,11 @@ async fn names_reach_the_open_list_once_modrinth_answers_again() {
     list_until(&mut rows, sodium_is_known).await;
 
     modrinth.answer("/v2/projects", 200, json!([project()]));
-    // The first request can still be failing, and only then starts the minute until the next.
-    for _ in 0..20 {
+    // The first request can still be failing, and only then starts the minute until the next. In
+    // steps, as what waits for the database right now gives up after 30 seconds.
+    for _ in 0..60 {
         tokio::time::pause();
-        tokio::time::advance(Duration::from_secs(61)).await;
+        tokio::time::advance(Duration::from_secs(20)).await;
         tokio::time::resume();
         let soon = Duration::from_secs(1);
         while let Ok(list) = tokio::time::timeout(soon, rows.next()).await {
