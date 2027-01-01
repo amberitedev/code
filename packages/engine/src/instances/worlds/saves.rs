@@ -243,6 +243,7 @@ impl SavedWorld {
                 )
                 .into());
             }
+            #[expect(clippy::disallowed_methods, reason = "synced just above")]
             temporary
                 .persist_noclobber(&output_path)
                 .map_err(|error| error.error)?;

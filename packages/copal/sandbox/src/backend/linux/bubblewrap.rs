@@ -16,7 +16,7 @@ use libseccomp::{
 use uuid::Uuid;
 
 use crate::{
-    ExposedPath, SandboxRules, SavedSandbox,
+    ExposedPath, ForbiddenBy, SandboxError, SandboxRules, SavedSandbox,
     backend::{
         SandboxChild, SandboxChildOp, SandboxCommand, SandboxEnv,
         SandboxExitStatus, SandboxHandle, SandboxHandleOp, Surroundings,
@@ -42,17 +42,10 @@ pub async fn init(surroundings: Surroundings) -> Result<Box<dyn SandboxEnv>> {
         Surroundings::NoDesktop { bubblewrap } => (bubblewrap, None),
     };
     let bwrap = match bwrap {
-        Some(bwrap) => {
-            anyhow::ensure!(
-                bwrap.is_absolute() && bwrap.exists(),
-                "there is no Bubblewrap at {bwrap:?}"
-            );
-            bwrap
-        }
-        None => find_command("bwrap")
-            .await
-            .context("searching for `bwrap` executable")?,
+        Some(path) => (path.is_absolute() && path.exists()).then_some(path),
+        None => find_command("bwrap").await.ok(),
     };
+    let bwrap = bwrap.ok_or(SandboxError::NoBubblewrap)?;
     let dev_null = unix::open_dev_null().context("opening /dev/null")?;
     Ok(Box::new(BubblewrapEnv {
         bwrap,
@@ -72,6 +65,10 @@ pub struct BubblewrapEnv {
 
 #[async_trait]
 impl SandboxEnv for BubblewrapEnv {
+    fn forbidden_by(&self, output: &str) -> Option<ForbiddenBy> {
+        super::forbidden_by(output)
+    }
+
     async fn spawn(
         &self,
         command: SandboxCommand,

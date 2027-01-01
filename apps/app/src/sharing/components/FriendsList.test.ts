@@ -5,6 +5,7 @@ import { it } from '@effect/vitest'
 import * as Effect from 'effect/Effect'
 import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing'
 import { PreviewCard } from 'effect/ui/kit'
+import { Locator } from 'effect/ui/testing'
 
 import { englishIntl } from '../../i18n.ts'
 import { clientSettings } from '../../settings/fixtures.ts'
@@ -26,6 +27,17 @@ it.effect('asks a signed-out user to sign in', () =>
 			.loaded('friends', { userId: null, friends: [], blocked: [], connection: 'offline' })
 			.expect(HtmlLocator.role('button', { name: 'Sign in to an Amberite account' }))
 			.toExist(),
+	),
+)
+
+it.effect('says friends cannot be reached, not to add some', () =>
+	scene((s) =>
+		s
+			.loaded('friends', { userId: 'me', friends: [], blocked: [], connection: 'offline' })
+			.expect(HtmlLocator.role('status'))
+			.toHaveText('Cannot reach friends right now. Amberite keeps trying.')
+			.expect(Locator.text('Add friends'))
+			.toBeAbsent(),
 	),
 )
 

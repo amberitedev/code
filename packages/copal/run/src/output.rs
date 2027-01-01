@@ -22,6 +22,8 @@ pub const EARLIER: &str = "output.earlier.log";
 /// The longest line kept. The rest of a longer one is dropped.
 const LINE_BYTES: usize = 64 * 1024;
 const PART_BYTES: u64 = 256 * 1024;
+/// A mod can make the file as large as it likes, without using any disk.
+const LOOKS_BACK: u64 = 64 * 1024 * 1024;
 /// Enough to recognize the place where we stopped reading.
 const MARK_BYTES: usize = 256;
 
@@ -45,7 +47,8 @@ impl Output {
         run_folder.join(JAVA_FOLDER).join(OUTPUT)
     }
 
-    /// Starts `lines` lines before the end of what the server in `run_folder` printed so far.
+    /// Starts `lines` lines before the end of what the server in `run_folder` printed so far, or
+    /// later when those are more than 64 MiB.
     pub async fn last(run_folder: &Path, lines: usize) -> io::Result<Self> {
         let mut output = Self {
             current: Self::file(run_folder),
@@ -149,22 +152,26 @@ impl Output {
 
 /// Where the last `wanted` lines start, and in `wanted` how many more there should have been.
 async fn start_of_last(file: &mut File, wanted: &mut usize) -> io::Result<u64> {
-    let mut offset = file.metadata().await?.len();
-    while offset > 0 {
-        let length = offset.min(PART_BYTES);
+    let end = file.metadata().await?.len();
+    let first = end.saturating_sub(LOOKS_BACK);
+    let mut offset = end;
+    let mut start = end;
+    while offset > first {
+        let length = (offset - first).min(PART_BYTES);
         let part = read_at(file, offset - length, length).await?;
         for (index, byte) in part.iter().enumerate().rev() {
             if *byte != b'\n' {
                 continue;
             }
+            start = offset - length + index as u64 + 1;
             if *wanted == 0 {
-                return Ok(offset - length + index as u64 + 1);
+                return Ok(start);
             }
             *wanted -= 1;
         }
         offset -= length;
     }
-    Ok(0)
+    Ok(if first == 0 { 0 } else { start })
 }
 
 async fn open(path: &Path) -> io::Result<Option<File>> {
@@ -259,6 +266,17 @@ mod tests {
                 .unwrap()
                 .is_empty()
         );
+
+        // More than anybody prints: it does not look through all of it, nor at the part before.
+        fs::write(folder.join(EARLIER), "earlier\n").unwrap();
+        let file = File::create(folder.join(OUTPUT)).await.unwrap();
+        file.set_len(LOOKS_BACK).await.unwrap();
+        drop(file);
+        print(&folder, "\nthe end\n");
+        let mut last = Output::last(&run_folder, usize::MAX).await.unwrap();
+        assert_eq!(last.read().await.unwrap(), ["the end"]);
+        fs::remove_file(folder.join(EARLIER)).unwrap();
+        fs::write(folder.join(OUTPUT), "another run\n").unwrap();
 
         // The file started over while we looked for our place in it.
         all.offset = 1000;

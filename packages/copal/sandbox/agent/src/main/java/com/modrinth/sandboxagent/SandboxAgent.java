@@ -65,7 +65,16 @@ public class SandboxAgent {
             ClosedFolderTransformation.register(transformerMap);
         }
 
+        boolean asksForLocalhost = System.getProperty(Localhost.PIPE) != null;
+        if (asksForLocalhost) {
+            LocalhostTransformation.register(transformerMap);
+        }
+
 		inst.addTransformer(transformerMap, true);
+
+        if (asksForLocalhost) {
+            LocalhostTransformation.retransform(inst);
+        }
 
         if (hasClosedFolders) {
             ClosedFolderTransformation.retransform(inst);

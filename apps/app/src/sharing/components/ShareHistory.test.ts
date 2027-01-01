@@ -1,4 +1,4 @@
-import type { Where } from '@amberite/client-runtime/instances'
+import { CoreOffline, type Where } from '@amberite/client-runtime/instances'
 import type { ListedCore } from '@amberite/contracts/backend'
 import type {
 	SharedInstanceAttachment,
@@ -129,6 +129,20 @@ it.effect("shows a linked server its instance's versions, to read only", () =>
 			.expect(HtmlLocator.role('button', { name: 'Delete' }))
 			.toBeAbsent()
 	}),
+)
+
+it.effect('a server whose Core cannot be reached says so, not that it has no versions', () =>
+	scene({ _tag: 'Core', coreId: 'home', name: 'Home' }, 'survival', (s) =>
+		s
+			.loaded('servers', { coreId: 'home' }, [onCore('survival').server])
+			.loadFailed('history', new CoreOffline({ coreId: 'home' }))
+			.expect(Locator.text('Unable to load history'))
+			.toExist()
+			.expect(Locator.text(/^Can't reach your Core/))
+			.toExist()
+			.expect(Locator.text('No versions'))
+			.toBeAbsent(),
+	),
 )
 
 it.effect("finds a Play instance's versions on the Core of the user's that runs its server", () =>

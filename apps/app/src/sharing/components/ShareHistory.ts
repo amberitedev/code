@@ -14,6 +14,7 @@ import type { SharedInstanceHistoryEntry } from '@amberite/contracts/engine'
 import { Avatar } from '@amberite/ui/components/base/Avatar'
 import { AvatarGroup } from '@amberite/ui/components/base/AvatarGroup'
 import { Button } from '@amberite/ui/components/base/buttons/Button'
+import { EmptyState } from '@amberite/ui/components/base/EmptyState'
 import { SegmentedBar } from '@amberite/ui/components/base/SegmentedBar'
 import { getLoaderIcon } from '@amberite/ui/components/base/TagIcon'
 import { Tooltip } from '@amberite/ui/components/floating/Tooltip'
@@ -32,6 +33,7 @@ import GameIcon from '@modrinth/assets/icons/game.svg?view'
 import RotateCounterClockwiseIcon from '@modrinth/assets/icons/rotate-counter-clockwise.svg?view'
 import TrashIcon from '@modrinth/assets/icons/trash.svg?view'
 import { SecureRandom } from 'effect/crypto'
+import * as Cause from 'effect/Cause'
 import * as Effect from 'effect/Effect'
 import * as Layer from 'effect/Layer'
 import * as Option from 'effect/Option'
@@ -40,6 +42,7 @@ import { AsyncResult } from 'effect/reactivity'
 import { Command, Component, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
+import { coreCauseMessage } from '../../causeMessage.ts'
 import {
 	changedItems,
 	changeOf,
@@ -52,6 +55,7 @@ import { countedShares } from '../storage.ts'
 
 const messages = defineMessages({
 	empty: { id: 'sharing.history.empty', defaultMessage: 'No versions' },
+	failedHeading: { id: 'sharing.history.failed-heading', defaultMessage: 'Unable to load history' },
 	shared: { id: 'sharing.history.shared', defaultMessage: 'Shared' },
 	restore: { id: 'sharing.history.restore', defaultMessage: 'Restore' },
 	restoreTitle: { id: 'sharing.history.restore-title', defaultMessage: 'Restore this version?' },
@@ -349,7 +353,16 @@ export const ShareHistoryNoDeps = Html.component({
 		return AsyncResult.match(h.queries.history, {
 			onInitial: () =>
 				h.div.class('flex flex-col gap-4').children(storageBar(), h.div.class('h-64')),
-			onFailure: empty,
+			onFailure: ({ cause }) =>
+				// A followed instance can be on another of the owner's computers.
+				source?.editable === false &&
+				Option.exists(Cause.findErrorOption(cause), (error) => error._tag === 'NotFound')
+					? empty()
+					: EmptyState(h, {
+							type: 'no-connection',
+							heading: t(messages.failedHeading),
+							description: coreCauseMessage(cause),
+						}),
 			onSuccess: ({ value }) => {
 				if (value.length === 0)
 					return h.div.class('flex flex-col gap-4').children(storageBar(), empty())
