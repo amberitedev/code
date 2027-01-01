@@ -1,23 +1,26 @@
 //! Where the install steps of Forge and NeoForge run. They are programs from the internet, so they
 //! get a sandbox also when the instance itself has none.
 
-use std::io::{self, PipeReader, Read};
+use std::fs::File;
+use std::io::{self, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, bail};
 use copal_install::download::BoxError;
 use copal_install::processor::{Ended, RunsSteps, StepProgram};
 use copal_sandbox::{SandboxCommand, SandboxEnv, SandboxRules, SandboxStdio};
+use uuid::Uuid;
 
 use super::Games;
 use crate::ErrorKind;
+use crate::feeds::emit_warning;
 use crate::launcher::SANDBOX_NAME;
 use crate::state::{
     DirectoryInfo, Host, InstanceLaunchContext, JavaVersion, ModLoader,
     SandboxMode,
 };
 
-/// More than any step writes about what went wrong.
+/// How much of a step's errors is kept: the end, where a Java program says why it stopped.
 const MAX_ERRORS: u64 = 64 * 1024;
 
 pub(super) struct StepRunner {
@@ -57,6 +60,11 @@ impl Games {
         };
         let loader = context.applied_content_set.loader;
         allow_without_sandbox(self.host, mode, loader, &reason)?;
+        let warning = format!(
+            "The installer of {} runs without a sandbox, because: {reason}",
+            loader.display_name()
+        );
+        emit_warning(&self.feeds, &warning).await?;
         runner(SandboxEnv::noop())
     }
 }
@@ -80,9 +88,6 @@ fn allow_without_sandbox(
             "{loader} can't be installed, because its installer has to run in the sandbox and that does not work on this computer: {reason}. You can turn off sandboxing to install it without."
         )));
     }
-    tracing::warn!(
-        "The installer of {loader} runs WITHOUT a sandbox, because: {reason}"
-    );
     Ok(())
 }
 
@@ -109,15 +114,15 @@ impl StepRunner {
     }
 
     async fn start(&self, step: StepProgram) -> crate::Result<Ended> {
-        let mut child = self.env.spawn(self.command(step)?).await?;
-        let errors = child.stderr.take().context("the step has no output")?;
-        let errors = tokio::task::spawn_blocking(move || read(errors));
-        let status = child.wait().await?;
-        // Ends what the step left running too, which would keep its output open.
-        drop(child);
+        // Not a pipe: on macOS a program that a step leaves running could keep one open forever.
+        let errors =
+            tempfile::tempfile_in(self.directories.loader_installs_dir())?;
+        let mut command = self.command(step)?;
+        command.stderr = SandboxStdio::File(errors.try_clone()?);
+        let status = self.env.spawn(command).await?.wait().await?;
         Ok(Ended {
             success: status.success(),
-            errors: errors.await??,
+            errors: read_end(errors)?,
         })
     }
 
@@ -130,8 +135,11 @@ impl StepRunner {
             .shared_read_only_paths
             .extend(java_folders(&self.java)?);
         command.read_write_paths = vec![step.folder.clone()];
-        command.private_dir = step.folder.join("private");
+        // A new name each time, so that no step prepares it for the next one.
+        command.private_dir =
+            step.folder.join(format!("private-{}", Uuid::new_v4()));
         command.working_directory = Some(step.folder.clone());
+        // On Windows, `this_computer` also works here once a person allowed it for the games.
         command.rules = SandboxRules {
             internet: false,
             this_computer: false,
@@ -140,7 +148,6 @@ impl StepRunner {
         command.is_jvm = true;
         command.die_with_parent = true;
         command.stdout = SandboxStdio::Null;
-        command.stderr = SandboxStdio::Pipe;
         // No two installs share a folder, so none reaches what another one makes.
         let name = step.folder.file_name().unwrap_or_default();
         let label = format!("loader-install-{}", name.to_string_lossy());
@@ -182,12 +189,13 @@ fn java_folders(java: &Path) -> crate::Result<Vec<PathBuf>> {
     Ok(folders)
 }
 
-fn read(mut errors: PipeReader) -> io::Result<String> {
-    let mut kept = Vec::new();
-    errors.by_ref().take(MAX_ERRORS).read_to_end(&mut kept)?;
-    // It stops when nobody reads what it writes.
-    io::copy(&mut errors, &mut io::sink())?;
-    Ok(String::from_utf8_lossy(&kept).into_owned())
+fn read_end(mut errors: File) -> io::Result<String> {
+    let size = errors.seek(SeekFrom::End(0))?;
+    errors.seek(SeekFrom::Start(size.saturating_sub(MAX_ERRORS)))?;
+    let mut end = Vec::new();
+    // What still runs could go on writing.
+    errors.take(MAX_ERRORS).read_to_end(&mut end)?;
+    Ok(String::from_utf8_lossy(&end).into_owned())
 }
 
 #[cfg(test)]

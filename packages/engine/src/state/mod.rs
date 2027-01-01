@@ -439,8 +439,12 @@ impl Engine {
             sandbox_env: sandbox_env.clone(),
         };
         // No install runs yet, so these are of one that a crash cut off.
-        let _ =
-            tokio::fs::remove_dir_all(directories.loader_installs_dir()).await;
+        let left = directories.loader_installs_dir();
+        if let Err(error) = tokio::fs::remove_dir_all(&left).await
+            && error.kind() != std::io::ErrorKind::NotFound
+        {
+            tracing::warn!("Could not delete {}: {error}", left.display());
+        }
         let installs = Arc::new(Installs::default());
         let workflows = crate::workflows::Workflows::new(&pool).await?;
         let uploads = Uploads::new(folders.staging.clone());

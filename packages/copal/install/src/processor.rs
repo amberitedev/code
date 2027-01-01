@@ -17,7 +17,7 @@ use crate::download::{
 };
 use crate::folders::Folders;
 use crate::library::{canonical, class_path_of, path_of};
-use crate::meta::minecraft::{Download, DownloadType};
+use crate::meta::minecraft::DownloadType;
 use crate::meta::profile::{Processor, SidedDataEntry};
 use crate::meta::util::get_path_from_artifact;
 use crate::version::ResolvedVersion;
@@ -167,30 +167,16 @@ impl<D: Downloads, R: RunsSteps> Steps<'_, D, R> {
         files: &mut Files,
         folder: &Arc<TempDir>,
     ) -> Result<(), InstallError> {
-        let task = value_of(&step.args, "--task");
-        // Only Forge for 1.14.3 has it. It makes a library that the game never looks for.
-        if task == Some("DEOBF_REALMS") {
-            return Ok(());
+        match value_of(&step.args, "--task") {
+            Some("DOWNLOAD_MOJMAPS") => {
+                return self.mappings(step, data, files).await;
+            }
+            // Only Forge for 1.14.3 has it. It makes a library that the game never looks for.
+            Some("DEOBF_REALMS") => return Ok(()),
+            _ => {}
         }
-        // No step gets the internet, and this one only downloads Mojang's mappings.
-        let mappings = match task {
-            Some("DOWNLOAD_MOJMAPS") => Some(self.mappings()?),
-            _ => None,
-        };
-        let outputs = match mappings {
-            // The hash in the step is of a copy that the tool cleaned up.
-            Some(mappings) => value_of(&step.args, "--output")
-                .and_then(|output| library_in(output, data))
-                .map(|library| vec![(library, mappings.sha1.to_string())])
-                .unwrap_or_default(),
-            None => outputs(step, data),
-        };
-        if files.are_right(outputs).await? {
+        if files.are_right(outputs(step, data)).await? {
             return Ok(());
-        }
-        if let Some(mappings) = mappings {
-            let args = arguments(&step.args, data, files)?;
-            return self.download_mappings(mappings, step, &args).await;
         }
         let mut class_path = step.classpath.clone();
         class_path.push(step.jar.clone());
@@ -229,31 +215,35 @@ impl<D: Downloads, R: RunsSteps> Steps<'_, D, R> {
         Ok(())
     }
 
-    fn mappings(&self) -> Result<&Download, InstallError> {
-        self.version.file(match self.side {
-            Side::Client => DownloadType::ClientMappings,
-            Side::Server => DownloadType::ServerMappings,
-        })
-    }
-
-    async fn download_mappings(
+    /// Does a step that only downloads Mojang's mappings, so that no step needs the internet. The
+    /// hash that the step names is of a copy that its tool cleaned up.
+    async fn mappings(
         &self,
-        mappings: &Download,
         step: &Processor,
-        args: &[String],
+        data: &IndexMap<String, String>,
+        files: &mut Files,
     ) -> Result<(), InstallError> {
-        let output = value_of(args, "--output").ok_or_else(|| {
-            InstallError::StepFailed {
+        let library = value_of(&step.args, "--output")
+            .and_then(|output| library_in(output, data))
+            .ok_or_else(|| InstallError::StepFailed {
                 jar: step.jar.clone(),
                 output: "it does not say where the mappings go".to_owned(),
-            }
+            })?;
+        let mappings = self.version.file(match self.side {
+            Side::Client => DownloadType::ClientMappings,
+            Side::Server => DownloadType::ServerMappings,
         })?;
+        let hash = vec![(library, mappings.sha1.to_string())];
+        if files.are_right(hash).await? {
+            return Ok(());
+        }
         let source = Source {
             url: mappings.url.to_string(),
             hash: Hash::Sha1(mappings.sha1),
             max_bytes: None,
         };
-        let output = Path::new(output);
+        let output = files.library(library)?;
+        let output = Path::new(&output);
         download(self.downloads, &source, output, Existing::Replace, &|_| ())
             .await?;
         Ok(())
