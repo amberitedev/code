@@ -1,12 +1,12 @@
 use super::{ContentError, ContentFiles, ContentOrigin, InstallContent};
-use crate::state::ProjectType;
-use crate::state::instances::adapters::sqlite::instance_rows;
-use crate::state::instances::{ContentSourceKind, RecordError};
+use crate::ProjectType;
+use crate::adapters::sqlite::instance_rows;
+use crate::{ContentSourceKind, RecordError};
 use bytes::Bytes;
 use std::path::Path;
 
 impl ContentFiles {
-    pub(crate) async fn add_project_from_path(
+    pub async fn add_project_from_path(
         &self,
         instance_id: &str,
         path: &Path,
@@ -43,7 +43,7 @@ impl ContentFiles {
         .await
     }
 
-    pub(crate) async fn add_project_bytes(
+    pub async fn add_project_bytes(
         &self,
         instance_id: &str,
         file_name: &str,
@@ -62,7 +62,7 @@ impl ContentFiles {
             None => super::embedded::infer_project_type_bytes(&bytes)?,
         };
         if let Some(expected) = hash {
-            crate::state::content_store::validate_digest(expected, 40)?;
+            crate::content_store::validate_digest(expected, 40)?;
             if sha1_smol::Sha1::from(&bytes[..]).hexdigest() != expected {
                 return Err(ContentError::WrongHash);
             }
@@ -94,7 +94,7 @@ impl ContentFiles {
 
     /// The folder content of `project_type` goes in. A server keeps datapacks in its world, which
     /// `server.properties` names.
-    pub(crate) async fn content_folder(
+    pub async fn content_folder(
         &self,
         instance_id: &str,
         project_type: ProjectType,
@@ -111,7 +111,7 @@ impl ContentFiles {
         }
         let dir = self.folders.instances.join(&instance.path);
         let level = tokio::task::spawn_blocking(move || {
-            crate::util::server_files::level_name_at(&dir)
+            crate::server_files::level_name_at(&dir)
         })
         .await
         .map_err(std::io::Error::from)?;

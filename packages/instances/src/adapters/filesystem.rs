@@ -1,7 +1,7 @@
-use crate::instances::content::{ContentError, FileStamp};
-use crate::state::ProjectType;
-use crate::util::io::{self, IOError};
-use ::instances::addon_files::is_scannable_project_file;
+use crate::ProjectType;
+use crate::addon_files::is_scannable_project_file;
+use crate::content::{ContentError, FileStamp};
+use crate::io::{self, IOError};
 use std::path::Path;
 
 #[derive(Clone, Debug)]
@@ -19,7 +19,7 @@ pub fn scan_content_files(
     instances_dir: &Path,
     instance_path: &str,
 ) -> Result<Vec<ScannedContentFile>, ContentError> {
-    crate::state::content_store::validate_instance_path(instance_path)?;
+    crate::content_store::validate_instance_path(instance_path)?;
     let instance_full_path = instances_dir.join(instance_path);
     let instance_dir = io::canonicalize(instance_full_path)?;
     let linked_instance =

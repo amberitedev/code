@@ -11,7 +11,7 @@ use rsfx::persistence::{
 };
 use rsfx::{Exit, Never};
 
-use crate::util::content_hash::sha1_file_async;
+use crate::content_hash::sha1_file_async;
 
 const KEEP_FOR: Duration = Duration::from_secs(37 * 24 * 60 * 60);
 const HASHED_AT_ONCE: usize = 64;
@@ -77,10 +77,7 @@ pub struct FileHashes {
 }
 
 impl FileHashes {
-    pub(crate) fn new(
-        persistence: &Persistence,
-        instances_dir: PathBuf,
-    ) -> Self {
+    pub fn new(persistence: &Persistence, instances_dir: PathBuf) -> Self {
         let keep_for =
             |_: &PersistableExit<FileStamp>, _: &FileStamp| Some(KEEP_FOR);
         Self {
@@ -134,7 +131,7 @@ impl FileHashes {
     }
 
     /// Saves a hash that was worked out while the file was written.
-    pub(crate) async fn set(
+    pub async fn set(
         &self,
         file: &FileStamp,
         sha1: String,
@@ -143,7 +140,7 @@ impl FileHashes {
     }
 
     /// Forgets every hash.
-    pub(crate) async fn clear(&self) -> Result<(), PersistenceError> {
+    pub async fn clear(&self) -> Result<(), PersistenceError> {
         self.store.clear().await
     }
 }

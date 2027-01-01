@@ -1,12 +1,12 @@
 use super::{ContentError, ContentFiles};
-use crate::state::content_store::{
+use crate::adapters::{filesystem, sqlite};
+use crate::content_store::{
     FileContent, InstanceFileStatus, InstanceFileStorage, content_file_path,
     file_path_on_disk,
 };
-use crate::state::instances::adapters::{filesystem, sqlite};
-use crate::state::instances::{Instance, InstanceFile, RecordError};
-use crate::state::{ModLoader, ProjectType};
-use crate::util::server_files;
+use crate::server_files;
+use crate::{Instance, InstanceFile, RecordError};
+use crate::{ModLoader, ProjectType};
 use chrono::Utc;
 use copal_files::Folder;
 use std::collections::{HashMap, HashSet};
@@ -16,7 +16,7 @@ use uuid::Uuid;
 use super::change::{ContentChange, ContentChangeResult, InstanceContent};
 
 impl ContentFiles {
-    pub(crate) async fn sync_content_files(
+    pub async fn sync_content_files(
         &self,
         instance_id: &str,
     ) -> Result<Vec<InstanceFile>, ContentError> {
@@ -28,7 +28,7 @@ impl ContentFiles {
         self.sync_instance_content_files(&instance).await
     }
 
-    pub(crate) async fn sync_instance_content_files(
+    pub async fn sync_instance_content_files(
         &self,
         instance: &Instance,
     ) -> Result<Vec<InstanceFile>, ContentError> {
@@ -60,15 +60,14 @@ impl ContentFiles {
                     &self.pool,
                 )
                 .await?;
-                let known_bindings =
-                    crate::state::content_store::instance_storage(
-                        &self.pool,
-                        &instance.id,
-                    )
-                    .await?
-                    .into_iter()
-                    .map(|binding| (binding.file_id.clone(), binding))
-                    .collect::<HashMap<_, _>>();
+                let known_bindings = crate::content_store::instance_storage(
+                    &self.pool,
+                    &instance.id,
+                )
+                .await?
+                .into_iter()
+                .map(|binding| (binding.file_id.clone(), binding))
+                .collect::<HashMap<_, _>>();
                 Ok(ControlFlow::Continue((
                     snapshot,
                     known_files,
@@ -129,7 +128,7 @@ impl ContentFiles {
     let mut existing =
         sqlite::content_rows::get_instance_files(&instance.id, &self.pool)
             .await?;
-    let mut bindings = crate::state::content_store::instance_storage(
+    let mut bindings = crate::content_store::instance_storage(
         &self.pool,
         &instance.id,
     )
@@ -355,7 +354,7 @@ impl ContentFiles {
         })
         .await?;
     if changed {
-        crate::state::mark_shared_instance_stale(&instance.id, &self.pool).await?;
+        crate::commands::mark_shared_instance_stale(&instance.id, &self.pool).await?;
         crate::changes::paths(&self.pool, &self.changed_paths,
             &instance.id,
             changed_paths,
@@ -392,21 +391,19 @@ impl ContentFiles {
 
     /// Call only while holding both the instance content lock and the content store lock.
     /// Minecraft must not be running for this instance.
-    pub(crate) async fn reconcile_instance_renames(
+    pub async fn reconcile_instance_renames(
         &self,
         instance: &Instance,
     ) -> Result<bool, ContentError> {
         let files =
             sqlite::content_rows::get_instance_files(&instance.id, &self.pool)
                 .await?;
-        let bindings = crate::state::content_store::instance_storage(
-            &self.pool,
-            &instance.id,
-        )
-        .await?
-        .into_iter()
-        .map(|binding| (binding.file_id.clone(), binding))
-        .collect::<HashMap<_, _>>();
+        let bindings =
+            crate::content_store::instance_storage(&self.pool, &instance.id)
+                .await?
+                .into_iter()
+                .map(|binding| (binding.file_id.clone(), binding))
+                .collect::<HashMap<_, _>>();
         let mut missing = Vec::new();
         for file in &files {
             if let Some(binding) = bindings.get(&file.id) {
@@ -436,7 +433,7 @@ impl ContentFiles {
         for candidate in &scanned {
             if candidate.is_symlink
                 || candidate.has_linked_parent
-                || !crate::state::content_store::is_managed_content_path(
+                || !crate::content_store::is_managed_content_path(
                     &candidate.relative_path,
                 )
             {
@@ -457,7 +454,7 @@ impl ContentFiles {
                     file.size == candidate.size
                         && file.enabled == candidate.enabled
                         && project_type_for_file(file)
-                            == ::instances::addon_files::project_type_from_relative_path(
+                            == crate::addon_files::project_type_from_relative_path(
                                 &candidate.relative_path,
                             )
                 })
@@ -469,8 +466,7 @@ impl ContentFiles {
                 .content_store
                 .instance_path(&instance.path, &candidate.relative_path)
                 .await?;
-            let hash =
-                crate::state::content_store::hash_file(&path).await?.sha512;
+            let hash = crate::content_store::hash_file(&path).await?.sha512;
             let matches = possible
                 .into_iter()
                 .filter(|(_, binding)| binding.blob_sha512 == hash)
@@ -528,8 +524,11 @@ impl ContentFiles {
             changed = true;
         }
         if changed {
-            crate::state::mark_shared_instance_stale(&instance.id, &self.pool)
-                .await?;
+            crate::commands::mark_shared_instance_stale(
+                &instance.id,
+                &self.pool,
+            )
+            .await?;
         }
         Ok(changed)
     }
@@ -555,10 +554,7 @@ impl ContentFiles {
         &self,
         instance: &Instance,
         existing: &[InstanceFile],
-        bindings: &HashMap<
-            String,
-            crate::state::content_store::InstanceFileStorage,
-        >,
+        bindings: &HashMap<String, crate::content_store::InstanceFileStorage>,
         scanned: &[filesystem::ScannedContentFile],
     ) -> Result<bool, ContentError> {
         let mut renames = Vec::new();
@@ -629,12 +625,8 @@ impl ContentFiles {
     }
 }
 
-pub(crate) fn project_type_for_file(
-    file: &InstanceFile,
-) -> Option<ProjectType> {
-    ::instances::addon_files::project_type_from_relative_path(
-        &file.relative_path,
-    )
+pub fn project_type_for_file(file: &InstanceFile) -> Option<ProjectType> {
+    crate::addon_files::project_type_from_relative_path(&file.relative_path)
 }
 
 impl ContentFiles {
@@ -742,7 +734,7 @@ impl ContentFiles {
                             if !file.missing
             && !on_disk.contains(file.relative_path.as_str())
             && !tracked.contains(&file.relative_path)
-            && ::instances::addon_files::server_addon_type(
+            && crate::addon_files::server_addon_type(
                 &file.relative_path,
             )
             .is_some()

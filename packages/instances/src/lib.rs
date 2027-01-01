@@ -11,6 +11,7 @@ pub mod adapters;
 pub mod addon_files;
 pub mod changes;
 pub mod commands;
+pub mod content;
 pub mod content_groups;
 pub mod content_hash;
 mod content_item;

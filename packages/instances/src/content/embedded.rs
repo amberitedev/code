@@ -1,5 +1,5 @@
 use super::{ContentError, ContentFiles, ProjectTypeError};
-use crate::state::{
+use crate::{
     ContentFile, EmbeddedContentMetadata, Instance, ModLoader, ProjectType,
 };
 use bytes::Bytes;
@@ -22,7 +22,7 @@ const MAX_VERSION_CHARS: usize = 128;
 
 /// What a content file with this SHA-1 says about itself to `loader`: `None` when nothing.
 #[derive(Clone, Debug)]
-pub(crate) struct Embedded {
+pub struct Embedded {
     sha1: String,
     loader: ModLoader,
 }
@@ -38,7 +38,7 @@ impl Persistable for Embedded {
     type Error = Never;
 }
 
-pub(crate) struct ArchiveInspection {
+pub struct ArchiveInspection {
     pub metadata: Option<EmbeddedContentMetadata>,
     pub icon: Option<Bytes>,
 }
@@ -52,7 +52,7 @@ enum ModMetadataKind {
     LegacyForge,
 }
 
-pub(crate) async fn infer_project_type_path(
+pub async fn infer_project_type_path(
     path: &Path,
 ) -> Result<ProjectType, ProjectTypeError> {
     let path = path.to_path_buf();
@@ -63,7 +63,7 @@ pub(crate) async fn infer_project_type_path(
     .map_err(std::io::Error::from)?
 }
 
-pub(crate) fn infer_project_type_bytes(
+pub fn infer_project_type_bytes(
     bytes: &Bytes,
 ) -> Result<ProjectType, ProjectTypeError> {
     infer_project_type(&mut ZipArchive::new(Cursor::new(&**bytes))?)
@@ -488,13 +488,18 @@ fn read_entry<R: Read + Seek>(
 }
 
 impl ContentFiles {
-    pub(crate) async fn resolve_embedded_content_metadata(
+    pub async fn resolve_embedded_content_metadata(
         &self,
         instance: &Instance,
         loader: ModLoader,
         files: &[(String, ContentFile)],
     ) -> Result<HashMap<String, EmbeddedContentMetadata>, ContentError> {
-        let tracked = crate::state::instances::adapters::sqlite::content_rows::get_instance_files(&instance.id, &self.pool).await?;
+        let tracked =
+            crate::adapters::sqlite::content_rows::get_instance_files(
+                &instance.id,
+                &self.pool,
+            )
+            .await?;
         let mut candidates = HashMap::new();
         for (relative_path, file) in files {
             if file.metadata.is_some()
@@ -619,7 +624,7 @@ impl ContentFiles {
 /// Whether a jar names itself client only, in the first metadata a server with `loader` reads (a
 /// jar can carry several): a Fabric or Quilt `environment` of `client`. Forge metadata names no
 /// sides, and a Paper server reads a plugin's first.
-pub(crate) fn names_client_only<R: Read + Seek>(
+pub fn names_client_only<R: Read + Seek>(
     archive: &mut ZipArchive<R>,
     loader: ModLoader,
 ) -> bool {

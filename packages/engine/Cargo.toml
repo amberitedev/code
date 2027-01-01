@@ -32,7 +32,6 @@ hex = { workspace = true }
 hickory-resolver = { workspace = true }
 httpdate = { workspace = true }
 instances = { workspace = true }
-json5 = { workspace = true }
 parking_lot = { workspace = true }
 paste = { workspace = true }
 phf = { workspace = true }
@@ -95,7 +94,6 @@ tokio = { workspace = true, features = [
   "time",
 ] }
 tokio-util = { workspace = true, features = ["compat", "io", "io-util", "time"] }
-toml = { workspace = true }
 tracing = { workspace = true }
 url = { workspace = true, features = ["serde"] }
 uuid = { workspace = true, features = ["serde", "v4"] }

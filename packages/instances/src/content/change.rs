@@ -1,12 +1,12 @@
 use super::entries::{ContentScope, upsert_entry_for_file};
 use super::{ContentError, ContentFiles, FileStamp};
-use crate::state::content_store::{
+use crate::adapters::sqlite::{content_rows, instance_rows};
+use crate::content_store::{
     FileChangeRequest, FileContent, InstanceFileStatus, StoredFileHandle,
     content_file_path,
 };
-use crate::state::instances::adapters::sqlite::{content_rows, instance_rows};
-use crate::state::instances::{ContentSourceKind, InstanceFile, RecordError};
-use crate::state::{ContentProblem, ProjectType};
+use crate::{ContentProblem, ProjectType};
+use crate::{ContentSourceKind, InstanceFile, RecordError};
 use chrono::Utc;
 use std::path::Path;
 use tokio::fs;
@@ -64,13 +64,13 @@ enum PreparedChange {
 }
 
 struct PendingContentChange {
-    file_change: crate::state::content_store::PendingFileChange,
+    file_change: crate::content_store::PendingFileChange,
     change: PreparedChange,
 }
 
 pub(super) struct InstanceContent<'a> {
     content: &'a ContentFiles,
-    instance: crate::state::Instance,
+    instance: crate::Instance,
     content_set_id: Option<String>,
 }
 
@@ -103,7 +103,7 @@ impl<'a> InstanceContent<'a> {
         content.instance_locks.content(instance_id, work).await
     }
 
-    pub(super) fn instance(&self) -> &crate::state::Instance {
+    pub(super) fn instance(&self) -> &crate::Instance {
         &self.instance
     }
 
@@ -174,9 +174,8 @@ impl<'a> InstanceContent<'a> {
         let relative_path = canonical_content_path(request.requested_path);
         // A server's plugins and world datapacks are addons too.
         let server_addon = self.instance.kind.is_server()
-            && ::instances::addon_files::server_addon_type(relative_path)
-                .is_some();
-        if !crate::state::content_store::is_managed_content_path(relative_path)
+            && crate::addon_files::server_addon_type(relative_path).is_some();
+        if !crate::content_store::is_managed_content_path(relative_path)
             && !server_addon
         {
             return Err(ContentError::Destination);
@@ -481,13 +480,13 @@ impl<'a> InstanceContent<'a> {
     ) -> Result<ContentChangeResult, ContentError> {
         let legacy_sha1 = match &prepared.change {
             PreparedChange::Install { stored_file, .. } => Some(
-                crate::util::content_hash::sha1_file_async(stored_file.path())
+                crate::content_hash::sha1_file_async(stored_file.path())
                     .await?
                     .1,
             ),
             _ => None,
         };
-        let stale_state = crate::state::instances::commands::stale_sync_state(
+        let stale_state = crate::commands::stale_sync_state(
             &self.instance.id,
             &self.content.pool,
         )

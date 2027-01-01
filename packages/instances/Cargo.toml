@@ -20,6 +20,7 @@ fs4 = { workspace = true, features = ["tokio"] }
 futures = { workspace = true, features = ["alloc"] }
 image = { workspace = true, features = ["gif", "jpeg", "png", "webp"] }
 itertools = { workspace = true }
+json5 = { workspace = true }
 parking_lot = { workspace = true }
 pathdiff = { workspace = true }
 rsfx = { workspace = true, features = ["import", "sql-sqlite"] }
@@ -34,8 +35,10 @@ tempfile = { workspace = true }
 thiserror = { workspace = true }
 tokio = { workspace = true, features = ["fs", "io-util", "macros", "rt", "sync"] }
 tokio-util = { workspace = true, features = ["io", "io-util"] }
+toml = { workspace = true }
 tracing = { workspace = true }
 uuid = { workspace = true, features = ["v4"] }
+zip = { workspace = true }
 
 [dev-dependencies]
 futures = { workspace = true, features = ["async-await"] }

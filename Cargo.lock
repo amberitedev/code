@@ -2506,7 +2506,6 @@ dependencies = [
  "hickory-resolver",
  "httpdate",
  "instances",
- "json5",
  "nix 0.30.1",
  "parking_lot",
  "paste",
@@ -2539,7 +2538,6 @@ dependencies = [
  "thiserror 2.0.21",
  "tokio",
  "tokio-util",
- "toml 1.1.8+spec-1.1.0",
  "tracing",
  "url",
  "uuid 1.28.0",
@@ -4118,6 +4116,7 @@ dependencies = [
  "futures",
  "image",
  "itertools 0.15.0",
+ "json5",
  "parking_lot",
  "pathdiff",
  "rsfx",
@@ -4133,9 +4132,11 @@ dependencies = [
  "thiserror 2.0.21",
  "tokio",
  "tokio-util",
+ "toml 1.1.8+spec-1.1.0",
  "tracing",
  "uuid 1.28.0",
  "windows 0.61.3",
+ "zip",
 ]
 
 [[package]]

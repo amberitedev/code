@@ -1,26 +1,26 @@
 //! What an instance's rows say about its content files.
 
 use super::{ContentError, ContentFiles};
-use crate::state::instances::{
+use crate::io;
+use crate::{ContentProblem, ProjectType};
+use crate::{
     ContentRequirement, ContentSourceKind, Instance, InstanceFile, RecordError,
     adapters::sqlite::{content_rows, instance_rows},
 };
-use crate::state::{ContentProblem, ProjectType};
-use crate::util::io;
 use rsfx::sql_sqlite::SqliteClient;
 
-pub(crate) struct ContentScope {
+pub struct ContentScope {
     pub instance: Instance,
     pub content_set_id: String,
 }
 
-pub(crate) struct InstalledContentFile {
+pub struct InstalledContentFile {
     pub relative_path: String,
     pub project_id: Option<String>,
     pub enabled: bool,
 }
 
-pub(crate) async fn resolve_content_scope(
+pub async fn resolve_content_scope(
     instance_id: &str,
     pool: &SqliteClient,
 ) -> Result<ContentScope, ContentError> {
@@ -69,7 +69,7 @@ impl ContentFiles {
         }))
     }
 
-    pub(crate) async fn is_project_locked(
+    pub async fn is_project_locked(
         &self,
         instance_id: &str,
         project_path: &str,
@@ -83,7 +83,7 @@ impl ContentFiles {
         .await?)
     }
 
-    pub(crate) async fn set_project_locked(
+    pub async fn set_project_locked(
         &self,
         instance_id: &str,
         project_path: &str,
@@ -108,7 +108,7 @@ impl ContentFiles {
             .await
     }
 
-    pub(crate) async fn rename_project_companion_file(
+    pub async fn rename_project_companion_file(
         &self,
         instance_id: &str,
         old_project_path: &str,
@@ -148,7 +148,7 @@ impl ContentFiles {
         Ok(())
     }
 
-    pub(crate) async fn list_project_files(
+    pub async fn list_project_files(
         &self,
         instance_id: &str,
     ) -> Result<Vec<InstalledContentFile>, ContentError> {
