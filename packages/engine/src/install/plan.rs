@@ -9,9 +9,9 @@ use copal_files::{Folder, fold_case};
 
 use crate::state::ProjectType;
 use crate::state::instances::ContentSourceKind;
-use crate::state::instances::adapters::filesystem::server_addon_type;
 use crate::state::instances::adapters::sqlite::content_rows::TrackedFile;
 use crate::util::server_files::{self, PROPERTIES};
+use ::instances::addon_files::server_addon_type;
 
 /// The files an instance has once the install is done.
 #[derive(Debug)]

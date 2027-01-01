@@ -11,7 +11,7 @@ use copal_install::processor::Steps;
 use shared::Side;
 
 use super::java::JavaProgress;
-use super::{Game, Games, install_side};
+use super::{Game, Games, install_side, on_launcher_meta};
 use crate::install::{
     InstallPhaseDetails, InstallPhaseId, InstallProgress,
     InstallProgressReporter,
@@ -129,8 +129,7 @@ impl Games {
             loader,
             side,
         };
-        if game.loader.is_none() && content.loader.on_launcher_meta().is_some()
-        {
+        if game.loader.is_none() && on_launcher_meta(content.loader).is_some() {
             game.loader = self
                 .loader(
                     &content.game_version,

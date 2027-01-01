@@ -34,14 +34,8 @@ rsfx::import!({ ContentRow } from "@amberite/contracts/engine");
 mod dirs;
 pub use self::dirs::*;
 
-mod instance_types;
-pub use self::instance_types::*;
-
 pub mod instances;
 pub use self::instances::*;
-
-mod settings;
-pub use self::settings::*;
 
 mod process;
 pub use self::process::*;
@@ -49,13 +43,10 @@ pub use self::process::*;
 mod java_globals;
 pub use self::java_globals::*;
 
-mod content_problem;
-pub use self::content_problem::*;
-
 mod sharing_problem;
 pub use self::sharing_problem::*;
 
-pub mod content_store;
+pub use ::instances::content_store;
 pub(crate) mod runtime_cache;
 
 mod installs;
@@ -66,9 +57,6 @@ pub use self::storage::{Storage, StoreUsage};
 
 mod instance_host;
 use self::instance_host::EngineHost;
-
-mod instance_locks;
-pub(crate) use self::instance_locks::InstanceLocks;
 
 mod sessions;
 pub use self::sessions::*;
