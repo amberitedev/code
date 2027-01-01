@@ -4,6 +4,7 @@ use crate::changes;
 use crate::feeds::{Feeds, LogEvent, LogPayload};
 use crate::instances::RunningInstances;
 use crate::instances::worlds::Worlds;
+use crate::launcher::SANDBOX_NAME;
 use crate::state::DirectoryInfo;
 use crate::util::io::{IOError, OpenMode, open_no_follow};
 use crate::util::rpc::RpcServer;
@@ -617,7 +618,7 @@ impl ProcessManager {
     }
 
     /// Saves the last play time of a game that ended and forgets the game. Both or none, so that the
-    /// next start of this program counts what is not saved.
+    /// next start of this program counts what is not saved, unless the instance was played again.
     async fn finish(
         &self,
         instance_id: &str,
@@ -1132,13 +1133,17 @@ impl ProcessManager {
             instance_id: instance_id.to_string(),
             instance_path: instance_path.to_string(),
             instance_name: instance_name.to_string(),
-            // A game is asked over a connection that it makes to us. No sandbox on Windows can make one,
-            // and elsewhere none without the network.
-            stop: if sandboxed && (cfg!(windows) || !mc_command.rules.internet)
+            // A game is asked over a connection that it makes to us. In a sandbox that takes the
+            // network, and on Windows also an administrator who allowed it once.
+            stop: if !sandboxed
+                || mc_command.rules.internet
+                    && sandbox_env
+                        .this_computer_is_allowed(SANDBOX_NAME)
+                        .unwrap_or(false)
             {
-                Stop::Force
-            } else {
                 Stop::Ask
+            } else {
+                Stop::Force
             },
         };
 

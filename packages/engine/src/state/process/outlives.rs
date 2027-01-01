@@ -223,8 +223,15 @@ async fn seconds_played(engine: &Engine) -> i64 {
 
 /// Returns once that process is gone. It is not a child of this program.
 async fn ended(pid: u32) {
-    tokio::task::spawn_blocking(move || wait_for(pid))
+    let (gone, is_gone) = oneshot::channel();
+    // Not one of tokio's threads, which a test that fails would wait for.
+    std::thread::spawn(move || {
+        wait_for(pid);
+        let _ = gone.send(());
+    });
+    tokio::time::timeout(Duration::from_secs(60), is_gone)
         .await
+        .expect("the process never ended")
         .unwrap();
 }
 
@@ -349,17 +356,30 @@ async fn play_time_that_cannot_be_saved_is_counted_later() {
     .unwrap();
 
     let engine = engine(dir.to_owned()).await;
-    assert_eq!(GameRow::all(&engine.pool).await.unwrap().len(), 1);
+    assert!(engine.process_manager.is_running("local:a"));
     assert_eq!(seconds_played(&engine).await, 0);
+    let pool = engine.pool.clone();
+    let mut left = std::pin::pin!(engine.pool.reactive(
+        [crate::changes::keys::INSTANCES],
+        move || {
+            let pool = pool.clone();
+            async move {
+                Ok::<_, rsfx::Never>(GameRow::all(&pool).await.unwrap().len())
+            }
+        },
+    ));
+    assert_eq!(left.next().await.unwrap().unwrap(), 1);
 
     sqlx::query("DROP TRIGGER full")
         .execute(engine.pool.pool())
         .await
         .unwrap();
-    let manager = &engine.process_manager;
-    manager.pick_up(&Arc::downgrade(&engine)).await.unwrap();
+    tokio::time::timeout(Duration::from_secs(60), async {
+        while left.next().await.unwrap().unwrap() > 0 {}
+    })
+    .await
+    .expect("nobody tried again");
     assert_an_hour(&engine).await;
-    assert!(GameRow::all(&engine.pool).await.unwrap().is_empty());
 }
 
 #[tokio::test(flavor = "multi_thread")]
