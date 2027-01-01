@@ -119,9 +119,6 @@
   "app.action-bar.show-instance": {
     "message": "Show {name}"
   },
-  "app.action-bar.stop-instance": {
-    "message": "Stop instance"
-  },
   "app.action-bar.update": {
     "message": "Update"
   },
@@ -596,14 +593,14 @@
   "app.instance.action.edit": {
     "message": "Edit"
   },
+  "app.instance.action.force-stop": {
+    "message": "Force stop"
+  },
   "app.instance.action.open-folder": {
     "message": "Open folder"
   },
   "app.instance.action.play": {
     "message": "Play"
-  },
-  "app.instance.action.stop": {
-    "message": "Stop"
   },
   "app.instance.actions.label": {
     "message": "Instance actions"
@@ -3202,18 +3199,6 @@
   },
   "app.settings.sandbox.settings-title": {
     "message": "Sandbox settings"
-  },
-  "app.settings.sandbox.this-computer": {
-    "message": "Connect to other programs on this PC"
-  },
-  "app.settings.sandbox.this-computer.allow": {
-    "message": "Allow"
-  },
-  "app.settings.sandbox.this-computer.description": {
-    "message": "Some mods talk to programs such as OBS. Windows asks an administrator once, for all your instances."
-  },
-  "app.settings.sandbox.this-computer.refused": {
-    "message": "Windows did not allow it. Everything else still works, and you can try again."
   },
   "app.settings.sandbox.title": {
     "message": "Sandbox instances"

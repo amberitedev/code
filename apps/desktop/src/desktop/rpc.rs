@@ -28,7 +28,6 @@ rsfx::import!({
     Onboarding,
     Platform,
     Progress,
-    ThisComputerNotAllowed,
 } from "@amberite/contracts/host");
 rsfx::import!({ JavaVersion } from "@amberite/contracts/engine");
 
@@ -276,34 +275,6 @@ pub fn handlers(
                 }
             }
         })
-        .handle({
-            let host = host.clone();
-            move |_: GetThisComputerNeedsAllowing, _| {
-                let host = host.clone();
-                async move {
-                    let desktop = host.ready().await?;
-                    engine::settings::this_computer_needs_allowing(&desktop)
-                        .map_err(die)
-                }
-            }
-        })
-        .handle({
-            let host = host.clone();
-            move |_: AllowThisComputer, _| {
-                let host = host.clone();
-                async move {
-                    let desktop = host.ready().await?;
-                    crate::sandbox::allow_this_computer(&desktop).await.map_err(
-                        |error| {
-                            ThisComputerNotAllowed {
-                                detail: format!("{error:#}"),
-                            }
-                            .into()
-                        },
-                    )
-                }
-            }
-        })
         .handle_stream({
             let host = host.clone();
             move |ExportDebugInfo { path, instance_id }, _| {
@@ -460,9 +431,9 @@ async fn save_external(
         done += chunk.len() as u64;
         report(Progress { done, total });
     }
-    engine::util::io::finish(&mut file).await?;
+    instances::io::finish(&mut file).await?;
     drop(file);
-    engine::util::io::place(temporary, path).await?;
+    instances::io::place(temporary, path).await?;
     Ok(())
 }
 

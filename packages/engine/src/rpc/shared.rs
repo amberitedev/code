@@ -6,12 +6,11 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 
 pub(super) use crate::failure::{cause, die, fail};
-use crate::state;
 
 import!({ ModLoader, ProjectType, ReleaseChannel } from "@amberite/contracts/engine");
 
-pub fn loader(loader: state::ModLoader) -> ModLoader {
-    use state::ModLoader as Loader;
+pub fn loader(loader: ::instances::ModLoader) -> ModLoader {
+    use ::instances::ModLoader as Loader;
     match loader {
         Loader::Vanilla => ModLoader::Vanilla,
         Loader::Forge => ModLoader::Forge,
@@ -22,8 +21,8 @@ pub fn loader(loader: state::ModLoader) -> ModLoader {
     }
 }
 
-pub fn to_engine_loader(loader: ModLoader) -> state::ModLoader {
-    use state::ModLoader as Loader;
+pub fn to_engine_loader(loader: ModLoader) -> ::instances::ModLoader {
+    use ::instances::ModLoader as Loader;
     match loader {
         ModLoader::Vanilla => Loader::Vanilla,
         ModLoader::Forge => Loader::Forge,
@@ -34,8 +33,8 @@ pub fn to_engine_loader(loader: ModLoader) -> state::ModLoader {
     }
 }
 
-pub fn release_channel(channel: state::ReleaseChannel) -> ReleaseChannel {
-    use state::ReleaseChannel as Channel;
+pub fn release_channel(channel: ::instances::ReleaseChannel) -> ReleaseChannel {
+    use ::instances::ReleaseChannel as Channel;
     match channel {
         Channel::Release => ReleaseChannel::Release,
         Channel::Beta => ReleaseChannel::Beta,
@@ -45,8 +44,8 @@ pub fn release_channel(channel: state::ReleaseChannel) -> ReleaseChannel {
 
 pub fn to_engine_release_channel(
     channel: ReleaseChannel,
-) -> state::ReleaseChannel {
-    use state::ReleaseChannel as Channel;
+) -> ::instances::ReleaseChannel {
+    use ::instances::ReleaseChannel as Channel;
     match channel {
         ReleaseChannel::Release => Channel::Release,
         ReleaseChannel::Beta => Channel::Beta,
@@ -54,8 +53,10 @@ pub fn to_engine_release_channel(
     }
 }
 
-pub(super) fn to_engine_project_type(kind: ProjectType) -> state::ProjectType {
-    use state::ProjectType as Kind;
+pub(super) fn to_engine_project_type(
+    kind: ProjectType,
+) -> ::instances::ProjectType {
+    use ::instances::ProjectType as Kind;
     match kind {
         ProjectType::Mod => Kind::Mod,
         ProjectType::Datapack => Kind::DataPack,

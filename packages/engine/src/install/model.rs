@@ -1,6 +1,6 @@
 use crate::api::pack::import::ImportLauncherType;
 use crate::api::pack::install_from::CreatePackInstance;
-use crate::state::{InstanceLink, ModLoader, SharedInstanceRole};
+use ::instances::{InstanceLink, ModLoader, SharedInstanceRole};
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
@@ -74,7 +74,7 @@ pub struct SharedInstanceInstallData {
     /// member's install or update.
     #[serde(default)]
     pub restore: Option<
-        sharing::history::restore::Carried<(crate::state::ProjectType, String)>,
+        sharing::history::restore::Carried<(::instances::ProjectType, String)>,
     >,
 }
 

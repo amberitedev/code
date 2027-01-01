@@ -8,8 +8,8 @@ use engine::ErrorKind;
 use engine::server_list::{
     MODPACK_SERVER_PATHS, read_servers, servers_from_bytes, write_servers,
 };
-use engine::state::{InstanceLink, InstanceMetadata};
 use engine::util::fetch::{DownloadMeta, DownloadReason, fetch_mirrors};
+use instances::{InstanceLink, InstanceMetadata};
 use quartz_nbt::NbtCompound;
 use std::io::{Cursor, Read};
 use uuid::Uuid;
@@ -32,7 +32,7 @@ pub async fn capture_modpack_server_override(
     replace_modpack_servers(&metadata, servers, state).await?;
     // Installation owns these files until the new projection has been written.
     if participating(&metadata, state).await?
-        && !instance_is_running(&metadata, state).await?
+        && !instance_is_running(&metadata, state)
     {
         compose_instance(&metadata, state).await?;
     }

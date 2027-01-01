@@ -20,8 +20,7 @@ use crate::state::{
     CanonicalValue, game_options_sync_is_enabled, load_game_option_preferences,
     load_game_options_sync_state, load_shared_game_options,
 };
-use engine::state::{InstanceMetadata, SyncedOption};
-use engine::util::io;
+use instances::{InstanceMetadata, SyncedOption, io};
 
 struct AppliedSettings {
     count: usize,

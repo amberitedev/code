@@ -349,9 +349,9 @@ impl Cores {
             let chunk = chunk.map_err(|error| lost(error.to_string()))?;
             file.write_all(&chunk).await.map_err(broken)?;
         }
-        engine::util::io::finish(&mut file).await.map_err(broken)?;
+        instances::io::finish(&mut file).await.map_err(broken)?;
         drop(file);
-        engine::util::io::place(partial, path.as_ref())
+        instances::io::place(partial, path.as_ref())
             .await
             .map_err(|error| Failure::die(format!("{error:#}")))
     }

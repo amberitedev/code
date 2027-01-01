@@ -1,4 +1,3 @@
-use crate::data::ModLoader;
 use crate::feeds::LoadingBarType;
 use crate::feeds::{emit_loading, init_loading};
 use crate::install::{
@@ -6,17 +5,16 @@ use crate::install::{
     InstallProgressReporter,
 };
 use crate::saved::Freshness;
-use crate::state::instances::adapters::sqlite::instance_rows;
-use crate::state::{
-    AppliedContentSetPatch, ContentSourceKind, EditInstance,
-    InstanceInstallStage, InstanceLink,
-};
-use crate::util::content_hash::sha1_file_async_with_progress;
 use crate::util::fetch::{
     DownloadMeta, DownloadReason, FetchProgressFn, fetch,
 };
-use crate::util::io::IOError;
 use crate::{Engine, ErrorKind};
+use ::instances::{
+    AppliedContentSetPatch, ContentSourceKind, EditInstance,
+    InstanceInstallStage, InstanceLink, ModLoader,
+    adapters::sqlite::instance_rows,
+    content_hash::sha1_file_async_with_progress, io::IOError,
+};
 use anyhow::bail;
 use serde::{Deserialize, Serialize};
 use shared::safe_path::SafeRelativeUtf8UnixPathBuf;

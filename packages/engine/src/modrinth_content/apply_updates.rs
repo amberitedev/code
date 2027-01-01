@@ -7,11 +7,11 @@ use crate::install::{
 use crate::modrinth::ModrinthFile;
 use crate::modrinth::published;
 use crate::saved::Freshness;
-use crate::state::instances::{
+use crate::util::fetch::DownloadReason;
+use ::instances::{
     ContentEntry, ContentSet, ContentSourceKind, InstanceFile,
     adapters::sqlite::{content_rows, instance_rows},
 };
-use crate::util::fetch::DownloadReason;
 use anyhow::bail;
 use futures::stream::{self, StreamExt};
 use rsfx::sql_sqlite::SqliteClient;
@@ -99,7 +99,7 @@ impl ModrinthContent {
         let update = updates
             .into_iter()
             .find(|update| update.relative_path == project_path)
-            .ok_or(crate::state::ContentProblem::NoUpdate)?;
+            .ok_or(::instances::ContentProblem::NoUpdate)?;
 
         self.apply_content_update(instance_id, project_path, &update)
             .await

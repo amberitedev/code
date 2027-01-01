@@ -5,6 +5,7 @@ import * as Layer from 'effect/Layer'
 import { RpcClient, type RpcClientError } from 'effect/rpc'
 import type { Socket } from 'effect/socket'
 
+import { explaining } from './calls.ts'
 import { socketProtocol } from './core.ts'
 
 /** Opens a byte socket to this machine's engine. Each host provides it, as it does `CoreSocket`. */
@@ -18,7 +19,8 @@ export class Engine extends Context.Service<
 	RpcClient.FromGroup<typeof EngineRpcs, RpcClientError.RpcClientError>
 >()('@amberite/client-runtime/engine') {
 	/** Over the host's `EngineSocket`. */
-	static readonly layer = Layer.effect(Engine, RpcClient.make(EngineRpcs)).pipe(
-		Layer.provide(socketProtocol(Effect.flatten(EngineSocket))),
-	)
+	static readonly layer = Layer.effect(
+		Engine,
+		Effect.map(RpcClient.make(EngineRpcs), (client) => explaining('app', client)),
+	).pipe(Layer.provide(socketProtocol(Effect.flatten(EngineSocket))))
 }

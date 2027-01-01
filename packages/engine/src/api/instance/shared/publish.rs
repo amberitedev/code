@@ -5,8 +5,10 @@ use super::report::{PublishReport, PublishReportFile};
 use super::types::*;
 use super::*;
 use crate::self_hosted::pool;
-use crate::state::content_store::{ReadableContent, StoredFileHandle};
-use crate::util::io::open_instance_folder;
+use ::instances::{
+    content_store::{ReadableContent, StoredFileHandle},
+    io::open_instance_folder,
+};
 use copal_files::Folder;
 use futures::{StreamExt, TryStreamExt};
 use sha2::{Digest, Sha256};
@@ -29,7 +31,7 @@ pub async fn unpublish_shared_instance(
     state
         .instance_locks
         .shared(instance_id, async {
-            let metadata = crate::state::get_instance(instance_id, &state.pool)
+            let metadata = ::instances::get_instance(instance_id, &state.pool)
                 .await?
                 .ok_or(crate::ErrorKind::InputError(
                     "unknown instance".to_string(),
@@ -43,8 +45,8 @@ pub async fn unpublish_shared_instance(
             super::history::forget_share_history(&attachment.id, state).await?;
             detach_local_shared_instance(instance_id, metadata.link, state)
                 .await?;
-            crate::changes::instance(&state.pool, instance_id);
-            crate::changes::share(state, instance_id);
+            ::instances::changes::instance(&state.pool, instance_id);
+            crate::share_changes::share(state, instance_id);
 
             Ok(())
         })
@@ -80,7 +82,7 @@ pub async fn unlink_shared_instance(
     state
         .instance_locks
         .shared(instance_id, async {
-            let metadata = crate::state::get_instance(instance_id, &state.pool)
+            let metadata = ::instances::get_instance(instance_id, &state.pool)
                 .await?
                 .ok_or(crate::ErrorKind::InputError(
                     "unknown instance".to_string(),
@@ -92,8 +94,8 @@ pub async fn unlink_shared_instance(
 
             detach_local_shared_instance(instance_id, metadata.link, state)
                 .await?;
-            crate::changes::instance(&state.pool, instance_id);
-            crate::changes::share(state, instance_id);
+            ::instances::changes::instance(&state.pool, instance_id);
+            crate::share_changes::share(state, instance_id);
 
             Ok(())
         })
@@ -139,7 +141,8 @@ pub(super) async fn detach_local_shared_instance(
             .await?;
     }
 
-    crate::state::clear_shared_instance(instance_id, &state.pool).await?;
+    ::instances::commands::clear_shared_instance(instance_id, &state.pool)
+        .await?;
 
     Ok(())
 }
@@ -175,8 +178,8 @@ pub async fn publish_shared_instance(
             ),
         )
         .await?;
-    crate::changes::instance(&state.pool, instance_id);
-    crate::changes::share(state, instance_id);
+    ::instances::changes::instance(&state.pool, instance_id);
+    crate::share_changes::share(state, instance_id);
 
     shared_attachment(instance_id, state).await?.ok_or(
         crate::ErrorKind::InputError(
@@ -191,9 +194,11 @@ pub async fn get_shared_instance_publish_preview(
     state: &Engine,
     instance_id: &str,
 ) -> crate::Result<Option<SharedInstancePublishPreview>> {
-    let metadata = crate::state::get_instance(instance_id, &state.pool)
+    let metadata = ::instances::get_instance(instance_id, &state.pool)
         .await?
-        .ok_or(crate::ErrorKind::InputError("unknown instance".to_string()))?;
+        .ok_or(crate::ErrorKind::InputError(
+        "unknown instance".to_string(),
+    ))?;
     let Some(attachment) = metadata.shared_instance.clone() else {
         return Ok(None);
     };
@@ -263,8 +268,8 @@ pub async fn get_shared_instance_publish_preview(
             )
             .await?
             {
-                crate::changes::instance(&state.pool, instance_id);
-                crate::changes::share(state, instance_id);
+                ::instances::changes::instance(&state.pool, instance_id);
+                crate::share_changes::share(state, instance_id);
             }
             Ok::<_, crate::Error>(())
         })
@@ -312,16 +317,25 @@ pub(super) fn shared_instance_loader_version(
 /// The shared content installed now: Modrinth version ids, and the external files with the
 /// SHA-1 of each.
 pub(super) async fn current_shared_content(
-    metadata: &crate::state::InstanceMetadata,
+    metadata: &::instances::InstanceMetadata,
     include_local_content: bool,
     state: &Engine,
 ) -> crate::Result<(Vec<String>, BTreeMap<ExternalFileKey, Option<String>>)> {
-    let entries = crate::state::instances::adapters::sqlite::content_rows::get_content_entries(
-		&metadata.applied_content_set.id, &state.pool,
-	).await?;
-    let files = crate::state::instances::adapters::sqlite::content_rows::get_instance_files(
-		&metadata.instance.id, &state.pool,
-	).await?.into_iter().map(|file| (file.id.clone(), file)).collect::<HashMap<_, _>>();
+    let entries =
+        ::instances::adapters::sqlite::content_rows::get_content_entries(
+            &metadata.applied_content_set.id,
+            &state.pool,
+        )
+        .await?;
+    let files =
+        ::instances::adapters::sqlite::content_rows::get_instance_files(
+            &metadata.instance.id,
+            &state.pool,
+        )
+        .await?
+        .into_iter()
+        .map(|file| (file.id.clone(), file))
+        .collect::<HashMap<_, _>>();
     let unresolved_hashes = entries
         .iter()
         .filter(|entry| {
@@ -347,7 +361,7 @@ pub(super) async fn current_shared_content(
             || !sharing::rules::shares_content(entry.project_type.into())
             || (metadata.instance.kind.is_server()
                 && entry.client_requirement
-                    == crate::state::ContentRequirement::Unsupported)
+                    == ::instances::ContentRequirement::Unsupported)
         {
             continue;
         }
@@ -400,7 +414,7 @@ pub(super) struct CurrentPublishSnapshot {
 /// Cached metadata can outlive a deleted or hidden version. Only publish version
 /// IDs that other members can resolve; retain installed files as uploads.
 pub(super) async fn collect_publish_snapshot(
-    metadata: &crate::state::InstanceMetadata,
+    metadata: &::instances::InstanceMetadata,
     state: &Engine,
 ) -> crate::Result<CurrentPublishSnapshot> {
     let instance_path = state
@@ -659,7 +673,7 @@ pub(super) async fn set_shared_instance_publish_status(
     if !has_changes {
         keep_applied(instance_id, latest, state).await?;
     }
-    crate::state::set_shared_instance_sync_status(
+    ::instances::commands::set_shared_instance_sync_status(
         instance_id,
         status,
         applied_version,
@@ -722,7 +736,7 @@ async fn publish_shared_instance_reported(
         "Publishing shared instance content"
     );
 
-    crate::state::set_shared_instance_sync_status(
+    ::instances::commands::set_shared_instance_sync_status(
         instance_id,
         ContentSetSyncStatus::Applying,
         attachment.applied_version,
@@ -797,7 +811,7 @@ async fn publish_shared_instance_reported(
                 version,
                 "Published shared instance content"
             );
-            crate::state::set_shared_instance_sync_status(
+            ::instances::commands::set_shared_instance_sync_status(
                 instance_id,
                 ContentSetSyncStatus::UpToDate,
                 Some(version),
@@ -805,14 +819,14 @@ async fn publish_shared_instance_reported(
                 &state.pool,
             )
             .await?;
-            crate::state::set_shared_instance_pushed_version(
+            ::instances::commands::set_shared_instance_pushed_version(
                 instance_id,
                 None,
                 &state.pool,
             )
             .await?;
             if attachment.restored_from_remote {
-                crate::state::set_shared_instance_restored_from_remote(
+                ::instances::commands::set_shared_instance_restored_from_remote(
                     instance_id,
                     false,
                     &state.pool,
@@ -831,7 +845,7 @@ async fn publish_shared_instance_reported(
             if report.created_version.is_some() {
                 state.shares.forget(&attachment.id);
             }
-            crate::state::set_shared_instance_sync_status(
+            ::instances::commands::set_shared_instance_sync_status(
                 instance_id,
                 ContentSetSyncStatus::Error,
                 attachment.applied_version,
@@ -909,9 +923,11 @@ pub(super) async fn publish_current_content(
     state: &Engine,
 ) -> crate::Result<i32> {
     let _store_lease = state.content_store.lease().await;
-    let metadata = crate::state::get_instance(instance_id, &state.pool)
+    let metadata = ::instances::get_instance(instance_id, &state.pool)
         .await?
-        .ok_or(crate::ErrorKind::InputError("unknown instance".to_string()))?;
+        .ok_or(crate::ErrorKind::InputError(
+        "unknown instance".to_string(),
+    ))?;
     report.instance_name = Some(metadata.instance.name.clone());
     report.game_version =
         Some(metadata.applied_content_set.game_version.clone());
@@ -1253,16 +1269,17 @@ fn remember_pushed_version(
         let pushed = pushed_version(&content, files);
         Box::pin(async move {
             let remember = async {
-                let before = crate::state::shared_instance_pushed_version(
-                    &instance_id,
-                    &pool,
-                )
-                .await?
-                .unwrap_or_default();
+                let before =
+                    ::instances::commands::shared_instance_pushed_version(
+                        &instance_id,
+                        &pool,
+                    )
+                    .await?
+                    .unwrap_or_default();
                 if before.contains(&pushed) {
                     return Ok(());
                 }
-                crate::state::set_shared_instance_pushed_version(
+                ::instances::commands::set_shared_instance_pushed_version(
                     &instance_id,
                     Some(format!("{before} {pushed}").trim()),
                     &pool,
@@ -1335,7 +1352,7 @@ fn push_error(error: push::PushError) -> crate::Error {
         }
         PushError::TooLarge => crate::ErrorKind::PoolTooLarge(format!(
             "A shared instance can hold at most {} of files.",
-            crate::util::io::format_bytes(MAX_SHARE_BYTES as u64)
+            ::instances::io::format_bytes(MAX_SHARE_BYTES as u64)
         ))
         .into(),
         PushError::FileChanged(file_name) => {
@@ -1507,9 +1524,9 @@ async fn external_file_source(
 ) -> crate::Result<PushSource> {
     let content = match &candidate.source {
         ExternalFileSource::InstanceFile(file_path) => {
-            let instance = crate::state::instances::adapters::sqlite::instance_rows::get_instance_by_path(instance_path, &state.pool).await?
+            let instance = ::instances::adapters::sqlite::instance_rows::get_instance_by_path(instance_path, &state.pool).await?
 				.ok_or(crate::ErrorKind::InputError("unknown instance".to_string()))?;
-            let file = crate::state::instances::adapters::sqlite::content_rows::get_instance_file_by_relative_path(&instance.id, file_path, &state.pool).await?
+            let file = ::instances::adapters::sqlite::content_rows::get_instance_file_by_relative_path(&instance.id, file_path, &state.pool).await?
 				.ok_or(crate::ErrorKind::InputError("shared content file is not registered".to_string()))?;
             state.content_store.read_path(&file, instance_path).await?
         }
@@ -1535,7 +1552,7 @@ pub(super) async fn shared_attachment(
     instance_id: &str,
     state: &Engine,
 ) -> crate::Result<Option<SharedInstanceAttachment>> {
-    Ok(crate::state::get_instance(instance_id, &state.pool)
+    Ok(::instances::get_instance(instance_id, &state.pool)
         .await?
         .and_then(|metadata| metadata.shared_instance))
 }
@@ -1635,10 +1652,12 @@ pub(super) async fn shared_instance_for_invites(
 pub(super) async fn owned_shared_instance(
     instance_id: &str,
     state: &Engine,
-) -> crate::Result<(crate::state::InstanceMetadata, SharedInstanceAttachment)> {
-    let metadata = crate::state::get_instance(instance_id, &state.pool)
+) -> crate::Result<(::instances::InstanceMetadata, SharedInstanceAttachment)> {
+    let metadata = ::instances::get_instance(instance_id, &state.pool)
         .await?
-        .ok_or(crate::ErrorKind::InputError("unknown instance".to_string()))?;
+        .ok_or(crate::ErrorKind::InputError(
+        "unknown instance".to_string(),
+    ))?;
     let attachment = match metadata.shared_instance.clone() {
         Some(attachment) => {
             tracing::debug!(
@@ -1674,7 +1693,7 @@ pub(super) async fn owned_shared_instance(
 /// A new share for the instance, attached with it as the owner and no version yet. An account's is
 /// only made by the first push.
 pub(super) async fn attach_new_shared_instance(
-    metadata: &crate::state::InstanceMetadata,
+    metadata: &::instances::InstanceMetadata,
     state: &Engine,
 ) -> crate::Result<()> {
     let instance_id = metadata.instance.id.as_str();
@@ -1692,9 +1711,9 @@ pub(super) async fn attach_new_shared_instance(
         shared_instance_id = %remote_id,
         "Named the new shared instance"
     );
-    crate::state::attach_shared_instance(
+    ::instances::commands::attach_shared_instance(
         instance_id,
-        crate::state::SharedInstanceAttachmentInput {
+        ::instances::SharedInstanceAttachmentInput {
             id: remote_id.clone(),
             role: SharedInstanceRole::Owner,
             restored_from_remote: false,
@@ -1728,11 +1747,12 @@ pub(super) async fn made_here(
         &version.manifest.content,
         &version.manifest.external_files,
     );
-    Ok(
-        crate::state::shared_instance_pushed_version(instance_id, &state.pool)
-            .await?
-            .is_some_and(|pushed| pushed.contains(&made)),
+    Ok(::instances::commands::shared_instance_pushed_version(
+        instance_id,
+        &state.pool,
     )
+    .await?
+    .is_some_and(|pushed| pushed.contains(&made)))
 }
 
 /// Fails when the instance is behind `latest`. A version this computer made counts as applied, even
@@ -1754,7 +1774,7 @@ async fn ensure_owner_up_to_date(
         attachment.applied_version = Some(latest_version);
         attachment.latest_version = Some(latest_version);
         keep_applied(instance_id, latest, state).await?;
-        crate::state::set_shared_instance_sync_status(
+        ::instances::commands::set_shared_instance_sync_status(
             instance_id,
             attachment.status,
             attachment.applied_version,
@@ -1762,14 +1782,14 @@ async fn ensure_owner_up_to_date(
             &state.pool,
         )
         .await?;
-        crate::state::set_shared_instance_pushed_version(
+        ::instances::commands::set_shared_instance_pushed_version(
             instance_id,
             None,
             &state.pool,
         )
         .await?;
-        crate::changes::instance(&state.pool, instance_id);
-        crate::changes::share(state, instance_id);
+        ::instances::changes::instance(&state.pool, instance_id);
+        crate::share_changes::share(state, instance_id);
         return Ok(());
     }
 
@@ -1777,7 +1797,7 @@ async fn ensure_owner_up_to_date(
         ContentSetSyncStatus::Stale => ContentSetSyncStatus::Stale,
         _ => ContentSetSyncStatus::UpdateAvailable,
     };
-    crate::state::set_shared_instance_sync_status(
+    ::instances::commands::set_shared_instance_sync_status(
         instance_id,
         status,
         attachment.applied_version,
@@ -1785,8 +1805,8 @@ async fn ensure_owner_up_to_date(
         &state.pool,
     )
     .await?;
-    crate::changes::instance(&state.pool, instance_id);
-    crate::changes::share(state, instance_id);
+    ::instances::changes::instance(&state.pool, instance_id);
+    crate::share_changes::share(state, instance_id);
     bail!(crate::ErrorKind::SharedInstanceOwnerBehind)
 }
 

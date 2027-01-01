@@ -2,12 +2,12 @@ use super::content::get_projects;
 use crate::ErrorKind;
 use crate::saved::Freshness;
 use crate::server_address::ServerAddress;
-use crate::state::{
-    Engine, Hooks, InstanceLink, MemorySettings, ProcessMetadata,
-    SandboxSettings, WindowSize,
-};
+use crate::state::{Engine, ProcessMetadata};
 use crate::util::fetch;
-use crate::util::io::IOError;
+use ::instances::{
+    Hooks, InstanceLink, MemorySettings, SandboxSettings, WindowSize,
+    io::IOError,
+};
 use anyhow::{Context, bail};
 use serde_json::json;
 use std::collections::HashMap;
@@ -51,7 +51,7 @@ async fn ensure_launch_allowed(
     instance_id: &str,
     state: &Engine,
 ) -> crate::Result<()> {
-    if crate::state::get_instance(instance_id, &state.pool)
+    if ::instances::get_instance(instance_id, &state.pool)
         .await?
         .is_some_and(|metadata| metadata.launch_blocked)
     {
@@ -98,15 +98,12 @@ pub async fn launch(
         defaults,
         quick_play,
     } = request;
-    let context =
-        crate::state::instances::commands::get_instance_launch_context(
-            instance_id,
-            &state.pool,
-        )
-        .await?
-        .context(format!(
-            "tried to run a nonexistent instance {instance_id}"
-        ))?;
+    let context = ::instances::commands::get_instance_launch_context(
+        instance_id,
+        &state.pool,
+    )
+    .await?
+    .context(format!("tried to run a nonexistent instance {instance_id}"))?;
     super::shared::check_shared_instance_availability_before_launch(
         instance_id,
         state,
@@ -161,7 +158,7 @@ pub async fn launch(
         || wrapper.is_some()
         || post_exit_hook.is_some();
     let full_path = if has_hook_commands {
-        Some(crate::util::io::canonicalize(
+        Some(::instances::io::canonicalize(
             state
                 .directories
                 .instances_dir()
@@ -325,31 +322,19 @@ fn server_play_project_id(link: &InstanceLink) -> Option<&String> {
     }
 }
 
-pub async fn kill(state: &Engine, instance_id: &str) -> crate::Result<()> {
-    let processes =
-        crate::api::process::get_by_instance_id(state, instance_id).await?;
-
-    for process in processes {
-        state.process_manager.kill(process.uuid).await?;
-    }
-
-    Ok(())
-}
-
 #[tracing::instrument(skip(state))]
 pub async fn try_update_playtime_by_instance_id(
     state: &Engine,
     instance_id: &str,
 ) -> crate::Result<()> {
-    let context =
-        crate::state::instances::commands::get_instance_launch_context(
-            instance_id,
-            &state.pool,
-        )
-        .await?
-        .context(format!(
-            "tried to update playtime for nonexistent instance {instance_id}"
-        ))?;
+    let context = ::instances::commands::get_instance_launch_context(
+        instance_id,
+        &state.pool,
+    )
+    .await?
+    .context(format!(
+        "tried to update playtime for nonexistent instance {instance_id}"
+    ))?;
     let updated_recent_playtime = context.instance.recent_time_played;
     let res = if updated_recent_playtime > 0 {
         let modrinth_pack_version_id = match &context.link {
@@ -385,25 +370,29 @@ pub async fn try_update_playtime_by_instance_id(
             }
         }
 
-        fetch::post_json(
-            concat!(env!("MODRINTH_API_BASE_URL"), "analytics/playtime"),
-            serde_json::to_value(hashmap)?,
-            &state.api_semaphore,
-            &state.sessions,
-        )
-        .await
+        if hashmap.is_empty() {
+            Ok(())
+        } else {
+            fetch::post_json(
+                concat!(env!("MODRINTH_API_BASE_URL"), "analytics/playtime"),
+                serde_json::to_value(hashmap)?,
+                &state.api_semaphore,
+                &state.sessions,
+            )
+            .await
+        }
     } else {
         Ok(())
     };
 
     if res.is_ok() {
-        crate::state::instances::commands::mark_instance_playtime_submitted(
+        ::instances::commands::mark_instance_playtime_submitted(
             &context.instance.id,
             updated_recent_playtime,
             &state.pool,
         )
         .await?;
-        crate::changes::play(state.pool());
+        ::instances::changes::play(state.pool());
     }
 
     res

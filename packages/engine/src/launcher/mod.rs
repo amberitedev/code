@@ -4,13 +4,13 @@ use crate::launcher::quick_play_version::{
     QuickPlayServerVersion, QuickPlayVersion,
 };
 use crate::server_address::{ServerAddress, parse_server_address};
-use crate::state::{
-    DirectoryInfo, InstanceInstallStage, InstanceLaunchContext, InstanceLink,
-    MemorySettings, ProcessMetadata, SandboxSettings, WindowSize,
-};
-use crate::util::io;
+use crate::state::{DirectoryInfo, ProcessMetadata};
 use crate::util::rpc::RpcServerBuilder;
 use crate::{Engine, ErrorKind};
+use ::instances::{
+    InstanceInstallStage, InstanceLaunchContext, InstanceLink, MemorySettings,
+    SandboxSettings, WindowSize, io,
+};
 use anyhow::{Context, bail};
 use chrono::Utc;
 use copal_install::download::Existing;
@@ -25,8 +25,9 @@ pub(crate) mod hooks;
 #[cfg(windows)]
 pub(crate) mod repair;
 
-mod sandbox;
-pub(crate) use sandbox::SANDBOX_NAME;
+pub(crate) mod sandbox;
+#[cfg(test)]
+pub(crate) use sandbox::tests::command_for;
 
 pub mod quick_play_version;
 pub mod server;
@@ -205,7 +206,7 @@ pub async fn launch_minecraft(
     let env_args = Vec::from(env_args);
 
     // Check if instance has a running process, and reject running the command if it does
-    if state.process_manager.is_running(&instance.id).await? {
+    if state.process_manager.is_running(&instance.id) {
         bail!(ErrorKind::LauncherError(format!(
             "instance {} is already running",
             instance.id
@@ -336,21 +337,9 @@ pub async fn launch_minecraft(
         .sync_content_files(&instance.id)
         .await
         .context("syncing instance content files")?;
-    // Before the locks, as it can wait for a person.
-    if sandbox_settings.allow_network
-        && wrapper.is_none()
-        && sandbox::should_sandbox(
-            sandbox_settings,
-            &content_set.id,
-            &state.pool,
-        )
-        .await?
-    {
-        state.hooks().before_sandboxed_launch(state).await;
-    }
     state.instance_locks.content(&instance.id, async {
         let current =
-			crate::state::instances::adapters::sqlite::instance_rows::get_instance_by_id(
+			::instances::adapters::sqlite::instance_rows::get_instance_by_id(
 				&instance.id, &state.pool,
 			)
 			.await?
@@ -369,7 +358,7 @@ pub async fn launch_minecraft(
             .recover(Some(&instance.id))
             .await
             .context("recovering interrupted content changes")?;
-        if state.process_manager.is_running(&instance.id).await? {
+        if state.process_manager.is_running(&instance.id) {
             bail!(ErrorKind::LauncherError(format!(
                 "instance {} is already running",
                 instance.id
@@ -443,48 +432,30 @@ pub async fn launch_minecraft(
             &env_args,
         )?;
 
-        crate::state::instances::commands::set_instance_last_played(
+        ::instances::commands::set_instance_last_played(
             &instance.id,
             Utc::now(),
             &state.pool,
         )
         .await?;
 
-        // Kept and sent after the next game when it fails. It can take seconds, which nothing waits for.
-        let submit_play_time = {
-            let state = Arc::clone(state);
-            let instance_id = instance.id.clone();
-            async move {
-                if let Err(error) =
-                    crate::api::instance::try_update_playtime_by_instance_id(
-                        &state,
-                        &instance_id,
-                    )
-                    .await
-                {
-                    tracing::warn!(
-                        "Failed to update playtime for instance {instance_id}: {error}"
-                    );
-                }
-            }
-        };
-
         // Create Minecraft child by inserting it into the state
         // This also spawns the process and prepares the subsequent processes
         state
             .process_manager
             .insert_new_process(
+                Arc::downgrade(state),
                 &instance.id,
                 &instance.path,
                 &instance.name,
                 &sandbox_env,
+                sandboxed,
                 command,
                 wrapper,
                 post_exit_hook,
                 env_args,
                 version_info.logging.is_some(),
                 rpc_server,
-                submit_play_time,
                 async |process: &ProcessMetadata, rpc_server| {
                     let process_start_time = process.start_time.to_rfc3339();
                     let instance_created_time = instance.created.to_rfc3339();
@@ -511,7 +482,6 @@ pub async fn launch_minecraft(
                             .call_method_2::<()>("set_system_property", key, value)
                             .await?;
                     }
-                    rpc_server.call_method::<()>("launch").await?;
                     Ok(())
                 },
             )

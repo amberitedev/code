@@ -28,18 +28,21 @@
 
 use crate::feeds::Feeds;
 use crate::feeds::{emit_loading, init_loading};
-use crate::state::content_store;
 use crate::{ErrorKind, LoadingBarType};
+use ::instances::{
+    Instance, InstanceKind,
+    adapters::sqlite::instance_rows,
+    content_hash::{
+        FileHashes, copy_and_hash, hash_file, hash_file_with_progress,
+    },
+    content_store::{self, remove_instance_file},
+    io::flush_path,
+    paths::{normalize, relative_link},
+};
 mod managed_content;
 
-use crate::state::content_store::{
-    FileHashes, hash_file, normalize, relative_link, remove_instance_file,
-};
-use crate::state::dirs::INSTANCE_DATA_FOLDER_NAME;
-use crate::state::instances::adapters::sqlite::instance_rows;
-use crate::state::{Instance, InstanceKind, JavaVersion};
-use crate::util::content_hash::{copy_and_hash, hash_file_with_progress};
-use crate::util::io::flush_path;
+use crate::state::JavaVersion;
+use crate::state::dirs::{INSTANCE_DATA_FOLDER_NAME, RUNS_FOLDER_NAME};
 use anyhow::bail;
 use futures::stream::{self, StreamExt, TryStreamExt};
 use rsfx::sql_sqlite::SqliteClient;
@@ -82,7 +85,7 @@ const PROTECTED_TARGETS_KEY: &str = "store_directory_move_protected";
 const PRESERVED_CACHE_ENTRIES: [&str; 2] = ["icons", "game-locales"];
 const COPY_PROGRESS_LIMIT: f64 = 0.99;
 
-const MOVED_APP_DIRECTORIES: [&str; 7] = [
+const MOVED_APP_DIRECTORIES: [&str; 8] = [
     "store",
     "profiles",
     "meta",
@@ -90,6 +93,7 @@ const MOVED_APP_DIRECTORIES: [&str; 7] = [
     "icons",
     "synced-options",
     INSTANCE_DATA_FOLDER_NAME,
+    RUNS_FOLDER_NAME,
 ];
 async fn plan_tree(
     from: &Path,
@@ -363,14 +367,10 @@ async fn create_link(
             match fs::symlink_file(link, target).await {
                 Ok(()) => {}
                 Err(error)
-                    if crate::state::content_store::link_unavailable(
-                        &error,
-                    ) =>
+                    if ::instances::content_store::link_unavailable(&error) =>
                 {
-                    crate::state::content_store::writable_copy(
-                        original, target,
-                    )
-                    .await?;
+                    ::instances::content_store::writable_copy(original, target)
+                        .await?;
                     if hash_file(original).await? != hash_file(target).await? {
                         bail!(ErrorKind::InputError(
                             "symlink fallback copy changed during migration"
@@ -538,22 +538,18 @@ pub(crate) async fn move_app_directory(
                 .to_string(),
         ));
     }
-    let processes = sqlx::query!("SELECT pid, start_time FROM processes")
+    let games = sqlx::query_scalar!("SELECT instance_id FROM running_games")
         .fetch_all(pool)
         .await?;
-    let start_times = crate::state::running_process_start_times(
-        processes.iter().map(|process| process.pid).collect(),
-    )
-    .await?;
-    if processes.iter().any(|process| {
-        start_times.get(&process.pid).is_some_and(|started_at| {
-            started_at.abs_diff(process.start_time) <= 2
-        })
-    }) {
-        bail!(ErrorKind::InputError(
-            "close Minecraft instances before moving the app directory"
-                .to_string(),
-        ));
+    for instance_id in games {
+        let run_folder = crate::state::dirs::run_folder(&from, &instance_id);
+        // When the system does not say, the game may well run.
+        if !matches!(copal_run::Server::find(&run_folder).await, Ok(None)) {
+            bail!(ErrorKind::InputError(
+                "close Minecraft instances before moving the app directory"
+                    .to_string(),
+            ));
+        }
     }
     let mappings = [&from, &original_from]
         .into_iter()
@@ -834,7 +830,7 @@ pub(crate) async fn remove_migrated_tree(root: &Path) -> crate::Result<()> {
 mod tests {
     use super::{MovePlan, copy_planned, plan_tree, rewrite_database_paths};
     use crate::state::tests::{add_server, engine};
-    use crate::state::{EditInstance, InstanceKind, ServerConfigPatch};
+    use ::instances::{EditInstance, InstanceKind, ServerConfigPatch};
     use std::collections::HashSet;
     use std::fs;
     use std::path::Path;
@@ -1062,7 +1058,7 @@ mod tests {
             .await
             .unwrap();
 
-        let server = crate::state::get_instance("server", &state.pool)
+        let server = ::instances::get_instance("server", &state.pool)
             .await
             .unwrap()
             .unwrap();

@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "\n\t\t\tINSERT OR REPLACE INTO running_games\n\t\t\t\t(instance_id, started_at, counted_until, launched, xml_logging,\n\t\t\t\t can_ask, post_exit_command, post_exit_env)\n\t\t\tVALUES (?, ?, ?, ?, ?, ?, ?, ?)\n\t\t\t",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 8
+    },
+    "nullable": []
+  },
+  "hash": "a20313815d548c75145f9e49ca4902fb0c1a4d59d1e12a1bb3204d989a68b2a2"
+}

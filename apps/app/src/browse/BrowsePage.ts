@@ -68,6 +68,7 @@ import {
 } from '../playing/commands.ts'
 import { LaunchErrorModal } from '../playing/components/LaunchErrorModal.ts'
 import { MinecraftRequiredModal } from '../playing/components/MinecraftRequiredModal.ts'
+import { isPlaying } from '../playing/instance.ts'
 import { InstanceWorldList } from '../playing/instanceWorldList.ts'
 import { ServerPings } from '../playing/serverPings.ts'
 import { SERVER_SETUP_TYPES, serverProjectOf } from '../creation/ProjectSearch.ts'
@@ -130,6 +131,7 @@ import {
 	SaveAdvancedPrefs,
 	SaveBrowseSetting,
 } from './BrowseSettings.ts'
+import { type Stop, stopOf } from '../playing/stop.ts'
 
 /** The results per page the View menu offers. */
 const VIEW_SIZES = [5, 10, 15, 20, 50, 100] as const
@@ -317,7 +319,7 @@ const Message = UiSchema.TaggedEnum({
 	NeededMinecraftAccount: { projectId: Schema.String },
 	FailedPlay: { projectId: Schema.String, failure: ActionFailed },
 	ClosedLaunchError: {},
-	ClickedStop: { instanceId: Schema.String },
+	ClickedStop: { instanceId: Schema.String, force: Schema.Boolean },
 	Stopped: {},
 	FailedStop: { reason: Schema.String },
 	ClosedMinecraftRequired: {},
@@ -1000,9 +1002,9 @@ export const BrowsePage = Html.component({
 			FailedPlay: ($, { projectId, failure }) =>
 				$.evolve({ ...without(projectId), launchFailure: () => failure }),
 			ClosedLaunchError: ($) => $.evolve({ launchFailure: null }),
-			ClickedStop: ($, { instanceId }) =>
+			ClickedStop: ($, { instanceId, force }) =>
 				$.run(
-					StopInstance.make({ instanceId }).pipe(
+					StopInstance.make({ instanceId, force }).pipe(
 						Command.match({
 							onSuccess: () => Message.Stopped(),
 							onFailure: ({ reason }) => Message.FailedStop({ reason }),
@@ -1089,9 +1091,18 @@ export const BrowsePage = Html.component({
 			const pickedRoots = new Set(picks.map(({ projectId }) => projectId))
 			const picked = pickedIds(picks)
 			const instances = AsyncResult.getOrElse(h.queries.instances, () => [])
-			const playing = new Set(
-				AsyncResult.getOrElse(h.queries.processes, () => []).map(({ instanceId }) => instanceId),
-			)
+			const processes = AsyncResult.getOrElse(h.queries.processes, () => [])
+			const stopOfServer = (projectId: string) => {
+				const playing = instances.find(
+					({ id, link }) => playedProjectOf(link) === projectId && isPlaying(processes, id),
+				)
+				return (
+					playing &&
+					stopOf(intl, processes, playing.id, (force) =>
+						Message.ClickedStop({ instanceId: playing.id, force }),
+					)
+				)
+			}
 			const settings = AsyncResult.isSuccess(h.queries.settings)
 				? h.queries.settings.value
 				: undefined
@@ -1408,10 +1419,7 @@ export const BrowsePage = Html.component({
 																						({ link }) => playedProjectOf(link) === hit.projectId,
 																					)
 																				: addedServers.has(hit.projectId),
-																		runningIn: instances.find(
-																			({ id, link }) =>
-																				playing.has(id) && playedProjectOf(link) === hit.projectId,
-																		)?.id,
+																		stop: stopOfServer(hit.projectId),
 																		preparing: model.installing.includes(hit.projectId),
 																		installing: h.reads.newInstance.installingServers.includes(
 																			hit.projectId,
@@ -1770,7 +1778,7 @@ const ServerCard = (
 		href,
 		toInstance,
 		installed,
-		runningIn,
+		stop,
 		preparing,
 		installing,
 		ping,
@@ -1779,8 +1787,8 @@ const ServerCard = (
 		/** An instance is open, so the server can only be added to it. */
 		readonly toInstance: boolean
 		readonly installed: boolean
-		/** The instance whose running game plays it. */
-		readonly runningIn: string | undefined
+		/** Stops the running game that plays it. */
+		readonly stop: Stop<typeof Message.Type> | undefined
 		readonly preparing: boolean
 		readonly installing: boolean
 		/** Milliseconds, once the App has pinged the server. */
@@ -1852,7 +1860,7 @@ const ServerCard = (
 							.children(addIcon),
 					}),
 			!toInstance &&
-				(runningIn === undefined
+				(stop === undefined
 					? ActionButton(h, {
 							disabled: busy || address == null || content == null,
 						})
@@ -1875,13 +1883,10 @@ const ServerCard = (
 									installing ? commonMessages.installingLabel : commonMessages.playButton,
 								),
 							)
-					: ActionButton(h, { type: 'colored', color: 'red' })
+					: ActionButton(h, { type: 'colored', color: 'red', disabled: stop.disabled })
 							.key('stop')
-							.on('click', Message.ClickedStop({ instanceId: runningIn }))
-							.children(
-								StopCircleIcon(h).attr('aria-hidden', 'true'),
-								intl.formatMessage(commonMessages.stopButton),
-							)),
+							.on('click', stop.onPick)
+							.children(StopCircleIcon(h).attr('aria-hidden', 'true'), stop.label)),
 		),
 	})
 }

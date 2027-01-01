@@ -27,6 +27,7 @@ const running = {
 					instancePath: 'survival',
 					instanceName: 'Cozy survival',
 					startTime: at('2026-12-25T08:00:00Z'),
+					stop: 'ask' as const,
 				},
 			]),
 	},

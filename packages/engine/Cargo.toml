@@ -10,7 +10,6 @@ async-walkdir = { workspace = true }
 
 bytes = { workspace = true, features = ["serde"] }
 cap-std = "3.4"
-chardetng = { workspace = true }
 chrono = { workspace = true, features = ["serde"] }
 connect = { workspace = true }
 copal-files = { workspace = true }
@@ -32,12 +31,9 @@ governor = { workspace = true }
 hex = { workspace = true }
 hickory-resolver = { workspace = true }
 httpdate = { workspace = true }
-image = { workspace = true, features = ["gif", "jpeg", "png", "webp"] }
-itertools = { workspace = true }
-json5 = { workspace = true }
+instances = { workspace = true }
 parking_lot = { workspace = true }
 paste = { workspace = true }
-pathdiff = { workspace = true }
 phf = { workspace = true }
 png = { workspace = true }
 quartz_nbt = { workspace = true, features = ["serde"] }
@@ -98,7 +94,6 @@ tokio = { workspace = true, features = [
   "time",
 ] }
 tokio-util = { workspace = true, features = ["compat", "io", "io-util", "time"] }
-toml = { workspace = true }
 tracing = { workspace = true }
 url = { workspace = true, features = ["serde"] }
 uuid = { workspace = true, features = ["serde", "v4"] }
@@ -107,6 +102,7 @@ zip = { workspace = true }
 
 [dev-dependencies]
 copal-files = { workspace = true, features = ["crash-test"] }
+instances = { workspace = true, features = ["crash-test"] }
 sharing = { workspace = true, features = ["testing"] }
 tokio = { workspace = true, features = ["test-util"] }
 
@@ -125,7 +121,7 @@ windows = { workspace = true, features = ["Win32_Foundation", "Win32_Storage_Fil
 
 [features]
 # `install::stub`, for the App's and Core's tests.
-testing = ["tokio/rt"]
+testing = ["instances/crash-test", "tokio/rt"]
 
 [lints]
 workspace = true

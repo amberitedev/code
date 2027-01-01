@@ -159,10 +159,7 @@ export const SyncedPack = Schema.Struct({
 	update_pending: Schema.Boolean,
 })
 
-/**
- * A content file of an instance, as its live list sends it: what the instance knows of the file,
- * by Modrinth ids. The screen asks Modrinth for its names, and shows `saved` until it answers.
- */
+/** A content file of an instance, as its live list sends it. */
 export const ContentRow = Schema.Struct({
 	/** From the instance's folder, the same whether the file is on or off. The row's id. */
 	path: Schema.String,
@@ -180,7 +177,10 @@ export const ContentRow = Schema.Struct({
 	modified: Schema.NullOr(Schema.String),
 	source_kind: Schema.NullOr(ContentSourceKind),
 	embedded_metadata: Schema.NullOr(EmbeddedMetadata),
-	/** Its names as the engine last saved them, so it also has them offline. */
+	/**
+	 * Its names as the engine last saved them, so it also has them offline. The list is sent again
+	 * when it saves new ones.
+	 */
 	saved: Schema.optionalKey(ContentNames),
 	synced_pack: Schema.optionalKey(SyncedPack),
 	/** Where the addon runs, on a Core. */

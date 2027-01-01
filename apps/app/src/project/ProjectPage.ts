@@ -130,6 +130,7 @@ import {
 	versionLabelsOf,
 } from './ProjectVersions.ts'
 import { NEWEST_FIRST, VersionSort } from './version-list.ts'
+import { stopOf } from '../playing/stop.ts'
 
 const messages = defineMessages({
 	description: { id: 'app.project.tab.description', defaultMessage: 'Description' },
@@ -226,7 +227,7 @@ const Message = UiSchema.TaggedEnum({
 	ClickedBack: {},
 	ChangedVersionMenu: { open: Schema.Boolean },
 	ChangedMoreMenu: { open: Schema.Boolean },
-	ClickedStop: { instanceId: Schema.String },
+	ClickedStop: { instanceId: Schema.String, force: Schema.Boolean },
 	Stopped: {},
 	ClickedAddServer: { server: ServerToAdd },
 	ClosedAddServer: {},
@@ -771,9 +772,9 @@ export const ProjectPage = Html.component({
 					).pipe(Command.asNoop),
 				)
 			},
-			ClickedStop: ($, { instanceId }) =>
+			ClickedStop: ($, { instanceId, force }) =>
 				$.run(
-					StopInstance.make({ instanceId }).pipe(
+					StopInstance.make({ instanceId, force }).pipe(
 						Command.match({
 							onSuccess: () => Message.Stopped(),
 							onFailure: ({ reason }) => Message.FailedStop({ reason }),
@@ -927,10 +928,14 @@ export const ProjectPage = Html.component({
 						month: 'long',
 						day: 'numeric',
 					})
-					const running =
-						serverInstance !== undefined &&
-						AsyncResult.isSuccess(h.queries.processes) &&
-						h.queries.processes.value.some((process) => process.instanceId === serverInstance.id)
+					const stop =
+						serverInstance &&
+						stopOf(
+							intl,
+							AsyncResult.getOrElse(h.queries.processes, () => []),
+							serverInstance.id,
+							(force) => Message.ClickedStop({ instanceId: serverInstance.id, force }),
+						)
 					const serverAddress = projectV3?.minecraftJavaServer?.address
 					const serverContent = projectV3?.minecraftJavaServer?.content ?? null
 					const modpackVersion = valueOf(h.queries.modpackVersion[0]?.result)
@@ -1111,11 +1116,11 @@ export const ProjectPage = Html.component({
 						})
 					}
 					const serverButton = () =>
-						running
-							? Button(h, { type: 'colored', color: 'red', size: 'xl' })
+						stop
+							? Button(h, { type: 'colored', color: 'red', size: 'xl', disabled: stop.disabled })
 									.key('stop')
-									.on('click', Message.ClickedStop({ instanceId: serverInstance.id }))
-									.children(StopCircleIcon(h), intl.formatMessage(commonMessages.stopButton))
+									.on('click', stop.onPick)
+									.children(StopCircleIcon(h), stop.label)
 							: Button(h, { type: 'colored', color: 'brand', size: 'xl', disabled: installing })
 									.key('play')
 									.on(

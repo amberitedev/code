@@ -16,6 +16,7 @@ import * as Stream from 'effect/Stream'
 
 import { instance } from '../playing/testInstance.ts'
 import { diff, file, friend, home, invited, known, pack, packFile, type State } from './servers.ts'
+import { withNames } from './names.ts'
 import { still, type World } from './world.ts'
 
 export const at = (iso: string) => DateTime.makeUnsafe(iso)
@@ -82,7 +83,7 @@ export const content = [
 		'fokAwHpM',
 		'2026-12-03T19:11:47Z',
 	),
-]
+].map(withNames)
 
 const newWorld: InstanceWorld = {
 	key: 'singleplayer:New World',
@@ -314,6 +315,7 @@ export const playing: World['engine'] = {
 				instancePath: 'survival',
 				instanceName: 'Cozy survival',
 				startTime: DateTime.subtract(DateTime.nowUnsafe(), { seconds: 65 }),
+				stop: 'ask' as const,
 			},
 		]),
 	WatchLiveLog: () => still({ _tag: 'Buffered' as const, output: LOG }),

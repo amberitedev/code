@@ -10,8 +10,8 @@ use crate::{
         import::{self, finish_import},
         install_from::{self, CreatePackDescription, PackDependency},
     },
-    util::io,
 };
+use ::instances::io;
 
 // instance.cfg
 // https://github.com/PrismLauncher/PrismLauncher/blob/develop/launcher/minecraft/MinecraftInstance.cpp

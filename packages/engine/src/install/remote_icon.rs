@@ -1,5 +1,5 @@
 use crate::ErrorKind;
-use crate::instances::Icons;
+use ::instances::icons::Icons;
 use anyhow::bail;
 use bytes::Bytes;
 use std::path::PathBuf;

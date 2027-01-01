@@ -61,7 +61,14 @@ it.effect('servers that follow the instance apply a push, and one that would not
 					restart: true,
 				}),
 			)
-			.resolve(FollowServers, { failed: [{ name: 'Survival', problem: 'coreOffline' }] })
+			.resolve(FollowServers, {
+				failed: [
+					{
+						name: 'Survival',
+						problem: { sentence: 'Check that your Core is running, then try again.' },
+					},
+				],
+			})
 			.sent(
 				Notifications,
 				NotificationChange.Added({

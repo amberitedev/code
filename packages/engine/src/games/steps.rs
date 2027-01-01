@@ -14,11 +14,9 @@ use uuid::Uuid;
 use super::Games;
 use crate::ErrorKind;
 use crate::feeds::emit_warning;
-use crate::launcher::SANDBOX_NAME;
-use crate::state::{
-    DirectoryInfo, Host, InstanceLaunchContext, JavaVersion, ModLoader,
-    SandboxMode,
-};
+use crate::launcher::sandbox::SANDBOX_NAME;
+use crate::state::{DirectoryInfo, Host, JavaVersion};
+use ::instances::{InstanceLaunchContext, ModLoader, SandboxMode};
 
 /// How much of a step's errors is kept: the end, where a Java program says why it stopped.
 const MAX_ERRORS: u64 = 64 * 1024;
@@ -138,7 +136,7 @@ impl StepRunner {
         command.private_dir =
             step.folder.join(format!("private-{}", Uuid::new_v4()));
         command.working_directory = Some(step.folder.clone());
-        // On Windows, `this_computer` also works here once a person allowed it for the games.
+        // On Windows, it can still connect to our other sandboxes.
         command.rules = SandboxRules {
             internet: false,
             this_computer: false,

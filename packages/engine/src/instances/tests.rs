@@ -1,0 +1,182 @@
+//! What needs a whole engine: making, editing and deleting instances.
+
+use crate::Engine;
+use crate::access::BoxFuture;
+use crate::state::tests::{add_instance, add_server, config, engine, link_dir};
+use crate::state::{EngineConfig, InstanceHooks};
+use ::instances::{
+    ClientConfig, CreateInstance, EditInstance, InstanceInstallStage,
+    InstanceKind, InstanceLink, InstanceMetadata, Lookups, ModLoader,
+    ServerConfigPatch, adapters::sqlite::instance_rows,
+};
+use std::sync::Arc;
+use tokio::sync::Notify;
+use uuid::Uuid;
+
+fn input(id: &str, folder: &str) -> CreateInstance {
+    CreateInstance {
+        kind: InstanceKind::Client(ClientConfig {}),
+        id: Some(id.to_string()),
+        name: "Server".to_string(),
+        path: Some(folder.to_string()),
+        game_version: "1.21.1".to_string(),
+        loader: ModLoader::Vanilla,
+        icon_config: None,
+        link: InstanceLink::Unmanaged,
+        install_stage: InstanceInstallStage::NotInstalled,
+    }
+}
+
+async fn create(
+    engine: &Engine,
+    input: CreateInstance,
+) -> crate::Result<InstanceMetadata> {
+    let nothing = Lookups {
+        loader_version: None,
+        icon_path: None,
+    };
+    engine.instances.create(input, async { Ok(nothing) }).await
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_host_chooses_the_id_and_folder() {
+    crate::install_crypto_provider();
+    let tmp = tempfile::tempdir().unwrap();
+    let servers = tmp.path().join("servers");
+    let state = Engine::new(EngineConfig {
+        instances_dir: servers.clone(),
+        ..config(tmp.path().join("engine")).await
+    })
+    .await
+    .unwrap();
+    let id = Uuid::new_v4().to_string();
+
+    let instance = create(&state, input(&id, &id)).await.unwrap().instance;
+    assert_eq!((instance.id.as_str(), instance.path.as_str()), (&*id, &*id));
+    assert!(servers.join(&id).is_dir());
+
+    let other = Uuid::new_v4().to_string();
+    assert!(create(&state, input(&id, &other)).await.is_err());
+    assert!(create(&state, input(&other, &id)).await.is_err());
+    assert!(create(&state, input(&other, "../escape")).await.is_err());
+    assert!(!servers.join(&other).exists());
+    assert!(!tmp.path().join("escape").exists());
+}
+
+#[tokio::test]
+async fn two_edits_at_once_both_stay() {
+    let dir = tempfile::tempdir().unwrap();
+    let engine = engine(dir.path().to_path_buf()).await;
+    add_server(&engine, "server", "server", 25565).await;
+    let flags = vec!["-XX:+UseZGC".to_owned()];
+    let memory = EditInstance {
+        name: Some("Renamed".to_owned()),
+        server: Some(ServerConfigPatch {
+            memory_mb: Some(3072),
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    let java = EditInstance {
+        server: Some(ServerConfigPatch {
+            java_args: Some(Some(flags.clone())),
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+
+    let (first, second) = tokio::join!(
+        engine.instances.edit("server", memory),
+        engine.instances.edit("server", java),
+    );
+    first.unwrap();
+    second.unwrap();
+
+    let server = instance_rows::get_instance_by_id("server", &engine.pool)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(server.name, "Renamed");
+    let InstanceKind::Server(config) = server.kind else {
+        panic!("a server stays a server");
+    };
+    assert_eq!(config.memory_mb, 3072);
+    assert_eq!(config.java_args, Some(flags));
+}
+
+/// Says when a removal enters `removing`, and holds it there until released.
+#[derive(Default)]
+struct Gate {
+    entered: Notify,
+    released: Notify,
+}
+
+impl InstanceHooks for Gate {
+    fn removing<'a>(&'a self) -> BoxFuture<'a, Box<dyn Send + 'a>> {
+        Box::pin(async {
+            self.entered.notify_one();
+            self.released.notified().await;
+            Box::new(()) as Box<dyn Send>
+        })
+    }
+}
+
+#[tokio::test]
+async fn the_folders_stay_until_the_removing_hook_lets_go() {
+    let dir = tempfile::tempdir().unwrap();
+    let gate = Arc::new(Gate::default());
+    let engine = Engine::new(EngineConfig {
+        hooks: Some(gate.clone()),
+        ..config(dir.path().to_path_buf()).await
+    })
+    .await
+    .unwrap();
+    add_instance(&engine, "local:a", "A").await;
+    let folder = engine.directories.instances_dir().join("A");
+    std::fs::create_dir_all(&folder).unwrap();
+    let private = engine.directories.instance_private_dir("local:a");
+    std::fs::create_dir_all(&private).unwrap();
+    let run = engine.directories.run_folder("local:a");
+    std::fs::create_dir_all(&run).unwrap();
+    // The sandbox links folders of the person into a game's home, such as Documents.
+    let outside = tempfile::tempdir().unwrap();
+    let document = outside.path().join("file.txt");
+    std::fs::write(&document, "mine").unwrap();
+    link_dir(outside.path(), &private.join("Documents"));
+
+    let removal = tokio::spawn({
+        let engine = Arc::clone(&engine);
+        async move { engine.instances.remove("local:a").await }
+    });
+    gate.entered.notified().await;
+    assert!(folder.exists());
+    gate.released.notify_one();
+    removal.await.unwrap().unwrap();
+    assert!(!folder.exists());
+    assert!(!private.exists());
+    assert!(!run.exists());
+    assert_eq!(std::fs::read_to_string(document).unwrap(), "mine");
+}
+
+#[tokio::test]
+async fn a_server_is_listed_until_its_files_are_gone() {
+    let dir = tempfile::tempdir().unwrap();
+    let engine = engine(dir.path().to_path_buf()).await;
+    add_server(&engine, "a", "A", 25565).await;
+    let folder = engine.directories.instances_dir().join("A");
+    // A file in the folder's place cannot be removed as one.
+    std::fs::write(&folder, "").unwrap();
+    let listed = async || {
+        instance_rows::get_instance_by_id("a", &engine.pool)
+            .await
+            .unwrap()
+            .is_some()
+    };
+
+    engine.instances.remove("a").await.unwrap_err();
+    assert!(listed().await);
+
+    std::fs::remove_file(&folder).unwrap();
+    engine.instances.remove("a").await.unwrap();
+    assert!(!listed().await);
+}

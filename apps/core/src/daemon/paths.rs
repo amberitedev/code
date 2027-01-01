@@ -5,7 +5,8 @@
 //! write.
 //!
 //! The data folder itself is owned by `amberite-core` and only listable by others. Besides the
-//! folders it holds `config.toml` and, on Linux and macOS, `core.sock`, the local socket.
+//! folders it holds `config.toml` and, on Linux and macOS, `core.sock`, the local socket, and on
+//! Linux `bwrap` (see `daemon::sandbox`).
 
 use std::path::{Path, PathBuf};
 
@@ -28,7 +29,7 @@ pub struct Folder {
 
 /// Every top-level folder. `runs/` and `servers/` hold one folder per server, which inherits the
 /// access of its parent.
-pub const FOLDERS: [Folder; 9] = [
+pub const FOLDERS: [Folder; 10] = [
     Folder {
         name: "db",
         servers: ServersAccess::None,
@@ -73,6 +74,11 @@ pub const FOLDERS: [Folder; 9] = [
         name: "meta",
         servers: ServersAccess::ReadOnly,
         holds: "the engine's game files: server jars, libraries, loaders, Java runtimes",
+    },
+    Folder {
+        name: "sandbox",
+        servers: ServersAccess::None,
+        holds: "Windows, per sandbox: its home and temporary files",
     },
 ];
 
@@ -221,6 +227,16 @@ impl Paths {
     pub fn meta(&self) -> PathBuf {
         self.root.join("meta")
     }
+
+    /// What one sandbox keeps outside the folders it is given. See `daemon::sandbox`.
+    pub fn sandbox(&self, label: &str) -> PathBuf {
+        self.root.join("sandbox").join(label)
+    }
+
+    /// The Bubblewrap this Core brings. An AppArmor profile names this path.
+    pub fn bubblewrap(&self) -> PathBuf {
+        self.root.join("bwrap")
+    }
 }
 
 #[cfg(test)]
@@ -251,6 +267,7 @@ mod tests {
             paths.engine(),
             paths.server("a"),
             paths.meta(),
+            paths.sandbox("a"),
         ];
         for path in used {
             let top = path.strip_prefix("data").unwrap().components().next();

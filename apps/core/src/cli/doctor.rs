@@ -26,7 +26,7 @@ use crate::{
         config::{self, Config},
         install::{self, admin_step, as_admin},
         paths::Paths,
-        service,
+        sandbox, service,
     },
     network::firewall,
 };
@@ -35,8 +35,9 @@ use crate::{
 const DEFAULT_PORT: u16 = 16662;
 /// The checks Core answers, for naming them when it does not.
 /// In the order their groups are shown.
-const CORE_CHECKS: [&str; 6] =
-    ["java", "version", "pairing", "backend", "router", "ports"];
+const CORE_CHECKS: [&str; 7] = [
+    "java", "sandbox", "version", "pairing", "backend", "router", "ports",
+];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -92,11 +93,12 @@ impl Silent {
     }
 }
 
-/// Something `--fix` can do. Both take an admin.
+/// Something `--fix` can do. All take an admin.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Repair {
     StartService,
     OpenFirewall(u16),
+    AllowSandbox,
 }
 
 impl Repair {
@@ -106,6 +108,9 @@ impl Repair {
             Self::OpenFirewall(port) => format!(
                 "Let Amberite Core's ports through this computer's firewall (TCP and UDP {port}, and the server ports)"
             ),
+            Self::AllowSandbox => {
+                "Let Amberite Core run servers in a sandbox".into()
+            }
         }
     }
 }
@@ -483,6 +488,7 @@ async fn examine(ui: &Ui, client: &Client, admin: bool) -> Found {
             port,
             admin,
             crate::daemon::dev::active(),
+            sandbox::needs_permission(&Paths::new(&folder)),
         ),
         port,
         installed,
@@ -499,6 +505,8 @@ fn checks(
     admin: bool,
     // In the dev shell, where the dev runner stands in for the service: see `daemon::dev`.
     dev: bool,
+    // The system wants an admin to let our sandbox work, and no one has: see `daemon::sandbox`.
+    sandbox_forbidden: bool,
 ) -> Vec<Check> {
     // Named for what it does, so `fix: Open it with` reads as one thing in plain output.
     let fix_with = |verb: &str| {
@@ -584,14 +592,14 @@ fn checks(
             "service",
             CheckState::Warn,
             "Amberite Core runs by hand, not as a service, so it stops when its terminal closes".into(),
-            vec![set_up],
+            vec![set_up.clone()],
             None,
         ),
         (Err(_), service::State::NotRegistered) => own(
             "service",
             CheckState::Fail,
             "Amberite Core is not set up on this computer yet".into(),
-            vec![set_up],
+            vec![set_up.clone()],
             None,
         ),
         (Err(_), service::State::Stopped) => own(
@@ -708,6 +716,31 @@ fn checks(
             }));
         }
     }
+    // Core, which tries it, is right when it says that it works. It does not answer root, who can
+    // repair it.
+    let sandbox = checks.iter_mut().find(|check| {
+        check.check.name == "sandbox" && check.check.state != CheckState::Ok
+    });
+    if let Some(sandbox) = sandbox
+        && sandbox_forbidden
+    {
+        if !never_set_up {
+            *sandbox = own(
+                "sandbox",
+                CheckState::Warn,
+                sandbox::FORBIDDEN.into(),
+                vec![fix_with("Allow")],
+                Some(Repair::AllowSandbox),
+            );
+            sandbox.check.details = vec![CheckDetail {
+                label: "A sandbox".into(),
+                value: sandbox::MEANING.into(),
+            }];
+        } else if sandbox.check.state == CheckState::Warn {
+            // Setup is what allows it.
+            sandbox.check.fix = vec![set_up];
+        }
+    }
     // Stable, so a group keeps the order its checks came in.
     checks.sort_by_key(|check| {
         Group::ALL.iter().position(|group| *group == check.group)
@@ -775,6 +808,14 @@ async fn apply(
             Repair::OpenFirewall(port) => firewall::open(port)
                 .map(|_| ())
                 .map_err(|error| format!("{error:#}")),
+            Repair::AllowSandbox => {
+                install::refuse_data_dir_override("doctor fix")
+                    .and_then(|()| {
+                        sandbox::allow(&Paths::new(config::data_dir()))
+                    })
+                    .map(|_| ())
+                    .map_err(|error| format!("{error:#}"))
+            }
         };
         match &result {
             Ok(()) => spinner.done(format!("Fixed {name}")),
@@ -834,8 +875,12 @@ fn show(ui: &Ui, checks: &[Check]) {
 
 /// The checks a Core that did not answer left out, and why, in one line for all of them.
 fn unanswered(checks: &[Check]) -> Option<String> {
-    let why = &checks.iter().find(|check| check.unanswered)?.check.summary;
-    Some(format!("Skipped: {}. {why}.", CORE_CHECKS.join(", ")))
+    let unanswered = || checks.iter().filter(|check| check.unanswered);
+    let why = &unanswered().next()?.check.summary;
+    let names: Vec<&str> = unanswered()
+        .map(|check| check.check.name.as_str())
+        .collect();
+    Some(format!("Skipped: {}. {why}.", names.join(", ")))
 }
 
 /// The summary as plain lines, each check once: what is wrong, then the rest by group.
@@ -1167,6 +1212,7 @@ mod tests {
             16662,
             true,
             false,
+            false,
         );
         assert_eq!(
             repairs(&checks),
@@ -1206,6 +1252,7 @@ mod tests {
                 16662,
                 true,
                 false,
+                false,
             )
         };
         let automatic = plain(&with(true));
@@ -1239,6 +1286,7 @@ mod tests {
             16662,
             false,
             false,
+            false,
         );
         assert_eq!(
             repairs(&checks),
@@ -1251,7 +1299,7 @@ mod tests {
         assert_eq!(skipped, CORE_CHECKS.len());
         assert!(plain(&checks).ends_with(
             "ok   disk: plenty\n\
-             Skipped: java, version, pairing, backend, router, ports. They need Amberite Core running."
+             Skipped: java, sandbox, version, pairing, backend, router, ports. They need Amberite Core running."
         ));
     }
 
@@ -1270,6 +1318,7 @@ mod tests {
             16662,
             true,
             false,
+            false,
         );
         assert_eq!(checks[0].check.state, CheckState::Ok);
         assert_eq!(
@@ -1283,6 +1332,34 @@ mod tests {
         );
     }
 
+    /// Core says that it does not work, and root, whom Core does not answer, can repair it. When
+    /// Core says that it works, it does.
+    #[test]
+    fn a_sandbox_the_system_forbids_is_one_warning_that_fix_repairs() {
+        let said = |state| Ok(core(vec![check("sandbox", state, "said")]));
+        let repair = [("sandbox".to_owned(), Repair::AllowSandbox)];
+        for (core, expected) in [
+            (said(CheckState::Warn), repair.as_slice()),
+            (Err(Silent::Root), repair.as_slice()),
+            (said(CheckState::Ok), [].as_slice()),
+        ] {
+            let checks = checks(
+                service::State::Running,
+                core,
+                firewall::Rules::Open,
+                disk(),
+                16662,
+                true,
+                false,
+                true,
+            );
+            assert_eq!(repairs(&checks), expected);
+            assert_eq!(plain(&checks).matches("sandbox:").count(), 1);
+            let skipped = unanswered(&checks).unwrap_or_default();
+            assert!(!skipped.contains("sandbox"), "{skipped}");
+        }
+    }
+
     /// Another user than the one who set Core up is told so, not that Core has an error.
     #[test]
     fn a_user_core_does_not_answer_is_told_to_use_the_one_it_does() {
@@ -1292,6 +1369,7 @@ mod tests {
             firewall::Rules::Open,
             disk(),
             16662,
+            false,
             false,
             false,
         );
@@ -1313,6 +1391,7 @@ mod tests {
                 16662,
                 false,
                 false,
+                false,
             )
         };
         let line = |checks: &[Check], fix| tally(checks, fix, false).line;
@@ -1329,7 +1408,7 @@ mod tests {
         let root = healthy(Err(Silent::Root), firewall::Rules::Open);
         assert_eq!(
             line(&root, false),
-            "3 ok, 6 skipped. Check the rest, without sudo, with: core-cli doctor"
+            "3 ok, 7 skipped. Check the rest, without sudo, with: core-cli doctor"
         );
         // A firewall nobody could read is not fine either.
         let unread = healthy(
@@ -1376,6 +1455,7 @@ mod tests {
             disk(),
             16662,
             true,
+            false,
             false,
         );
         assert_eq!(checks[0].check.state, CheckState::Warn);

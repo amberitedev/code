@@ -46,7 +46,7 @@ export const LibraryMessage = UiSchema.TaggedEnum({
 	RefreshedJumpServer: { instanceId: Schema.String, address: Schema.String },
 	MeasuredJumpIn: { columns: Schema.Number },
 	ResizedJumpIn: { count: Schema.Number },
-	ClickedStop: { instanceId: Schema.String },
+	ClickedStop: { instanceId: Schema.String, force: Schema.Boolean },
 	UsedFolder: { instanceId: Schema.String, use: Schema.Literals(['open', 'copy']) },
 	ClickedDuplicate: { instanceId: Schema.String },
 	ClosedDuplicate: {},

@@ -46,7 +46,8 @@ use tracing::{info, warn};
 use uuid::Uuid;
 
 use copal_files::{Folder, TxError, TxFileSystem, archive};
-use engine::{disk_room::LIMITS, server_files, util::io::sync_dir};
+use engine::disk_room::LIMITS;
+use instances::{io::sync_dir, server_files};
 use rsfx::{PlatformError, SystemErrorTag};
 
 use crate::{

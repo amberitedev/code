@@ -1,17 +1,12 @@
 import type { ContentGroup, ContentRow, Instance, WorkflowRun } from '@amberite/contracts/engine'
-import type { Organization, Project, TeamMember, Version } from '@amberite/contracts/modrinth'
+import type { Version } from '@amberite/contracts/modrinth'
 import { ContentGroups } from '@amberite/client-runtime/queries/content/ContentGroups'
 import {
 	InstanceContent,
 	InstanceInfo,
 	LinkedModpack,
 } from '@amberite/client-runtime/queries/content/InstanceContent'
-import {
-	GetOrganization,
-	GetProject,
-	GetTeamMembers,
-	GetVersion,
-} from '@amberite/client-runtime/queries/modrinth'
+import { GetVersion } from '@amberite/client-runtime/queries/modrinth'
 import { WatchClientSettings } from '@amberite/client-runtime/queries/desktop'
 import { Workflows } from '@amberite/client-runtime/queries/workflows'
 import { Where } from '@amberite/client-runtime/instances'
@@ -72,8 +67,6 @@ import {
 	dependentsOf,
 	heldFile,
 	isOn,
-	type Names,
-	projectIds,
 	toEntry,
 	versionIds,
 } from '../content.ts'
@@ -108,19 +101,6 @@ const loaded = <A>(lookups: Lookups<A>) =>
 			AsyncResult.isSuccess(result) ? [[args.id, result.value] as const] : [],
 		),
 	)
-
-/** The Modrinth lookups the list has finished. */
-const namesOf = (queries: {
-	readonly projects: Lookups<Project>
-	readonly versions: Lookups<Version>
-	readonly teams: Lookups<ReadonlyArray<TeamMember>>
-	readonly organizations: Lookups<Organization | null>
-}): Names => ({
-	projects: loaded(queries.projects),
-	versions: loaded(queries.versions),
-	teams: loaded(queries.teams),
-	organizations: loaded(queries.organizations),
-})
 
 /** An install is changing the instance, so the engine refuses any other change. */
 const isInstalling = (
@@ -293,7 +273,8 @@ interface Shown {
 		readonly sides?: boolean | undefined
 	}
 	readonly model: typeof ContentListModel.Type
-	readonly queries: Parameters<typeof namesOf>[0] & {
+	readonly queries: {
+		readonly versions: Lookups<Version>
 		readonly instance: AsyncResult.AsyncResult<Instance, unknown>
 		readonly content: AsyncResult.AsyncResult<ReadonlyArray<ContentRow>, unknown>
 		readonly groups: AsyncResult.AsyncResult<ReadonlyArray<ContentGroup>, unknown>
@@ -311,19 +292,18 @@ const neededBy = (shown: Shown, paths: ReadonlyArray<string>) => {
 	return dependentsOf(
 		entries.filter(({ row }) => paths.includes(row.path)),
 		entries.filter(({ row }) => !paths.includes(row.path)),
-		namesOf(shown.queries).versions,
+		loaded(shown.queries.versions),
 	).map(({ entry, needs }) => ({ path: entry.row.path, needs: needs.map(({ row }) => row.path) }))
 }
 
 /** What the list shows now, for the view and for what a message acts on. */
 const shownOf = ({ props, model, queries }: Shown) => {
 	const instance = valueOf(queries.instance, null)
-	const names = namesOf(queries)
 	const changeable = {
 		member: instance?.sharedInstance?.role === 'member',
 		locked: instance?.contentLocked === true,
 	}
-	const entries = valueOf(queries.content, []).map((row) => toEntry(row, names, changeable))
+	const entries = valueOf(queries.content, []).map((row) => toEntry(row, changeable))
 	const view = model.view ?? valueOf(queries.view, defaultContentView)
 	const list = layOut({
 		where: props.where,
@@ -498,45 +478,12 @@ export const ContentListNoDeps = Html.component({
 			query: KeptContentView,
 			args: ({ props }) => ({ where: props.where, instanceId: props.instanceId }),
 		},
-		projects: {
-			queryMany: GetProject,
-			args: ({ queries }) =>
-				AsyncResult.isSuccess(queries.content)
-					? projectIds(queries.content.value).map((id) => ({ id }))
-					: [],
-		},
 		versions: {
 			queryMany: GetVersion,
 			args: ({ queries }) =>
 				AsyncResult.isSuccess(queries.content)
 					? versionIds(queries.content.value).map((id) => ({ id }))
 					: [],
-		},
-		teams: {
-			queryMany: GetTeamMembers,
-			args: ({ queries }) =>
-				[
-					...new Set(
-						queries.projects.flatMap(({ result }) =>
-							AsyncResult.isSuccess(result) && !result.value.organization
-								? [result.value.team]
-								: [],
-						),
-					),
-				].map((id) => ({ id })),
-		},
-		organizations: {
-			queryMany: GetOrganization,
-			args: ({ queries }) =>
-				[
-					...new Set(
-						queries.projects.flatMap(({ result }) =>
-							AsyncResult.isSuccess(result) && result.value.organization
-								? [result.value.organization]
-								: [],
-						),
-					),
-				].map((id) => ({ id })),
 		},
 	},
 	// Leaving ends a running change, so nothing would tell this page that it finished.
@@ -1427,10 +1374,7 @@ export const ContentList = ContentListNoDeps.pipe(
 			LinkedModpack.layer,
 			ContentGroups.layer,
 			KeptContentView.layer,
-			GetProject.layer,
 			GetVersion.layer,
-			GetTeamMembers.layer,
-			GetOrganization.layer,
 			ChangeContent.layer,
 			ChangeContentGroups.layer,
 			CheckFiles.layer,

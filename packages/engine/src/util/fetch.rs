@@ -1,13 +1,15 @@
 //! Functions for fetching information from the Internet
-use super::io::{self, IOError, IoSemaphore};
 use crate::feeds::LoadingBarId;
 use crate::feeds::emit_loading;
 use crate::state::Sessions;
-use crate::state::content_store::{ContentStore, GetFileResult, StoreError};
-use crate::util::content_hash::{
-    ContentHasher, sha1_async, sha1_file_async, temporary_file,
-};
 use crate::{ErrorKind, LabrinthError};
+use ::instances::{
+    content_hash::{
+        ContentHasher, sha1_async, sha1_file_async, temporary_file,
+    },
+    content_store::{ContentStore, GetFileResult, StoreError},
+    io::{self, IOError, IoSemaphore},
+};
 use anyhow::{Context, bail};
 use bytes::Bytes;
 use chrono::{DateTime, TimeDelta, Utc};
@@ -390,7 +392,7 @@ pub struct DownloadedFile {
 #[derive(Clone, Debug)]
 enum DownloadedFilePath {
     Temporary(Arc<tempfile::TempPath>),
-    Stored(crate::state::content_store::StoredFileHandle),
+    Stored(::instances::content_store::StoredFileHandle),
 }
 
 impl DownloadedFile {
@@ -402,7 +404,7 @@ impl DownloadedFile {
     }
 
     pub(crate) fn from_stored_file(
-        stored_file: crate::state::content_store::StoredFileHandle,
+        stored_file: ::instances::content_store::StoredFileHandle,
         reused: bool,
     ) -> Self {
         Self {
@@ -432,7 +434,7 @@ impl DownloadedFile {
     pub async fn store_file(
         &self,
         content_store: &ContentStore,
-    ) -> crate::Result<crate::state::content_store::StoredFileHandle> {
+    ) -> crate::Result<::instances::content_store::StoredFileHandle> {
         match &self.path {
             DownloadedFilePath::Stored(stored_file) => Ok(stored_file.clone()),
             DownloadedFilePath::Temporary(_) => {
@@ -457,7 +459,7 @@ impl DownloadedFile {
                 .map(|file| file.into_temp_path())
         })
         .await??;
-        crate::state::content_store::writable_copy(self.path(), &temporary)
+        ::instances::content_store::writable_copy(self.path(), &temporary)
             .await?;
         // On this task: after a cancel another thread would still do it, while the undo runs.
         io::place(temporary, path).await?;

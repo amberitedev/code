@@ -47,7 +47,7 @@ import {
 	UseInstanceFolder,
 } from '../commands.ts'
 import { RecentIcons, SaveEditedIcon } from '../icons.ts'
-import { byRecentlyPlayed, isInstalling, isPlaying } from '../instance.ts'
+import { byRecentlyPlayed, isInstalling } from '../instance.ts'
 import { messages as actionMessages } from '../libraryText.ts'
 import { DeleteInstanceModal } from './DeleteInstanceModal.ts'
 import { DuplicateInstanceModal } from './DuplicateInstanceModal.ts'
@@ -56,6 +56,7 @@ import { folderOption, iconOptions } from './instanceMenu.ts'
 import { InstanceSettingsModal } from './InstanceSettingsModal.ts'
 import { LaunchErrorModal } from './LaunchErrorModal.ts'
 import { MinecraftRequiredModal } from './MinecraftRequiredModal.ts'
+import { stopOf } from '../stop.ts'
 
 const messages = defineMessages({
 	title: { id: 'app.quick-instance-switcher.title', defaultMessage: 'Recent instances' },
@@ -155,7 +156,7 @@ const Message = UiSchema.TaggedEnum({
 	ClearedOverdrag: {},
 	ToggledMenu: { instanceId: Schema.String, open: Schema.Boolean },
 	ClickedPlay: { instanceId: Schema.String },
-	ClickedStop: { instanceId: Schema.String },
+	ClickedStop: { instanceId: Schema.String, force: Schema.Boolean },
 	ClickedFolder: { instanceId: Schema.String, use: Schema.Literals(['open', 'copy']) },
 	HeldShift: { held: Schema.Boolean },
 	ToggledIconMenu: { open: Schema.Boolean },
@@ -367,7 +368,7 @@ export const QuickInstancesNoDeps = Html.component({
 				)
 			case 'ClickedStop':
 				return $.evolve({ menu: null }).run(
-					StopInstance.make({ instanceId: message.instanceId }).pipe(failed),
+					StopInstance.make({ instanceId: message.instanceId, force: message.force }).pipe(failed),
 				)
 			case 'HeldShift':
 				return $.evolve({ shift: message.held })
@@ -524,7 +525,9 @@ export const QuickInstancesNoDeps = Html.component({
 							.attr('aria-label', intl.formatMessage(messages.title))
 							.children(
 								recent.slice(0, shown).map((instance) => {
-									const playing = isPlaying(running, instance.id)
+									const stop = stopOf(intl, running, instance.id, (force) =>
+										Message.ClickedStop({ instanceId: instance.id, force }),
+									)
 									const installed = instance.installStage === 'installed'
 									const menu = ActionMenu(h, {
 										key: instance.id,
@@ -533,14 +536,8 @@ export const QuickInstancesNoDeps = Html.component({
 										open: model.menu === instance.id,
 										onOpenChange: (open) => Message.ToggledMenu({ instanceId: instance.id, open }),
 										options: [
-											playing
-												? {
-														id: 'stop',
-														label: intl.formatMessage(commonMessages.stopButton),
-														icon: StopCircleIcon,
-														danger: true,
-														onPick: Message.ClickedStop({ instanceId: instance.id }),
-													}
+											stop
+												? { ...stop, id: 'stop', icon: StopCircleIcon, danger: true }
 												: !instance.launchBlocked
 													? {
 															id: 'play',
@@ -555,7 +552,7 @@ export const QuickInstancesNoDeps = Html.component({
 												...folderOption(intl, model.shift, (use) =>
 													Message.ClickedFolder({ instanceId: instance.id, use }),
 												),
-												divided: playing || !instance.launchBlocked,
+												divided: stop !== undefined || !instance.launchBlocked,
 											},
 											{
 												id: 'edit-icon',

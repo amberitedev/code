@@ -1,6 +1,7 @@
 use crate::ErrorKind;
-use crate::state::{ContentProblem, ContentSourceKind, Engine, ProjectType};
+use crate::state::Engine;
 use crate::util::fetch;
+use ::instances::{ContentProblem, ContentSourceKind, ProjectType};
 use anyhow::bail;
 use std::path::Path;
 use std::sync::Arc;
@@ -34,7 +35,7 @@ pub async fn update_project(
         .content_changed(state, instance_id, &[project_path, &path])
         .await;
     if !skip_send_event.unwrap_or(false) {
-        crate::changes::instance(&state.pool, instance_id);
+        ::instances::changes::instance(&state.pool, instance_id);
     }
 
     Ok(path)
@@ -56,14 +57,14 @@ pub async fn add_project_from_version(
             version_id,
             reason,
             dependent_on_version_id,
-            crate::state::ContentSourceKind::Local,
+            ::instances::ContentSourceKind::Local,
         )
         .await?;
     state
         .hooks()
         .content_installed(state, instance_id, &project_path)
         .await;
-    crate::changes::instance(&state.pool, instance_id);
+    ::instances::changes::instance(&state.pool, instance_id);
 
     Ok(project_path)
 }
@@ -132,7 +133,7 @@ pub async fn install_content_plan(
         Ok::<(), crate::Error>(())
     }
     .await;
-    crate::changes::content(state.pool(), instance_id);
+    ::instances::changes::content(state.pool(), instance_id);
     result
 }
 
@@ -161,7 +162,7 @@ pub async fn switch_project_version_with_dependencies(
         .hooks()
         .content_changed(state, instance_id, &[project_path, &path])
         .await;
-    crate::changes::instance(&state.pool, &metadata.instance.id);
+    ::instances::changes::instance(&state.pool, &metadata.instance.id);
 
     Ok(path)
 }
@@ -182,7 +183,7 @@ pub async fn add_project_from_path(
         .hooks()
         .content_installed(state, instance_id, &project_path)
         .await;
-    crate::changes::instance(&state.pool, instance_id);
+    ::instances::changes::instance(&state.pool, instance_id);
 
     Ok(project_path)
 }
@@ -215,7 +216,7 @@ pub async fn toggle_disable_project(
         .hooks()
         .content_changed(state, instance_id, &[project])
         .await;
-    crate::changes::instance(&state.pool, instance_id);
+    ::instances::changes::instance(&state.pool, instance_id);
 
     Ok(res)
 }
@@ -236,7 +237,7 @@ pub async fn remove_project(
         .hooks()
         .content_changed(state, instance_id, &[project])
         .await;
-    crate::changes::instance(&state.pool, instance_id);
+    ::instances::changes::instance(&state.pool, instance_id);
 
     Ok(())
 }
@@ -254,7 +255,7 @@ pub async fn set_project_locked(
         .content_files
         .set_project_locked(instance_id, project, locked)
         .await?;
-    crate::changes::instance(&state.pool, instance_id);
+    ::instances::changes::instance(&state.pool, instance_id);
 
     Ok(())
 }
@@ -264,12 +265,10 @@ async fn ensure_shared_instance_can_modify_project(
     project_path: &str,
     state: &Engine,
 ) -> crate::Result<()> {
-    let metadata = crate::state::instances::commands::get_instance_metadata(
-        instance_id,
-        &state.pool,
-    )
-    .await?
-    .ok_or(ErrorKind::InputError("unknown instance".to_string()))?;
+    let metadata =
+        ::instances::commands::get_instance_metadata(instance_id, &state.pool)
+            .await?
+            .ok_or(ErrorKind::InputError("unknown instance".to_string()))?;
     ensure_metadata_content_unlocked(&metadata)?;
     if !metadata
         .shared_instance
@@ -309,17 +308,15 @@ async fn ensure_instance_content_unlocked(
     instance_id: &str,
     state: &Engine,
 ) -> crate::Result<()> {
-    let metadata = crate::state::instances::commands::get_instance_metadata(
-        instance_id,
-        &state.pool,
-    )
-    .await?
-    .ok_or(ErrorKind::InputError("unknown instance".to_string()))?;
+    let metadata =
+        ::instances::commands::get_instance_metadata(instance_id, &state.pool)
+            .await?
+            .ok_or(ErrorKind::InputError("unknown instance".to_string()))?;
     ensure_metadata_content_unlocked(&metadata)
 }
 
 pub fn ensure_metadata_content_unlocked(
-    metadata: &crate::state::InstanceMetadata,
+    metadata: &::instances::InstanceMetadata,
 ) -> crate::Result<()> {
     if metadata.content_locked {
         bail!(ContentProblem::Quarantined);

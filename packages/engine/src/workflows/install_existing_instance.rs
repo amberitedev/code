@@ -13,8 +13,8 @@ use crate::install::{
     InstallPhaseDetails as Details, InstallPhaseId as Phase,
     InstallProgressReporter,
 };
-use crate::state::InstanceInstallStage;
 use crate::{Engine, ErrorKind};
+use ::instances::InstanceInstallStage;
 
 rsfx::import!({
     InstallExistingInstance, InstallFailed, WorkflowName, WorkflowRun, WorkflowStatus
@@ -73,7 +73,7 @@ async fn stage(
     engine: &Engine,
     instance_id: &str,
 ) -> crate::Result<InstanceInstallStage> {
-    let instance = crate::state::get_instance(instance_id, &engine.pool)
+    let instance = ::instances::get_instance(instance_id, &engine.pool)
         .await?
         .ok_or(ErrorKind::InputError("unknown instance".to_string()))?;
     if instance.content_locked {
@@ -100,13 +100,12 @@ async fn install(
                 return step.run().await;
             }
             progress.update(Phase::DownloadingMinecraft, None, Details::Empty);
-            let context =
-                crate::state::instances::commands::get_instance_launch_context(
-                    id,
-                    &engine.pool,
-                )
-                .await?
-                .ok_or(ErrorKind::InputError("unknown instance".to_string()))?;
+            let context = ::instances::commands::get_instance_launch_context(
+                id,
+                &engine.pool,
+            )
+            .await?
+            .ok_or(ErrorKind::InputError("unknown instance".to_string()))?;
             engine
                 .games
                 .install(
@@ -125,13 +124,13 @@ async fn restore(
     stage: InstanceInstallStage,
 ) {
     super::cleanup("put back the instance's install stage", || async {
-        crate::state::instances::commands::set_instance_install_stage(
+        ::instances::commands::set_instance_install_stage(
             &instance_id,
             stage,
             &engine.pool,
         )
         .await?;
-        crate::changes::instance(&engine.pool, &instance_id);
+        ::instances::changes::instance(&engine.pool, &instance_id);
         Ok(())
     })
     .await;

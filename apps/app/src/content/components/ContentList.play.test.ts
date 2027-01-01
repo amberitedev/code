@@ -10,16 +10,11 @@ import {
 	LinkedModpack,
 	LinkedModpackContent,
 } from '@amberite/client-runtime/queries/content/InstanceContent'
-import {
-	GetOrganization,
-	GetProject,
-	GetTeamMembers,
-	GetVersion,
-} from '@amberite/client-runtime/queries/modrinth'
+import { GetVersion } from '@amberite/client-runtime/queries/modrinth'
 import { WatchClientSettings } from '@amberite/client-runtime/queries/desktop'
 import { Workflows } from '@amberite/client-runtime/queries/workflows'
 import { type ContentGroup, type ContentRow, InstanceNotFound } from '@amberite/contracts/engine'
-import type { Project, Version } from '@amberite/contracts/modrinth'
+import type { Version } from '@amberite/contracts/modrinth'
 import { ProvideI18n } from '@amberite/ui/providers/i18n'
 import { ProvideNotifications } from '@amberite/ui/providers/notifications'
 import { it } from '@effect/vitest'
@@ -76,27 +71,20 @@ const file = (name: string, row: Partial<ContentRow> = {}): ContentRow => ({
 	...row,
 })
 
-const project = (id: string): Project => ({
-	id,
-	projectType: 'mod',
-	team: 'team',
-	title: id,
-	description: '',
-	body: '',
-	status: 'approved',
-	clientSide: 'required',
-	serverSide: 'required',
-	categories: [],
-	additionalCategories: [],
-	loaders: ['fabric'],
-	gameVersions: ['1.21.1'],
-	versions: [],
-	downloads: 0,
-	followers: 0,
-	license: { id: 'MIT', name: 'MIT' },
-	gallery: [],
-	published: DateTime.makeUnsafe(0),
-	updated: DateTime.makeUnsafe(0),
+/** What the engine saved of a project. */
+const saved = (title: string): NonNullable<ContentRow['saved']> => ({
+	project: {
+		id: title,
+		slug: null,
+		title,
+		icon_url: null,
+		license: { id: 'MIT', name: 'MIT' },
+		categories: [],
+		additional_categories: [],
+	},
+	version: null,
+	environment: 'client_and_server',
+	owner: null,
 })
 
 /** A version of Lithium, which needs Sodium. */
@@ -147,10 +135,7 @@ const makeHost = (
 					Effect.succeed({ ...defaultContentView, groupBy: { mod: groupBy } }),
 				),
 				SaveContentView.toLayer(() => Effect.void),
-				GetProject.toLayer(({ id }) => Effect.succeed(project(id))),
 				GetVersion.toLayer(({ id }) => Effect.succeed(version(id))),
-				GetTeamMembers.toLayer(() => Effect.never),
-				GetOrganization.toLayer(() => Effect.never),
 				ShowTab.toLayer(() => Effect.void),
 				ChangeContent.layer,
 				SetSides.toLayer(() => Effect.never),
@@ -255,8 +240,12 @@ it.effect('shows every mod Modrinth knows, and warns before one another needs is
 		const play = yield* HtmlPlay.make(
 			makeHost(
 				[
-					file('sodium.jar', { project_id: 'Sodium' }),
-					file('lithium.jar', { project_id: 'Lithium', version_id: '1.0.0' }),
+					file('sodium.jar', { project_id: 'Sodium', saved: saved('Sodium') }),
+					file('lithium.jar', {
+						project_id: 'Lithium',
+						version_id: '1.0.0',
+						saved: saved('Lithium'),
+					}),
 				],
 				'none',
 			),

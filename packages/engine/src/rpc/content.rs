@@ -32,12 +32,14 @@ use super::shared::{
     cause, die, fail, from_wire, to_engine_project_type, to_wire,
 };
 use super::{EngineRpcs, Handlers, inside_instance, streams, unary};
-use crate::instances::content_groups::ContentGroupError;
 use crate::modrinth_content::no_preferences;
 use crate::saved::Freshness;
 use crate::{
     Engine, ErrorKind, content_problem, disk_errors, error_kinds, instance,
-    state::{self, ContentItem, ContentProblem, InstanceLink},
+};
+use ::instances::{
+    ContentItem, ContentProblem, InstanceLink,
+    content_groups::ContentGroupError,
 };
 
 import!({
@@ -222,7 +224,7 @@ impl Handlers {
         self.on_host(&call).await?;
         let targets = targets
             .into_iter()
-            .map(|target| state::InstanceInstallTarget {
+            .map(|target| ::instances::InstanceInstallTarget {
                 game_version: target.game_version,
                 loader: target.loader,
             })
@@ -544,7 +546,7 @@ impl Handlers {
         call: RpcContext,
     ) -> Result<(), Failure<UnlinkModpackError>> {
         self.on_existing_instance(&call, &instance_id).await?;
-        let edit = state::EditInstance {
+        let edit = ::instances::EditInstance {
             link: Some(InstanceLink::Unmanaged),
             ..Default::default()
         };
@@ -675,7 +677,7 @@ impl Handlers {
                     Ok(None) => Err(fail(InstanceNotFound {
                         instance_id: instance_id.clone(),
                     })),
-                    Err(error) => Err(other(&error)),
+                    Err(error) => Err(other(&error.into())),
                 },
             ))
         })
@@ -937,10 +939,10 @@ fn without_host_paths(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::instances::content::ContentError;
-    use crate::state::ContentProblem as P;
-    use crate::state::content_store::StoreError;
-    use crate::util::io::IOError;
+    use ::instances::{
+        ContentProblem as P, content::ContentError, content_store::StoreError,
+        io::IOError,
+    };
 
     /// The tag of the typed error a call failed with; none for a defect.
     fn tagged<E: serde::Serialize>(failure: Failure<E>) -> Option<String> {

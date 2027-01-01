@@ -350,7 +350,7 @@ pub(super) async fn share_icon(
             config: config.clone(),
         }),
         (None, Some(icon_path)) => {
-            let image = crate::util::io::read(icon_path).await?;
+            let image = ::instances::io::read(icon_path).await?;
             if image.len() > MAX_ICON_BYTES {
                 tracing::warn!(icon_path, "The icon is too big to share");
                 return Ok(None);

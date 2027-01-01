@@ -5,7 +5,7 @@ use std::collections::{HashMap, HashSet};
 
 use anyhow::bail;
 use engine::ErrorKind;
-use engine::data::EditInstance;
+use instances::EditInstance;
 use sqlx::SqlitePool;
 use uuid::Uuid;
 

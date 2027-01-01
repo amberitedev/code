@@ -182,15 +182,23 @@ async fn place(
 ) -> Result<(), DownloadError> {
     let to = path.to_owned();
     blocking(path, move || match existing {
-        Existing::Replace => file.persist(to).map_err(|error| error.error),
+        Existing::Replace => replace(file, &to),
         Existing::Keep => match file.persist_noclobber(&to) {
             Ok(()) => Ok(()),
             Err(_) if to.try_exists()? => Ok(()),
             // Some drives have no rename that keeps a file.
-            Err(error) => error.path.persist(to).map_err(|error| error.error),
+            Err(error) => replace(error.path, &to),
         },
     })
     .await
+}
+
+/// Renames `file` over `to`. Not with `persist`, which Windows refuses while anyone reads `to`.
+fn replace(file: TempPath, to: &Path) -> io::Result<()> {
+    let file = file.keep().map_err(|error| error.error)?;
+    std::fs::rename(&file, to).inspect_err(|_| {
+        let _ = std::fs::remove_file(&file);
+    })
 }
 
 /// Runs `work`, which reads or writes `path`, away from the async threads.
@@ -202,4 +210,27 @@ pub(crate) async fn blocking<T: Send + 'static>(
         .await
         .map_err(|_| DownloadError::Stopped)?
         .map_err(|error| DownloadError::disk(path, error))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io::Read;
+
+    use super::*;
+
+    #[tokio::test]
+    async fn a_file_is_replaced_while_it_is_read() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("1.21.1.json");
+        save(b"old".to_vec(), &path).await.unwrap();
+        let mut reader = std::fs::File::open(&path).unwrap();
+
+        save(b"new".to_vec(), &path).await.unwrap();
+
+        let mut read = String::new();
+        reader.read_to_string(&mut read).unwrap();
+        assert_eq!(read, "old");
+        assert_eq!(std::fs::read(&path).unwrap(), b"new");
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+    }
 }

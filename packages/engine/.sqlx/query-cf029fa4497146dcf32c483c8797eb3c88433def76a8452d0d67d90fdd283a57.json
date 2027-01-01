@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE running_games SET launched = TRUE WHERE instance_id = ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": []
+  },
+  "hash": "cf029fa4497146dcf32c483c8797eb3c88433def76a8452d0d67d90fdd283a57"
+}
