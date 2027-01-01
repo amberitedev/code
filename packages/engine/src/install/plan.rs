@@ -19,6 +19,9 @@ pub(crate) struct Wanted {
     pub files: BTreeMap<String, WantedFile>,
     /// Who brings them. What a pack placed before goes when `files` does not name it.
     pub by: ContentSourceKind,
+    /// They are the pack of a share: the share's own file stays over one of them, and none of them
+    /// decides how the server runs.
+    pub shared: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -279,16 +282,24 @@ pub(crate) fn plan(current: &Current, wanted: &Wanted) -> Plan {
         .map(|row| (current.key(&row.relative_path), row))
         .collect();
     let brought = current.worlds_in(wanted);
-    let is_kept_out = |path: &str| match wanted.by {
-        ContentSourceKind::SharedInstance => {
+    let is_kept_out = |path: &str| {
+        if wanted.shared {
             server_files::is_never_shared(path)
+        } else {
+            server_files::is_player_list(path)
         }
-        _ => server_files::is_player_list(path),
     };
     let mut plan = Plan::default();
 
     for (path, want) in &wanted.files {
         let row = rows.get(&current.key(path)).copied();
+        if wanted.shared
+            && row.is_some_and(|row| {
+                row.source_kind == ContentSourceKind::SharedInstance
+            })
+        {
+            continue;
+        }
         // The pack spells a file it already placed another way: the row follows the new spelling,
         // and the old one is only forgotten, never deleted, since it is this file.
         if let Some(row) = row.filter(|row| row.relative_path != *path) {
@@ -462,7 +473,12 @@ mod tests {
             .iter()
             .map(|(path, sha1)| ((*path).to_owned(), want(sha1)))
             .collect();
-        plan(&current, &Wanted { files, by: KIND })
+        let wanted = Wanted {
+            files,
+            by: KIND,
+            shared: false,
+        };
+        plan(&current, &wanted)
     }
 
     #[test]

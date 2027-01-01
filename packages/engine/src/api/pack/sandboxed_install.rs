@@ -457,13 +457,12 @@ pub(crate) async fn forget_server_pack(
     Ok(())
 }
 
-/// The source kind every file of the instance's pack takes.
+/// The source kind every file of the instance's pack takes. The pack of a share is Modrinth's:
+/// `SharedInstance` is what the share adds to it, which each update replaces.
 pub(crate) fn pack_kind(link: &InstanceLink) -> ContentSourceKind {
     match link {
-        InstanceLink::SharedInstance { .. } => {
-            ContentSourceKind::SharedInstance
-        }
-        InstanceLink::ModrinthModpack { .. }
+        InstanceLink::SharedInstance { .. }
+        | InstanceLink::ModrinthModpack { .. }
         | InstanceLink::ServerProjectModpack { .. } => {
             ContentSourceKind::ModrinthModpack
         }
@@ -591,26 +590,7 @@ async fn install_kept_pack(
             turned_on,
         },
     ) = read_kept_pack(state, metadata, &folder, &server_on).await?;
-    let rows: Vec<TrackedFile> = content_rows::tracked_files(&state.pool, id)
-        .await?
-        .into_iter()
-        .map(|(row, _)| row)
-        .collect();
-    let wanted = Wanted {
-        files,
-        by: pack_kind(&metadata.link),
-    };
-    let plan = {
-        let (folder, worlds) = (Arc::clone(&folder), worlds.clone());
-        tokio::task::spawn_blocking(move || {
-            worlds.brings(wanted.files.keys().map(String::as_str));
-            let current = Current::read(&folder, rows, &wanted)?;
-            let mut plan = plan::plan(&current, &wanted);
-            plan.files.retain(|change| !worlds.keeps(change.path()));
-            std::io::Result::Ok(plan)
-        })
-        .await??
-    };
+    let plan = plan_files(state, metadata, &folder, worlds, files).await?;
     // What is replaced is still counted, so an update asks for a little more than it needs.
     check_room(&plan, disk_room::room(&instance_dir(state, metadata))?)?;
     let staging = pack_staging(state, id);
@@ -618,13 +598,85 @@ async fn install_kept_pack(
         let staged = stage_downloads(state, &staging, &index, &plan).await?;
         apply(state, metadata, &folder, worlds, plan, &staged).await?;
         content_rows::set_server_overrides(&state.pool, id, &turned_on).await?;
-        content_rows::set_skipped_files(&state.pool, id, set_id, &skipped)
+        let by = pack_kind(&metadata.link);
+        content_rows::set_skipped_files(&state.pool, id, set_id, by, &skipped)
             .await?;
         Ok(())
     }
     .await;
     let _ = tokio::fs::remove_dir_all(&staging).await;
     result
+}
+
+/// What gives the server the `files` of its pack.
+async fn plan_files(
+    state: &Engine,
+    metadata: &InstanceMetadata,
+    folder: &Arc<Folder>,
+    worlds: &NewWorlds,
+    files: BTreeMap<String, WantedFile>,
+) -> crate::Result<Plan> {
+    let rows: Vec<TrackedFile> =
+        content_rows::tracked_files(&state.pool, &metadata.instance.id)
+            .await?
+            .into_iter()
+            .map(|(row, _)| row)
+            .collect();
+    let wanted = Wanted {
+        files,
+        by: pack_kind(&metadata.link),
+        shared: matches!(metadata.link, InstanceLink::SharedInstance { .. }),
+    };
+    let (folder, worlds) = (Arc::clone(folder), worlds.clone());
+    Ok(tokio::task::spawn_blocking(move || {
+        worlds.brings(wanted.files.keys().map(String::as_str));
+        let current = Current::read(&folder, rows, &wanted)?;
+        let mut plan = plan::plan(&current, &wanted);
+        plan.files.retain(|change| !worlds.keeps(change.path()));
+        std::io::Result::Ok(plan)
+    })
+    .await??)
+}
+
+/// Deletes the files of the pack a server had, when it gets none in its place. One its owner edited
+/// stays, as theirs.
+pub(crate) async fn remove_server_pack(
+    state: &Engine,
+    metadata: &InstanceMetadata,
+    worlds: &NewWorlds,
+) -> crate::Result<()> {
+    let id = metadata.instance.id.as_str();
+    let folder = open_folder(&instance_dir(state, metadata)).await?;
+    let plan =
+        plan_files(state, metadata, &folder, worlds, BTreeMap::new()).await?;
+    apply(state, metadata, &folder, worlds, plan, &HashMap::new()).await?;
+    content_rows::set_skipped_files(
+        &state.pool,
+        id,
+        &metadata.applied_content_set.id,
+        pack_kind(&metadata.link),
+        &[],
+    )
+    .await?;
+    Ok(())
+}
+
+/// The SHA-1 of every file the server takes from the pack it follows, by path, or `None` when that
+/// pack is gone.
+pub(crate) async fn server_pack_files(
+    state: &Engine,
+    metadata: &InstanceMetadata,
+) -> crate::Result<Option<HashMap<String, String>>> {
+    let id = &metadata.instance.id;
+    if !kept_pack(state, id).exists() {
+        return Ok(None);
+    }
+    let folder = open_folder(&instance_dir(state, metadata)).await?;
+    let server_on = content_rows::server_overrides(&state.pool, id).await?;
+    let (_, split) =
+        read_kept_pack(state, metadata, &folder, &server_on).await?;
+    let files = split.wanted.into_iter();
+    Ok(Some(files.map(|(path, file)| (path, file.sha1)).collect()))
 }
 
 /// The pack the server follows, read again: its index and what the server takes, with
@@ -1263,8 +1315,8 @@ mod server_pack_tests {
         assert_eq!(server.rows().await, rows(&[]), "they are the server's");
     }
 
-    #[tokio::test(flavor = "multi_thread")]
-    async fn the_pack_of_a_share_brings_no_files_a_server_is_run_by() {
+    /// A [`server`] that follows a share with a modpack.
+    async fn follower() -> Server {
         let server = server().await;
         let link = InstanceLink::SharedInstance {
             modpack_project_id: None,
@@ -1275,6 +1327,41 @@ mod server_pack_tests {
             ..Default::default()
         };
         server.state.instances.apply_edit(ID, patch).await.unwrap();
+        server
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_repair_of_a_shares_pack_leaves_what_the_share_adds_to_it() {
+        let server = follower().await;
+        for (name, text) in [("added.jar", "added"), ("both.jar", "share")] {
+            let content = &server.state.content_files;
+            content
+                .add_project_bytes(
+                    ID,
+                    name,
+                    text.into(),
+                    None,
+                    Some(ProjectType::Mod),
+                    ContentSourceKind::SharedInstance,
+                    None,
+                    None,
+                )
+                .await
+                .unwrap();
+        }
+        let entries: [(&str, &[u8]); 2] = [
+            ("overrides/mods/both.jar", b"pack"),
+            ("overrides/mods/helper.jar", b"pack"),
+        ];
+        server.install("", &entries).await;
+        assert_eq!(server.read("mods/added.jar").as_deref(), Some("added"));
+        assert_eq!(server.read("mods/both.jar").as_deref(), Some("share"));
+        assert_eq!(server.read("mods/helper.jar").as_deref(), Some("pack"));
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn the_pack_of_a_share_brings_no_files_a_server_is_run_by() {
+        let server = follower().await;
         server
             .install(
                 "",

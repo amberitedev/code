@@ -1398,7 +1398,8 @@ pub(crate) async fn upsert_content_update_check(
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct TrackedFile {
     pub relative_path: String,
-    /// `Local` for a file someone on the server added, or the source kind of the pack's set.
+    /// `Local` for a file someone on the server added, `SharedInstance` for one a share adds to its
+    /// pack, or the kind of the pack.
     pub source_kind: ContentSourceKind,
     /// As the engine placed it.
     pub sha1: String,
@@ -1409,9 +1410,12 @@ pub(crate) struct TrackedFile {
 }
 
 impl TrackedFile {
-    /// Whether the pack the server follows put it there.
+    /// Whether the pack the server follows put it there, and not its owner or a share.
     pub fn by_pack(&self) -> bool {
-        self.source_kind != ContentSourceKind::Local
+        !matches!(
+            self.source_kind,
+            ContentSourceKind::Local | ContentSourceKind::SharedInstance
+        )
     }
 }
 
@@ -1729,12 +1733,13 @@ pub(crate) async fn set_entry_sides(
     }).await
 }
 
-/// Record the client-only files of the pack the server follows, in place of those recorded
-/// before. A path the engine already tracks keeps its row.
+/// Record the client-only files of the pack the server follows, whose files are `by`, in place of
+/// those recorded before. A path the engine already tracks keeps its row.
 pub(crate) async fn set_skipped_files(
     pool: &SqliteClient,
     instance_id: &str,
     content_set_id: &str,
+    by: ContentSourceKind,
     skipped: &[SkippedFile],
 ) -> Result<(), RecordError> {
     pool.with_transaction(async |tx| {
@@ -1752,7 +1757,8 @@ pub(crate) async fn set_skipped_files(
     .execute(&mut *tx)
     .await?;
     for file in skipped {
-        insert_skipped_file(&mut *tx, instance_id, content_set_id, file).await?;
+        insert_skipped_file(&mut *tx, instance_id, content_set_id, by, file)
+            .await?;
     }
         Ok::<_, RecordError>(())
     }).await?;
@@ -1764,6 +1770,7 @@ async fn insert_skipped_file(
     tx: &mut Transaction<Sqlite>,
     instance_id: &str,
     content_set_id: &str,
+    by: ContentSourceKind,
     file: &SkippedFile,
 ) -> Result<(), RecordError> {
     let now = Utc::now().timestamp();
@@ -1789,18 +1796,18 @@ async fn insert_skipped_file(
         "INSERT INTO instance_content_entries (id, instance_id, content_set_id, file_id, \
          project_type, project_id, version_id, source_kind, server_requirement, \
          client_requirement, enabled, added_at, modified_at) \
-         SELECT ?, ?, id, ?, ?, ?, ?, source_kind, 'unsupported', 'required', 1, ?, ? \
-         FROM instance_content_sets WHERE id = ?",
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'unsupported', 'required', 1, ?, ?)",
     )
     .bind(format!("content-entry:{}", Uuid::new_v4()))
     .bind(instance_id)
+    .bind(content_set_id)
     .bind(&file_id)
     .bind(server_addon_type(&file.relative_path).map(|kind| kind.get_name()))
     .bind(&file.project_id)
     .bind(&file.version_id)
+    .bind(by.as_str())
     .bind(now)
     .bind(now)
-    .bind(content_set_id)
     .execute(&mut *tx)
     .await?;
     Ok(())
@@ -1812,12 +1819,13 @@ pub(crate) async fn return_to_client_only(
     pool: &SqliteClient,
     instance_id: &str,
     content_set_id: &str,
+    by: ContentSourceKind,
     file: &SkippedFile,
 ) -> Result<(), RecordError> {
     pool.with_transaction(async |tx| {
         remove_file_rows(&mut *tx, instance_id, &file.relative_path, false)
             .await?;
-        insert_skipped_file(&mut *tx, instance_id, content_set_id, file)
+        insert_skipped_file(&mut *tx, instance_id, content_set_id, by, file)
             .await?;
         Ok::<_, RecordError>(())
     })

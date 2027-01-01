@@ -490,6 +490,7 @@ async fn return_client_only_file(
         &state.pool,
         &metadata.instance.id,
         &metadata.applied_content_set.id,
+        row.source_kind,
         &SkippedFile {
             relative_path: row.relative_path,
             sha1: row.sha1,
