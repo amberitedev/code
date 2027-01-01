@@ -320,10 +320,9 @@ async fn a_failed_scheduled_backup_is_tried_again_within_the_hour() {
         .await
         .unwrap();
     ran(&setup).await;
-    // Nothing to copy from: the backup fails.
-    let folder = setup.paths.server(&setup.server);
-    let aside = setup.paths.server("aside");
-    std::fs::rename(&folder, &aside).unwrap();
+    // A file where the server's backups go: the backup fails.
+    let blocked = setup.paths.backups().join(&setup.server);
+    std::fs::write(&blocked, "").unwrap();
     backups.queue_due().await.unwrap();
     let operation =
         records::operations(&setup.db, &setup.server).await.unwrap()[0].id;
@@ -348,8 +347,8 @@ async fn a_failed_scheduled_backup_is_tried_again_within_the_hour() {
         "not yet"
     );
 
-    // An hour on, with the folder back, the same backup is made again.
-    std::fs::rename(&aside, &folder).unwrap();
+    // An hour on, with that file gone, the same backup is made again.
+    std::fs::remove_file(&blocked).unwrap();
     sqlx::query("UPDATE backup_operations SET queued_at = queued_at - 3600")
         .execute(&setup.db)
         .await
