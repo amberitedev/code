@@ -82,14 +82,18 @@ pub async fn get_install_candidates(
 }
 
 /// The instance's content outside its linked modpack, now and again after each change to the
-/// instance or its files. `None` once the instance is gone. An error ends the stream.
+/// instance, its files or their names. `None` once the instance is gone. An error ends the stream.
 pub fn watch_content(
     state: &Arc<Engine>,
     instance_id: &str,
 ) -> impl Stream<Item = crate::Result<Option<Vec<ContentRow>>>> + Send + use<> {
     let (engine, id) = (Arc::clone(state), instance_id.to_owned());
     state.pool.reactive(
-        [keys::instance(instance_id), keys::files(instance_id)],
+        [
+            keys::instance(instance_id),
+            keys::files(instance_id),
+            keys::CONTENT_NAMES.to_owned(),
+        ],
         move || {
             let (engine, id) = (Arc::clone(&engine), id.clone());
             async move {

@@ -1,5 +1,4 @@
 import { type ContentRow, type Instance, InstanceNotFound } from '@amberite/contracts/engine'
-import type { Project } from '@amberite/contracts/modrinth'
 import { FitActionBar } from '@amberite/ui/components/base/FloatingActionBar'
 import { FocusInputOnClick } from '@amberite/ui/components/base/inputs/Input'
 import { AnimateWidth } from '@amberite/ui/composables/animated-size'
@@ -215,27 +214,19 @@ it.effect('the content of an instance still installing cannot change', () =>
 	),
 )
 
-const pack: Project = {
-	id: 'pack',
-	projectType: 'modpack',
-	team: 'team',
-	title: 'Pack',
-	description: '',
-	body: '',
-	status: 'approved',
-	clientSide: 'required',
-	serverSide: 'required',
-	categories: [],
-	additionalCategories: [],
-	loaders: ['fabric'],
-	gameVersions: ['1.21.1'],
-	versions: ['v1'],
-	downloads: 0,
-	followers: 0,
-	license: { id: 'MIT', name: 'MIT' },
-	gallery: [],
-	published: DateTime.makeUnsafe(0),
-	updated: DateTime.makeUnsafe(0),
+const clientOnly: ContentRow['saved'] = {
+	project: {
+		id: 'sodium',
+		slug: 'sodium',
+		title: 'Sodium',
+		icon_url: null,
+		license: { id: 'MIT', name: 'MIT' },
+		categories: [],
+		additional_categories: [],
+	},
+	version: null,
+	environment: 'client_only',
+	owner: null,
 }
 
 it.effect('an instance that does not exist shows nothing, as its page goes Home', () =>
@@ -292,15 +283,8 @@ const serverContent = (row: ContentRow) =>
 	)
 
 it.effect('turning a client-only mod on for the server asks first', () =>
-	Effect.map(serverContent(serverFile({ project_id: 'pack' })), (scene) =>
+	Effect.map(serverContent(serverFile({ project_id: 'sodium', saved: clientOnly })), (scene) =>
 		scene
-			.loadedMany('projects', [
-				{
-					args: { id: 'pack' },
-					value: { ...pack, projectType: 'mod', title: 'Sodium', serverSide: 'unsupported' },
-				},
-			])
-			.loadedMany('teams', [{ args: { id: 'team' }, value: [] }])
 			.expectMount(HtmlLocator.role('button', { name: 'Group by' }), AnimateWidth({}))
 			.click(serverSide)
 			.expectNone()

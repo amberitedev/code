@@ -509,7 +509,7 @@ impl Engine {
             pool: pool.clone(),
             content_store: Arc::clone(&content_store),
             hooks: Arc::clone(&hooks),
-            installed: Installed::new(&saved, &modrinth),
+            installed: Installed::new(&saved, &modrinth, pool.clone()),
             modrinth: modrinth.clone(),
             sessions: sessions.clone(),
             fetch_semaphore: fetch_semaphore.clone(),
