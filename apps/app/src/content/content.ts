@@ -1,12 +1,6 @@
 import type { ManagedContentItem } from '@amberite/client-runtime/queries/content/InstanceContent'
 import type { ContentItem, ContentNames, ContentRow } from '@amberite/contracts/engine'
-import type {
-	Dependency,
-	Organization,
-	Project,
-	TeamMember,
-	Version,
-} from '@amberite/contracts/modrinth'
+import type { Dependency, Project, Version } from '@amberite/contracts/modrinth'
 import { loaderMessages } from '@amberite/ui/utils/tag-messages'
 import * as DateTime from 'effect/DateTime'
 import * as Schema from 'effect/Schema'
@@ -37,7 +31,7 @@ type ListedProject = Pick<
 	| 'serverSide'
 >
 
-/** A row of the content list, named from Modrinth when Modrinth knows its file. */
+/** A row of the content list, with Modrinth's names when Modrinth knows its file. */
 export interface ContentEntry {
 	readonly row: ContentRow
 	readonly title: string
@@ -51,37 +45,8 @@ export interface ContentEntry {
 	readonly update: string | null
 }
 
-/** Lookups the list has finished so far; a missing one leaves its row with the names saved in it. */
-export interface Names {
-	readonly projects: ReadonlyMap<string, Project>
-	readonly versions: ReadonlyMap<string, Version>
-	readonly teams: ReadonlyMap<string, ReadonlyArray<TeamMember>>
-	readonly organizations: ReadonlyMap<string, Organization | null>
-}
-
 /** `title` without Minecraft's `§x` formatting codes, as Modrinth draws it. */
 const plain = (title: string) => title.replace(/§[0-9a-fk-orx]/gi, '')
-
-const ownerOf = (project: Project, names: Names): ContentOwner | undefined => {
-	const organization = project.organization && names.organizations.get(project.organization)
-	if (organization)
-		return {
-			name: organization.name,
-			avatarUrl: organization.iconUrl ?? null,
-			isUser: false,
-			href: `https://modrinth.com/organization/${organization.id}`,
-		}
-	const members = names.teams.get(project.team)
-	const owner = members?.find((member) => member.isOwner === true) ?? members?.[0]
-	return (
-		owner && {
-			name: owner.user.username,
-			avatarUrl: owner.user.avatarUrl ?? null,
-			isUser: true,
-			href: `/user/${encodeURIComponent(owner.user.username)}`,
-		}
-	)
-}
 
 /** Content a shared instance's member cannot change, as the engine refuses it. */
 const MANAGED_SOURCES: ReadonlyArray<string> = [
@@ -162,23 +127,17 @@ const named = ({
 /** `member` is whether the instance follows someone else's shared instance, `locked` whether none of its content can change. */
 export const toEntry = (
 	row: ContentRow,
-	names: Names,
 	{ member, locked }: { readonly member: boolean; readonly locked: boolean },
 ): ContentEntry => {
 	const managed =
 		locked || (member && row.source_kind !== null && MANAGED_SOURCES.includes(row.source_kind))
-	const saved = row.saved && named(row.saved)
-	const found = row.project_id === null ? undefined : names.projects.get(row.project_id)
-	const version = row.version_id === null ? undefined : names.versions.get(row.version_id)
-	const project = found ?? saved?.project
+	const names = named(row.saved ?? { project: null, version: null, owner: null })
 	return {
 		row,
 		title: plain(
-			project?.title ?? row.embedded_metadata?.name ?? row.file_name.replace('.disabled', ''),
+			names.project?.title ?? row.embedded_metadata?.name ?? row.file_name.replace('.disabled', ''),
 		),
-		project,
-		version: version ?? saved?.version,
-		owner: (found && ownerOf(found, names)) ?? saved?.owner,
+		...names,
 		type: row.project_type === 'shaderpack' ? 'shader' : row.project_type,
 		managed,
 		update: row.locked || managed ? null : row.update_version_id,
@@ -270,11 +229,7 @@ export const searchEntries = (entries: ReadonlyArray<ContentEntry>, search: stri
 			)
 }
 
-/** The ids each lookup needs, once each. */
-export const projectIds = (rows: ReadonlyArray<ContentRow>) => [
-	...new Set(rows.flatMap(({ project_id }) => (project_id === null ? [] : [project_id]))),
-]
-/** The installed versions and the ones they update to, which Update all shows. */
+/** The installed versions and the ones they update to, which Update all shows, once each. */
 export const versionIds = (rows: ReadonlyArray<ContentRow>) => [
 	...new Set(
 		rows.flatMap(({ version_id, update_version_id }) =>

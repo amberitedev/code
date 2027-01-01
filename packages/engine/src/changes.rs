@@ -37,6 +37,9 @@ pub mod keys {
         format!("worlds:{id}")
     }
 
+    /// What Modrinth says about installed content, in every instance.
+    pub const CONTENT_NAMES: &str = "content-names";
+
     /// Every instance's share, as the backend holds it.
     pub const SHARES: &str = "shares";
 
@@ -67,6 +70,11 @@ pub fn content(pool: &SqliteClient, instance_id: &str) {
 pub fn content_groups(pool: &SqliteClient, instance_id: &str) {
     pool.reactivity()
         .invalidate([keys::content_groups(instance_id)]);
+}
+
+/// New names of installed content were saved.
+pub(crate) fn content_names(pool: &SqliteClient) {
+    pool.reactivity().invalidate([keys::CONTENT_NAMES]);
 }
 
 /// An instance's worlds or servers changed, or a game in it joined a server.

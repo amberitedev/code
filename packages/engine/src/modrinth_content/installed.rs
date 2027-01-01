@@ -1,6 +1,6 @@
 //! What Modrinth says about installed content, saved so people still have its names offline.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::future::Future;
 use std::marker::PhantomData;
 use std::sync::{Arc, Mutex};
@@ -8,10 +8,12 @@ use std::time::Duration;
 
 use rsfx::Never;
 use rsfx::persistence::{Persistable, Persistence, PrimaryKey};
+use rsfx::sql_sqlite::SqliteClient;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
 use super::list::{ResolvedMetadata, resolve_owner};
+use crate::changes;
 use crate::modrinth::Modrinth;
 use crate::saved::{Dated, Freshness, Saved};
 
@@ -103,8 +105,9 @@ where
         Self { kind, saved }
     }
 
+    /// Each id once, always in the same order, so two answers compare.
     fn keys<'a>(&self, ids: impl IntoIterator<Item = &'a str>) -> Vec<ById<T>> {
-        let ids: HashSet<_> = ids.into_iter().collect();
+        let ids: BTreeSet<_> = ids.into_iter().collect();
         ids.into_iter()
             .map(|id| ById {
                 kind: self.kind,
@@ -124,6 +127,18 @@ where
         let answers = match from {
             Source::Saved => self.saved.stored(&keys).await?,
             Source::Modrinth => self.saved.get(keys, Freshness::Any).await?,
+            Source::Fresh => {
+                match self.saved.get(keys.clone(), Freshness::Fresh).await {
+                    Ok(answers) => answers,
+                    Err(error) => {
+                        tracing::warn!(
+                            "Could not ask for a {} of installed content: {error:#}",
+                            self.kind
+                        );
+                        self.saved.stored(&keys).await?
+                    }
+                }
+            }
         };
         Ok(answers.into_iter().flatten().flatten().collect())
     }
@@ -149,6 +164,8 @@ enum Source {
     Saved,
     /// Also Modrinth, for what is not saved.
     Modrinth,
+    /// Also Modrinth, for what is not saved or old. What is saved when it cannot be reached.
+    Fresh,
 }
 
 /// Modrinth's answers about installed content. An old one still answers, and is asked for again
@@ -161,6 +178,7 @@ pub(crate) struct Installed {
     organizations: Answers<Organization>,
     /// What to ask for once the running refresh ends. `None` when none runs.
     next: Mutex<Option<Ids>>,
+    pool: SqliteClient,
 }
 
 #[derive(Default)]
@@ -184,7 +202,11 @@ macro_rules! ask {
 }
 
 impl Installed {
-    pub(crate) fn new(saved: &Persistence, modrinth: &Modrinth) -> Arc<Self> {
+    pub(crate) fn new(
+        saved: &Persistence,
+        modrinth: &Modrinth,
+        pool: SqliteClient,
+    ) -> Arc<Self> {
         let projects = {
             let ask = ask!(modrinth.projects);
             move |ids| {
@@ -237,6 +259,7 @@ impl Installed {
                 ask!(modrinth.organizations),
             ),
             next: Mutex::default(),
+            pool,
         })
     }
 
@@ -282,7 +305,7 @@ impl Installed {
     }
 
     /// What is saved of these projects and versions. Never waits for Modrinth: what is old or not
-    /// saved yet is asked for behind it.
+    /// saved yet is asked for behind it, and a new answer tells the content lists to read again.
     pub(super) async fn saved_metadata(
         self: &Arc<Self>,
         projects: HashSet<String>,
@@ -307,15 +330,23 @@ impl Installed {
         let installed = Arc::clone(self);
         tokio::spawn(async move {
             while let Some(ids) = installed.take_next() {
-                if let Err(error) =
-                    installed.metadata(&ids.projects, &ids.versions).await
-                {
-                    tracing::warn!(
+                match installed.renew(&ids).await {
+                    Ok(true) => changes::content_names(&installed.pool),
+                    Ok(false) => {}
+                    Err(error) => tracing::warn!(
                         "Could not save the names of installed content: {error:#}"
-                    );
+                    ),
                 }
             }
         });
+    }
+
+    /// Asks for what is old or missing, and returns whether an answer is new.
+    async fn renew(&self, ids: &Ids) -> crate::Result<bool> {
+        let Ids { projects, versions } = ids;
+        let before = self.get(projects, versions, Source::Saved).await?;
+        let after = self.get(projects, versions, Source::Fresh).await?;
+        Ok(before != after)
     }
 
     /// What was asked for since the last call. Nothing ends the refresh.

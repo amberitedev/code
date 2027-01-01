@@ -32,7 +32,7 @@ rsfx::import!({
     ContentItemOwner, ContentItemProject, ContentItemVersion, ContentNames, ContentOwnerType,
     ServerSides,
 } from "@amberite/contracts/engine");
-rsfx::import!({ Dependency, Environment, Organization, Project, TeamMember, Version, VersionV3 } from "@amberite/contracts/modrinth");
+rsfx::import!({ Dependency, Environment, Organization, Project, SideSupport, TeamMember, Version, VersionV3 } from "@amberite/contracts/modrinth");
 
 #[derive(Clone, Debug)]
 pub(super) struct ResolvedContentScope {
@@ -1163,6 +1163,7 @@ impl Sides {
 }
 
 /// What Modrinth says about some projects and versions, as far as it is known.
+#[derive(PartialEq)]
 pub(super) struct ResolvedMetadata {
     pub(super) projects: Vec<Project>,
     pub(super) versions: Vec<Version>,
@@ -1192,7 +1193,9 @@ impl ResolvedMetadata {
             environment: resolve_environment(
                 ids.map(|ids| ids.version_id.as_str()),
                 &self.versions_v3,
-            ),
+            )
+            .filter(|environment| *environment != Environment::Unknown)
+            .or_else(|| project.and_then(project_environment)),
             owner: project.and_then(|project| {
                 resolve_owner(project, &self.teams, &self.organizations)
             }),
@@ -1267,6 +1270,20 @@ fn resolve_environment(
         .iter()
         .find(|version| version.id == version_id)
         .and_then(environment)
+}
+
+/// Where a whole project runs, for a version that doesn't say: packs, shaders and many plugins.
+fn project_environment(project: &Project) -> Option<Environment> {
+    use SideSupport::{Optional, Required, Unsupported};
+    Some(match (&project.client_side, &project.server_side) {
+        (Required, Required) => Environment::ClientAndServer,
+        (Required, Optional) => Environment::ClientOnlyServerOptional,
+        (Optional, Required) => Environment::ServerOnlyClientOptional,
+        (Optional, Optional) => Environment::ClientOrServer,
+        (Required | Optional, Unsupported) => Environment::ClientOnly,
+        (Unsupported, Required | Optional) => Environment::ServerOnly,
+        _ => return None,
+    })
 }
 
 pub(super) fn resolve_owner(

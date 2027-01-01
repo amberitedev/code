@@ -1,8 +1,7 @@
 import type { ContentRow } from '@amberite/contracts/engine'
 import { expect, it } from '@effect/vitest'
 
-import { pack } from '../states/servers.ts'
-import { type Names, toEntry } from './content.ts'
+import { toEntry } from './content.ts'
 
 const row: ContentRow = {
 	path: 'mods/sodium-0.8.jar',
@@ -12,7 +11,7 @@ const row: ContentRow = {
 	enabled: true,
 	locked: false,
 	project_type: 'mod',
-	project_id: pack.project.id,
+	project_id: 'sodium-id',
 	version_id: 'v',
 	update_version_id: null,
 	modified: null,
@@ -20,7 +19,7 @@ const row: ContentRow = {
 	embedded_metadata: null,
 	saved: {
 		project: {
-			id: pack.project.id,
+			id: 'sodium-id',
 			slug: 'sodium',
 			title: 'Sodium',
 			icon_url: 'https://cdn.modrinth.com/sodium.webp',
@@ -39,23 +38,14 @@ const row: ContentRow = {
 	},
 }
 
-const nothing: Names = {
-	projects: new Map(),
-	versions: new Map(),
-	teams: new Map(),
-	organizations: new Map(),
-}
-const mine = { member: false, locked: false }
+it('a file has the names its list brings, and its own name without them', () => {
+	const mine = { member: false, locked: false }
+	const entry = toEntry(row, mine)
+	expect(entry.title).toBe('Sodium')
+	expect(entry.project?.iconUrl).toBe('https://cdn.modrinth.com/sodium.webp')
+	expect(entry.version?.versionNumber).toBe('0.8')
+	expect(entry.owner?.name).toBe('jelly')
 
-it('a file has its saved names until Modrinth answers', () => {
-	const saved = toEntry(row, nothing, mine)
-	expect(saved.title).toBe('Sodium')
-	expect(saved.project?.iconUrl).toBe('https://cdn.modrinth.com/sodium.webp')
-	expect(saved.version?.versionNumber).toBe('0.8')
-	expect(saved.owner?.name).toBe('jelly')
-
-	const projects = new Map([[pack.project.id, pack.project]])
-	const answered = toEntry(row, { ...nothing, projects }, mine)
-	expect(answered.title).toBe(pack.project.title)
-	expect(answered.owner?.name).toBe('jelly')
+	const { saved: _, ...unnamed } = row
+	expect(toEntry(unnamed, mine).title).toBe('sodium-0.8.jar')
 })
