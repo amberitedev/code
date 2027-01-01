@@ -1,8 +1,8 @@
 use super::{
     InstanceFileStorage, StoreError, adapters::verified_files::VerifiedFiles,
 };
-use crate::state::InstanceFolders;
-use crate::util::io::open_instance_folder;
+use crate::InstanceFolders;
+use crate::io::open_instance_folder;
 use copal_library::{Library, Stored};
 use fs4::tokio::AsyncFileExt;
 use rsfx::Semaphore;
@@ -17,31 +17,29 @@ pub struct ContentStore {
     /// The files, each kept once. Who uses them is in the engine's own database, in the same
     /// transactions as what uses them, and the library hears it before anything is deleted.
     pub(super) library: Library,
-    pub(crate) profiles: PathBuf,
-    pub(crate) pool: SqliteClient,
+    pub profiles: PathBuf,
+    pub pool: SqliteClient,
     pub(super) cleanup_lock: Arc<RwLock<()>>,
     /// Held while the library is told who uses what, so that an older list never comes last.
     pub(super) settling: Mutex<()>,
-    pub(crate) runtime_cache_lock: RwLock<()>,
+    pub runtime_cache_lock: RwLock<()>,
     pub(super) download_locks: [Mutex<()>; 64],
     /// Held by content changes and launches, one at a time.
-    pub(crate) files_lock: Semaphore,
+    pub files_lock: Semaphore,
     pub(super) verified_files: VerifiedFiles,
     _process_lock: File,
 }
 
 impl ContentStore {
     /// Runs `work` holding the store's files. Boxed: it is often a whole change.
-    pub(crate) fn with_files<F: Future>(
+    pub fn with_files<F: Future>(
         &self,
         work: F,
     ) -> impl Future<Output = F::Output> {
         self.files_lock.with_permit(Box::pin(work))
     }
 
-    pub(crate) async fn lock_process(
-        settings_dir: &Path,
-    ) -> Result<File, StoreError> {
+    pub async fn lock_process(settings_dir: &Path) -> Result<File, StoreError> {
         fs::create_dir_all(settings_dir).await?;
         let file = File::options()
             .create(true)
@@ -59,7 +57,7 @@ impl ContentStore {
         Ok(file)
     }
 
-    pub(crate) async fn new(
+    pub async fn new(
         folders: &InstanceFolders,
         pool: SqliteClient,
         process_lock: File,

@@ -6,7 +6,7 @@ type Locks = RcMap<String, Semaphore, Never>;
 
 /// Serializes concurrent changes per instance. A key's lock lives while someone holds or waits
 /// for it.
-pub(crate) struct InstanceLocks {
+pub struct InstanceLocks {
     /// Keeps one install at a time on an instance.
     install: Locks,
     /// Serializes filesystem reconciliation and content mutations per instance.
@@ -39,7 +39,7 @@ impl Default for InstanceLocks {
 
 // Each takes `work` boxed: it is often a whole change, too big to hold inline.
 impl InstanceLocks {
-    pub(crate) fn install<F: Future>(
+    pub fn install<F: Future>(
         &self,
         instance_id: &str,
         work: F,
@@ -47,7 +47,7 @@ impl InstanceLocks {
         with_lock(&self.install, instance_id, Box::pin(work))
     }
 
-    pub(crate) fn content<F: Future>(
+    pub fn content<F: Future>(
         &self,
         instance_id: &str,
         work: F,
@@ -55,7 +55,7 @@ impl InstanceLocks {
         with_lock(&self.content, instance_id, Box::pin(work))
     }
 
-    pub(crate) fn shared<F: Future>(
+    pub fn shared<F: Future>(
         &self,
         instance_id: &str,
         work: F,
@@ -63,7 +63,7 @@ impl InstanceLocks {
         with_lock(&self.shared, instance_id, Box::pin(work))
     }
 
-    pub(crate) fn relink<F: Future>(
+    pub fn relink<F: Future>(
         &self,
         shared_instance_id: &str,
         work: F,

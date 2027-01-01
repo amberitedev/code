@@ -1,7 +1,7 @@
-use crate::state::content_store::{
+use crate::content_hash::{FileHashes, hash_file, temporary_file};
+use crate::content_store::{
     ContentStore, GetFileResult, StoreError, StoredFileHandle,
 };
-use crate::util::content_hash::{FileHashes, hash_file, temporary_file};
 use copal_library::{LibraryError, Sha512};
 use std::io::Cursor;
 use std::path::{Path, PathBuf};
@@ -70,7 +70,7 @@ impl ContentStore {
 
     /// Like [`store_file`](Self::store_file), but reads the store's copy when there is one, and
     /// repairs it when it is damaged.
-    pub(crate) async fn import_file(
+    pub async fn import_file(
         &self,
         source: &Path,
     ) -> Result<StoredFileHandle, StoreError> {
@@ -104,9 +104,7 @@ impl ContentStore {
     }
 
     /// A file next to the store, for what is on its way in.
-    pub(crate) async fn temporary(
-        &self,
-    ) -> Result<(File, TempPath), StoreError> {
+    pub async fn temporary(&self) -> Result<(File, TempPath), StoreError> {
         Ok(temporary_file(Some(&self.staging())).await?)
     }
 

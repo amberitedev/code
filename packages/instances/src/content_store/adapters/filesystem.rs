@@ -1,12 +1,12 @@
-use crate::state::content_store::model::InstancePathContent;
-use crate::state::content_store::{PathError, StoreError};
-use crate::util::content_hash::hash_file;
-use crate::util::io;
+use crate::content_hash::hash_file;
+use crate::content_store::model::InstancePathContent;
+use crate::content_store::{PathError, StoreError};
+use crate::io;
 use std::fs::Metadata;
 use std::path::Path;
 use tokio::fs::{self, File};
 
-pub(crate) async fn symlink_metadata_if_exists(
+pub async fn symlink_metadata_if_exists(
     path: &Path,
 ) -> std::io::Result<Option<Metadata>> {
     match fs::symlink_metadata(path).await {
@@ -28,7 +28,7 @@ pub async fn sync_directory(path: &Path) -> std::io::Result<()> {
     clippy::disallowed_methods,
     reason = "a copy is renamed or checked once it is on disk"
 )]
-pub(crate) async fn writable_copy(
+pub async fn writable_copy(
     source: &Path,
     destination: &Path,
 ) -> std::io::Result<()> {
@@ -56,7 +56,7 @@ async fn make_writable(destination: &Path) -> std::io::Result<()> {
     permissions.set_readonly(false);
     fs::set_permissions(destination, permissions).await
 }
-pub(in crate::state::content_store) async fn move_instance_file(
+pub(in crate::content_store) async fn move_instance_file(
     source: &Path,
     target: &Path,
 ) -> Result<(), StoreError> {
@@ -74,7 +74,7 @@ pub(in crate::state::content_store) async fn move_instance_file(
         return Err(StoreError::DestinationExists);
     }
     // On this task: after a cancel another thread would still do it, while the undo runs.
-    crate::util::io::before_change();
+    io::before_change();
     std::fs::rename(source, target)?;
     if let Some(source_parent) = source.parent() {
         sync_directory(source_parent).await?;
@@ -86,7 +86,7 @@ pub(in crate::state::content_store) async fn move_instance_file(
 }
 
 #[cfg(windows)]
-pub(crate) fn link_unavailable(error: &std::io::Error) -> bool {
+pub fn link_unavailable(error: &std::io::Error) -> bool {
     matches!(
         error.kind(),
         std::io::ErrorKind::PermissionDenied | std::io::ErrorKind::Unsupported
@@ -94,16 +94,14 @@ pub(crate) fn link_unavailable(error: &std::io::Error) -> bool {
 }
 
 /// On this task, like [`move_instance_file`].
-pub(crate) async fn remove_instance_file(
-    path: &Path,
-) -> Result<(), StoreError> {
+pub async fn remove_instance_file(path: &Path) -> Result<(), StoreError> {
     let metadata = fs::symlink_metadata(path).await?;
     if metadata.is_dir() {
         return Err(StoreError::NotAFile(
             "refusing to remove a directory as content",
         ));
     }
-    crate::util::io::before_change();
+    io::before_change();
     #[cfg(windows)]
     if metadata.is_file() && metadata.permissions().readonly() {
         use std::os::windows::fs::OpenOptionsExt;
@@ -135,7 +133,7 @@ pub(crate) async fn remove_instance_file(
     Ok(())
 }
 
-pub(crate) async fn validate_parent_directories(
+pub async fn validate_parent_directories(
     root: &Path,
     path: &Path,
 ) -> Result<(), PathError> {
@@ -155,7 +153,7 @@ pub(crate) async fn validate_parent_directories(
     Ok(())
 }
 
-pub(in crate::state::content_store) async fn inspect_instance_path(
+pub(in crate::content_store) async fn inspect_instance_path(
     path: &Path,
 ) -> std::io::Result<InstancePathContent> {
     Ok(match symlink_metadata_if_exists(path).await? {
@@ -167,7 +165,7 @@ pub(in crate::state::content_store) async fn inspect_instance_path(
     })
 }
 
-pub(in crate::state::content_store) async fn path_exists(
+pub(in crate::content_store) async fn path_exists(
     path: &Path,
 ) -> std::io::Result<bool> {
     fs::try_exists(path).await

@@ -10,7 +10,7 @@ use std::time::{Instant, SystemTime};
 const MAX_VERIFIED_FILES: usize = 4096;
 
 #[derive(Clone, Default)]
-pub(in crate::state::content_store) struct VerifiedFiles {
+pub(in crate::content_store) struct VerifiedFiles {
     files: Arc<Mutex<HashMap<PathBuf, VerifiedFile>>>,
 }
 
@@ -83,7 +83,7 @@ impl FileStamp {
 }
 
 impl VerifiedFiles {
-    pub(in crate::state::content_store) async fn hash_file(
+    pub(in crate::content_store) async fn hash_file(
         &self,
         path: &Path,
     ) -> io::Result<String> {
@@ -117,7 +117,7 @@ impl VerifiedFiles {
             on_read(read as u64);
         }
         let sha512 =
-            crate::util::content_hash::encode_hex(hasher.finalize().as_slice());
+            crate::content_hash::encode_hex(hasher.finalize().as_slice());
         if let Some(stamp) = before
             && FileStamp::read(&file).as_ref() == Some(&stamp)
             && size == stamp.size
@@ -259,7 +259,7 @@ mod tests {
         assert_eq!(bytes.get(), changed.len() as u64);
         assert_eq!(
             actual,
-            crate::util::content_hash::encode_hex(
+            crate::content_hash::encode_hex(
                 Sha512::digest(&changed).as_slice(),
             )
         );

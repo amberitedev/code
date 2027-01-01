@@ -1,6 +1,6 @@
-use crate::state::content_store::model::{FileChangeJournal, FileState};
+use crate::content_store::model::{FileChangeJournal, FileState};
 
-pub(in crate::state::content_store) fn journal_move(
+pub(in crate::content_store) fn journal_move(
     journal: &FileChangeJournal,
 ) -> Option<(&FileState, &FileState)> {
     let before = journal.before.as_ref()?;
@@ -13,7 +13,7 @@ pub(in crate::state::content_store) fn journal_move(
         .then_some((before, after))
 }
 
-pub(in crate::state::content_store) fn journal_noop(
+pub(in crate::content_store) fn journal_noop(
     journal: &FileChangeJournal,
 ) -> bool {
     matches!(

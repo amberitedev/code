@@ -30,7 +30,7 @@ pub(super) async fn parent(
 
 /// Links the server to a player's instance, or with no `parent_id` unlinks it. Its content stays
 /// either way.
-pub(crate) async fn set_parent(
+pub async fn set_parent(
     server_id: &str,
     parent_id: Option<&str>,
     pool: &SqliteClient,

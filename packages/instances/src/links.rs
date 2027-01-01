@@ -1,6 +1,6 @@
 //! Which servers belong to a player's instance.
 
-pub(crate) mod rows;
+pub mod rows;
 
 use rsfx::sql::SqlError;
 use rsfx::sql_sqlite::SqliteClient;
@@ -27,7 +27,7 @@ pub struct Links {
 }
 
 impl Links {
-    pub(crate) fn new(pool: SqliteClient) -> Self {
+    pub fn new(pool: SqliteClient) -> Self {
         Self { pool }
     }
 
@@ -46,7 +46,7 @@ impl Links {
     }
 
     /// Fails with [`LinkError::HasServers`] while servers are linked to the instance.
-    pub(crate) async fn ensure_no_servers(
+    pub async fn ensure_no_servers(
         &self,
         instance_id: &str,
     ) -> Result<(), LinkError> {

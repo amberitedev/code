@@ -1,7 +1,7 @@
-use crate::state::ContentProblem;
-use crate::state::content_store::{PathError, StoreError};
-use crate::state::instances::RecordError;
-use crate::util::io::IOError;
+use crate::ContentProblem;
+use crate::RecordError;
+use crate::content_store::{PathError, StoreError};
+use crate::io::IOError;
 use rsfx::sql::SqlError;
 
 /// Why an instance was not made, edited or deleted.

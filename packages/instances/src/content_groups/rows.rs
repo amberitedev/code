@@ -1,4 +1,4 @@
-use crate::state::ProjectType;
+use crate::ProjectType;
 use rsfx::sql::{SqlError, Transaction};
 use sqlx::{Executor, Sqlite};
 

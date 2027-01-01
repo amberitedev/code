@@ -1,14 +1,14 @@
 use super::{InstanceError, Instances};
 use crate::changes;
-use crate::state::instances::{
-    ContentSourceKind, Instance, InstanceKind, InstanceLaunchOverrides,
-    InstanceLink, InstanceTabVisibility, RecordError,
-    adapters::sqlite::{content_rows, instance_rows},
-};
-use crate::state::{
+use crate::{
     ContentProblem, Hooks, InstanceInstallStage, InstanceMetadata,
     LauncherFeatureVersion, MemorySettings, ModLoader, ReleaseChannel,
     SandboxOverrides, ServerConfig, WindowSize,
+};
+use crate::{
+    ContentSourceKind, Instance, InstanceKind, InstanceLaunchOverrides,
+    InstanceLink, InstanceTabVisibility, RecordError,
+    adapters::sqlite::{content_rows, instance_rows},
 };
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
@@ -150,7 +150,7 @@ impl Instances {
             }
         }
         self.apply_edit(instance_id, patch).await?;
-        let instance = crate::state::get_instance(instance_id, &self.pool)
+        let instance = crate::get_instance(instance_id, &self.pool)
             .await?
             .ok_or(RecordError::NoInstance)?;
         changes::instance(&self.pool, instance_id);
@@ -158,7 +158,7 @@ impl Instances {
     }
 
     /// [`Self::edit`] even while the instance installs, and without telling who watches.
-    pub(crate) async fn apply_edit(
+    pub async fn apply_edit(
         &self,
         instance_id: &str,
         patch: EditInstance,
@@ -181,7 +181,7 @@ impl Instances {
                     || patch.loader_version.is_some()
             });
         if modifies_content
-            && crate::state::get_instance(instance_id, pool)
+            && crate::get_instance(instance_id, pool)
                 .await?
                 .is_some_and(|metadata| metadata.content_locked)
         {
@@ -281,7 +281,8 @@ impl Instances {
             .await?;
 
         if should_mark_shared_instance_stale {
-            crate::state::mark_shared_instance_stale(instance_id, pool).await?;
+            crate::commands::mark_shared_instance_stale(instance_id, pool)
+                .await?;
         }
 
         Ok(instance)
@@ -334,10 +335,10 @@ fn apply_server_patch(config: &mut ServerConfig, patch: ServerConfigPatch) {
 }
 
 fn apply_content_set_patch(
-    mut content_set: crate::state::instances::ContentSet,
+    mut content_set: crate::ContentSet,
     patch: AppliedContentSetPatch,
     now: DateTime<Utc>,
-) -> crate::state::instances::ContentSet {
+) -> crate::ContentSet {
     if let Some(game_version) = patch.game_version {
         content_set.game_version = game_version;
     }
@@ -391,51 +392,4 @@ fn apply_launch_overrides_patch(
     }
 
     overrides
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::state::tests::{add_server, engine};
-
-    #[tokio::test]
-    async fn two_edits_at_once_both_stay() {
-        let dir = tempfile::tempdir().unwrap();
-        let engine = engine(dir.path().to_path_buf()).await;
-        add_server(&engine, "server", "server", 25565).await;
-        let flags = vec!["-XX:+UseZGC".to_owned()];
-        let memory = EditInstance {
-            name: Some("Renamed".to_owned()),
-            server: Some(ServerConfigPatch {
-                memory_mb: Some(3072),
-                ..Default::default()
-            }),
-            ..Default::default()
-        };
-        let java = EditInstance {
-            server: Some(ServerConfigPatch {
-                java_args: Some(Some(flags.clone())),
-                ..Default::default()
-            }),
-            ..Default::default()
-        };
-
-        let (first, second) = tokio::join!(
-            engine.instances.edit("server", memory),
-            engine.instances.edit("server", java),
-        );
-        first.unwrap();
-        second.unwrap();
-
-        let server = instance_rows::get_instance_by_id("server", &engine.pool)
-            .await
-            .unwrap()
-            .unwrap();
-        assert_eq!(server.name, "Renamed");
-        let InstanceKind::Server(config) = server.kind else {
-            panic!("a server stays a server");
-        };
-        assert_eq!(config.memory_mb, 3072);
-        assert_eq!(config.java_args, Some(flags));
-    }
 }

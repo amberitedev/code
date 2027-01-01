@@ -2,7 +2,7 @@ use rsfx::sql::Transaction;
 use rsfx::sql_sqlite::SqliteClient;
 use sqlx::Sqlite;
 
-pub(in crate::state::content_store) async fn retain(
+pub(in crate::content_store) async fn retain(
     tx: &mut Transaction<Sqlite>,
     kind: &str,
     owner: &str,
@@ -12,7 +12,7 @@ pub(in crate::state::content_store) async fn retain(
     Ok(())
 }
 
-pub(in crate::state::content_store) async fn release(
+pub(in crate::content_store) async fn release(
     tx: &mut Transaction<Sqlite>,
     kind: &str,
     owner: &str,
@@ -27,7 +27,7 @@ pub(in crate::state::content_store) async fn release(
     Ok(())
 }
 
-pub(in crate::state::content_store) async fn referenced_files(
+pub(in crate::content_store) async fn referenced_files(
     pool: &SqliteClient,
 ) -> sqlx::Result<Vec<String>> {
     sqlx::query_scalar!("SELECT blob_sha512 FROM store_instance_files UNION SELECT blob_sha512 FROM store_retained_refs").fetch_all(pool).await

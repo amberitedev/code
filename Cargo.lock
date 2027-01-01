@@ -2505,7 +2505,6 @@ dependencies = [
  "hex",
  "hickory-resolver",
  "httpdate",
- "image",
  "instances",
  "json5",
  "nix 0.30.1",
@@ -4108,13 +4107,18 @@ name = "instances"
 version = "0.0.0"
 dependencies = [
  "bytes",
+ "cap-std",
  "chardetng",
  "chrono",
  "copal-files",
+ "copal-library",
  "dunce",
  "encoding_rs",
+ "fs4",
  "futures",
+ "image",
  "itertools 0.15.0",
+ "parking_lot",
  "pathdiff",
  "rsfx",
  "rustix",
@@ -4129,7 +4133,9 @@ dependencies = [
  "thiserror 2.0.21",
  "tokio",
  "tokio-util",
+ "tracing",
  "uuid 1.28.0",
+ "windows 0.61.3",
 ]
 
 [[package]]

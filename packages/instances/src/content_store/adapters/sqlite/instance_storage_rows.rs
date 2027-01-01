@@ -1,9 +1,9 @@
-use crate::state::content_store::{FileStorageKind, InstanceFileStorage};
+use crate::content_store::{FileStorageKind, InstanceFileStorage};
 use rsfx::sql::Transaction;
 use rsfx::sql_sqlite::SqliteClient;
 use sqlx::Sqlite;
 
-pub(crate) async fn instance_storage(
+pub async fn instance_storage(
     pool: &SqliteClient,
     instance_id: &str,
 ) -> sqlx::Result<Vec<InstanceFileStorage>> {
@@ -14,7 +14,7 @@ pub(crate) async fn instance_storage(
 	).fetch_all(pool).await
 }
 
-pub(crate) async fn file_storage(
+pub async fn file_storage(
     pool: &SqliteClient,
     file_id: &str,
 ) -> sqlx::Result<Option<InstanceFileStorage>> {
@@ -25,7 +25,7 @@ pub(crate) async fn file_storage(
 	).fetch_optional(pool).await
 }
 
-pub(crate) async fn set_file_storage(
+pub async fn set_file_storage(
     tx: &mut Transaction<Sqlite>,
     file_id: &str,
     sha512: &str,
@@ -37,7 +37,7 @@ pub(crate) async fn set_file_storage(
 }
 
 /// What the copies in instances take.
-pub(in crate::state::content_store) async fn copied_bytes(
+pub(in crate::content_store) async fn copied_bytes(
     pool: &SqliteClient,
 ) -> sqlx::Result<u64> {
     let bytes = sqlx::query_scalar!(r#"SELECT COALESCE(SUM(file.size), 0) AS "bytes!: i64" FROM store_instance_files binding INNER JOIN instance_files file ON file.id = binding.file_id WHERE file.missing = 0"#).fetch_one(pool).await?;

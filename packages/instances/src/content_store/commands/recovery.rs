@@ -1,18 +1,19 @@
-use crate::state::content_store::adapters::filesystem;
-use crate::state::content_store::adapters::filesystem::symlink_metadata_if_exists;
-use crate::state::content_store::adapters::filesystem::{
+use crate::RecordError;
+use crate::adapters::sqlite::content_rows;
+use crate::content_store::adapters::filesystem;
+use crate::content_store::adapters::filesystem::symlink_metadata_if_exists;
+use crate::content_store::adapters::filesystem::{
     move_instance_file, remove_instance_file,
 };
-use crate::state::content_store::adapters::sqlite as catalog;
-use crate::state::content_store::domain::{journal_move, journal_noop};
-use crate::state::content_store::model::FileChangeJournal;
-use crate::state::content_store::{
+use crate::content_store::adapters::sqlite as catalog;
+use crate::content_store::domain::{journal_move, journal_noop};
+use crate::content_store::model::FileChangeJournal;
+use crate::content_store::{
     ContentStore, FileStorageKind, InstanceFileStatus, StoreError,
 };
-use crate::state::instances::{self as content_rows, RecordError};
 
 impl ContentStore {
-    pub(crate) async fn recover(
+    pub async fn recover(
         &self,
         instance_id: Option<&str>,
     ) -> Result<(), StoreError> {
@@ -43,7 +44,7 @@ impl ContentStore {
         Ok(())
     }
 
-    pub(in crate::state::content_store) async fn finish_journal(
+    pub(in crate::content_store) async fn finish_journal(
         &self,
         journal: &FileChangeJournal,
     ) -> Result<(), StoreError> {
@@ -56,7 +57,7 @@ impl ContentStore {
         Ok(())
     }
 
-    pub(in crate::state::content_store) async fn rollback_journal(
+    pub(in crate::content_store) async fn rollback_journal(
         &self,
         journal: &FileChangeJournal,
     ) -> Result<(), StoreError> {
@@ -213,7 +214,7 @@ impl ContentStore {
         self.finish_journal(journal).await
     }
 
-    pub(crate) async fn recover_abandoned(
+    pub async fn recover_abandoned(
         &self,
         install_backups: &std::path::Path,
     ) -> Result<(), StoreError> {

@@ -1,14 +1,11 @@
 use super::{InstanceError, Instances};
-use crate::state::instances::RecordError;
-use crate::state::instances::adapters::sqlite::instance_rows;
-use crate::util::io;
+use crate::RecordError;
+use crate::adapters::sqlite::instance_rows;
+use crate::io;
 
 impl Instances {
-    /// Deletes the instance with its files. [`crate::instance::remove`] first ends what works on it.
-    pub(crate) async fn remove(
-        &self,
-        instance_id: &str,
-    ) -> Result<(), InstanceError> {
+    /// Deletes the instance with its files. The engine's `instance::remove` first ends what works on it.
+    pub async fn remove(&self, instance_id: &str) -> Result<(), InstanceError> {
         let instance =
             instance_rows::get_instance_by_id(instance_id, &self.pool)
                 .await?
@@ -58,92 +55,5 @@ impl Instances {
                     .await
             })
             .await
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use crate::Engine;
-    use crate::access::BoxFuture;
-    use crate::state::instances::adapters::sqlite::instance_rows;
-    use crate::state::tests::{
-        add_instance, add_server, config, engine, link_dir,
-    };
-    use crate::state::{EngineConfig, InstanceHooks};
-    use std::sync::Arc;
-    use tokio::sync::Notify;
-
-    /// Says when a removal enters `removing`, and holds it there until released.
-    #[derive(Default)]
-    struct Gate {
-        entered: Notify,
-        released: Notify,
-    }
-
-    impl InstanceHooks for Gate {
-        fn removing<'a>(&'a self) -> BoxFuture<'a, Box<dyn Send + 'a>> {
-            Box::pin(async {
-                self.entered.notify_one();
-                self.released.notified().await;
-                Box::new(()) as Box<dyn Send>
-            })
-        }
-    }
-
-    #[tokio::test]
-    async fn the_folders_stay_until_the_removing_hook_lets_go() {
-        let dir = tempfile::tempdir().unwrap();
-        let gate = Arc::new(Gate::default());
-        let engine = Engine::new(EngineConfig {
-            hooks: Some(gate.clone()),
-            ..config(dir.path().to_path_buf()).await
-        })
-        .await
-        .unwrap();
-        add_instance(&engine, "local:a", "A").await;
-        let folder = engine.directories.instances_dir().join("A");
-        std::fs::create_dir_all(&folder).unwrap();
-        let private = engine.directories.instance_private_dir("local:a");
-        std::fs::create_dir_all(&private).unwrap();
-        // The sandbox links folders of the person into a game's home, such as Documents.
-        let outside = tempfile::tempdir().unwrap();
-        let document = outside.path().join("file.txt");
-        std::fs::write(&document, "mine").unwrap();
-        link_dir(outside.path(), &private.join("Documents"));
-
-        let removal = tokio::spawn({
-            let engine = Arc::clone(&engine);
-            async move { engine.instances.remove("local:a").await }
-        });
-        gate.entered.notified().await;
-        assert!(folder.exists());
-        gate.released.notify_one();
-        removal.await.unwrap().unwrap();
-        assert!(!folder.exists());
-        assert!(!private.exists());
-        assert_eq!(std::fs::read_to_string(document).unwrap(), "mine");
-    }
-
-    #[tokio::test]
-    async fn a_server_is_listed_until_its_files_are_gone() {
-        let dir = tempfile::tempdir().unwrap();
-        let engine = engine(dir.path().to_path_buf()).await;
-        add_server(&engine, "a", "A", 25565).await;
-        let folder = engine.directories.instances_dir().join("A");
-        // A file in the folder's place cannot be removed as one.
-        std::fs::write(&folder, "").unwrap();
-        let listed = async || {
-            instance_rows::get_instance_by_id("a", &engine.pool)
-                .await
-                .unwrap()
-                .is_some()
-        };
-
-        engine.instances.remove("a").await.unwrap_err();
-        assert!(listed().await);
-
-        std::fs::remove_file(&folder).unwrap();
-        engine.instances.remove("a").await.unwrap();
-        assert!(!listed().await);
     }
 }

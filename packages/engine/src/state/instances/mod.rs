@@ -12,5 +12,3 @@ pub(crate) use self::commands::{
     get_instances_metadata, refresh_all_instances,
 };
 pub(crate) mod watcher;
-
-pub(crate) use adapters::sqlite::content_rows::get_instance_file_by_relative_path;

@@ -1,19 +1,19 @@
-use crate::state::content_store::adapters::filesystem;
-use crate::state::content_store::adapters::filesystem::symlink_metadata_if_exists;
-use crate::state::content_store::adapters::sqlite as catalog;
-use crate::state::content_store::model::InstancePathContent;
-use crate::state::content_store::{
+use crate::content_store::adapters::filesystem;
+use crate::content_store::adapters::filesystem::symlink_metadata_if_exists;
+use crate::content_store::adapters::sqlite as catalog;
+use crate::content_store::model::InstancePathContent;
+use crate::content_store::{
     ContentStore, FileStorageKind, InstanceFileStatus, InstanceFileStorage,
     StoreError, StoredFileHandle, content_file_path, file_path_on_disk,
 };
-use crate::state::{Instance, InstanceFile};
+use crate::{Instance, InstanceFile};
 use copal_files::Folder;
 use std::collections::HashMap;
 use std::path::Path;
 use std::sync::Arc;
 
 impl ContentStore {
-    pub(crate) async fn check_instance_file(
+    pub async fn check_instance_file(
         &self,
         instance: &Instance,
         file: &InstanceFile,
@@ -23,7 +23,7 @@ impl ContentStore {
             .await
     }
 
-    pub(crate) async fn check_instance_file_cached(
+    pub async fn check_instance_file_cached(
         &self,
         instance: &Instance,
         file: &InstanceFile,
@@ -67,7 +67,7 @@ impl ContentStore {
         self.check_instance_path(&path, &binding.blob_sha512).await
     }
 
-    pub(crate) async fn restore_instance_files(
+    pub async fn restore_instance_files(
         &self,
         instance: &Instance,
         files: &[InstanceFile],
@@ -161,7 +161,7 @@ impl ContentStore {
             == InstanceFileStatus::Healthy)
     }
 
-    pub(in crate::state::content_store) async fn check_instance_path(
+    pub(in crate::content_store) async fn check_instance_path(
         &self,
         path: &Path,
         sha512: &str,
@@ -169,7 +169,7 @@ impl ContentStore {
         Ok(self.inspect_instance_path(path).await?.status(sha512))
     }
 
-    pub(crate) async fn create_instance_file(
+    pub async fn create_instance_file(
         &self,
         stored_file: &StoredFileHandle,
         target: &Path,
@@ -191,7 +191,7 @@ impl ContentStore {
         Ok(FileStorageKind::Copy)
     }
 
-    pub(in crate::state::content_store) async fn inspect_instance_path(
+    pub(in crate::content_store) async fn inspect_instance_path(
         &self,
         path: &Path,
     ) -> Result<InstancePathContent, StoreError> {

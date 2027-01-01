@@ -1,29 +1,29 @@
-use crate::state::content_store::adapters::filesystem::symlink_metadata_if_exists;
-use crate::state::content_store::adapters::filesystem::{
+use crate::adapters::sqlite::content_rows;
+use crate::content_store::adapters::filesystem::symlink_metadata_if_exists;
+use crate::content_store::adapters::filesystem::{
     move_instance_file, remove_instance_file,
 };
-use crate::state::content_store::adapters::sqlite as catalog;
-use crate::state::content_store::domain::{journal_move, journal_noop};
-use crate::state::content_store::model::{
+use crate::content_store::adapters::sqlite as catalog;
+use crate::content_store::domain::{journal_move, journal_noop};
+use crate::content_store::model::{
     FileChangeJournal, FileChangeRequest, FileState,
 };
-use crate::state::content_store::{
+use crate::content_store::{
     ContentStore, FileStorageKind, InstanceFileStatus, InstanceFileStorage,
     StoreError, StoredFileHandle, content_file_path, file_path_on_disk,
 };
-use crate::state::instances as content_rows;
-use crate::state::{Instance, InstanceFile};
+use crate::{Instance, InstanceFile};
 use rsfx::sql::Transaction;
 use sqlx::Sqlite;
 
-pub(crate) struct PendingFileChange {
+pub struct PendingFileChange {
     journal: FileChangeJournal,
-    pub(crate) stored_file: Option<StoredFileHandle>,
+    pub stored_file: Option<StoredFileHandle>,
     _previous_file_lease: Option<StoredFileHandle>,
 }
 
 impl ContentStore {
-    pub(crate) async fn prepare_file_change(
+    pub async fn prepare_file_change(
         &self,
         instance: &Instance,
         request: FileChangeRequest<'_>,
@@ -35,7 +35,7 @@ impl ContentStore {
             legacy_path,
             previous_content,
         } = request;
-        if !crate::state::content_store::is_content_path(relative_path) {
+        if !crate::content_store::is_content_path(relative_path) {
             return Err(StoreError::NotContent);
         }
         let canonical_path = relative_path.trim_end_matches(".disabled");
@@ -162,7 +162,7 @@ impl ContentStore {
         })
     }
 
-    pub(crate) async fn prepare_file_move(
+    pub async fn prepare_file_move(
         &self,
         instance: &Instance,
         file: &InstanceFile,
@@ -170,9 +170,7 @@ impl ContentStore {
         enabled: bool,
     ) -> Result<PendingFileChange, StoreError> {
         if binding.file_id != file.id
-            || !crate::state::content_store::is_content_path(
-                &file.relative_path,
-            )
+            || !crate::content_store::is_content_path(&file.relative_path)
         {
             return Err(StoreError::Broken("invalid managed content move"));
         }
@@ -208,7 +206,7 @@ impl ContentStore {
         })
     }
 
-    pub(in crate::state::content_store) async fn save_journal(
+    pub(in crate::content_store) async fn save_journal(
         &self,
         journal: &FileChangeJournal,
     ) -> Result<(), StoreError> {
@@ -239,7 +237,7 @@ impl ContentStore {
     }
 }
 impl PendingFileChange {
-    pub(crate) async fn apply(
+    pub async fn apply(
         &mut self,
         store: &ContentStore,
     ) -> Result<(), StoreError> {
@@ -255,7 +253,7 @@ impl PendingFileChange {
         result
     }
 
-    pub(in crate::state::content_store) async fn apply_inner(
+    pub(in crate::content_store) async fn apply_inner(
         &mut self,
         store: &ContentStore,
         mutation_started: &mut bool,
@@ -333,7 +331,7 @@ impl PendingFileChange {
         Ok(())
     }
 
-    pub(crate) async fn commit(
+    pub async fn commit(
         &self,
         tx: &mut Transaction<Sqlite>,
         file_id: Option<&str>,
@@ -349,7 +347,7 @@ impl PendingFileChange {
         Ok(())
     }
 
-    pub(crate) async fn rollback(
+    pub async fn rollback(
         &self,
         store: &ContentStore,
     ) -> Result<(), StoreError> {

@@ -5,4 +5,4 @@ mod instance_files;
 mod read_content;
 mod recovery;
 
-pub(crate) use file_changes::PendingFileChange;
+pub use file_changes::PendingFileChange;

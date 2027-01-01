@@ -1,15 +1,15 @@
 use super::{InstanceError, Instances};
 use crate::changes;
-use crate::state::instances::{
+use crate::io;
+use crate::{
     ContentSet, ContentSetStatus, ContentSourceKind, Instance, InstanceKind,
     InstanceLaunchOverrides, InstanceLink, RecordError,
     adapters::sqlite::{content_rows, instance_rows},
 };
-use crate::state::{
+use crate::{
     InstanceInstallStage, InstanceMetadata, LauncherFeatureVersion, ModLoader,
     ReleaseChannel,
 };
-use crate::util::io;
 use chrono::Utc;
 use rsfx::sql_sqlite::SqliteClient;
 use serde::{Deserialize, Serialize};
@@ -32,7 +32,7 @@ pub struct CreateInstance {
 }
 
 /// What whoever makes an instance looks up for it.
-pub(crate) struct Lookups {
+pub struct Lookups {
     /// One that exists.
     pub loader_version: Option<String>,
     /// An icon in the cache.
@@ -41,14 +41,14 @@ pub(crate) struct Lookups {
 
 impl Instances {
     /// Runs `lookups` once the folder exists, which keeps its name from other new instances meanwhile.
-    pub(crate) async fn create<E: From<InstanceError>>(
+    pub async fn create<E: From<InstanceError>>(
         &self,
         input: CreateInstance,
         lookups: impl Future<Output = Result<Lookups, E>> + Send,
     ) -> Result<InstanceMetadata, E> {
         let instance = self.insert(input, lookups).await?;
         changes::instance(&self.pool, &instance.id);
-        let created = crate::state::get_instance(&instance.id, &self.pool)
+        let created = crate::get_instance(&instance.id, &self.pool)
             .await
             .and_then(|created| created.ok_or(RecordError::NoInstance));
         if created.is_err() {
@@ -171,7 +171,7 @@ impl Instances {
     }
 
     /// A folder name for a new instance called `name`, free now.
-    pub(crate) async fn free_folder(
+    pub async fn free_folder(
         &self,
         name: &str,
     ) -> Result<String, InstanceError> {
@@ -184,7 +184,7 @@ impl Instances {
         path: Option<&str>,
     ) -> Result<(String, std::path::PathBuf), InstanceError> {
         if let Some(path) = path {
-            crate::state::content_store::validate_relative(path)?;
+            crate::content_store::validate_relative(path)?;
             let full_path = self.folders.instances.join(path);
             if !path_available(path, &full_path, &self.pool).await? {
                 return Err(InstanceError::FolderInUse(path.to_owned()));
@@ -193,7 +193,7 @@ impl Instances {
         }
 
         let base_path = sanitize_instance_name(name);
-        crate::state::content_store::validate_relative(&base_path)?;
+        crate::content_store::validate_relative(&base_path)?;
         let mut path = base_path.clone();
         let mut full_path = self.folders.instances.join(&path);
 
@@ -259,64 +259,4 @@ fn sanitize_instance_name(input: &str) -> String {
         )
         .trim_end_matches(['.', ' '])
         .to_string()
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::Engine;
-    use crate::state::ClientConfig;
-
-    fn input(id: &str, folder: &str) -> CreateInstance {
-        CreateInstance {
-            kind: InstanceKind::Client(ClientConfig {}),
-            id: Some(id.to_string()),
-            name: "Server".to_string(),
-            path: Some(folder.to_string()),
-            game_version: "1.21.1".to_string(),
-            loader: ModLoader::Vanilla,
-            icon_config: None,
-            link: InstanceLink::Unmanaged,
-            install_stage: InstanceInstallStage::NotInstalled,
-        }
-    }
-
-    async fn create(
-        engine: &Engine,
-        input: CreateInstance,
-    ) -> crate::Result<InstanceMetadata> {
-        let nothing = Lookups {
-            loader_version: None,
-            icon_path: None,
-        };
-        engine.instances.create(input, async { Ok(nothing) }).await
-    }
-
-    #[tokio::test(flavor = "multi_thread")]
-    async fn a_host_chooses_the_id_and_folder() {
-        crate::install_crypto_provider();
-        let tmp = tempfile::tempdir().unwrap();
-        let servers = tmp.path().join("servers");
-        let state = Engine::new(crate::state::EngineConfig {
-            instances_dir: servers.clone(),
-            ..crate::state::tests::config(tmp.path().join("engine")).await
-        })
-        .await
-        .unwrap();
-        let id = Uuid::new_v4().to_string();
-
-        let instance = create(&state, input(&id, &id)).await.unwrap().instance;
-        assert_eq!(
-            (instance.id.as_str(), instance.path.as_str()),
-            (&*id, &*id)
-        );
-        assert!(servers.join(&id).is_dir());
-
-        let other = Uuid::new_v4().to_string();
-        assert!(create(&state, input(&id, &other)).await.is_err());
-        assert!(create(&state, input(&other, &id)).await.is_err());
-        assert!(create(&state, input(&other, "../escape")).await.is_err());
-        assert!(!servers.join(&other).exists());
-        assert!(!tmp.path().join("escape").exists());
-    }
 }

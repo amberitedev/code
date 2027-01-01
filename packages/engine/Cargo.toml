@@ -31,7 +31,6 @@ governor = { workspace = true }
 hex = { workspace = true }
 hickory-resolver = { workspace = true }
 httpdate = { workspace = true }
-image = { workspace = true, features = ["gif", "jpeg", "png", "webp"] }
 instances = { workspace = true }
 json5 = { workspace = true }
 parking_lot = { workspace = true }

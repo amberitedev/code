@@ -1,7 +1,7 @@
-use crate::state::InstanceFile;
-use crate::state::content_store::adapters::filesystem::validate_parent_directories;
-use crate::state::content_store::adapters::sqlite as catalog;
-use crate::state::content_store::{
+use crate::InstanceFile;
+use crate::content_store::adapters::filesystem::validate_parent_directories;
+use crate::content_store::adapters::sqlite as catalog;
+use crate::content_store::{
     ContentStore, FileContent, InstanceFileStorage, ReadableContent,
     StoreError, StoredFileHandle, content_file_path, validate_digest,
     validate_instance_path, validate_relative,
@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use tokio::sync::OwnedRwLockReadGuard;
 impl ContentStore {
-    pub(in crate::state::content_store) fn handle(
+    pub(in crate::content_store) fn handle(
         stored: Stored,
         guard: Arc<OwnedRwLockReadGuard<()>>,
     ) -> StoredFileHandle {
@@ -34,7 +34,7 @@ impl ContentStore {
 
     /// Like [`lookup`](Self::lookup), but reads the whole file first: a damaged one is not there.
     /// For whoever is about to delete another copy of it.
-    pub(crate) async fn lookup_checked(
+    pub async fn lookup_checked(
         &self,
         sha512: &str,
     ) -> Result<Option<StoredFileHandle>, StoreError> {
@@ -46,7 +46,7 @@ impl ContentStore {
 
     /// Like [`lookup_checked`](Self::lookup_checked), for whoever has the content or can get it:
     /// one that cannot be read counts as not there, and storing the content again replaces it.
-    pub(crate) async fn lookup_replaceable(
+    pub async fn lookup_replaceable(
         &self,
         sha512: &str,
     ) -> Option<StoredFileHandle> {
@@ -57,7 +57,7 @@ impl ContentStore {
     }
 
     /// The stored file that `path` is itself.
-    pub(crate) async fn find_file_by_path(
+    pub async fn find_file_by_path(
         &self,
         path: &Path,
     ) -> Result<Option<StoredFileHandle>, StoreError> {
@@ -86,7 +86,7 @@ impl ContentStore {
         self.file_content_with_binding(binding).await
     }
 
-    pub(crate) async fn file_content_with_binding(
+    pub async fn file_content_with_binding(
         &self,
         binding: InstanceFileStorage,
     ) -> Result<FileContent, StoreError> {
@@ -123,7 +123,7 @@ impl ContentStore {
         })
     }
 
-    pub(crate) async fn instance_path(
+    pub async fn instance_path(
         &self,
         instance_path: &str,
         relative_path: &str,

@@ -1,18 +1,18 @@
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum InstanceFileStatus {
+pub enum InstanceFileStatus {
     Healthy,
     Missing,
     Conflict,
 }
 
-pub(in crate::state::content_store) enum InstancePathContent {
+pub(in crate::content_store) enum InstancePathContent {
     Missing,
     File(String),
     Conflict,
 }
 
 impl InstancePathContent {
-    pub(in crate::state::content_store) fn status(
+    pub(in crate::content_store) fn status(
         &self,
         sha512: &str,
     ) -> InstanceFileStatus {

@@ -1,6 +1,6 @@
 use rsfx::sql_sqlite::SqliteClient;
 
-pub(crate) async fn setting(
+pub async fn setting(
     pool: &SqliteClient,
     key: &str,
 ) -> sqlx::Result<Option<String>> {
@@ -9,7 +9,7 @@ pub(crate) async fn setting(
         .await
 }
 
-pub(crate) async fn set_setting(
+pub async fn set_setting(
     exec: impl sqlx::Executor<'_, Database = sqlx::Sqlite>,
     key: &str,
     value: &str,

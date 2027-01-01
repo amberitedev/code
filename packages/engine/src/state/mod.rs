@@ -46,7 +46,7 @@ pub use self::java_globals::*;
 mod sharing_problem;
 pub use self::sharing_problem::*;
 
-pub mod content_store;
+pub use ::instances::content_store;
 pub(crate) mod runtime_cache;
 
 mod installs;
@@ -57,9 +57,6 @@ pub use self::storage::{Storage, StoreUsage};
 
 mod instance_host;
 use self::instance_host::EngineHost;
-
-mod instance_locks;
-pub(crate) use self::instance_locks::InstanceLocks;
 
 mod sessions;
 pub use self::sessions::*;

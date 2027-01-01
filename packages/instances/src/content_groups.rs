@@ -11,9 +11,9 @@ use rsfx::sql_sqlite::SqliteClient;
 use sqlx::Sqlite;
 use uuid::Uuid;
 
+use crate::adapters::sqlite::instance_rows;
 use crate::changes::{self, keys};
-use crate::state::ProjectType;
-use crate::state::instances::adapters::sqlite::instance_rows;
+use crate::{ProjectType, RecordError};
 
 rsfx::import!({ ContentGroup } from "@amberite/contracts/engine");
 
@@ -42,7 +42,7 @@ pub struct ContentGroups {
 }
 
 impl ContentGroups {
-    pub(crate) fn new(pool: SqliteClient) -> Self {
+    pub fn new(pool: SqliteClient) -> Self {
         Self { pool }
     }
 
@@ -51,8 +51,9 @@ impl ContentGroups {
     pub fn watch(
         &self,
         instance_id: &str,
-    ) -> impl Stream<Item = crate::Result<Option<Vec<ContentGroup>>>> + Send + use<>
-    {
+    ) -> impl Stream<Item = Result<Option<Vec<ContentGroup>>, RecordError>>
+    + Send
+    + use<> {
         let (pool, id) = (self.pool.clone(), instance_id.to_owned());
         self.pool
             .reactive([keys::content_groups(instance_id)], move || {

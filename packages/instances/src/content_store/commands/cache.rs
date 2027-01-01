@@ -1,6 +1,6 @@
-use crate::state::content_store::adapters::sqlite as catalog;
-use crate::state::content_store::{ContentStore, StoreError};
-use crate::state::instances::RecordError;
+use crate::RecordError;
+use crate::content_store::adapters::sqlite as catalog;
+use crate::content_store::{ContentStore, StoreError};
 use copal_library::Sha512;
 use std::collections::HashSet;
 
@@ -60,20 +60,18 @@ impl ContentStore {
     }
 
     /// The files that nothing uses, each with its size.
-    pub(crate) async fn unused(
-        &self,
-    ) -> Result<Vec<(Sha512, u64)>, StoreError> {
+    pub async fn unused(&self) -> Result<Vec<(Sha512, u64)>, StoreError> {
         self.settle().await?;
         Ok(self.library.unused().await?)
     }
 
     /// What the files take on disk, each once.
-    pub(crate) async fn bytes(&self) -> Result<u64, StoreError> {
+    pub async fn bytes(&self) -> Result<u64, StoreError> {
         Ok(self.library.usage().await?.bytes)
     }
 
     /// What the files copied into an instance take, because they could not be linked.
-    pub(crate) async fn copied_bytes(&self) -> Result<u64, StoreError> {
+    pub async fn copied_bytes(&self) -> Result<u64, StoreError> {
         Ok(catalog::copied_bytes(&self.pool).await?)
     }
 
@@ -89,7 +87,7 @@ impl ContentStore {
         Ok(())
     }
 
-    pub(crate) async fn cache_limit(&self) -> Result<u64, StoreError> {
+    pub async fn cache_limit(&self) -> Result<u64, StoreError> {
         match catalog::setting(&self.pool, "store_cache_limit_bytes").await? {
             Some(value) => value.parse().map_err(|_| {
                 RecordError::Stored(format!("the cache limit {value:?}")).into()
@@ -113,7 +111,7 @@ impl ContentStore {
     /// Deletes files that nothing uses until at most `keep_bytes` of those that can be deleted are
     /// left. A file of the store may be the last copy there is, so it only goes when
     /// `can_download` returns it. For one caller at a time.
-    pub(crate) async fn delete_unused(
+    pub async fn delete_unused(
         &self,
         keep_bytes: u64,
         can_download: impl AsyncFnOnce(Vec<Sha512>) -> HashSet<Sha512>,

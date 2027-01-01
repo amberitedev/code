@@ -9,8 +9,8 @@ use std::time::Duration;
 use bytes::Bytes;
 use image::imageops::FilterType;
 
-use crate::util::content_hash::sha1_async;
-use crate::util::io::{self, IOError, IoSemaphore};
+use crate::content_hash::sha1_async;
+use crate::io::{self, IOError, IoSemaphore};
 
 const INSTANCE_ICON_MAX_BYTES: usize = 4 * 1024 * 1024;
 const INSTANCE_ICON_MAX_DIMENSION: u32 = 512;
@@ -20,7 +20,7 @@ static INSTANCE_ICON_DECODES: tokio::sync::Semaphore =
 
 /// Why an icon was not kept or read.
 #[derive(Debug, thiserror::Error)]
-pub(crate) enum IconError {
+pub enum IconError {
     #[error("could not read instance icon {path}")]
     Unreadable {
         path: String,
@@ -50,25 +50,25 @@ impl From<std::io::Error> for IconError {
 
 impl IconError {
     /// Whether the image is at fault, not the disk.
-    pub(crate) fn is_refusal(&self) -> bool {
+    pub fn is_refusal(&self) -> bool {
         !matches!(self, Self::Files(_))
     }
 }
 
 #[derive(Clone)]
-pub(crate) struct Icons {
+pub struct Icons {
     dir: PathBuf,
     io_semaphore: Arc<IoSemaphore>,
 }
 
 impl Icons {
-    pub(crate) fn new(dir: PathBuf, io_semaphore: Arc<IoSemaphore>) -> Self {
+    pub fn new(dir: PathBuf, io_semaphore: Arc<IoSemaphore>) -> Self {
         Self { dir, io_semaphore }
     }
 
     /// The icon an instance's `icon_path` names, read only from the cache, so a path naming any
     /// other file is never served.
-    pub(crate) async fn read(
+    pub async fn read(
         &self,
         icon_path: &str,
     ) -> Result<Option<Vec<u8>>, IconError> {
@@ -89,10 +89,7 @@ impl Icons {
         }
     }
 
-    pub(crate) async fn cache(
-        &self,
-        bytes: Bytes,
-    ) -> Result<PathBuf, IconError> {
+    pub async fn cache(&self, bytes: Bytes) -> Result<PathBuf, IconError> {
         let permit = INSTANCE_ICON_DECODES
             .acquire()
             .await
@@ -111,7 +108,7 @@ impl Icons {
         self.write(bytes).await
     }
 
-    pub(crate) async fn cache_file(
+    pub async fn cache_file(
         &self,
         icon_path: &Path,
     ) -> Result<PathBuf, IconError> {
@@ -145,7 +142,7 @@ impl Icons {
     }
 
     /// The icon kept for `url` by [`Self::cache_from`], and how long ago that was.
-    pub(crate) async fn cached_from(
+    pub async fn cached_from(
         &self,
         url: &str,
     ) -> Result<Option<(PathBuf, Option<Duration>)>, IconError> {
@@ -167,7 +164,7 @@ impl Icons {
     }
 
     /// Keeps the icon that `url` answered with.
-    pub(crate) async fn cache_from(
+    pub async fn cache_from(
         &self,
         url: &str,
         bytes: Bytes,

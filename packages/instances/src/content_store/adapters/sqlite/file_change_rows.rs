@@ -1,11 +1,11 @@
 use super::retention_rows::release;
-use crate::state::content_store::model::FileChangeJournal;
-use crate::state::instances::RecordError;
+use crate::RecordError;
+use crate::content_store::model::FileChangeJournal;
 use rsfx::sql::Transaction;
 use rsfx::sql_sqlite::SqliteClient;
 use sqlx::Sqlite;
 
-pub(in crate::state::content_store) async fn save_file_change(
+pub(in crate::content_store) async fn save_file_change(
     tx: &mut Transaction<Sqlite>,
     id: &str,
     instance_id: &str,
@@ -16,14 +16,14 @@ pub(in crate::state::content_store) async fn save_file_change(
     Ok(())
 }
 
-pub(in crate::state::content_store) async fn pending_file_changes(
+pub(in crate::content_store) async fn pending_file_changes(
     pool: &SqliteClient,
     instance_id: Option<&str>,
 ) -> sqlx::Result<Vec<String>> {
     sqlx::query_scalar!("SELECT payload FROM store_operations WHERE ? IS NULL OR instance_id = ? ORDER BY created_at, id", instance_id, instance_id).fetch_all(pool).await
 }
 
-pub(in crate::state::content_store) async fn finish_file_change(
+pub(in crate::content_store) async fn finish_file_change(
     tx: &mut Transaction<Sqlite>,
     id: &str,
 ) -> sqlx::Result<()> {
@@ -33,7 +33,7 @@ pub(in crate::state::content_store) async fn finish_file_change(
     release(tx, "operation", id).await
 }
 
-pub(in crate::state::content_store) fn decode_journal(
+pub(in crate::content_store) fn decode_journal(
     payload: &str,
 ) -> serde_json::Result<FileChangeJournal> {
     serde_json::from_str(payload)
