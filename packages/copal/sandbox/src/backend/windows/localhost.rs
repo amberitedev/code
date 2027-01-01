@@ -255,7 +255,7 @@ impl ThisComputer {
             // Without an answer, the agent keeps to what it knows.
             let _permit = permit.ok_or(ErrorKind::ResourceBusy)?;
             let decide = || self.decide(protocol, asked);
-            return carry_packets(*to, decide, sandbox).await;
+            return carry_packets(*to, decide, DECIDE_AGAIN, sandbox).await;
         }
         let program = match (&decision, &permit) {
             (Decision::Carry(to), Some(_)) => {
@@ -326,6 +326,7 @@ impl ThisComputer {
 async fn carry_packets(
     to: SocketAddr,
     decide: impl Fn() -> io::Result<Decision>,
+    decide_again: Duration,
     mut sandbox: impl AsyncRead + AsyncWrite + Unpin,
 ) -> io::Result<()> {
     let program = UdpSocket::bind((here_like(to.ip()), 0)).await?;
@@ -339,7 +340,7 @@ async fn carry_packets(
     // Asked for both ways: a closed program can go on talking to a sandbox that only listens.
     let is_carried = || {
         let mut decided = decided.lock().unwrap();
-        if decided.0.elapsed() > DECIDE_AGAIN {
+        if decided.0.elapsed() >= decide_again {
             let carries = match decide()? {
                 Decision::Carry(_) => true,
                 Decision::Refused => false,
@@ -879,7 +880,6 @@ mod tests {
             for length in [0, 65507] {
                 for closed in [false, true, false] {
                     is_closed.set(closed);
-                    tokio::time::sleep(DECIDE_AGAIN.mul_f32(1.1)).await;
                     let wait = Duration::from_millis(500);
                     if closed {
                         // While Java says nothing itself.
@@ -910,7 +910,7 @@ mod tests {
             io::Result::Ok(())
         };
         tokio::select! {
-            ended = carry_packets(to, decide, sandbox) => panic!("{ended:?}"),
+            ended = carry_packets(to, decide, Duration::ZERO, sandbox) => panic!("{ended:?}"),
             talked = talk => talked.unwrap(),
         }
     }
