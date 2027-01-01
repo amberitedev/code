@@ -189,11 +189,8 @@ impl ModrinthContent {
             .iter()
             .map(|candidate| candidate.current_version_id.as_str())
             .collect::<Vec<_>>();
-        let versions = self
-            .modrinth
-            .fresh_if(freshness == Freshness::New)
-            .versions(&version_ids)
-            .await?;
+        let versions =
+            self.versions_for_updates(&version_ids, freshness).await?;
         let channels_by_version_id = versions
             .into_iter()
             .map(|version| (version.id, release_channel(&version.version_type)))

@@ -1,8 +1,6 @@
 use super::InstanceKind;
-use crate::state::instances::RecordError;
-use crate::state::{
-    InstanceInstallStage, LauncherFeatureVersion, ReleaseChannel,
-};
+use crate::RecordError;
+use crate::{InstanceInstallStage, LauncherFeatureVersion, ReleaseChannel};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
@@ -82,7 +80,7 @@ pub struct Instance {
     pub recent_time_played: u64,
 }
 
-pub(crate) fn playtime_to_storage(
+pub fn playtime_to_storage(
     value: u64,
     column: &str,
 ) -> Result<i64, RecordError> {

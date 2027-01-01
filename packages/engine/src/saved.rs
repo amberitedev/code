@@ -72,13 +72,14 @@ where
         + 'static,
     T: Clone + Serialize + DeserializeOwned + Send + Sync + 'static,
 {
-    /// An answer is old after `fresh_for`, and deleted after `keep_for`: `None` keeps it forever.
+    /// An answer is old after `fresh_for`, and deleted after what `keep_for` says of it: `None`
+    /// keeps it forever.
     /// `ask` answers every key of its batch, in order.
     pub fn new<Fut>(
         persistence: &Persistence,
         store_id: &str,
         fresh_for: Duration,
-        keep_for: Option<Duration>,
+        keep_for: impl Fn(&T) -> Option<Duration> + Clone + Send + Sync + 'static,
         ask: impl Fn(Vec<K>) -> Fut + Send + Sync + 'static,
     ) -> Self
     where
@@ -87,7 +88,7 @@ where
         let ask: Arc<Ask<K, T>> = Arc::new(move |keys| ask(keys).boxed());
         // A failure is not kept, so the old answer stays.
         let time_to_live = move |exit: &PersistableExit<K>, _: &K| match exit {
-            Exit::Success { .. } => keep_for,
+            Exit::Success { value } => keep_for(&value.answer),
             Exit::Failure { .. } => Some(Duration::ZERO),
         };
         let resolve: Box<Resolve<K>> = Box::new({
@@ -117,7 +118,7 @@ where
             }
         });
         Self {
-            store: persistence.make(store_id, time_to_live),
+            store: persistence.make(store_id, time_to_live.clone()),
             any: persisted(resolve, persistence, store_id, time_to_live)
                 .stale_while_revalidate(move |exit, _| {
                     matches!(exit, Exit::Success { value } if value.is_old(fresh_for))
@@ -236,19 +237,29 @@ mod tests {
             fresh_for: Duration,
         ) -> Saved<Name, String> {
             let server = self.clone();
-            Saved::new(persistence, "names", fresh_for, None, move |names| {
-                let server = server.clone();
-                async move {
-                    let names: Vec<_> =
-                        names.iter().map(|n: &Name| n.0).collect();
-                    server.asked.send(names.clone()).unwrap();
-                    let reply = *server.reply.lock().unwrap();
-                    let reply = reply.ok_or(crate::ErrorKind::InputError(
-                        "no internet".to_owned(),
-                    ))?;
-                    Ok(names.iter().map(|n| format!("{n} {reply}")).collect())
-                }
-            })
+            Saved::new(
+                persistence,
+                "names",
+                fresh_for,
+                |_| None,
+                move |names| {
+                    let server = server.clone();
+                    async move {
+                        let names: Vec<_> =
+                            names.iter().map(|n: &Name| n.0).collect();
+                        server.asked.send(names.clone()).unwrap();
+                        let reply = *server.reply.lock().unwrap();
+                        let reply =
+                            reply.ok_or(crate::ErrorKind::InputError(
+                                "no internet".to_owned(),
+                            ))?;
+                        Ok(names
+                            .iter()
+                            .map(|n| format!("{n} {reply}"))
+                            .collect())
+                    }
+                },
+            )
         }
 
         fn reply(&self, reply: impl Into<Option<&'static str>>) {

@@ -171,7 +171,8 @@ async fn folder_of(path: &Path) -> Result<&Path, DownloadError> {
     Ok(folder)
 }
 
-/// A rename, so `file` has to be in the folder of `path`.
+/// A rename, so `file` has to be in the folder of `path`, and on disk.
+#[expect(clippy::disallowed_methods, reason = "`file` is on disk")]
 async fn place(
     file: TempPath,
     path: &Path,

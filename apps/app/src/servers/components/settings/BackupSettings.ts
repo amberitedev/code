@@ -200,7 +200,15 @@ export const BackupSettings = Html.component({
 			if (!AsyncResult.isSuccess(backups))
 				return h.div
 					.class('flex h-40 items-center justify-center')
-					.children(SpinnerIcon(h).class('size-6 text-secondary').attr('aria-hidden', 'true'))
+					.children(
+						AsyncResult.isFailure(backups)
+							? h.p
+									.class('m-0 text-center text-secondary')
+									.children(
+										"Can't reach this server's backups. Check that your Core is running, then try again.",
+									)
+							: SpinnerIcon(h).class('size-6 text-secondary').attr('aria-hidden', 'true'),
+					)
 			const { options } = backups.value
 			const saved = savedSchedule(options)
 			const schedule = model.draft ?? saved

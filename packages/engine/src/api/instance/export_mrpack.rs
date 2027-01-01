@@ -12,7 +12,6 @@ use crate::saved::Freshness;
 use crate::state::content_store::{
     FileContent, ReadableContent, content_file_path, is_managed_content_path,
 };
-use crate::state::instances::adapters::filesystem::server_addon_type;
 use crate::state::instances::adapters::sqlite::content_rows::{
     self, EntrySides,
 };
@@ -22,6 +21,7 @@ use crate::state::{
 };
 use crate::util::content_hash::copy_and_hash;
 use crate::util::io::{IOError, open_instance_folder};
+use ::instances::addon_files::server_addon_type;
 use anyhow::{Context, anyhow, bail};
 use cap_std::fs::Metadata;
 use copal_files::Folder;

@@ -11,7 +11,6 @@ use crate::api::pack::sandboxed_install::{
 };
 use crate::changes::keys;
 use crate::saved::Freshness;
-use crate::state::instances::adapters::filesystem::server_addon_type;
 use crate::state::instances::adapters::sqlite::content_rows::{
     self, EntrySides, SkippedFile, TrackedFile,
 };
@@ -21,6 +20,7 @@ use crate::state::{
     ContentSourceKind, Engine, InstanceInstallCandidate, InstanceInstallTarget,
     InstanceLink, InstanceMetadata, LinkedModpackInfo, ProjectType,
 };
+use ::instances::addon_files::server_addon_type;
 use copal_files::Folder;
 
 rsfx::import!({ Dependency } from "@amberite/contracts/modrinth");

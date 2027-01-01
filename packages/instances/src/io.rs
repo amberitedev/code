@@ -66,6 +66,12 @@ pub fn open_instance_folder(root: &Path) -> std::io::Result<Folder> {
     Folder::open(&dunce::canonicalize(root)?)
 }
 
+/// Called before each change to the disk: the test that stops every workflow there ends the process.
+pub fn before_change() {
+    #[cfg(feature = "crash-test")]
+    copal_files::crash_test::step();
+}
+
 pub async fn read_dir(
     path: impl AsRef<std::path::Path>,
 ) -> Result<tokio::fs::ReadDir, IOError> {
@@ -82,6 +88,7 @@ pub async fn create_dir_all(
     path: impl AsRef<std::path::Path>,
 ) -> Result<(), IOError> {
     let path = path.as_ref();
+    before_change();
     tokio::fs::create_dir_all(path)
         .await
         .map_err(|e| IOError::IOPathError {
@@ -94,6 +101,7 @@ pub async fn remove_dir_all(
     path: impl AsRef<std::path::Path>,
 ) -> Result<(), IOError> {
     let path = path.as_ref();
+    before_change();
     tokio::fs::remove_dir_all(path)
         .await
         .map_err(|e| IOError::IOPathError {
@@ -353,7 +361,9 @@ pub async fn write(
 }
 
 /// Renames `made`, which is beside `path` and on disk, over it.
-pub(crate) async fn place(made: TempPath, path: &Path) -> Result<(), IOError> {
+#[expect(clippy::disallowed_methods, reason = "`made` is on disk")]
+pub async fn place(made: TempPath, path: &Path) -> Result<(), IOError> {
+    before_change();
     let mut made = Some(made);
     patient(&path.to_string_lossy(), || {
         let beside = made.take().expect("a failed rename gives it back");
@@ -427,6 +437,7 @@ pub async fn move_file(
     from: impl AsRef<Path>,
     to: impl AsRef<Path>,
 ) -> Result<(), IOError> {
+    before_change();
     let from = from.as_ref();
     let moved = match std::fs::rename(from, &to) {
         Err(error) if error.kind() == ErrorKind::CrossesDevices => {
@@ -500,7 +511,7 @@ fn sync_tree(path: &Path) -> std::io::Result<()> {
 ///   drive's cache. Issue that once after every path is flushed.
 /// - Windows: `sync_all` (`FlushFileBuffers`) on files. Directories can't be
 ///   flushed there and are skipped.
-pub(crate) fn flush_path(path: &Path) -> std::io::Result<()> {
+pub fn flush_path(path: &Path) -> std::io::Result<()> {
     #[cfg(unix)]
     {
         let file = std::fs::File::open(path)?;
@@ -541,6 +552,7 @@ pub async fn copy(
 ) -> Result<u64, IOError> {
     let from: &Path = from.as_ref();
     let to = to.as_ref();
+    before_change();
     tokio::fs::copy(from, to)
         .await
         .map_err(|e| IOError::IOPathError {
@@ -553,6 +565,7 @@ pub async fn remove_file(
     path: impl AsRef<std::path::Path>,
 ) -> Result<(), IOError> {
     let path = path.as_ref();
+    before_change();
     tokio::fs::remove_file(path)
         .await
         .map_err(|e| IOError::IOPathError {
@@ -565,6 +578,7 @@ pub async fn remove_dir(
     path: impl AsRef<std::path::Path>,
 ) -> Result<(), IOError> {
     let path = path.as_ref();
+    before_change();
     tokio::fs::remove_dir(path)
         .await
         .map_err(|e| IOError::IOPathError {

@@ -1,4 +1,4 @@
-use crate::state::{
+use crate::{
     ContentSet, Hooks, Instance, InstanceKind, InstanceLink, MemorySettings,
     SandboxOverrides, WindowSize,
 };
@@ -59,7 +59,7 @@ impl InstanceLaunchOverrides {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
-pub(crate) struct InstanceLaunchOverridesData {
+pub struct InstanceLaunchOverridesData {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub java_path: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -81,7 +81,7 @@ pub(crate) struct InstanceLaunchOverridesData {
 }
 
 impl InstanceLaunchOverridesData {
-    pub(crate) fn into_launch_overrides(
+    pub fn into_launch_overrides(
         self,
         instance_id: String,
     ) -> InstanceLaunchOverrides {
@@ -126,7 +126,7 @@ pub struct InstanceLaunchContext {
 
 impl InstanceLaunchContext {
     /// The Java chosen for the instance, if any.
-    pub(crate) fn java_path(&self) -> Option<&str> {
+    pub fn java_path(&self) -> Option<&str> {
         match &self.instance.kind {
             InstanceKind::Client(_) => {
                 self.launch_overrides.java_path.as_deref()

@@ -1,10 +1,9 @@
 use super::ModrinthContent;
 use super::list;
 use crate::saved::Freshness;
-use crate::state::{ContentSourceKind as Source, ProjectType as Kind};
 
 rsfx::import!({
-    ContentRow, ContentSourceKind, EmbeddedMetadata, ProjectType
+    ContentRow, EmbeddedMetadata
 } from "@amberite/contracts/engine");
 
 impl ModrinthContent {
@@ -30,6 +29,8 @@ impl ModrinthContent {
                 &files,
             )
             .await?;
+        let (projects, versions) = list::modrinth_ids(&files);
+        let names = self.installed.saved_metadata(projects, versions).await?;
         let modified =
             self.modification_times(&resolved.instance, &files).await?;
         let sides = self.server_sides(&resolved.instance).await?;
@@ -44,6 +45,7 @@ impl ModrinthContent {
             .into_iter()
             .zip(modified)
             .map(|((path, file), modified)| ContentRow {
+                saved: file.metadata.is_some().then(|| names.names(&file)),
                 server: sides
                     .as_ref()
                     .map(|sides| sides.of(&path, file.enabled)),
@@ -74,30 +76,5 @@ impl ModrinthContent {
             .collect::<Vec<_>>();
         self.hooks.decorate_content(instance_id, &mut rows).await?;
         Ok(rows)
-    }
-}
-
-impl From<Kind> for ProjectType {
-    fn from(kind: Kind) -> Self {
-        match kind {
-            Kind::Mod => Self::Mod,
-            Kind::DataPack => Self::Datapack,
-            Kind::ResourcePack => Self::Resourcepack,
-            Kind::ShaderPack => Self::Shaderpack,
-            Kind::Plugin => Self::Plugin,
-        }
-    }
-}
-
-impl From<Source> for ContentSourceKind {
-    fn from(kind: Source) -> Self {
-        match kind {
-            Source::Local => Self::Local,
-            Source::ModrinthModpack => Self::ModrinthModpack,
-            Source::ServerProject => Self::ServerProject,
-            Source::ModrinthHosting => Self::ModrinthHosting,
-            Source::ImportedModpack => Self::ImportedModpack,
-            Source::SharedInstance => Self::SharedInstance,
-        }
     }
 }

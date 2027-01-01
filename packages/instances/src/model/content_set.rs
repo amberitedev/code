@@ -1,5 +1,5 @@
-use crate::state::ModLoader;
-use crate::state::instances::RecordError;
+use crate::ModLoader;
+use crate::RecordError;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 

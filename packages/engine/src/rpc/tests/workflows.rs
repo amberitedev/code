@@ -1,3 +1,5 @@
+mod stopped;
+
 use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader};
 use std::process::{Command, Stdio};
@@ -93,9 +95,8 @@ async fn watch_until(
             }
         }
     };
-    tokio::time::timeout(Duration::from_secs(30), wait)
-        .await
-        .expect("the runs reached the state in time");
+    let in_time = tokio::time::timeout(Duration::from_secs(30), wait).await;
+    assert!(in_time.is_ok(), "the runs still wait: {rows:#?}");
     rows
 }
 

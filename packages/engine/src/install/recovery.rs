@@ -6,7 +6,6 @@ use crate::api::pack::sandboxed_install::{kept_pack, open_folder};
 use crate::state::content_store::{
     ContentStore, PathError, file_path_on_disk, is_content_path,
 };
-use crate::state::instances::adapters::filesystem::server_addon_type;
 use crate::state::instances::adapters::sqlite::content_rows::ContentEntryRow;
 use crate::state::instances::adapters::sqlite::{content_rows, instance_rows};
 use crate::state::{
@@ -16,6 +15,7 @@ use crate::state::{
 };
 use crate::util::io::{IoSemaphore, sync_files};
 use crate::workflows::Runs;
+use ::instances::addon_files::server_addon_type;
 use anyhow::{Context, bail};
 use async_walkdir::WalkDir;
 use chrono::Utc;
@@ -571,6 +571,7 @@ async fn keep_in_backup(
                 .await?;
             }
         }
+        crate::util::io::before_change();
         tokio::fs::rename(incoming.join(file), &target).await?;
     }
     // Or a power cut could keep only the list below, and a restore removes a file that is on it
@@ -1103,6 +1104,7 @@ async fn outside_links(
 /// Removes what is at `path` in the instance, never through a link.
 async fn remove_in(instance: &Arc<Folder>, path: &str) -> crate::Result<()> {
     let (folder, name) = (Arc::clone(instance), path.to_owned());
+    crate::util::io::before_change();
     tokio::task::spawn_blocking(move || folder.remove(&name))
         .await?
         .with_context(|| format!("could not remove {path}"))

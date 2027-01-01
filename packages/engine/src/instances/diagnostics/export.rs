@@ -854,6 +854,7 @@ async fn write_archive(
         if cancel.is_cancelled() {
             return Ok(false);
         }
+        #[expect(clippy::disallowed_methods, reason = "synced just above")]
         temporary
             .persist(&export_path)
             .map_err(|error| IOError::with_path(error.error, &export_path))?;

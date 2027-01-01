@@ -1,14 +1,14 @@
 #![allow(dead_code)]
 
-use crate::state::instances::RecordError;
-use crate::state::instances::{
+use crate::RecordError;
+use crate::{
     ClientConfig, ContentSet, ContentSetStatus, ContentSetSyncStatus,
     ContentSourceKind, Instance, InstanceKind, InstanceLaunchContext,
     InstanceLaunchOverrides, InstanceLaunchOverridesData, InstanceLink,
     ServerConfig, SharedInstanceAttachment, SharedInstanceRole,
     playtime_to_storage,
 };
-use crate::state::{
+use crate::{
     InstanceInstallStage, LauncherFeatureVersion, ModLoader, ReleaseChannel,
 };
 use chrono::{DateTime, TimeZone, Utc};
@@ -22,7 +22,7 @@ use uuid::Uuid;
 rsfx::import!({ IconBackground, IconConfig } from "@amberite/contracts/icons");
 
 #[derive(Debug, sqlx::FromRow)]
-pub(crate) struct InstanceRow {
+pub struct InstanceRow {
     pub id: String,
     pub kind: String,
     /// Its row of `instance_servers`, as JSON.
@@ -73,7 +73,7 @@ impl TryFrom<InstanceRow> for Instance {
 }
 
 #[derive(Debug, sqlx::FromRow)]
-pub(crate) struct InstanceLinkRow {
+pub struct InstanceLinkRow {
     pub instance_id: String,
     pub link_kind: String,
     pub modrinth_project_id: Option<String>,
@@ -163,13 +163,13 @@ impl TryFrom<InstanceLinkRow> for InstanceLink {
 }
 
 #[derive(Debug, sqlx::FromRow)]
-pub(crate) struct InstanceLaunchOverridesRow {
+pub struct InstanceLaunchOverridesRow {
     pub instance_id: String,
     pub overrides: String,
 }
 
 #[derive(Debug)]
-pub(crate) struct InstanceMetadataRecord {
+pub struct InstanceMetadataRecord {
     pub instance: Instance,
     pub icon_config: Option<IconConfig>,
     pub applied_content_set: ContentSet,
@@ -180,7 +180,7 @@ pub(crate) struct InstanceMetadataRecord {
 }
 
 #[derive(Debug, sqlx::FromRow)]
-pub(crate) struct InstanceDisplayInfo {
+pub struct InstanceDisplayInfo {
     pub id: String,
     pub name: String,
 }
@@ -437,7 +437,7 @@ macro_rules! query_instances {
     };
 }
 
-pub(crate) async fn get_instance_by_id<'e, E>(
+pub async fn get_instance_by_id<'e, E>(
     id: &str,
     exec: E,
 ) -> Result<Option<Instance>, RecordError>
@@ -451,7 +451,7 @@ where
     row.map(TryInto::try_into).transpose()
 }
 
-pub(crate) async fn get_instance_by_path<'e, E>(
+pub async fn get_instance_by_path<'e, E>(
     path: &str,
     exec: E,
 ) -> Result<Option<Instance>, RecordError>
@@ -466,7 +466,7 @@ where
 }
 
 /// The half of Minecraft the instance runs, for a caller that has only its id.
-pub(crate) async fn instance_side<'e, E>(
+pub async fn instance_side<'e, E>(
     id: &str,
     exec: E,
 ) -> Result<Side, RecordError>
@@ -483,7 +483,7 @@ where
     Ok(if server { Side::Server } else { Side::Client })
 }
 
-pub(crate) async fn get_instance_path_by_id<'e, E>(
+pub async fn get_instance_path_by_id<'e, E>(
     id: &str,
     exec: E,
 ) -> Result<Option<String>, RecordError>
@@ -504,7 +504,7 @@ where
     Ok(path)
 }
 
-pub(crate) async fn get_instance_display_info<'e, E>(
+pub async fn get_instance_display_info<'e, E>(
     id: &str,
     exec: E,
 ) -> Result<Option<InstanceDisplayInfo>, RecordError>
@@ -560,7 +560,7 @@ pub async fn list_screenshot_sources(
     Ok(sources)
 }
 
-pub(crate) async fn is_instance_quarantined<'e, E>(
+pub async fn is_instance_quarantined<'e, E>(
     instance_id: &str,
     exec: E,
 ) -> Result<bool, RecordError>
@@ -583,7 +583,7 @@ where
     Ok(quarantined)
 }
 
-pub(crate) async fn get_quarantined_instance_ids<'e, E>(
+pub async fn get_quarantined_instance_ids<'e, E>(
     exec: E,
 ) -> Result<std::collections::HashSet<String>, RecordError>
 where
@@ -601,7 +601,7 @@ where
     Ok(instance_ids.into_iter().collect())
 }
 
-pub(crate) async fn set_instance_quarantined(
+pub async fn set_instance_quarantined(
     instance_id: &str,
     quarantined: bool,
     tx: &mut Transaction<Sqlite>,
@@ -732,7 +732,7 @@ macro_rules! query_instance_metadata {
     };
 }
 
-pub(crate) async fn update_instance_icon_config(
+pub async fn update_instance_icon_config(
     instance_id: &str,
     config: Option<&IconConfig>,
     tx: &mut Transaction<Sqlite>,
@@ -781,7 +781,7 @@ fn deserialize_icon_background(
     }
 }
 
-pub(crate) async fn get_instance_metadata_by_id(
+pub async fn get_instance_metadata_by_id(
     id: &str,
     pool: &SqliteClient,
 ) -> Result<Option<InstanceMetadataRecord>, RecordError> {
@@ -793,7 +793,7 @@ pub(crate) async fn get_instance_metadata_by_id(
     row.map(InstanceMetadataRow::into_record).transpose()
 }
 
-pub(crate) async fn get_instance_metadata_many(
+pub async fn get_instance_metadata_many(
     ids: &[&str],
     pool: &SqliteClient,
 ) -> Result<Vec<InstanceMetadataRecord>, RecordError> {
@@ -825,7 +825,7 @@ pub(crate) async fn get_instance_metadata_many(
         .collect()
 }
 
-pub(crate) async fn list_instance_metadata(
+pub async fn list_instance_metadata(
     pool: &SqliteClient,
 ) -> Result<Vec<InstanceMetadataRecord>, RecordError> {
     let rows =
@@ -838,7 +838,7 @@ pub(crate) async fn list_instance_metadata(
         .collect()
 }
 
-pub(crate) async fn get_instance_launch_context(
+pub async fn get_instance_launch_context(
     instance_id: &str,
     pool: &SqliteClient,
 ) -> Result<Option<InstanceLaunchContext>, RecordError> {
@@ -863,7 +863,7 @@ pub async fn list_instances(
     rows.into_iter().map(TryInto::try_into).collect()
 }
 
-pub(crate) async fn get_instance_link<'e, E>(
+pub async fn get_instance_link<'e, E>(
     instance_id: &str,
     exec: E,
 ) -> Result<InstanceLink, RecordError>
@@ -905,7 +905,7 @@ where
     }
 }
 
-pub(crate) async fn get_instance_launch_overrides<'e, E>(
+pub async fn get_instance_launch_overrides<'e, E>(
     instance_id: &str,
     exec: E,
 ) -> Result<Option<InstanceLaunchOverrides>, RecordError>
@@ -929,7 +929,7 @@ where
     row.map(TryInto::try_into).transpose()
 }
 
-pub(crate) async fn insert_instance(
+pub async fn insert_instance(
     instance: &Instance,
     tx: &mut Transaction<Sqlite>,
 ) -> Result<(), RecordError> {
@@ -1042,7 +1042,7 @@ async fn insert_server(
     Ok(())
 }
 
-pub(crate) async fn update_server(
+pub async fn update_server(
     instance_id: &str,
     config: &ServerConfig,
     tx: &mut Transaction<Sqlite>,
@@ -1086,7 +1086,7 @@ pub(crate) async fn update_server(
 
 /// Changes everything but the kind, which is fixed, and what only a server has
 /// ([`update_server`]).
-pub(crate) async fn update_instance(
+pub async fn update_instance(
     instance: &Instance,
     tx: &mut Transaction<Sqlite>,
 ) -> Result<(), RecordError> {
@@ -1143,7 +1143,7 @@ pub(crate) async fn update_instance(
     Ok(())
 }
 
-pub(crate) async fn upsert_instance_link(
+pub async fn upsert_instance_link(
     instance_id: &str,
     link: &InstanceLink,
     tx: &mut Transaction<Sqlite>,
@@ -1214,7 +1214,7 @@ pub(crate) async fn upsert_instance_link(
     Ok(())
 }
 
-pub(crate) async fn set_shared_instance_attachment(
+pub async fn set_shared_instance_attachment(
     instance_id: &str,
     attachment: Option<&SharedInstanceAttachment>,
     tx: &mut Transaction<Sqlite>,
@@ -1281,7 +1281,7 @@ pub(crate) async fn set_shared_instance_attachment(
     Ok(())
 }
 
-pub(crate) async fn set_shared_instance_restored_from_remote(
+pub async fn set_shared_instance_restored_from_remote(
     instance_id: &str,
     restored_from_remote: bool,
     exec: impl sqlx::Executor<'_, Database = sqlx::Sqlite>,
@@ -1303,7 +1303,7 @@ pub(crate) async fn set_shared_instance_restored_from_remote(
 
 /// The versions of its share this instance pushed since the last one it applied, as `api::instance`
 /// names them, with a space between. The backend may have none of them.
-pub(crate) async fn shared_instance_pushed_version(
+pub async fn shared_instance_pushed_version(
     instance_id: &str,
     exec: impl sqlx::Executor<'_, Database = sqlx::Sqlite>,
 ) -> Result<Option<String>, RecordError> {
@@ -1316,7 +1316,7 @@ pub(crate) async fn shared_instance_pushed_version(
     .flatten())
 }
 
-pub(crate) async fn set_shared_instance_pushed_version(
+pub async fn set_shared_instance_pushed_version(
     instance_id: &str,
     versions: Option<&str>,
     exec: impl sqlx::Executor<'_, Database = sqlx::Sqlite>,
@@ -1332,7 +1332,7 @@ pub(crate) async fn set_shared_instance_pushed_version(
     Ok(())
 }
 
-pub(crate) async fn upsert_instance_launch_overrides(
+pub async fn upsert_instance_launch_overrides(
     overrides: &InstanceLaunchOverrides,
     tx: &mut Transaction<Sqlite>,
 ) -> Result<(), RecordError> {
@@ -1359,7 +1359,7 @@ pub(crate) async fn upsert_instance_launch_overrides(
     Ok(())
 }
 
-pub(crate) async fn delete_instance_by_id(
+pub async fn delete_instance_by_id(
     instance_id: &str,
     pool: &SqliteClient,
 ) -> Result<(), RecordError> {

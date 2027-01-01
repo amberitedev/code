@@ -1,4 +1,4 @@
-use crate::state::ReleaseChannel;
+use crate::ReleaseChannel;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 

@@ -1,9 +1,11 @@
 use super::ContentSourceKind;
-use crate::state::ProjectType;
+use crate::ProjectType;
 use serde::{Deserialize, Serialize};
 
-rsfx::import!({ Environment, License, Project, Version } from "@amberite/contracts/modrinth");
-rsfx::import!({ ServerSides, SyncedPack } from "@amberite/contracts/engine");
+rsfx::import!({ Environment, Project, Version } from "@amberite/contracts/modrinth");
+rsfx::import!({
+    ContentItemOwner, ContentItemProject, ContentItemVersion, ServerSides, SyncedPack
+} from "@amberite/contracts/engine");
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct ContentItem {
@@ -46,41 +48,6 @@ impl EmbeddedContentMetadata {
             && self.version.is_none()
             && self.icon_path.is_none()
     }
-}
-
-#[derive(Debug, Serialize, Deserialize, Clone)]
-pub struct ContentItemProject {
-    pub id: String,
-    pub slug: Option<String>,
-    pub title: String,
-    pub icon_url: Option<String>,
-    pub license: License,
-    pub categories: Vec<String>,
-    pub additional_categories: Vec<String>,
-}
-
-#[derive(Debug, Serialize, Deserialize, Clone)]
-pub struct ContentItemVersion {
-    pub id: String,
-    pub version_number: String,
-    pub file_name: String,
-    pub date_published: Option<String>,
-}
-
-#[derive(Debug, Serialize, Deserialize, Clone)]
-pub struct ContentItemOwner {
-    pub id: String,
-    pub name: String,
-    pub avatar_url: Option<String>,
-    #[serde(rename = "type")]
-    pub owner_type: OwnerType,
-}
-
-#[derive(Debug, Serialize, Deserialize, Clone, Copy, PartialEq, Eq)]
-#[serde(rename_all = "lowercase")]
-pub enum OwnerType {
-    User,
-    Organization,
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone)]

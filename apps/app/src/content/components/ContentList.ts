@@ -1082,7 +1082,10 @@ export const ContentListNoDeps = Html.component({
 			return $.evolve({
 				...endedWithout($.model.bulk, paths, left),
 				disableAfter: (after) => (isRemovalOf(after, paths) ? null : after),
-			}).send(Notifications, failed(failedTitle($, change, paths, name), heldFile(name)))
+			}).send(
+				Notifications,
+				failed(failedTitle($, change, paths, name), heldFile($.props.where, name)),
+			)
 		},
 		FinishedUpload: ($, { names }) => {
 			const t = $.reads.intl.formatMessage

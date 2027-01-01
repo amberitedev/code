@@ -11,8 +11,8 @@ use engine::instances::content;
 use engine::modrinth_content;
 use engine::state::content_store::{StoredFileHandle, file_path_on_disk};
 use engine::state::{
-    ContentItem, ContentItemVersion, ContentSourceKind, InstanceMetadata,
-    ProjectType, SyncedOption, SyncedPackInfo,
+    ContentItem, ContentSourceKind, InstanceMetadata, ProjectType,
+    SyncedOption, SyncedPackInfo,
 };
 use engine::util::fetch;
 use std::collections::BTreeMap;
@@ -24,7 +24,7 @@ use super::super::options::{
 
 rsfx::import!({ Version } from "@amberite/contracts/modrinth");
 rsfx::import!({
-    ContentRow, ContentSourceKind as WireSourceKind,
+    ContentItemVersion, ContentRow, ContentSourceKind as WireSourceKind,
     ProjectType as WireProjectType
 } from "@amberite/contracts/engine");
 
@@ -715,7 +715,8 @@ async fn apply_instance_inner(
                         item.version.as_ref().map(|version| version.id.as_str())
                     })
                     .collect::<Vec<_>>();
-                let versions = state.modrinth.versions(&ids).await?;
+                let versions =
+                    state.modrinth_content.installed_versions(&ids).await?;
                 super::selection_compatibility::warm(metadata, &items, state)
                     .await?;
                 Ok((items, versions))

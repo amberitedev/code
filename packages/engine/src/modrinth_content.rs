@@ -3,6 +3,7 @@
 
 mod apply_updates;
 mod install;
+mod installed;
 mod list;
 mod live;
 mod updates;
@@ -15,6 +16,7 @@ pub(crate) use self::apply_updates::BulkUpdatePlan;
 pub use self::install::{
     DownloadedProjectVersion, InstanceInstallProjectRequest, no_preferences,
 };
+pub(crate) use self::installed::Installed;
 pub(crate) use self::list::{
     get_instance_install_candidates, list_content_sets,
 };
@@ -28,6 +30,8 @@ use crate::util::fetch::{
     download_to_store,
 };
 
+rsfx::import!({ Version } from "@amberite/contracts/modrinth");
+
 pub struct ModrinthContent {
     pub(crate) files: Arc<ContentFiles>,
     pub(crate) host: Host,
@@ -35,11 +39,20 @@ pub struct ModrinthContent {
     pub(crate) content_store: Arc<ContentStore>,
     pub(crate) hooks: Arc<dyn InstanceHooks>,
     pub(crate) modrinth: Modrinth,
+    pub(crate) installed: Arc<Installed>,
     pub(crate) sessions: Sessions,
     pub(crate) fetch_semaphore: FetchSemaphore,
 }
 
 impl ModrinthContent {
+    /// The versions among `ids` that installed content is, also offline.
+    pub async fn installed_versions(
+        &self,
+        ids: &[&str],
+    ) -> crate::Result<Vec<Version>> {
+        self.installed.versions(ids.iter().copied()).await
+    }
+
     async fn download(
         &self,
         mirrors: &[&str],

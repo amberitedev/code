@@ -1,3 +1,4 @@
+use crate::RecordError;
 use rsfx::sql_sqlite::SqliteClient;
 use serde::{Deserialize, Serialize};
 use shared::Side;
@@ -5,7 +6,7 @@ use shared::Side;
 /// What a modpack version holds. It is never deleted: once Modrinth drops the version, nothing else
 /// knows which files of an instance are the pack's.
 #[derive(Serialize, Deserialize, Clone, Debug)]
-pub(crate) struct ModpackFiles {
+pub struct ModpackFiles {
     pub file_hashes: Vec<String>,
     pub project_ids: Vec<String>,
     /// What the pack writes into a client. A server can follow the same version.
@@ -22,10 +23,10 @@ impl ModpackFiles {
     }
 }
 
-pub(crate) async fn get_modpack_files(
+pub async fn get_modpack_files(
     version_id: &str,
     pool: &SqliteClient,
-) -> crate::Result<Option<ModpackFiles>> {
+) -> Result<Option<ModpackFiles>, RecordError> {
     let files: Option<String> = sqlx::query_scalar(
         "SELECT files FROM modpack_files WHERE version_id = ?",
     )
@@ -37,11 +38,11 @@ pub(crate) async fn get_modpack_files(
         .transpose()?)
 }
 
-pub(crate) async fn save_modpack_files(
+pub async fn save_modpack_files(
     version_id: &str,
     files: &ModpackFiles,
     pool: &SqliteClient,
-) -> crate::Result<()> {
+) -> Result<(), RecordError> {
     sqlx::query(
         "INSERT INTO modpack_files (version_id, files) VALUES (?, ?)
         ON CONFLICT (version_id) DO UPDATE SET files = excluded.files",
