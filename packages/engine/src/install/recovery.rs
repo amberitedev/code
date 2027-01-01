@@ -1105,6 +1105,21 @@ async fn outside_links(
     Ok(paths)
 }
 
+/// `paths` without the ones at or behind a link to a folder.
+pub(super) async fn without_linked(
+    instance_path: &Path,
+    paths: Vec<String>,
+) -> crate::Result<Vec<String>> {
+    let mut kept = Vec::new();
+    for path in paths {
+        let in_the_way = in_the_way(instance_path, &path).await?;
+        if !matches!(in_the_way, Some(InTheWay::Link(_))) {
+            kept.push(path);
+        }
+    }
+    Ok(kept)
+}
+
 /// Removes what is at `path` in the instance, never through a link.
 async fn remove_in(instance: &Arc<Folder>, path: &str) -> crate::Result<()> {
     let (folder, name) = (Arc::clone(instance), path.to_owned());

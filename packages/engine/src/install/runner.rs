@@ -9,7 +9,7 @@ use super::model::{
 };
 use super::shared_instance::{
     linked_server_icon, shared_instance_link, shared_instance_pack_location,
-    shared_instance_update_requires_full_apply,
+    shared_instance_update_reinstalls,
 };
 use crate::ErrorKind;
 use crate::api::instance::resolve_icon_path;
@@ -23,6 +23,7 @@ use crate::api::pack::install_mrpack::{
 };
 use crate::api::pack::sandboxed_install::{instance_dir, open_folder};
 use crate::install::new_worlds::NewWorlds;
+use crate::install::recovery::without_linked;
 use crate::state::content_store::validate_relative;
 use crate::state::instances::adapters::sqlite::{
     content_rows, instance_rows, modpack_rows,
@@ -556,8 +557,8 @@ pub(crate) async fn pack_backup_scope(
     Ok(paths)
 }
 
-/// What a shared instance update can change, for its backup: its content folders and configs,
-/// and when it applies the whole share, its pack's files and the synced options.
+/// What a shared instance update can change, for its backup: its content folders and configs, and
+/// when it can install the share's pack, that pack's files and the synced options.
 pub(crate) async fn shared_update_backup_scope(
     report: &RunProgress,
     state: &Engine,
@@ -583,13 +584,21 @@ pub(crate) async fn shared_update_backup_scope(
     paths.extend(shared_files.iter().filter_map(|path| worlds.undone(path)));
     paths.sort_unstable();
     paths.dedup();
-    if !shared_instance_update_requires_full_apply(metadata, data) {
+    let reinstalls =
+        shared_instance_update_reinstalls(metadata, data, state).await?;
+    if !reinstalls && data.modpack.is_none() {
         return Ok(paths);
     }
     paths.extend(SYNCED_OPTION_FILES.map(str::to_string));
     if let Some(pack) = data.modpack.clone().map(shared_instance_pack_location)
     {
-        paths.extend(pack_paths(report, state, id, pack).await?);
+        let mut pack = pack_paths(report, state, id, pack).await?;
+        if !reinstalls {
+            // A file of the pack can still go missing after this backup, and then the update does
+            // install it again. That install writes nothing behind a link either.
+            pack = without_linked(&instance_dir(state, metadata), pack).await?;
+        }
+        paths.extend(pack);
     }
     Ok(paths)
 }

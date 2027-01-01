@@ -1634,6 +1634,176 @@ async fn an_update_changes_nothing_behind_a_link() {
     assert_eq!(read(&since.join("pack.txt")), "theirs");
 }
 
+/// An owner's instance with a mod of their own and a pack file they edited, and the start of its
+/// update to a version of the share with the same pack and Minecraft. Installs of Minecraft fail.
+async fn same_pack_update(
+    dir: &std::path::Path,
+    id: &str,
+) -> (Arc<Engine>, std::path::PathBuf, ApplyShare) {
+    let modrinth = FakeModrinth::default();
+    let api = modrinth.serve().await;
+    let mut config = config(dir.to_path_buf()).await;
+    config.modrinth_api = Some(api.clone());
+    let engine = Engine::new(config).await.unwrap();
+    minecraft_never_downloads(&engine, &api).await;
+    let pack = pack_with(&[
+        ("mods/helper.jar", "helper"),
+        ("kubejs/own.js", "pack"),
+        ("options.txt", "pack"),
+    ]);
+    has_packs(&modrinth, &api, [("pack", pack)]);
+
+    add_instance(&engine, id, "same").await;
+    let link = crate::state::InstanceLink::SharedInstance {
+        modpack_project_id: Some("p".into()),
+        modpack_version_id: Some("pack".into()),
+    };
+    own(&engine, id, &link, 2).await;
+    place(&engine, id, "q", "own", ContentSourceKind::Local).await;
+    let instance = engine.directories.instances_dir().join("same");
+    for path in ["kubejs/own.js", "options.txt", "saves/Mine/level.dat"] {
+        let path = instance.join(path);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, "mine").unwrap();
+    }
+    let mut content = modrinth_content(&[]);
+    content["modpackId"] = "pack".into();
+    for version in [1, 2] {
+        let entry = serde_json::json!({
+            "version": version, "created": 0, "content": content,
+            "files": [], "diffs": [],
+        });
+        sqlx::query(
+            "INSERT INTO share_history (share_id, version, entry)
+             VALUES ('share', ?, ?)",
+        )
+        .bind(version)
+        .bind(entry.to_string())
+        .execute(&engine.pool)
+        .await
+        .unwrap();
+    }
+    let update = ApplyShare {
+        run_id: "same".into(),
+        instance_id: id.into(),
+        share: ShareVersion::Kept { version: 1 },
+    };
+    (engine, instance, update)
+}
+
+/// The update installs the whole pack again, as its mod is not there, and stops at Minecraft.
+#[tokio::test]
+async fn a_small_share_update_that_became_a_reinstall_is_undone_whole() {
+    let dir = tempfile::tempdir().unwrap();
+    let (engine, instance, update) =
+        same_pack_update(dir.path(), "local:same-missing").await;
+    let client = serve(Arc::clone(&engine), Arc::new(Host));
+    let read = |path: &str| std::fs::read_to_string(instance.join(path)).ok();
+
+    let execution_id = client.call(ApplyShareDiscard(update)).await.unwrap();
+    watch_until(&client, |rows| failed_with(rows, &execution_id).is_some())
+        .await;
+    assert_eq!(read("kubejs/own.js").as_deref(), Some("pack"));
+    assert_eq!(read("options.txt").as_deref(), Some("pack"));
+
+    client
+        .call(CancelWorkflow {
+            execution_id: execution_id.clone(),
+        })
+        .await
+        .unwrap();
+    watch_until(&client, gone(&execution_id)).await;
+    let undone = ["kubejs/own.js", "options.txt", "saves/Mine/level.dat"]
+        .map(|path| (path, read(path)));
+    for (path, text) in &undone {
+        assert_eq!(text.as_deref(), Some("mine"), "{path}: {undone:?}");
+    }
+    assert_eq!(file_names(&instance.join("mods")), ["a-own.jar"]);
+}
+
+/// The update writes none of the pack's files, so a link in front of one does not stop it.
+#[tokio::test]
+async fn a_small_share_update_leaves_a_linked_folder_of_the_pack_alone() {
+    let dir = tempfile::tempdir().unwrap();
+    let id = "local:same-linked";
+    let (engine, instance, update) = same_pack_update(dir.path(), id).await;
+    let client = serve(Arc::clone(&engine), Arc::new(Host));
+    engine
+        .content_files
+        .add_project_bytes(
+            id,
+            "helper.jar",
+            "helper".into(),
+            None,
+            Some(crate::state::ProjectType::Mod),
+            ContentSourceKind::ModrinthModpack,
+            None,
+            None,
+        )
+        .await
+        .unwrap();
+    let scripts = dir.path().join("my-scripts");
+    link_away(&instance, "kubejs", &scripts);
+
+    let execution_id = client.call(ApplyShareDiscard(update)).await.unwrap();
+    let rows = watch_until(&client, |rows| {
+        !rows.contains_key(&execution_id)
+            || failed_with(rows, &execution_id).is_some()
+    })
+    .await;
+    let failed = failed_with(&rows, &execution_id);
+    assert!(failed.is_none(), "{failed:?}");
+    assert!(is_link(&instance.join("kubejs")));
+    let script = std::fs::read_to_string(scripts.join("own.js")).unwrap();
+    assert_eq!(script, "mine");
+}
+
+/// Refused before its backup, which a retry does not make again: the folder could be a real one by
+/// then, with files the backup does not have.
+#[tokio::test]
+async fn a_small_share_update_that_becomes_a_reinstall_is_refused_over_a_link()
+{
+    let dir = tempfile::tempdir().unwrap();
+    let (engine, instance, update) =
+        same_pack_update(dir.path(), "local:same-refused").await;
+    let client = serve(Arc::clone(&engine), Arc::new(Host));
+    let read = |path: &str| std::fs::read_to_string(instance.join(path)).ok();
+    let scripts = dir.path().join("my-scripts");
+    link_away(&instance, "kubejs", &scripts);
+
+    let execution_id = client.call(ApplyShareDiscard(update)).await.unwrap();
+    let refused = |rows: &BTreeMap<String, WorkflowRun>| {
+        failed_with(rows, &execution_id).map(|error| {
+            error.cause.0.to_string().contains("“kubejs” is a link")
+        })
+    };
+    let rows = watch_until(&client, |rows| refused(rows).is_some()).await;
+    let failed = failed_with(&rows, &execution_id);
+    assert_eq!(refused(&rows), Some(true), "{failed:?}");
+    assert_eq!(read("options.txt").as_deref(), Some("mine"));
+
+    unlink(&instance.join("kubejs"), "own.js", "since");
+    client
+        .call(ApplyShareResume {
+            execution_id: execution_id.clone(),
+        })
+        .await
+        .unwrap();
+    watch_until(&client, |rows| refused(rows) == Some(false)).await;
+    assert_eq!(read("kubejs/own.js").as_deref(), Some("pack"));
+    client
+        .call(CancelWorkflow {
+            execution_id: execution_id.clone(),
+        })
+        .await
+        .unwrap();
+    watch_until(&client, gone(&execution_id)).await;
+    assert_eq!(read("kubejs/own.js").as_deref(), Some("since"));
+    assert_eq!(read("options.txt").as_deref(), Some("mine"));
+    let script = std::fs::read_to_string(scripts.join("own.js")).unwrap();
+    assert_eq!(script, "mine");
+}
+
 /// The pack has a folder where the player has a file.
 #[tokio::test]
 async fn an_update_a_file_is_in_the_way_of_is_cancelled() {
