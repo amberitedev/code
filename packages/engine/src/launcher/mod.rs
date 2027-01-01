@@ -28,7 +28,7 @@ pub(crate) mod repair;
 pub(crate) mod sandbox;
 pub(crate) use sandbox::SANDBOX_NAME;
 #[cfg(test)]
-pub(crate) use sandbox::tests::command_for;
+pub(crate) use sandbox::tests::{command_for, serve_every_test};
 
 pub mod quick_play_version;
 pub mod server;

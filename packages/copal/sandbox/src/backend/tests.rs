@@ -1,7 +1,7 @@
 //! Real sandboxes, started from this test program, that say what the system let them do.
 
 use std::{
-    io::{BufRead, BufReader, PipeReader, PipeWriter, Read, Write},
+    io::{BufRead, BufReader, PipeReader, PipeWriter, Read},
     net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream},
     path::{Path, PathBuf},
     sync::{Mutex, MutexGuard, PoisonError},
@@ -10,8 +10,8 @@ use std::{
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 use crate::{
-    LocalPrograms, PathRule, SandboxChild, SandboxCommand, SandboxEnv,
-    SandboxError, SandboxRules, SandboxStdio,
+    PathRule, SandboxChild, SandboxCommand, SandboxEnv, SandboxError,
+    SandboxRules, SandboxStdio,
 };
 
 /// The test that a sandbox runs. Outside of one it does nothing.
@@ -685,7 +685,7 @@ async fn java_reaches_only_the_local_programs_it_is_given() {
         [local_program("first").await, local_program("second").await];
     let other = local_program("other").await;
     for internet in [true, false] {
-        let mut local_programs = LocalPrograms::default();
+        let mut local_programs = crate::LocalPrograms::default();
         let [first, second] =
             programs.map(|program| local_programs.allow(program).to_string());
         let again = format!("again/{first}");
@@ -711,7 +711,8 @@ async fn java_reaches_only_the_local_programs_it_is_given() {
         let reaches_all = command.rules.this_computer;
         let mut sandbox = fixture.start(command).await;
         _ = sandbox.next();
-        sandbox.stdin.as_mut().unwrap().write_all(b"\n").unwrap();
+        std::io::Write::write_all(sandbox.stdin.as_mut().unwrap(), b"\n")
+            .unwrap();
         for name in ["first", "second", "first"] {
             let answer = format!("{name}{}", " heard hello".repeat(LONG));
             assert!(sandbox.next() == answer, "all of what {name} says");

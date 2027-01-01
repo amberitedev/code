@@ -17,7 +17,7 @@ use uuid::Uuid;
 
 use super::{GameRow, ProcessMetadata, Stop};
 use crate::access::BoxFuture;
-use crate::launcher::command_for;
+use crate::launcher::{command_for, serve_every_test};
 use crate::state::tests::{add_instance, config, engine};
 use crate::state::{Engine, InstanceHooks};
 use crate::util::rpc::{RpcServer, RpcServerBuilder};
@@ -663,6 +663,7 @@ async fn closing_every_game_waits_until_they_have_saved() {
 
 /// Bubblewrap cannot give a sandbox something in `/tmp`.
 fn sandbox_dir() -> tempfile::TempDir {
+    serve_every_test();
     if cfg!(target_os = "linux") {
         let program = std::env::current_exe().unwrap();
         tempfile::tempdir_in(program.parent().unwrap()).unwrap()
