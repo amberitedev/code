@@ -722,6 +722,12 @@ async fn with_sodium(
     let mods = mine(dir).join("mods");
     std::fs::create_dir_all(&mods).unwrap();
     std::fs::write(mods.join("sodium.jar"), jar).unwrap();
+    // Nobody watches an instance that did not come from the engine's own calls.
+    engine
+        .content_files
+        .sync_content_files("mine")
+        .await
+        .unwrap();
     engine
 }
 
