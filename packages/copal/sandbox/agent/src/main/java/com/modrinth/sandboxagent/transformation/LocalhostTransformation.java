@@ -65,6 +65,14 @@ public class LocalhostTransformation {
                     change(it, LocalUdp.From.class, PACKET);
                     it.add(new InsnNode(Opcodes.POP));
                 }));
+        // Returns the port as well
+        transformerMap.registerMethod(OLD_UDP_SOCKET, "peekData", "(Ljava/net/DatagramPacket;)I",
+                (it, isStatic) -> beforeEachReturn(it, () -> {
+                    it.add(new InsnNode(Opcodes.POP));
+                    it.add(new VarInsnNode(Opcodes.ALOAD, 1));
+                    change(it, LocalUdp.From.class, PACKET);
+                    it.add(new MethodInsnNode(Opcodes.INVOKEVIRTUAL, PACKET, "getPort", "()I"));
+                }));
     }
 
     /** Java uses them itself, so they can be there before us. */
@@ -109,7 +117,7 @@ public class LocalhostTransformation {
         boolean isChanged = false;
         while (it.hasNext()) {
             int opcode = it.next().getOpcode();
-            if (opcode == Opcodes.RETURN || opcode == Opcodes.ARETURN) {
+            if (opcode == Opcodes.RETURN || opcode == Opcodes.ARETURN || opcode == Opcodes.IRETURN) {
                 it.previous();
                 add.run();
                 it.next();

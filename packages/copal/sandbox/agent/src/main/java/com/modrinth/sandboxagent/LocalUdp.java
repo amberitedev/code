@@ -6,6 +6,7 @@ import java.io.BufferedInputStream;
 import java.io.DataInputStream;
 import java.io.IOException;
 import java.io.OutputStream;
+import java.net.ConnectException;
 import java.net.DatagramPacket;
 import java.net.DatagramSocket;
 import java.net.InetSocketAddress;
@@ -13,6 +14,9 @@ import java.net.SocketAddress;
 import java.security.GeneralSecurityException;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.UnaryOperator;
 
 /**
@@ -21,8 +25,9 @@ import java.util.function.UnaryOperator;
  */
 public final class LocalUdp {
     private static final int LARGEST = 65535;
-    /** A program can start later, and then the answer is another one. */
+    private static final int RECEIVE_BUFFER = 1 << 20;
     private static final long ASK_AGAIN_NANOS = 1_000_000_000L;
+    private static final int FIRST_ANSWER_MILLIS = 2000;
 
     private static final Map<InetSocketAddress, Way> WAYS = new ConcurrentHashMap<>();
     /** What an address inside of the sandbox stands for. */
@@ -70,43 +75,68 @@ public final class LocalUdp {
         if (!Localhost.isForHelper(asked) || Thread.currentThread() instanceof Ours) {
             return asked;
         }
-        Way known = WAYS.get(asked);
-        if (known == null || known.isOld()) {
-            known = WAYS.compute(asked, (address, way) -> way == null || way.isOld() ? ask(address) : way);
-        }
-        return known.to == null ? asked : known.to;
+        InetSocketAddress to = WAYS.computeIfAbsent(asked, Way::new).to();
+        return to == null ? asked : to;
     }
 
-    private static Way ask(InetSocketAddress asked) {
-        try {
-            boolean[] isCarried = {false};
-            InetSocketAddress to = Localhost.ask(asked, Localhost.UDP, pipe -> {
-                // Each socket that sends to the stand-in gets a pipe of its own
-                pipe.close();
-                isCarried[0] = true;
-                return new StandIn(asked).open();
-            });
-            if (!to.equals(asked)) {
-                PROGRAMS.put(to, asked);
-            }
-            return new Way(to, isCarried[0]);
-        } catch (IOException | GeneralSecurityException e) {
-            return new Way(null, false);
-        }
-    }
-
+    /**
+     * Where the packets to one address go. It asks again while it is used, because a program can start or
+     * end at any time. Only the first packet waits for the answer.
+     */
     private static final class Way {
-        final InetSocketAddress to;
-        private final boolean stays;
-        private final long since = System.nanoTime();
+        private final InetSocketAddress asked;
+        private final CountDownLatch isKnown = new CountDownLatch(1);
+        private final AtomicBoolean isAsking = new AtomicBoolean();
+        private volatile long askAt = System.nanoTime();
+        /** Null for the address itself. */
+        private volatile InetSocketAddress to;
+        /** Kept for good, because Java can have connected to it. */
+        private InetSocketAddress standIn;
 
-        Way(InetSocketAddress to, boolean stays) {
-            this.to = to;
-            this.stays = stays;
+        Way(InetSocketAddress asked) {
+            this.asked = asked;
         }
 
-        boolean isOld() {
-            return !stays && System.nanoTime() - since > ASK_AGAIN_NANOS;
+        InetSocketAddress to() {
+            if (System.nanoTime() - askAt >= 0 && isAsking.compareAndSet(false, true)) {
+                new Ours(this::ask).start();
+            }
+            if (isKnown.getCount() > 0) {
+                try {
+                    isKnown.await(FIRST_ANSWER_MILLIS, TimeUnit.MILLISECONDS);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+                isKnown.countDown();
+            }
+            return to;
+        }
+
+        private void ask() {
+            try {
+                InetSocketAddress answer = Localhost.ask(asked, Localhost.UDP, pipe -> {
+                    // Each socket that sends to the stand-in gets a pipe of its own
+                    pipe.close();
+                    if (standIn == null) {
+                        standIn = new StandIn(asked).open();
+                    }
+                    return standIn;
+                });
+                // Two addresses that differ only in the network card are equal too
+                boolean isItself = answer.equals(asked);
+                if (!isItself) {
+                    PROGRAMS.put(answer, asked);
+                }
+                to = isItself ? null : answer;
+            } catch (ConnectException nobodyListens) {
+                to = null;
+            } catch (IOException | GeneralSecurityException e) {
+                // What it knows can still be right
+            } finally {
+                askAt = System.nanoTime() + ASK_AGAIN_NANOS;
+                isAsking.set(false);
+                isKnown.countDown();
+            }
         }
     }
 
@@ -128,7 +158,9 @@ public final class LocalUdp {
             this.program = program;
         }
 
-        InetSocketAddress open() {
+        InetSocketAddress open() throws IOException {
+            // The others wait in it while one gets its pipe
+            socket.setReceiveBufferSize(RECEIVE_BUFFER);
             new Ours(this::passOn).start();
             return (InetSocketAddress) socket.getLocalSocketAddress();
         }
@@ -151,20 +183,17 @@ public final class LocalUdp {
             }
         }
 
-        /** Null when Java can send there itself by now. */
+        /** Null when Java sends there itself by now. */
         private OutputStream pipeOf(SocketAddress sender) throws IOException, GeneralSecurityException {
             OutputStream known = pipes.get(sender);
             if (known != null) {
                 return known;
             }
-            InetSocketAddress itself = Localhost.ask(program, Localhost.UDP, pipe -> {
+            Localhost.ask(program, Localhost.UDP, pipe -> {
                 pipes.put(sender, pipe.out);
                 new Ours(() -> answer(sender, pipe)).start();
                 return null;
             });
-            if (itself != null) {
-                WAYS.remove(program);
-            }
             return pipes.get(sender);
         }
 

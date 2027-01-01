@@ -251,8 +251,11 @@ impl ThisComputer {
             Protocol::Udp => &self.udp,
         };
         let permit = connections.try_acquire().ok();
-        if protocol == Protocol::Udp && permit.is_some() {
-            return self.carry_packets(asked, decision, sandbox).await;
+        if let (Protocol::Udp, Decision::Carry(to), Some(_)) =
+            (protocol, &decision, &permit)
+        {
+            let decide = || self.decide(protocol, asked);
+            return carry_packets(*to, decide, sandbox).await;
         }
         let program = match (&decision, &permit) {
             (Decision::Carry(to), Some(_)) => {
@@ -277,72 +280,6 @@ impl ThisComputer {
         sandbox.write_u8(CARRIED).await?;
         sandbox.flush().await?;
         relay::carry(sandbox, program).await
-    }
-
-    /// What one socket in the sandbox sends to one address, and the answers, until there are none for a
-    /// while. A packet that is refused is lost, which is all that UDP says about it. Each packet
-    /// on the pipe comes after its length.
-    async fn carry_packets(
-        &self,
-        asked: SocketAddr,
-        mut decision: Decision,
-        mut sandbox: impl AsyncRead + AsyncWrite + Unpin,
-    ) -> io::Result<()> {
-        let to = here(asked);
-        let program = UdpSocket::bind((here_like(asked.ip()), 0)).await?;
-        program.connect(to).await?;
-        sandbox.write_u8(CARRIED).await?;
-        sandbox.flush().await?;
-
-        let (mut from_sandbox, mut to_sandbox) = tokio::io::split(sandbox);
-        let used = Notify::new();
-        let send = async {
-            let mut packet = vec![0; LARGEST_PACKET];
-            let mut decided = Instant::now();
-            loop {
-                let length = usize::from(from_sandbox.read_u16().await?);
-                from_sandbox.read_exact(&mut packet[..length]).await?;
-                used.notify_one();
-                if decided.elapsed() > DECIDE_AGAIN {
-                    decision = self.decide(Protocol::Udp, asked)?;
-                    decided = Instant::now();
-                }
-                match decision {
-                    // An error is about an earlier packet.
-                    Decision::Carry(_) => {
-                        _ = program.send(&packet[..length]).await;
-                    }
-                    Decision::Refused => {}
-                    // The agent asks again, and hears it then.
-                    Decision::ConnectYourself(_) => break io::Result::Ok(()),
-                }
-            }
-        };
-        let answer = async {
-            let mut packet = vec![0; 2 + LARGEST_PACKET];
-            loop {
-                let length = match program.recv(&mut packet[2..]).await {
-                    Ok(length) => length,
-                    // Nobody listened there for one of the packets.
-                    Err(err) if err.kind() == ErrorKind::ConnectionReset => {
-                        continue;
-                    }
-                    Err(err) => break Err(err),
-                };
-                used.notify_one();
-                packet[..2].copy_from_slice(&(length as u16).to_be_bytes());
-                to_sandbox.write_all(&packet[..2 + length]).await?;
-                to_sandbox.flush().await?;
-            }
-        };
-        let quiet = async {
-            while tokio::time::timeout(QUIET, used.notified()).await.is_ok() {}
-        };
-        tokio::select! {
-            ended = send => ended,
-            ended = answer => ended,
-            () = quiet => Ok(()),
-        }
     }
 
     fn decide(
@@ -380,6 +317,73 @@ impl ThisComputer {
             })
         });
         if closed { Owner::Closed } else { Owner::Other }
+    }
+}
+
+/// What one socket in the sandbox sends to one address, and the answers, until there are none for a
+/// while. A packet that is refused is lost, which is all that UDP says about it. Each packet
+/// on the pipe comes after its length.
+async fn carry_packets(
+    to: SocketAddr,
+    decide: impl Fn() -> io::Result<Decision>,
+    mut sandbox: impl AsyncRead + AsyncWrite + Unpin,
+) -> io::Result<()> {
+    let program = UdpSocket::bind((here_like(to.ip()), 0)).await?;
+    program.connect(to).await?;
+    sandbox.write_u8(CARRIED).await?;
+    sandbox.flush().await?;
+
+    let (mut from_sandbox, mut to_sandbox) = tokio::io::split(sandbox);
+    let used = Notify::new();
+    let send = async {
+        let mut packet = vec![0; LARGEST_PACKET];
+        let mut is_carried = true;
+        let mut decided = Instant::now();
+        loop {
+            let length = usize::from(from_sandbox.read_u16().await?);
+            from_sandbox.read_exact(&mut packet[..length]).await?;
+            used.notify_one();
+            if decided.elapsed() > DECIDE_AGAIN {
+                is_carried = match decide()? {
+                    Decision::Carry(_) => true,
+                    Decision::Refused => false,
+                    // The agent asks again, and hears it then.
+                    Decision::ConnectYourself(_) => {
+                        break io::Result::Ok(());
+                    }
+                };
+                decided = Instant::now();
+            }
+            if is_carried {
+                // An error is about an earlier packet.
+                _ = program.send(&packet[..length]).await;
+            }
+        }
+    };
+    let answer = async {
+        let mut packet = vec![0; 2 + LARGEST_PACKET];
+        loop {
+            let length = match program.recv(&mut packet[2..]).await {
+                Ok(length) => length,
+                // Nobody listened there for one of the packets.
+                Err(err) if err.kind() == ErrorKind::ConnectionReset => {
+                    continue;
+                }
+                Err(err) => break Err(err),
+            };
+            used.notify_one();
+            packet[..2].copy_from_slice(&(length as u16).to_be_bytes());
+            to_sandbox.write_all(&packet[..2 + length]).await?;
+            to_sandbox.flush().await?;
+        }
+    };
+    let quiet = async {
+        while tokio::time::timeout(QUIET, used.notified()).await.is_ok() {}
+    };
+    tokio::select! {
+        ended = send => ended,
+        ended = answer => ended,
+        () = quiet => Ok(()),
     }
 }
 
@@ -701,6 +705,8 @@ pub(super) fn check_folder(
 
 #[cfg(test)]
 mod tests {
+    use std::cell::Cell;
+
     use super::*;
 
     const LAN: &str = "192.168.1.5:80";
@@ -825,54 +831,49 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_packet_goes_to_who_listens_by_now() {
-        let ourselves = full_path(&std::env::current_exe().unwrap());
-        for closed_programs in [Vec::new(), vec![ourselves]] {
-            let is_closed = !closed_programs.is_empty();
-            let computer = ThisComputer {
-                run: "S-1-15-3-1".to_owned(),
-                closed_programs,
-                tcp: Semaphore::new(1),
-                udp: Semaphore::new(1),
-            };
-            let address = {
-                let free = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
-                free.local_addr().unwrap()
-            };
-            let (mut java, sandbox) = tokio::io::duplex(2 * LARGEST_PACKET);
-            let talk = async {
-                java.write_all(&[UDP, 4, 127, 0, 0, 1]).await?;
-                java.write_u16(address.port()).await?;
-                assert_eq!(java.read_u8().await?, CARRIED);
-
-                let program = UdpSocket::bind(address).await?;
-                tokio::time::sleep(DECIDE_AGAIN * 2).await;
-                // The smallest and the largest there are.
-                for length in [0, 65507] {
+    async fn packets_stop_when_a_closed_program_takes_the_port() {
+        let program = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        let to = program.local_addr().unwrap();
+        let is_closed = Cell::new(false);
+        let decide = || {
+            Ok(if is_closed.get() {
+                Decision::Refused
+            } else {
+                Decision::Carry(to)
+            })
+        };
+        let (mut java, sandbox) = tokio::io::duplex(2 * LARGEST_PACKET);
+        let talk = async {
+            assert_eq!(java.read_u8().await?, CARRIED);
+            // The smallest and the largest there are.
+            for length in [0, 65507] {
+                for closed in [false, true, false] {
+                    is_closed.set(closed);
+                    tokio::time::sleep(DECIDE_AGAIN.mul_f32(1.1)).await;
                     let sent = vec![7; length];
                     java.write_u16(length as u16).await?;
                     java.write_all(&sent).await?;
                     let mut packet = vec![0; LARGEST_PACKET];
-                    if is_closed {
+                    let heard = program.recv_from(&mut packet);
+                    if closed {
                         let wait = Duration::from_millis(500);
-                        let heard = program.recv_from(&mut packet);
                         let heard = tokio::time::timeout(wait, heard).await;
                         assert!(heard.is_err());
                         continue;
                     }
-                    let (heard, from) = program.recv_from(&mut packet).await?;
+                    let (heard, from) = heard.await?;
                     assert!(packet[..heard] == sent);
                     program.send_to(&sent, from).await?;
                     assert_eq!(usize::from(java.read_u16().await?), length);
                     java.read_exact(&mut packet[..length]).await?;
                     assert!(packet[..length] == sent);
                 }
-                io::Result::Ok(())
-            };
-            tokio::select! {
-                ended = computer.answer(sandbox) => panic!("{ended:?}"),
-                talked = talk => talked.unwrap(),
             }
+            io::Result::Ok(())
+        };
+        tokio::select! {
+            ended = carry_packets(to, decide, sandbox) => panic!("{ended:?}"),
+            talked = talk => talked.unwrap(),
         }
     }
 

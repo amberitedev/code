@@ -116,7 +116,7 @@ With `SandboxRules::this_computer`, Java in a sandbox reaches every other progra
 - decides alone, because mods run in the same Java as the agent. It never connects to another computer, nor to one of `closed_programs`. It looks up who listens for each connection, and every second for UDP, as a program can come back on another port.
 - lets Java connect to itself and to other sandboxes directly, which Windows allows.
 
-Not for `AsynchronousSocketChannel`, native code, or programs that the sandbox starts and that are not Java. Not for UDP in Java 8 with `java.net.preferIPv4Stack`, or to a program that listens only at the computer's network address. A port that Windows itself passes on without a program that listens, as WSL can do, counts as closed.
+Not for `AsynchronousSocketChannel`, native code, or programs that the sandbox starts and that are not Java. Not for UDP to a program that listens only at the computer's network address, from a socket that connected before anyone listened, or in Java 8 from a `MulticastSocket` or with `java.net.preferIPv4Stack`. A port that Windows itself passes on without a program that listens, as WSL can do, counts as closed.
 
 An administrator has to allow this, once per `app_container_name`:
 
