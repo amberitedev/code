@@ -35,7 +35,7 @@ public class LocalhostTransformation {
         transformerMap.registerMethod(OLD_SOCKET, "doConnect", "(Ljava/net/InetAddress;II)V",
                 (it, isStatic) -> changeFirstArguments(it, Localhost.class));
 
-        MethodTransformer udp = (it, isStatic) -> changeWhatNetConnectGets(it, LocalUdp.To.class);
+        MethodTransformer udp = (it, isStatic) -> changeWhatNetConnectGets(it, LocalUdp.ToConnect.class);
         String channel = "Ljava/nio/channels/DatagramChannel;";
         transformerMap.registerMethod(UDP_CHANNEL, "connect", "(Ljava/net/SocketAddress;)" + channel, udp);
         transformerMap.registerMethod(UDP_CHANNEL, "connect", "(Ljava/net/SocketAddress;Z)" + channel, udp);
@@ -52,7 +52,7 @@ public class LocalhostTransformation {
         transformerMap.registerMethod(UDP_CHANNEL, "receive", "(Ljava/nio/ByteBuffer;)Ljava/net/SocketAddress;",
                 (it, isStatic) -> beforeEachReturn(it, () -> change(it, LocalUdp.From.class, "java/net/SocketAddress")));
         transformerMap.registerMethod(OLD_UDP_SOCKET, "connect0", "(Ljava/net/InetAddress;I)V",
-                (it, isStatic) -> changeFirstArguments(it, LocalUdp.To.class));
+                (it, isStatic) -> changeFirstArguments(it, LocalUdp.ToConnect.class));
         transformerMap.registerMethod(OLD_UDP_SOCKET, "send", "(Ljava/net/DatagramPacket;)V", (it, isStatic) -> {
             it.add(new VarInsnNode(Opcodes.ALOAD, 1));
             change(it, LocalUdp.To.class, PACKET);

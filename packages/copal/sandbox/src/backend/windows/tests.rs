@@ -502,8 +502,8 @@ impl Asking {
 }
 
 /// Says everything back over UDP.
-fn local_udp_program() -> SocketAddr {
-    let program = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+fn local_udp_program(port: u16) -> SocketAddr {
+    let program = UdpSocket::bind((Ipv4Addr::LOCALHOST, port)).unwrap();
     let address = program.local_addr().unwrap();
     std::thread::spawn(move || {
         let mut packet = [0; 100];
@@ -561,7 +561,7 @@ async fn java_reaches_this_computer_for_as_long_as_the_sandbox_runs() {
     let fixture = Fixture::new();
     let mut java = Asking::start(&fixture, Vec::new()).await;
     let program = local_program("program").await;
-    let udp = local_udp_program();
+    let udp = local_udp_program(0);
     let nobody = {
         let free = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
         free.local_addr().unwrap()
@@ -596,6 +596,10 @@ async fn java_reaches_this_computer_for_as_long_as_the_sandbox_runs() {
     // Everything that this program does for it.
     java.child = None;
     assert!(java.ask(asked) == expected);
+
+    // Java asked before it was there.
+    let late = format!("udp/{}", local_udp_program(nobody.port()));
+    assert_eq!(java.ask([late.as_str()]), ["hello hello hello"]);
 
     let helpers = helpers_of(&fixture);
     let [helper] = helpers[..] else {

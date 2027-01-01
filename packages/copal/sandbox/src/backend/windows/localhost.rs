@@ -16,7 +16,10 @@ use std::{
     },
     path::{Path, PathBuf},
     process::{ChildStdin, Stdio},
-    sync::Arc,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering::Relaxed},
+    },
     time::{Duration, UNIX_EPOCH},
 };
 
@@ -251,9 +254,9 @@ impl ThisComputer {
             Protocol::Udp => &self.udp,
         };
         let permit = connections.try_acquire().ok();
-        if let (Protocol::Udp, Decision::Carry(to), Some(_)) =
-            (protocol, &decision, &permit)
-        {
+        if let (Protocol::Udp, Decision::Carry(to)) = (protocol, &decision) {
+            // Without an answer, the agent keeps to what it knows.
+            let _permit = permit.ok_or(ErrorKind::ResourceBusy)?;
             let decide = || self.decide(protocol, asked);
             return carry_packets(*to, decide, sandbox).await;
         }
@@ -335,16 +338,16 @@ async fn carry_packets(
 
     let (mut from_sandbox, mut to_sandbox) = tokio::io::split(sandbox);
     let used = Notify::new();
+    let is_carried = AtomicBool::new(true);
     let send = async {
         let mut packet = vec![0; LARGEST_PACKET];
-        let mut is_carried = true;
         let mut decided = Instant::now();
         loop {
             let length = usize::from(from_sandbox.read_u16().await?);
             from_sandbox.read_exact(&mut packet[..length]).await?;
             used.notify_one();
             if decided.elapsed() > DECIDE_AGAIN {
-                is_carried = match decide()? {
+                let carries = match decide()? {
                     Decision::Carry(_) => true,
                     Decision::Refused => false,
                     // The agent asks again, and hears it then.
@@ -352,9 +355,10 @@ async fn carry_packets(
                         break io::Result::Ok(());
                     }
                 };
+                is_carried.store(carries, Relaxed);
                 decided = Instant::now();
             }
-            if is_carried {
+            if is_carried.load(Relaxed) {
                 // An error is about an earlier packet.
                 _ = program.send(&packet[..length]).await;
             }
@@ -371,6 +375,9 @@ async fn carry_packets(
                 }
                 Err(err) => break Err(err),
             };
+            if !is_carried.load(Relaxed) {
+                continue;
+            }
             used.notify_one();
             packet[..2].copy_from_slice(&(length as u16).to_be_bytes());
             to_sandbox.write_all(&packet[..2 + length]).await?;
@@ -415,6 +422,26 @@ struct Listener {
     process: u32,
 }
 
+/// The processes that get what is sent there. Windows gives it to who listens at exactly this address,
+/// then to who listens everywhere, so the first of these that is not empty.
+fn who_listens(asked: SocketAddr, listeners: &[Listener]) -> [Vec<u32>; 3] {
+    let ip = asked.ip().to_canonical();
+    let all = |fits: &dyn Fn(IpAddr) -> bool| {
+        listeners
+            .iter()
+            .filter(|it| it.address.port() == asked.port())
+            .filter(|it| fits(it.address.ip()))
+            .map(|it| it.process)
+            .collect()
+    };
+    [
+        all(&|at| at == ip),
+        all(&|at| at.is_unspecified() && at.is_ipv4() == ip.is_ipv4()),
+        // Java listens for both like this.
+        all(&|at| at.is_unspecified() && at.is_ipv6() && ip.is_ipv4()),
+    ]
+}
+
 fn decide(
     asked: SocketAddr,
     listeners: &[Listener],
@@ -430,28 +457,15 @@ fn decide(
     if !ip.is_loopback() && !is_ours(ip) {
         return Decision::ConnectYourself(ip);
     }
-    // Windows gives a connection to who listens at exactly this address, then to who listens at all.
-    let rank = |listener: &Listener| match listener.address.ip() {
-        at if at == ip => Some(0),
-        at if at.is_unspecified() && at.is_ipv4() == ip.is_ipv4() => Some(1),
-        // Java listens for both like this.
-        at if at.is_unspecified() && at.is_ipv6() => Some(2),
-        _ => None,
-    };
-    let answering = listeners
-        .iter()
-        .filter(|listener| listener.address.port() == asked.port())
-        .filter_map(|listener| Some((rank(listener)?, owner(listener.process))))
-        .collect::<Vec<_>>();
-    let Some(first) = answering.iter().map(|(rank, _)| *rank).min() else {
+    let owners = who_listens(asked, listeners)
+        .map(|processes| processes.into_iter().map(owner).collect::<Vec<_>>());
+    let Some(first) = owners.iter().find(|owners| !owners.is_empty()) else {
         return Decision::Refused;
     };
-    let is_first = |wanted| answering.contains(&(first, wanted));
+    let is_first = |wanted| first.contains(&wanted);
     if is_first(Owner::Itself) || is_first(Owner::Sandbox) {
         Decision::ConnectYourself(ip)
-    } else if ip.is_loopback()
-        && answering.iter().any(|(_, owner)| *owner == Owner::Itself)
-    {
+    } else if ip.is_loopback() && owners.concat().contains(&Owner::Itself) {
         Decision::ConnectYourself(ITSELF)
     } else if is_first(Owner::Closed) {
         Decision::Refused
@@ -469,10 +483,17 @@ fn decide_udp(
 ) -> Decision {
     match decide(asked, listeners, is_ours, owner) {
         Decision::Carry(to) if to != here(asked) => {
-            // Another program could be the one that listens here.
-            let is_only_there = listeners.iter().any(|it| it.address == to);
+            // Another program can be the one that gets it here.
+            let first = |to| {
+                let mut processes = who_listens(to, listeners).into_iter();
+                processes.find(|processes| !processes.is_empty())
+            };
             match decide(here(asked), listeners, is_ours, owner) {
-                carry @ Decision::Carry(_) if !is_only_there => carry,
+                carry @ Decision::Carry(_)
+                    if first(here(asked)) == first(to) =>
+                {
+                    carry
+                }
                 _ => Decision::Refused,
             }
         }
@@ -712,14 +733,6 @@ mod tests {
     const LAN: &str = "192.168.1.5:80";
 
     fn asked(to: &str, listeners: &[(&str, Owner)]) -> Decision {
-        asked_over(Protocol::Tcp, to, listeners)
-    }
-
-    fn asked_over(
-        protocol: Protocol,
-        to: &str,
-        listeners: &[(&str, Owner)],
-    ) -> Decision {
         let all = listeners
             .iter()
             .enumerate()
@@ -728,10 +741,6 @@ mod tests {
                 process: at as u32,
             })
             .collect::<Vec<_>>();
-        let decide = match protocol {
-            Protocol::Tcp => decide,
-            Protocol::Udp => decide_udp,
-        };
         decide(
             to.parse().unwrap(),
             &all,
@@ -814,17 +823,37 @@ mod tests {
 
     #[test]
     fn packets_go_to_no_other_program_than_asked_for() {
-        use Owner::{Closed, Other};
+        const CLOSED: u32 = 9;
         let here = "127.0.0.1:80";
-        let asked =
-            |to, listeners: &[_]| asked_over(Protocol::Udp, to, listeners);
-        assert_eq!(asked(here, &[(here, Other)]), carried(here));
-        assert_eq!(asked(LAN, &[("0.0.0.0:80", Other)]), carried(here));
+        let asked = |to: &str, listeners: &[(&str, u32)]| {
+            let listener = |&(address, process): &(&str, u32)| Listener {
+                address: address.parse().unwrap(),
+                process,
+            };
+            decide_udp(
+                to.parse().unwrap(),
+                &listeners.iter().map(listener).collect::<Vec<_>>(),
+                &|ip| ip.to_string() == "192.168.1.5",
+                &|process| match process {
+                    CLOSED => Owner::Closed,
+                    _ => Owner::Other,
+                },
+            )
+        };
+        assert_eq!(asked(here, &[(here, 1)]), carried(here));
         for listeners in [
-            &[(LAN, Other)][..],
-            &[(LAN, Other), (here, Other)],
-            &[(LAN, Other), ("0.0.0.0:80", Other)],
-            &[("0.0.0.0:80", Other), (here, Closed)],
+            &[("0.0.0.0:80", 1)][..],
+            &[("[::]:80", 1)],
+            &[(LAN, 1), (here, 1)],
+        ] {
+            assert_eq!(asked(LAN, listeners), carried(here));
+        }
+        for listeners in [
+            &[(LAN, 1)][..],
+            &[(LAN, 1), (here, 2)],
+            &[(LAN, 1), ("0.0.0.0:80", 2)],
+            &[("0.0.0.0:80", 1), (here, 2)],
+            &[("0.0.0.0:80", 1), (here, CLOSED)],
         ] {
             assert_eq!(asked(LAN, listeners), Decision::Refused);
         }
@@ -845,6 +874,7 @@ mod tests {
         let (mut java, sandbox) = tokio::io::duplex(2 * LARGEST_PACKET);
         let talk = async {
             assert_eq!(java.read_u8().await?, CARRIED);
+            let mut sender = None;
             // The smallest and the largest there are.
             for length in [0, 65507] {
                 for closed in [false, true, false] {
@@ -859,9 +889,12 @@ mod tests {
                         let wait = Duration::from_millis(500);
                         let heard = tokio::time::timeout(wait, heard).await;
                         assert!(heard.is_err());
+                        // Java would hear it below.
+                        program.send_to(b"late", sender.unwrap()).await?;
                         continue;
                     }
                     let (heard, from) = heard.await?;
+                    sender = Some(from);
                     assert!(packet[..heard] == sent);
                     program.send_to(&sent, from).await?;
                     assert_eq!(usize::from(java.read_u16().await?), length);
