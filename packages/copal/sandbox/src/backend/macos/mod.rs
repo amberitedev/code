@@ -500,12 +500,13 @@ fn network(
         profile.push_str(THIS_COMPUTER);
         return profile;
     }
-    // The last rule that matches a connection counts.
-    profile.push_str("(deny network-outbound (remote ip \"localhost:*\"))\n");
     let programs = &local_programs.programs;
-    if !programs.is_empty() {
+    // `INTERNET` has it too. After the rule below, macOS would ignore the ports that are allowed.
+    if !internet && !programs.is_empty() {
         profile.push_str("(system-network)\n");
     }
+    // The last rule that matches a connection counts.
+    profile.push_str("(deny network-outbound (remote ip \"localhost:*\"))\n");
     for program in programs {
         let port = program.real.port();
         _ = writeln!(
