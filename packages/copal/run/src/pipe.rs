@@ -107,13 +107,14 @@ impl Pipe {
     pub async fn opened(self) -> io::Result<impl AsyncRead + AsyncWrite> {
         loop {
             // An error is somebody who has left already.
-            if self.to_them.connect().await.is_ok()
-                && let Ok(Ok(())) =
-                    timeout(SECOND_HALF, self.from_them.connect()).await
-            {
-                break;
+            if self.to_them.connect().await.is_ok() {
+                match timeout(SECOND_HALF, self.from_them.connect()).await {
+                    Ok(Ok(())) => break,
+                    Ok(Err(_)) => _ = self.from_them.disconnect(),
+                    // Nobody can open it after that until we listen again, so not when nobody came.
+                    Err(_) => {}
+                }
             }
-            _ = self.from_them.disconnect();
             self.to_them.disconnect()?;
         }
         Ok(tokio::io::join(self.from_them, self.to_them))

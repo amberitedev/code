@@ -9,7 +9,7 @@
 use std::{
     ffi::{OsStr, OsString},
     io::{self, BufRead, Write},
-    net::{IpAddr, Ipv4Addr, SocketAddr, UdpSocket},
+    net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr},
     os::windows::{
         io::{AsRawHandle, OwnedHandle},
         process::CommandExt,
@@ -31,11 +31,12 @@ use windows::{
     Win32::{
         Foundation::{ERROR_INSUFFICIENT_BUFFER, HANDLE, NO_ERROR},
         NetworkManagement::IpHelper::{
-            GetExtendedTcpTable, MIB_TCP6ROW_OWNER_PID,
-            MIB_TCP6TABLE_OWNER_PID, MIB_TCPROW_OWNER_PID,
-            MIB_TCPTABLE_OWNER_PID, TCP_TABLE_OWNER_PID_LISTENER,
+            FreeMibTable, GetExtendedTcpTable, GetUnicastIpAddressTable,
+            MIB_TCP6ROW_OWNER_PID, MIB_TCP6TABLE_OWNER_PID,
+            MIB_TCPROW_OWNER_PID, MIB_TCPTABLE_OWNER_PID,
+            MIB_UNICASTIPADDRESS_ROW, TCP_TABLE_OWNER_PID_LISTENER,
         },
-        Networking::WinSock::{AF_INET, AF_INET6},
+        Networking::WinSock::{AF_INET, AF_INET6, AF_UNSPEC},
         System::Threading::{
             CREATE_BREAKAWAY_FROM_JOB, CREATE_NO_WINDOW, INFINITE, OpenProcess,
             PROCESS_CREATION_FLAGS, PROCESS_NAME_WIN32,
@@ -156,7 +157,9 @@ fn copy(program: &Path, folder: &Path) -> Result<PathBuf> {
     std::fs::create_dir_all(folder)?;
     for old in std::fs::read_dir(folder)?.flatten() {
         // Fails for one that runs.
-        _ = std::fs::remove_file(old.path());
+        if old.path().extension() == Some("exe".as_ref()) {
+            _ = std::fs::remove_file(old.path());
+        }
     }
     let unfinished = tempfile::NamedTempFile::new_in(folder)?.into_temp_path();
     std::fs::copy(program, &unfinished)?;
@@ -318,6 +321,10 @@ fn decide(
     owner: impl Fn(u32) -> Owner,
 ) -> Decision {
     let ip = asked.ip().to_canonical();
+    // No address of a program, and every listener would fit it.
+    if ip.is_unspecified() {
+        return Decision::Refused;
+    }
     // Never on to another computer.
     if !ip.is_loopback() && !is_ours(ip) {
         return Decision::ConnectYourself(ip);
@@ -358,9 +365,28 @@ fn full_path(program: &Path) -> PathBuf {
     strip_verbatim_prefix(&full.unwrap_or(program.to_owned()))
 }
 
-/// Whether this computer has the address. Only then can we listen at it.
+/// Whether this computer has the address. Only listening at it says so too, but Windows can ask the
+/// player about that.
 fn is_ours(ip: IpAddr) -> bool {
-    UdpSocket::bind((ip, 0)).is_ok()
+    let mut table = std::ptr::null_mut();
+    // SAFETY: Windows makes the table, and it is freed once.
+    unsafe {
+        if GetUnicastIpAddressTable(AF_UNSPEC, &mut table) != NO_ERROR {
+            return false;
+        }
+        let table = scopeguard::guard(table, |table| {
+            FreeMibTable(table.cast_const().cast());
+        });
+        let rows =
+            (&raw const (**table).Table).cast::<MIB_UNICASTIPADDRESS_ROW>();
+        std::slice::from_raw_parts(rows, (**table).NumEntries as usize)
+            .iter()
+            .any(|row| match row.Address.si_family {
+                AF_INET => ip == Ipv4Addr::from(row.Address.Ipv4.sin_addr),
+                AF_INET6 => ip == Ipv6Addr::from(row.Address.Ipv6.sin6_addr),
+                _ => false,
+            })
+    }
 }
 
 async fn read_address(
@@ -551,6 +577,11 @@ mod tests {
             carried(here)
         );
         assert_eq!(asked(LAN, &[("0.0.0.0:80", Other)]), carried(LAN));
+        for (to, listener) in
+            [("0.0.0.0:80", "0.0.0.0:80"), ("[::]:80", "[::]:80")]
+        {
+            assert_eq!(asked(to, &[(listener, Other)]), Decision::Refused);
+        }
         let elsewhere = [("0.0.0.0:80", Other), ("192.168.1.6:80", Other)];
         assert_eq!(asked("192.168.1.6:80", &elsewhere), itself("192.168.1.6"));
     }

@@ -16,7 +16,7 @@ import java.util.function.UnaryOperator;
 public class LocalhostTransformation {
     private static final String CHANNEL = "sun/nio/ch/SocketChannelImpl";
     private static final String SOCKET = "sun/nio/ch/NioSocketImpl";
-    /** {@code Socket} up to Java 12. Gone in newer ones. */
+    /** {@code Socket} up to Java 12. */
     private static final String OLD_SOCKET = "java/net/AbstractPlainSocketImpl";
 
     private static final String INET_SOCKET_ADDRESS = "java/net/InetSocketAddress";
