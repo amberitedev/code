@@ -36,6 +36,7 @@ use std::{
     io::{PipeReader, PipeWriter, Read},
     path::{Path, PathBuf},
     sync::Arc,
+    time::Duration,
 };
 
 use anyhow::Result;
@@ -173,29 +174,34 @@ impl SandboxEnv {
     }
 
     /// Runs `command` to its end, to see whether sandboxes work here. Use a program that ends at once,
-    /// such as `java -version`, with the rules and paths of what you want to start.
+    /// such as `java -version`, with the rules and paths of what you want to start. Never asks for an
+    /// administrator, and ends the program after a minute.
     ///
     /// # Errors
     ///
     /// [`SandboxError::Forbidden`] or [`SandboxError::ProgramFailed`], and everything that
     /// [`spawn`](Self::spawn) can fail with.
     pub async fn check(&self, mut command: SandboxCommand) -> Result<()> {
-        // So that Bubblewrap says why in English
-        command
-            .extra_environment
-            .insert("LC_ALL".into(), "C".into());
         command.stdin = SandboxStdio::Null;
         command.stdout = SandboxStdio::Null;
         command.stderr = SandboxStdio::Pipe;
         command.die_with_parent = true;
+        command.may_elevate = false;
         let mut child = self.spawn(command).await?;
         let stderr = child.stderr.take();
-        let output = tokio::task::spawn_blocking(move || {
+        let mut read = tokio::task::spawn_blocking(move || {
             let mut output = Vec::new();
             stderr.map_or(Ok(0), |mut it| it.read_to_end(&mut output))?;
             std::io::Result::Ok(output)
-        })
-        .await??;
+        });
+        let limit = Duration::from_secs(60);
+        let output = match tokio::time::timeout(limit, &mut read).await {
+            Ok(output) => output,
+            Err(_) => {
+                child.kill().await?;
+                read.await
+            }
+        }??;
         let output = String::from_utf8_lossy(&output).trim().to_owned();
         let status = child.wait().await?;
         if status.success() {

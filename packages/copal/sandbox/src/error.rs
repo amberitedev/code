@@ -26,10 +26,9 @@ pub enum SandboxError {
     /// From [`SandboxEnv::check`](crate::SandboxEnv::check), on Linux only.
     #[error("{by} does not let this program make a sandbox: {output}")]
     Forbidden { by: ForbiddenBy, output: String },
-    /// From [`SandboxEnv::check`](crate::SandboxEnv::check). The sandbox itself started.
-    #[error(
-        "the program did not work in the sandbox (it ended with {status}): {output}"
-    )]
+    /// From [`SandboxEnv::check`](crate::SandboxEnv::check). Something else is wrong with the program,
+    /// its paths or the sandbox, which `output` tells when anything said it.
+    #[error("the program did not work in the sandbox ({status}): {output}")]
     ProgramFailed {
         status: SandboxExitStatus,
         output: String,

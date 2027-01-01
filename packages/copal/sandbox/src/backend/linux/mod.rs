@@ -42,42 +42,60 @@ async fn find_command_(command: &OsStr) -> Result<PathBuf> {
 
 /// Who forbids sandboxes, when Bubblewrap ended with `output` because it was not allowed to do something.
 fn forbidden_by(output: &str) -> Option<ForbiddenBy> {
-    const REFUSALS: [&str; 4] = [
-        "No permissions to create new namespace",
-        // Also when an administrator set the number of namespaces to zero
-        "Creating new namespace failed",
-        "Permission denied",
-        "Operation not permitted",
-    ];
-    let refused = output.lines().any(|line| {
-        line.strip_prefix("bwrap: ").is_some_and(|reason| {
-            // The program, which the sandbox was ready to start
-            !reason.starts_with("execvp ")
-                && REFUSALS.iter().any(|refusal| reason.contains(refusal))
-        })
-    });
-    if !refused {
-        return None;
-    }
+    let refused = refused(output)?;
     // A container has the settings of the computer around it, so it comes first
-    let in_container = [
-        "/.dockerenv",
-        "/run/.containerenv",
-        "/run/systemd/container",
-    ]
-    .iter()
-    .any(|path| Path::new(path).exists());
+    let in_container = ["/.dockerenv", "/run/.containerenv"]
+        .iter()
+        .any(|path| Path::new(path).exists())
+        // Windows calls its own Linux one too
+        || std::fs::read_to_string("/run/systemd/container")
+            .is_ok_and(|name| name.trim() != "wsl");
     if in_container {
         return Some(ForbiddenBy::Container);
     }
-    let by_app_armor = std::fs::read_to_string(
-        "/proc/sys/kernel/apparmor_restrict_unprivileged_userns",
-    )
-    .is_ok_and(|value| value.trim() == "1");
+    let by_app_armor = refused == Refused::Setup
+        && std::fs::read_to_string(
+            "/proc/sys/kernel/apparmor_restrict_unprivileged_userns",
+        )
+        .is_ok_and(|value| value.trim() == "1");
     Some(if by_app_armor {
         ForbiddenBy::AppArmor
     } else {
         ForbiddenBy::System
+    })
+}
+
+/// What Bubblewrap was not allowed to do.
+#[derive(Debug, Eq, PartialEq)]
+enum Refused {
+    /// Make one at all. Ubuntu's AppArmor allows that.
+    Namespace,
+    /// Set up the one it made.
+    Setup,
+}
+
+fn refused(output: &str) -> Option<Refused> {
+    output.lines().find_map(|line| {
+        let reason = line.strip_prefix("bwrap: ")?;
+        let starts_with =
+            |texts: &[&str]| texts.iter().any(|text| reason.starts_with(text));
+        // "to create" or "to creating", and "failed" also when the allowed number of them is zero
+        if starts_with(&[
+            "No permissions to creat",
+            "Creating new namespace failed",
+        ]) {
+            return Some(Refused::Namespace);
+        }
+        // Files and folders of the command, which only this user may not open
+        let of_the_command = starts_with(&[
+            "execvp ",
+            "Can't find source path",
+            "Can't chdir to",
+        ]);
+        let denied = ["Permission denied", "Operation not permitted"]
+            .iter()
+            .any(|text| reason.contains(text));
+        (denied && !of_the_command).then_some(Refused::Setup)
     })
 }
 
@@ -185,4 +203,45 @@ async fn ensure_exposable_path(path: &Path) -> Result<()> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Refused, refused};
+
+    /// All of it is what Bubblewrap really said.
+    #[test]
+    fn a_refusal_is_told_from_a_mistake() {
+        let namespace = [
+            "No permissions to creating new namespace, likely because the kernel does not",
+            "No permissions to create new namespace, likely because the kernel does not",
+            "No permissions to create a new namespace, likely because the kernel does not",
+        ];
+        let setup = [
+            "setting up uid map: Permission denied",
+            "Failed to make / slave: Permission denied",
+            "Can't mount proc on /newroot/proc: Operation not permitted",
+            "pivot_root: Operation not permitted",
+        ];
+        let mistake = [
+            "Can't find source path /root/x: Permission denied",
+            "Can't chdir to /root/x: Permission denied",
+            "execvp /root/java: Permission denied",
+            "Unknown option --perms",
+        ];
+        for (reasons, expected) in [
+            (namespace.as_slice(), Some(Refused::Namespace)),
+            (setup.as_slice(), Some(Refused::Setup)),
+            (mistake.as_slice(), None),
+        ] {
+            for reason in reasons {
+                assert_eq!(
+                    refused(&format!("bwrap: {reason}")),
+                    expected,
+                    "{reason}"
+                );
+            }
+        }
+        assert_eq!(refused("Permission denied"), None);
+    }
 }
