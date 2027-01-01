@@ -19,6 +19,7 @@ use crate::state::instances::adapters::sqlite::instance_rows;
 use crate::state::{
     ContentRequirement, Engine, InstanceMetadata, ModLoader, ProjectType,
 };
+use crate::util::content_hash::copy_and_hash;
 use crate::util::io::{IOError, open_instance_folder};
 use ::instances::addon_files::server_addon_type;
 use anyhow::{Context, anyhow, bail};
@@ -31,6 +32,7 @@ use std::collections::{HashMap, HashSet};
 use std::io::{Read, Seek, Write};
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
+use tokio::io::AsyncReadExt;
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipWriter};
 
@@ -607,16 +609,15 @@ async fn export_content(
     path: &SafeRelativeUtf8UnixPathBuf,
     is_symlink: bool,
 ) -> crate::Result<Option<ReadableContent>> {
+    let local = ReadableContent::Local {
+        root: root.to_owned(),
+        path: path.as_str().to_owned(),
+    };
     if let Some(file) = file {
         match state.content_store.file_content(file).await? {
             FileContent::Stored { stored_file, .. } => {
                 if file.missing
-                    || !state
-                        .content_store
-                        .instance_file_matches(
-                            &root.join(path.as_str()),
-                            &stored_file.sha512,
-                        )
+                    || !has_hash(local, &stored_file.sha512, stored_file.size())
                         .await?
                 {
                     bail!(ErrorKind::InputError(format!(
@@ -635,10 +636,31 @@ async fn export_content(
             FileContent::Unmanaged => {}
         }
     }
-    Ok((!is_symlink).then(|| ReadableContent::Local {
-        root: root.to_owned(),
-        path: path.as_str().to_owned(),
-    }))
+    Ok((!is_symlink).then_some(local))
+}
+
+/// Whether `content` is a plain file with this hash, which is `size` bytes long. A game or server
+/// that puts a pipe or an endless file in its place cannot make this wait.
+async fn has_hash(
+    content: ReadableContent,
+    sha512: &str,
+    size: u64,
+) -> std::io::Result<bool> {
+    let file = match tokio::task::spawn_blocking(move || content.open()).await?
+    {
+        Ok(file) => tokio::fs::File::from_std(file).take(size + 1),
+        Err(error)
+            if matches!(
+                error.kind(),
+                std::io::ErrorKind::NotFound | std::io::ErrorKind::InvalidInput
+            ) =>
+        {
+            return Ok(false);
+        }
+        Err(error) => return Err(error),
+    };
+    let hashes = copy_and_hash(file, &mut tokio::io::sink(), &|_| {}).await?;
+    Ok(hashes.sha512 == sha512)
 }
 
 fn is_default_selected_export_candidate(
@@ -932,6 +954,47 @@ mod tests {
         assert!(
             write_mrpack_archive(archive, files, b"{}", |_| Ok(())).is_err()
         );
+    }
+
+    #[tokio::test]
+    async fn only_a_plain_file_has_a_hash() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().to_owned();
+        std::fs::create_dir(root.join("mods")).unwrap();
+        std::fs::write(root.join("mods/a.jar"), "a").unwrap();
+        let hash =
+            crate::util::content_hash::hash_file(&root.join("mods/a.jar"))
+                .await
+                .unwrap()
+                .sha512;
+        link_dir(&root.join("mods"), &root.join("linked"));
+        #[cfg(unix)]
+        assert!(
+            std::process::Command::new("mkfifo")
+                .arg(root.join("mods/pipe.jar"))
+                .status()
+                .unwrap()
+                .success()
+        );
+
+        for (path, expected) in [
+            ("mods/a.jar", true),
+            ("mods/gone.jar", false),
+            ("linked/a.jar", false),
+            // Waits forever when it is opened like a file.
+            #[cfg(unix)]
+            ("mods/pipe.jar", false),
+        ] {
+            let content = ReadableContent::Local {
+                root: root.clone(),
+                path: path.into(),
+            };
+            assert_eq!(
+                has_hash(content, &hash, 1).await.unwrap(),
+                expected,
+                "{path}"
+            );
+        }
     }
 
     #[test]
