@@ -1,6 +1,6 @@
 //! How a server starts: the command it runs, and the Java: a managed major other than the one the
-//! Minecraft version needs, or, as an advanced override, a custom Java path. Both run as
-//! `amberite-servers` like every server.
+//! Minecraft version needs, or, as an advanced override, a custom Java path. Both run in
+//! the server's sandbox.
 
 use instances::ServerConfigPatch;
 use rsfx::rpc::{Failure, RpcContext, RpcServerBuilder};

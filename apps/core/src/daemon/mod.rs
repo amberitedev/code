@@ -1,7 +1,7 @@
 //! Startup and shutdown of the Core process. `core-cli run` lands here, in the foreground or under
 //! the service manager.
 
-pub mod accounts;
+pub mod account;
 pub mod config;
 pub mod dev;
 pub mod folders;
@@ -33,7 +33,7 @@ use crate::{
     servers::Servers,
     update::Updater,
 };
-use accounts::Accounts;
+use account::Account;
 use config::Config;
 use install::InstallRecord;
 use paths::Paths;
@@ -113,15 +113,13 @@ pub async fn serve(stop: impl Future<Output = ()>) -> Result<Exit> {
     let installed = record.is_some();
     let owner = match record {
         Some(record) => {
-            let accounts = Accounts::find()?.ok_or_else(|| {
-                eyre!(
-                    "the Core's accounts are missing. Run core-cli setup again"
-                )
+            let account = Account::find()?.ok_or_else(|| {
+                eyre!("the Core's account is missing. Run core-cli setup again")
             })?;
-            if !accounts.is_current()? {
+            if !account.is_current()? {
                 bail!(
                     "Core is installed here, so it runs as the {} account. {}",
-                    accounts::CORE,
+                    account::CORE,
                     if cfg!(windows) {
                         "Start the amberite-core service instead"
                     } else {
@@ -131,8 +129,8 @@ pub async fn serve(stop: impl Future<Output = ()>) -> Result<Exit> {
             }
             record.owner
         }
-        // Development: the account running Core is the owner, and servers run as it too.
-        None => accounts::current_id()?,
+        // Development: the account running Core is the owner.
+        None => account::current_id()?,
     };
     folders::create(&paths, None)?;
     logging(&paths, "core");

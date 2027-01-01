@@ -10,7 +10,7 @@ rsfx::import!({ CheckState } from "@amberite/contracts/core");
 use crate::{
     access::CoreAccess,
     api::{self, CoreState},
-    daemon::{accounts, folders, paths::Paths},
+    daemon::{account, folders, paths::Paths},
     db,
     servers::Servers,
     update::Updater,
@@ -301,7 +301,7 @@ async fn core() -> (tempfile::TempDir, Arc<CoreState>, Client) {
     });
     let router =
         api::router(Arc::clone(&state), &api::rpcs(&state).unwrap()).unwrap();
-    let owner = accounts::current_id().unwrap();
+    let owner = account::current_id().unwrap();
     let socket = paths.clone();
     let mut serving = Box::pin(async move {
         crate::access::local::serve(&socket, &owner, router).await

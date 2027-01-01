@@ -1,84 +1,65 @@
-//! The data folder. Its layout is the isolation story: Core runs as the `amberite-core` OS account
-//! and every server and custom Java runs as `amberite-servers`, which may touch only what
-//! [`FOLDERS`] grants it. `core-cli setup` creates the folders with these permissions (see
-//! `daemon::folders`); nothing else may put a file Core trusts somewhere `amberite-servers` can
-//! write.
+//! The data folder. Core runs as the `amberite-core` OS account, and only that account and admins may
+//! use the folders in here. Servers run as it too, each in a sandbox that gets only its own folder,
+//! what its run folder has for it, and the game files in `meta/` (see `servers::java`). So nothing
+//! that Core trusts may be in a folder that a sandbox can write.
 //!
-//! The data folder itself is owned by `amberite-core` and only listable by others. Besides the
-//! folders it holds `config.toml` and, on Linux and macOS, `core.sock`, the local socket, and on
-//! Linux `bwrap` (see `daemon::sandbox`).
+//! Others can only list the data folder itself. Besides the folders it holds `config.toml` and, on
+//! Linux and macOS, `core.sock`, the local socket, and on Linux `bwrap` (see `daemon::sandbox`).
 
 use std::path::{Path, PathBuf};
-
-/// What the `amberite-servers` account may do with a folder. The `amberite-core` account owns every
-/// folder.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ServersAccess {
-    None,
-    ReadOnly,
-    ReadWrite,
-}
 
 /// One top-level folder of the data folder.
 pub struct Folder {
     pub name: &'static str,
-    pub servers: ServersAccess,
     #[allow(dead_code)] // Documents the table; nothing reads it.
     pub holds: &'static str,
 }
 
-/// Every top-level folder. `runs/` and `servers/` hold one folder per server, which inherits the
-/// access of its parent.
-pub const FOLDERS: [Folder; 10] = [
+/// Every top-level folder. `runs/`, `servers/` and `sandbox/` hold one folder per server.
+pub const FOLDERS: [Folder; 11] = [
     Folder {
         name: "db",
-        servers: ServersAccess::None,
         holds: "database, sessions, Core's backend key, TLS key",
     },
     Folder {
         name: "backups",
-        servers: ServersAccess::None,
         holds: "every backup",
     },
     Folder {
         name: "versions",
-        servers: ServersAccess::None,
         holds: "installed Core versions",
     },
     Folder {
         name: "runs",
-        servers: ServersAccess::ReadOnly,
         holds: "per server: what copal-run keeps about its last run, its output included, and staged packs",
     },
     Folder {
         name: "store",
-        servers: ServersAccess::None,
         holds: "encrypted shared files of the pool. See `store`",
     },
     Folder {
         name: "engine",
-        servers: ServersAccess::None,
         holds: "the engine's database, store and caches",
     },
     Folder {
         name: "logs",
-        servers: ServersAccess::None,
         holds: "Core's own rotating log",
     },
     Folder {
         name: "servers",
-        servers: ServersAccess::ReadWrite,
-        holds: "per server: world, mods, config. A mod can write here, and in the `java` folder of its own run folder",
+        holds: "per server: world, mods, config. Its mods can write here",
     },
     Folder {
         name: "meta",
-        servers: ServersAccess::ReadOnly,
-        holds: "the engine's game files: server jars, libraries, loaders, Java runtimes",
+        holds: "the engine's game files: server jars, libraries, loaders, Java runtimes. Servers can read it",
     },
     Folder {
         name: "sandbox",
-        servers: ServersAccess::None,
-        holds: "Windows, per sandbox: its home and temporary files",
+        holds: "per server: its home and temporary files, where its mods can write",
+    },
+    Folder {
+        name: "sandbox-helper",
+        holds: "Windows: the copy of Core that looks after the sandboxes while Core is gone",
     },
 ];
 
@@ -179,15 +160,20 @@ impl Paths {
         ))
     }
 
-    /// What Core keeps about one server's runs and changes. The server can only read it.
+    /// What Core keeps about one server's runs and changes.
     pub fn run(&self, server_id: &str) -> PathBuf {
         self.root.join("runs").join(server_id)
     }
 
     /// The run folder copal-run uses for one server: how to reach it while it runs, what it prints,
-    /// and how it ended. The server only writes in the `java` folder in it.
+    /// and how it ended. The server writes only in the `java` folder in it, and reads only `agent`.
     pub fn minecraft(&self, server_id: &str) -> PathBuf {
         self.run(server_id).join("minecraft")
+    }
+
+    /// What ends and cleans up the sandbox of a server that outlived the Core that started it.
+    pub fn saved_sandbox(&self, server_id: &str) -> PathBuf {
+        self.run(server_id).join("sandbox.json")
     }
 
     /// What the server ran before the version it is changing to. See `servers::platform`.
@@ -218,7 +204,7 @@ impl Paths {
         self.root.join("servers")
     }
 
-    /// One server's folder, where `amberite-servers` can write anything.
+    /// One server's folder, where its mods can write anything.
     pub fn server(&self, server_id: &str) -> PathBuf {
         self.servers().join(server_id)
     }
@@ -231,6 +217,11 @@ impl Paths {
     /// What one sandbox keeps outside the folders it is given. See `daemon::sandbox`.
     pub fn sandbox(&self, label: &str) -> PathBuf {
         self.root.join("sandbox").join(label)
+    }
+
+    /// See `copal_sandbox::SandboxCommand::helper_dir`.
+    pub fn sandbox_helper(&self) -> PathBuf {
+        self.root.join("sandbox-helper")
     }
 
     /// The Bubblewrap this Core brings. An AppArmor profile names this path.
@@ -268,6 +259,7 @@ mod tests {
             paths.server("a"),
             paths.meta(),
             paths.sandbox("a"),
+            paths.sandbox_helper(),
         ];
         for path in used {
             let top = path.strip_prefix("data").unwrap().components().next();
