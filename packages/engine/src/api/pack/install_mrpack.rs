@@ -1001,6 +1001,7 @@ async fn install_zipped_mrpack_files_with_reporter_inner(
         })
     };
 
+    let mut placed = Vec::new();
     for (index, file) in override_file_entries {
         let relative_override_file_path =
             SafeRelativeUtf8UnixPathBuf::try_from(file.name.to_string())?;
@@ -1097,7 +1098,15 @@ async fn install_zipped_mrpack_files_with_reporter_inner(
                 })
                 .await?;
         }
+        // A new world's files are waited for when it moves in.
+        if !managed && target == relative_override_file_path.as_str() {
+            placed.push(path);
+        }
     }
+    // The undo is deleted after the install, and a power cut could then leave these files empty.
+    let instances = state.directories.instances_dir();
+    tokio::task::spawn_blocking(move || io::sync_files(&instances, &placed))
+        .await??;
 
     let overrides = crate::state::PackOverrides {
         servers: if ignore_modpack_servers {
