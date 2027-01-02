@@ -58,6 +58,7 @@ The most common defect in this repo is a change that works on the path you teste
 - Nothing rebuilds Rust for you. After a Rust edit, run `vp run rs <name>`.
 - Stop your stack when you finish by stopping its task, or with `vp run down`. Never kill a process by name or path: other worktrees run stacks too.
 - Do not leave a stack you started for your own work running for the developer. Tell them which fixture shows the change, as `vp run dev <fixture>`.
+- A stack with its windows shown plays as the developer's real Minecraft account, and one with `--hide-windows` as a made-up one. Add `--real-account` to a hidden stack only to launch Minecraft for real. Never use their account to join a server that is not on this computer, change its skin, cape or name, or sign it out.
 - When the developer asks you to start the App for them, run `vp run dev [fixture]` as your own background task, without `--hide-windows` so its windows show, then `vp run status --wait`. Leave it running until they say they are done.
 
 Every command, the log, and ports: [scripts](docs/internals/scripts.md).

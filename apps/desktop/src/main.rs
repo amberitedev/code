@@ -90,7 +90,14 @@ async fn start_engine(
             .await?;
         reactions::start(&state, Arc::clone(&presence), app.clone(), paths);
         #[cfg(debug_assertions)]
-        dev::sign_in(&state, &presence).await;
+        {
+            dev::sign_in(&state, &presence).await;
+            // It asks Microsoft and Mojang, which startup must not wait on.
+            let state = state.clone();
+            tauri::async_runtime::spawn(async move {
+                dev::play_as_saved_login(&state).await;
+            });
+        }
         let renamed = state.clone();
         tauri::async_runtime::spawn(async move {
             if let Err(error) = accounts::amberite::update_names(&renamed).await

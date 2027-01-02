@@ -1,4 +1,6 @@
 use crate::accounts::AccountDb;
+#[cfg(debug_assertions)]
+use crate::accounts::dev_login;
 use anyhow::Context;
 use base64::Engine;
 use base64::prelude::{BASE64_STANDARD, BASE64_URL_SAFE_NO_PAD};
@@ -314,9 +316,26 @@ struct SavedAccount {
 impl SavedAccount {
     /// None when its tokens cannot be read, which makes it signed out.
     fn unseal(self, db: &AccountDb) -> Option<Credentials> {
+        let id = Uuid::parse_str(&self.uuid).unwrap_or_default();
+        #[cfg(debug_assertions)]
+        {
+            if self.access_token == dev_login::SAVED_ELSEWHERE {
+                return Some(Credentials {
+                    active: self.active == 1,
+                    ..db.dev_login()?.read_as(id)?
+                });
+            }
+            // Agents use a hidden App, so it does not play as someone who signed in on this data.
+            if crate::dev::window_hidden()
+                && db.dev_login().is_none()
+                && !self.access_token.starts_with("dev:")
+            {
+                return None;
+            }
+        }
         Some(Credentials {
             offline_profile: MinecraftProfile {
-                id: Uuid::parse_str(&self.uuid).unwrap_or_default(),
+                id,
                 name: self.username,
                 ..MinecraftProfile::default()
             },
@@ -405,11 +424,39 @@ impl Credentials {
         // Use a margin of 5 minutes to give e.g. Minecraft and potentially
         // other operations that depend on a fresh token 5 minutes to complete
         // from now, and deal with some classes of clock skew
-        if self.expires > Utc::now() + Duration::minutes(5) {
+        let fresh = |expires| expires > Utc::now() + Duration::minutes(5);
+        if fresh(self.expires) {
             return Ok(());
         }
 
+        // Another checkout may have renewed it since this was read.
+        #[cfg(debug_assertions)]
+        let dev_login = match db.dev_login() {
+            Some(login) if login.read_as(self.offline_profile.id).is_some() => {
+                let turn = login.turn().await?;
+                let latest = login
+                    .read_as(self.offline_profile.id)
+                    .ok_or(ErrorKind::NotLoggedIn)?;
+                *self = Self {
+                    active: self.active,
+                    ..latest
+                };
+                if fresh(self.expires) {
+                    return Ok(());
+                }
+                Some((login, turn))
+            }
+            _ => None,
+        };
+
         let oauth_token = oauth_refresh(&self.refresh_token).await?;
+        self.refresh_token
+            .clone_from(&oauth_token.value.refresh_token);
+        // At once: a later step can fail, and the old token may not work a second time.
+        #[cfg(debug_assertions)]
+        if let Some((login, _)) = &dev_login {
+            login.write(self).await?;
+        }
         let (pair, current_date) =
             DeviceTokenPair::refresh_and_get_device_token(
                 oauth_token.date,
@@ -438,13 +485,33 @@ impl Credentials {
         let minecraft_token = minecraft_token(xbox_token.value).await?;
 
         self.access_token = minecraft_token.access_token;
-        self.refresh_token = oauth_token.value.refresh_token;
         self.expires = oauth_token.date
             + Duration::seconds(oauth_token.value.expires_in as i64);
 
+        #[cfg(debug_assertions)]
+        if let Some((login, _turn)) = dev_login {
+            login.write(self).await?;
+        }
         self.upsert(db).await?;
 
         Ok(())
+    }
+
+    /// Adds the developer's saved login to this App's accounts and plays as it. Answers
+    /// whose it is.
+    #[cfg(debug_assertions)]
+    pub async fn play_as_dev_login(
+        db: &AccountDb,
+    ) -> engine::Result<Option<Uuid>> {
+        let Some(mut login) = db.dev_login().and_then(|login| login.read())
+        else {
+            return Ok(None);
+        };
+        if let Err(error) = login.refresh(db).await {
+            tracing::warn!("Could not renew the Minecraft login: {error:#}");
+        }
+        login.upsert(db).await?;
+        Ok(Some(login.offline_profile.id))
     }
 
     /// Returns online profile data when the cached copy is still recent enough.
@@ -769,6 +836,14 @@ impl Credentials {
         let uuid = profile.id.as_hyphenated().to_string();
         let access_token = db.seal(&self.access_token);
         let refresh_token = db.seal(&self.refresh_token);
+        #[cfg(debug_assertions)]
+        let (access_token, refresh_token) = match db.dev_login() {
+            Some(login) if login.read_as(profile.id).is_some() => {
+                let note = || dev_login::SAVED_ELSEWHERE.to_owned();
+                (note(), note())
+            }
+            _ => (access_token, refresh_token),
+        };
 
         if self.active {
             sqlx::query!(
@@ -1911,6 +1986,75 @@ mod persistence_tests {
         assert!(!all.get(&first_uuid).unwrap().active);
         Credentials::remove(second_uuid, &pool).await.unwrap();
         assert_eq!(Credentials::get_all(&pool).await.unwrap().len(), 1);
+    }
+
+    /// Two checkouts' Apps on one computer, as the dev runner starts them.
+    #[tokio::test]
+    async fn checkouts_share_the_saved_login_and_keep_no_token_of_it() {
+        use crate::accounts::dev_login::DevLogin;
+
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("minecraft-login");
+        let app = async || {
+            pool()
+                .await
+                .with_dev_login(DevLogin::with_key(&file, [1; 32]))
+        };
+        let (one, other) = (app().await, app().await);
+        let id = Uuid::new_v4();
+        let login = async |tokens: &str, expires| Credentials {
+            access_token: format!("access-{tokens}"),
+            refresh_token: format!("refresh-{tokens}"),
+            expires: Utc::now() + expires,
+            ..credentials(id, "Steve", true).await
+        };
+        let saved = one.dev_login().unwrap();
+        let first = login("first", Duration::minutes(1)).await;
+        saved.keep(&first).await.unwrap();
+        assert!(!std::fs::read_to_string(&file).unwrap().contains("first"));
+        first.upsert(&one).await.unwrap();
+
+        // The other checkout renews it, which can end the login the first one has in hand.
+        saved
+            .write(&login("second", Duration::hours(1)).await)
+            .await
+            .unwrap();
+        let mut in_hand = first;
+        in_hand.refresh(&one).await.unwrap();
+        assert_eq!(in_hand.access_token, "access-second");
+        // Selecting the account writes what was read before, and must not bring that back.
+        login("first", Duration::minutes(1))
+            .await
+            .upsert(&one)
+            .await
+            .unwrap();
+        assert_eq!(
+            Credentials::play_as_dev_login(&other).await.unwrap(),
+            Some(id)
+        );
+        for db in [&one, &other] {
+            let active = Credentials::get_active(db).await.unwrap().unwrap();
+            assert_eq!(active.refresh_token, "refresh-second");
+            let tokens: (String, String) = sqlx::query_as(
+                "SELECT access_token, refresh_token FROM minecraft_users",
+            )
+            .fetch_one(db.pool())
+            .await
+            .unwrap();
+            let note = dev_login::SAVED_ELSEWHERE.to_owned();
+            assert_eq!(tokens, (note.clone(), note));
+        }
+
+        // Signing out of one checkout, or in to another account, leaves it for the rest.
+        Credentials::remove(id, &one).await.unwrap();
+        saved
+            .keep(&credentials(Uuid::new_v4(), "Alex", true).await)
+            .await
+            .unwrap();
+        assert!(Credentials::get_active(&other).await.unwrap().is_some());
+
+        std::fs::remove_file(&file).unwrap();
+        assert!(Credentials::get_active(&other).await.unwrap().is_none());
     }
 
     #[tokio::test]

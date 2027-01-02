@@ -1,6 +1,10 @@
+use crate::accounts::state::Credentials;
 #[cfg(debug_assertions)]
 use crate::state::Desktop;
 use engine::AccountEndpoints;
+use engine::instance::QuickPlayType;
+#[cfg(debug_assertions)]
+use engine::server_address::ServerAddress;
 use serde::Deserialize;
 use std::env;
 use std::sync::OnceLock;
@@ -20,6 +24,8 @@ pub struct DevAppConfig {
     /// Keeps the native window off the desktop; the App is used from a browser tab.
     #[serde(default)]
     pub hide_window: bool,
+    /// Where the developer's own Minecraft login is kept, in an App that may play as them.
+    pub saved_login: Option<std::path::PathBuf>,
 }
 
 static CONFIG: OnceLock<Option<DevAppConfig>> = OnceLock::new();
@@ -55,6 +61,91 @@ pub fn window_hidden() -> bool {
 /// and reloads on every change while the developer works in another window.
 pub fn may_take_focus() -> bool {
     config().is_none()
+}
+
+/// Whether `account` is a person's own in a dev App, not one a fixture made up.
+#[cfg(debug_assertions)]
+fn is_real(account: &Credentials) -> bool {
+    config().is_some() && !account.access_token.starts_with("dev:")
+}
+
+/// Refuses to change the skin or cape of a person's own account from a dev App.
+pub fn allow_skin_change(account: &Credentials) -> engine::Result<()> {
+    #[cfg(debug_assertions)]
+    if is_real(account) {
+        anyhow::bail!(
+            "This is a development build, so it does not change the skin or cape of a real Minecraft account."
+        );
+    }
+    #[cfg(not(debug_assertions))]
+    let _ = account;
+    Ok(())
+}
+
+/// Refuses to take a person's own account to a server on another computer from a hidden App,
+/// which is how agents run one. It cannot see what someone does in the game's own menus.
+pub fn allow_join(
+    account: &Credentials,
+    quick_play: &QuickPlayType,
+) -> engine::Result<()> {
+    #[cfg(debug_assertions)]
+    if window_hidden()
+        && is_real(account)
+        && let QuickPlayType::Server(ServerAddress::Unresolved(address)) =
+            quick_play
+        && !is_this_computer(address)
+    {
+        anyhow::bail!(
+            "This App was started with --hide-windows, so it takes a real Minecraft account only to servers on this computer."
+        );
+    }
+    #[cfg(not(debug_assertions))]
+    let _ = (account, quick_play);
+    Ok(())
+}
+
+#[cfg(debug_assertions)]
+fn is_this_computer(address: &str) -> bool {
+    engine::server_address::parse_server_address(address).is_ok_and(
+        |(host, _)| {
+            host.eq_ignore_ascii_case("localhost")
+                || host
+                    .parse::<std::net::IpAddr>()
+                    .is_ok_and(|ip| ip.is_loopback())
+        },
+    )
+}
+
+/// Plays as the developer's saved login, when this App has one, and links it to the account the
+/// App is signed in to, so the stack's own servers let it in.
+#[cfg(debug_assertions)]
+pub async fn play_as_saved_login(state: &Desktop) {
+    let played = async {
+        let db = state.accounts();
+        let Some(id) = Credentials::play_as_dev_login(db).await? else {
+            return Ok(());
+        };
+        let linked: bool = sqlx::query_scalar(
+            "SELECT proven_name IS NOT NULL FROM minecraft_users WHERE uuid = $1",
+        )
+        .bind(id.as_hyphenated().to_string())
+        .fetch_one(db.pool())
+        .await?;
+        if !linked
+            && let Some(mut account) = Credentials::renewed(id, db).await?
+            && !crate::accounts::amberite::link(state, &mut account).await?
+        {
+            tracing::warn!(
+                "The Minecraft account is linked to someone else's Amberite account on this stack"
+            );
+        }
+        anyhow::Ok(())
+    };
+    if let Err(error) = played.await {
+        tracing::warn!(
+            "Could not play as the saved Minecraft login: {error:#}"
+        );
+    }
 }
 
 /// Sign a dev App in to its scenario account, so every App the dev runner starts is signed in
@@ -141,4 +232,24 @@ fn parse_config() -> Option<DevAppConfig> {
         return Some(config);
     }
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_loopback_addresses_are_this_computer() {
+        for address in ["localhost", "127.0.0.1:25565", "[::1]:25565"] {
+            assert!(is_this_computer(address), "{address}");
+        }
+        for address in [
+            "play.example.com",
+            "192.168.1.5",
+            "localhost.example.com",
+            "",
+        ] {
+            assert!(!is_this_computer(address), "{address}");
+        }
+    }
 }

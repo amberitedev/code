@@ -46,6 +46,12 @@ pub async fn save(
     state: &Desktop,
     account: &Credentials,
 ) -> engine::Result<()> {
+    #[cfg(debug_assertions)]
+    if let Some(login) = state.accounts().dev_login()
+        && let Err(error) = login.keep(account).await
+    {
+        tracing::warn!("Could not keep the Minecraft login: {error:#}");
+    }
     account.upsert(state.accounts()).await?;
     mark_logged_into_minecraft(state).await;
     Ok(())

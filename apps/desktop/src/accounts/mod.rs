@@ -1,5 +1,7 @@
 mod account_db;
 pub mod amberite;
+#[cfg(debug_assertions)]
+pub mod dev_login;
 pub mod minecraft_auth;
 pub mod mr_auth;
 pub mod rpc;
@@ -63,13 +65,25 @@ pub async fn saved_secrets(
             .into_iter()
             // One whose tokens cannot be read still has a name to hide.
             .map(|(id, name, access_token, refresh_token)| {
+                let id = uuid::Uuid::parse_str(&id).unwrap_or_default();
+                #[cfg(debug_assertions)]
+                if let Some(login) =
+                    db.dev_login().and_then(|login| login.read_as(id))
+                {
+                    return engine::SavedMinecraftAccount {
+                        access_token: login.access_token,
+                        refresh_token: login.refresh_token,
+                        name,
+                        id,
+                    };
+                }
                 engine::SavedMinecraftAccount {
                     access_token: db.unseal(&access_token).unwrap_or_default(),
                     refresh_token: db
                         .unseal(&refresh_token)
                         .unwrap_or_default(),
                     name,
-                    id: uuid::Uuid::parse_str(&id).unwrap_or_default(),
+                    id,
                 }
             })
             .collect(),

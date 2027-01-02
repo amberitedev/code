@@ -145,6 +145,7 @@ describe('dev runner stack', () => {
 			fixture: undefined,
 			held: false,
 			hideWindows: false,
+			realAccount: true,
 			openTabs: false,
 			mode: 'all',
 			apps: 1,
@@ -153,6 +154,7 @@ describe('dev runner stack', () => {
 			fixture: 'backend',
 			held: false,
 			hideWindows: true,
+			realAccount: false,
 			openTabs: true,
 			mode: 'all',
 			apps: Infinity,
@@ -162,6 +164,7 @@ describe('dev runner stack', () => {
 		expect(parseInput(['--apps', 'all'])).toMatchObject({ apps: Infinity })
 		expect(() => parseInput(['--apps', 'two'])).toThrow('--apps takes a count or all')
 		expect(parseInput(['--held', '--hide-windows'])).toMatchObject({ held: true })
+		expect(parseInput(['--hide-windows', '--real-account'])).toMatchObject({ realAccount: true })
 		expect(() => parseInput(['--nope'])).toThrow('Unknown option --nope')
 		expect(() => parseInput(['default', 'backend'])).toThrow('one fixture')
 		expect(() => parseInput(['--held', 'default'])).toThrow('takes no fixture')
@@ -190,6 +193,7 @@ describe('dev runner stack', () => {
 			hidden: (label) => label !== 'app:1',
 			paths,
 			ports: portsForOffset(0),
+			savedLogin: '/home/me/minecraft-login',
 			shape: { apps: [{ name: 'alice' }, { name: 'bob' }], cores: 2, id: 'one' },
 		})
 
@@ -221,6 +225,11 @@ describe('dev runner stack', () => {
 		])
 		expect(cores.map((spec) => spec.env.PORT)).toEqual(['16662', '50010'])
 		expect(apps.map((spec) => JSON.parse(spec.args.at(-1)!).username)).toEqual(['alice', 'bob'])
+		// A friend stays made up.
+		expect(apps.map((spec) => JSON.parse(spec.args.at(-1)!).savedLogin)).toEqual([
+			'/home/me/minecraft-login',
+			undefined,
+		])
 		// Only the App the person asked for shows its window.
 		expect(apps.map((spec) => JSON.parse(spec.args.at(-1)!).hideWindow)).toEqual([false, true])
 	})

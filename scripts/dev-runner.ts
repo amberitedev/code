@@ -4,6 +4,7 @@ import * as NodeChildProcess from 'node:child_process'
 import * as NodeCrypto from 'node:crypto'
 import * as NodeFS from 'node:fs'
 import * as NodeNet from 'node:net'
+import * as NodeOS from 'node:os'
 import * as NodePath from 'node:path'
 import * as NodeReadline from 'node:readline'
 import * as NodeURL from 'node:url'
@@ -50,7 +51,7 @@ const MAX_PORT = 65_535
 const DEFAULT_FIXTURE = 'default'
 /** Accounts `app +` signs new Apps in to, in order. */
 const NEW_ACCOUNTS = ['carol', 'dave', 'erin', 'frank', 'grace', 'heidi']
-const RUNNER_FLAGS = ['--hide-windows', '--held', '--open-tabs']
+const RUNNER_FLAGS = ['--hide-windows', '--held', '--open-tabs', '--real-account']
 /** `dev app` runs the App side only, `dev core` the Core side only. See [`RunnerInput`]. */
 const MODES = ['app', 'core'] as const
 /** Set, to the runner's PID, on the fixture a runner applies as its first start. */
@@ -104,6 +105,8 @@ type RunnerInput = {
 	readonly held: boolean
 	/** Apps run without a window on the desktop and are used from browser tabs. */
 	readonly hideWindows: boolean
+	/** The first App may play as the developer's own saved Minecraft account. */
+	readonly realAccount: boolean
 	/** Each App's tab opens in the default browser once the stack is first ready. */
 	readonly openTabs: boolean
 	/**
@@ -296,6 +299,11 @@ async function main(): Promise<void> {
 		return applyFixture(paths, readStackShape(paths.stack)?.fixture ?? DEFAULT_FIXTURE)
 	}
 	if (command === 'down') return down(paths)
+	if (command === 'forget-login') {
+		NodeFS.rmSync(savedLoginPath(), { force: true })
+		runnerLog('info', 'No checkout has your Minecraft login any more.')
+		return
+	}
 	if (command === 'status') {
 		if (commandArgs.some((arg) => arg !== '--wait')) {
 			throw new DevRunnerError('status takes only --wait.')
@@ -326,7 +334,7 @@ async function main(): Promise<void> {
 	}
 	if (command !== 'dev') {
 		throw new DevRunnerError(
-			`Unknown command ${command ?? ''}. Expected dev, fixture, reset, status, app, stop, rs, rebuild, tab, approve, shell, logs, down, build, test, check or clippy.`,
+			`Unknown command ${command ?? ''}. Expected dev, fixture, reset, status, app, stop, rs, rebuild, tab, approve, shell, logs, down, forget-login, build, test, check or clippy.`,
 		)
 	}
 	return dev(paths, parseInput(commandArgs))
@@ -528,6 +536,7 @@ function launcherLayer(setup: {
 								hidden,
 								paths,
 								ports,
+								savedLogin: input.realAccount ? savedLoginPath() : undefined,
 								shape,
 							})
 							const apps = shape.apps.map(({ name }, index) => ({
@@ -606,6 +615,14 @@ function launcherLayer(setup: {
 						}
 						printStatus(paths, status)
 						if (input.openTabs) openTabs(status)
+						if (input.realAccount && input.mode !== 'core') {
+							runnerLog(
+								'info',
+								NodeFS.existsSync(savedLoginPath())
+									? 'The first App plays as your saved Minecraft account. vp run forget-login forgets it.'
+									: 'To play as yourself, sign in to Minecraft in the first App once. Every checkout then uses that login.',
+							)
+						}
 						if (input.hideWindows) return
 						runnerLog('info', `Type here: ${COCKPIT_COMMANDS}. help for more.`)
 						// The Core's CLI, in a terminal of its own: a key like Ctrl+C there must not reach this one.
@@ -672,8 +689,9 @@ function runSelf(
 }
 
 /**
- * `dev [app|core] [fixture] [--apps <count|all>] [--hide-windows] [--open-tabs]`, plus `--held`
- * for a command that seeds the stack itself. With windows shown one App runs; hidden, all of them.
+ * `dev [app|core] [fixture] [--apps <count|all>] [--hide-windows] [--open-tabs]
+ * [--real-account]`, plus `--held` for a command that seeds the stack itself. With windows shown
+ * one App runs; hidden, all of them.
  */
 export function parseInput(args: ReadonlyArray<string>): RunnerInput {
 	const rest = [...args]
@@ -699,6 +717,7 @@ export function parseInput(args: ReadonlyArray<string>): RunnerInput {
 		fixture: fixtures[0],
 		held,
 		hideWindows,
+		realAccount: !hideWindows || rest.includes('--real-account'),
 		openTabs: rest.includes('--open-tabs'),
 		mode,
 		apps: apps ?? (hideWindows ? Infinity : 1),
@@ -1002,6 +1021,8 @@ export function createStackSpecs(input: {
 	readonly hidden: (label: string) => boolean
 	readonly paths: WorktreePaths
 	readonly ports: DevPorts
+	/** The file of the developer's own Minecraft login, when the first App may use it. */
+	readonly savedLogin?: string | undefined
 	readonly shape: StackShape
 }): ReadonlyArray<ProcessSpec> {
 	const coreDir = NodePath.join(input.paths.worktree, 'apps', 'core')
@@ -1031,6 +1052,7 @@ export function createStackSpecs(input: {
 			devUrl: appOrigin(name, input.ports.app),
 			title: `Modrinth ${name} - ${input.branch}`,
 			username: name,
+			savedLogin: index === 0 ? input.savedLogin : undefined,
 		}
 		const label = `app:${index + 1}`
 		return {
@@ -1051,6 +1073,18 @@ export function createStackSpecs(input: {
 		}
 	})
 	return [...cores, ...apps]
+}
+
+/** The developer's own Minecraft login: one per computer, outside every checkout. */
+function savedLoginPath(): string {
+	const data =
+		process.platform === 'win32'
+			? process.env.LOCALAPPDATA
+			: process.platform === 'darwin'
+				? NodePath.join(NodeOS.homedir(), 'Library', 'Application Support')
+				: process.env.XDG_DATA_HOME
+	const folder = data || NodePath.join(NodeOS.homedir(), '.local', 'share')
+	return NodePath.join(folder, 'amberite-dev', 'minecraft-login')
 }
 
 /** Numbered by place in the stack, so the same folder serves whatever a fixture names its App. */

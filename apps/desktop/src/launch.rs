@@ -18,6 +18,7 @@ pub async fn launch(
     let account = crate::accounts::minecraft_auth::default_credential(engine)
         .await?
         .ok_or(engine::ErrorKind::NotLoggedIn)?;
+    crate::dev::allow_join(&account, &quick_play)?;
 
     let shared = crate::settings::shared(engine.pool()).await?;
     let settings = crate::settings::client(engine.pool()).await?;

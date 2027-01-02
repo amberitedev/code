@@ -17,13 +17,44 @@ const SERVICE: &str = "dev.amberite.app";
 const KEY_FILE: &str = "sign-in.key";
 const NONCE: usize = 24;
 
-type Key = [u8; 32];
+pub type Key = [u8; 32];
+
+/// Encrypts texts with the first of its keys, and any of them may decrypt.
+pub struct Seals(Vec<XChaCha20Poly1305>);
+
+impl Seals {
+    pub fn new(keys: &[Key]) -> Self {
+        Self(
+            keys.iter()
+                .map(|key| XChaCha20Poly1305::new(key.into()))
+                .collect(),
+        )
+    }
+
+    pub fn seal(&self, text: &str) -> String {
+        let nonce: [u8; NONCE] = rand::random();
+        let encrypted = self.0[0]
+            .encrypt(XNonce::from_slice(&nonce), text.as_bytes())
+            .expect("a token is far below the cipher's size limit");
+        BASE64_STANDARD.encode([&nonce[..], &encrypted].concat())
+    }
+
+    pub fn open(&self, sealed: &str) -> Option<String> {
+        let sealed = BASE64_STANDARD.decode(sealed).ok()?;
+        let (nonce, encrypted) = sealed.split_at_checked(NONCE)?;
+        let text = self.0.iter().find_map(|cipher| {
+            cipher.decrypt(XNonce::from_slice(nonce), encrypted).ok()
+        })?;
+        String::from_utf8(text).ok()
+    }
+}
 
 pub struct AccountDb {
     sql: SqliteClient,
-    /// The first encrypts, and any of them may decrypt.
-    ciphers: Vec<XChaCha20Poly1305>,
+    seals: Seals,
     unreadable: Once,
+    #[cfg(debug_assertions)]
+    dev_login: Option<super::dev_login::DevLogin>,
 }
 
 impl AccountDb {
@@ -34,32 +65,39 @@ impl AccountDb {
         // Each worktree's Apps would leave a key behind in the developer's own store.
         let secure_store = !cfg!(test) && crate::dev::config().is_none();
         let dir = settings_dir.to_path_buf();
+        #[cfg(debug_assertions)]
+        let dev_login = open_dev_login().await?;
         // The system may ask the person to unlock the store, and waits for them.
         let keys = tokio::task::spawn_blocking(move || {
             load_keys(&dir, secure_store.then(|| stored_key(&dir)))
         })
         .await?;
-        Ok(Self::new(sql, &keys))
+        Ok(Self {
+            #[cfg(debug_assertions)]
+            dev_login,
+            ..Self::new(sql, &keys)
+        })
     }
 
     fn new(sql: SqliteClient, keys: &[Key]) -> Self {
         Self {
             sql,
-            ciphers: keys
-                .iter()
-                .map(|key| XChaCha20Poly1305::new(key.into()))
-                .collect(),
+            seals: Seals::new(keys),
             unreadable: Once::new(),
+            #[cfg(debug_assertions)]
+            dev_login: None,
         }
+    }
+
+    /// The developer's own Minecraft login, in a dev App that may use it.
+    #[cfg(debug_assertions)]
+    pub fn dev_login(&self) -> Option<&super::dev_login::DevLogin> {
+        self.dev_login.as_ref()
     }
 
     /// `token` as the database holds it.
     pub fn seal(&self, token: &str) -> String {
-        let nonce: [u8; NONCE] = rand::random();
-        let encrypted = self.ciphers[0]
-            .encrypt(XNonce::from_slice(&nonce), token.as_bytes())
-            .expect("a token is far below the cipher's size limit");
-        BASE64_STANDARD.encode([&nonce[..], &encrypted].concat())
+        self.seals.seal(token)
     }
 
     /// The token [`Self::seal`] was given, or `None` when it was under a key that is gone. That
@@ -70,7 +108,7 @@ impl AccountDb {
         if cfg!(debug_assertions) && sealed.starts_with("dev:") {
             return Some(sealed.to_owned());
         }
-        let token = self.decrypt(sealed);
+        let token = self.seals.open(sealed);
         if token.is_none() {
             self.unreadable.call_once(|| {
                 tracing::warn!(
@@ -81,20 +119,38 @@ impl AccountDb {
         token
     }
 
-    fn decrypt(&self, sealed: &str) -> Option<String> {
-        let sealed = BASE64_STANDARD.decode(sealed).ok()?;
-        let (nonce, encrypted) = sealed.split_at_checked(NONCE)?;
-        let token = self.ciphers.iter().find_map(|cipher| {
-            cipher.decrypt(XNonce::from_slice(nonce), encrypted).ok()
-        })?;
-        String::from_utf8(token).ok()
-    }
-
     /// Under a key of its own, for tests.
     #[cfg(test)]
     pub fn with_new_key(sql: SqliteClient) -> Self {
         Self::new(sql, &[rand::random()])
     }
+
+    #[cfg(all(test, debug_assertions))]
+    pub fn with_dev_login(mut self, login: super::dev_login::DevLogin) -> Self {
+        self.dev_login = Some(login);
+        self
+    }
+}
+
+#[cfg(debug_assertions)]
+async fn open_dev_login() -> anyhow::Result<Option<super::dev_login::DevLogin>>
+{
+    let Some(file) =
+        crate::dev::config().and_then(|config| config.saved_login.clone())
+    else {
+        return Ok(None);
+    };
+    let opened = tokio::task::spawn_blocking(move || {
+        super::dev_login::DevLogin::open(&file)
+    })
+    .await?;
+    Ok(opened
+        .inspect_err(|error| {
+            tracing::warn!(
+                "Could not open the saved Minecraft login: {error:#}"
+            );
+        })
+        .ok())
 }
 
 impl Deref for AccountDb {
@@ -133,7 +189,7 @@ fn load_keys(dir: &Path, stored: Option<keyring::Result<Key>>) -> Vec<Key> {
 }
 
 /// The secure store's key for `dir`, made when it has none.
-fn stored_key(dir: &Path) -> keyring::Result<Key> {
+pub fn stored_key(dir: &Path) -> keyring::Result<Key> {
     let entry = stored_entry(dir)?;
     match entry.get_secret() {
         Ok(saved) => {

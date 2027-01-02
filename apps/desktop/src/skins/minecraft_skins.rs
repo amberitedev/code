@@ -518,6 +518,7 @@ pub async fn add_and_equip_custom_skin(
         Credentials::get_default_credential(state.accounts())
             .await?
             .ok_or(ErrorKind::NotLoggedIn)?;
+    crate::dev::allow_skin_change(&selected_credentials)?;
     let cape_id = cape.map(|cape| cape.id);
     let local_texture_key = local_skin_texture_key(&texture_blob);
 
@@ -676,6 +677,7 @@ pub async fn equip_skin(state: &Desktop, skin: Skin) -> engine::Result<()> {
         Credentials::get_default_credential(state.accounts())
             .await?
             .ok_or(ErrorKind::NotLoggedIn)?;
+    crate::dev::allow_skin_change(&selected_credentials)?;
 
     set_pending_skin_change(
         state,

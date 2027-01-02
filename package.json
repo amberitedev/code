@@ -9,6 +9,7 @@
 		"fixture": "node scripts/dev-runner.ts fixture",
 		"status": "node scripts/dev-runner.ts status",
 		"down": "node scripts/dev-runner.ts down",
+		"forget-login": "node scripts/dev-runner.ts forget-login",
 		"stop": "node scripts/dev-runner.ts stop",
 		"rs": "node scripts/dev-runner.ts rs",
 		"app": "node scripts/dev-runner.ts app",
