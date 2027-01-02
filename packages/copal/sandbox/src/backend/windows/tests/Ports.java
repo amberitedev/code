@@ -20,11 +20,11 @@ import java.util.List;
  * For each line {@code open <tcp|udp> <address> <port> <plain|reuse>} says {@code ok} or why not, and from then on its
  * {@code NAME} to everybody who comes there. {@code ask <tcp|udp> <address> <port>} says who answers.
  * {@code switch <tcp|udp> <port>} has the port everywhere, then only at 127.0.0.2, then not at all, and so on until
- * {@code close}.
+ * {@code close}. {@code start <millis>} takes that long, as a server does before it listens.
  */
 public class Ports {
     private static final int TIMEOUT_MILLIS = 1000;
-    private static final long SWITCH_MILLIS = 5;
+    private static final long SWITCH_MILLIS = 20;
     private static final List<NetworkChannel> OPEN = new ArrayList<>();
     private static Thread switching;
 
@@ -53,6 +53,10 @@ public class Ports {
                 switching.join();
                 switching = null;
             }
+            return "ok";
+        }
+        if (line[0].equals("start")) {
+            Thread.sleep(Integer.parseInt(line[1]));
             return "ok";
         }
         if (line[0].equals("switch")) {
@@ -105,7 +109,7 @@ public class Ports {
                 }
             }
             try {
-                Thread.sleep(3 * SWITCH_MILLIS);
+                Thread.sleep(SWITCH_MILLIS);
             } catch (InterruptedException e) {
                 return;
             }
