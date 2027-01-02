@@ -39,6 +39,16 @@ pub(crate) fn on_launcher_meta(loader: ModLoader) -> Option<Loader> {
     }
 }
 
+/// The name on this computer of `game_version` with this version of `loader`, which its files have
+/// too. Paper runs vanilla's.
+pub(crate) fn installed_as(
+    game_version: &str,
+    loader: ModLoader,
+    version: Option<&str>,
+) -> String {
+    installed_id(game_version, on_launcher_meta(loader).zip(version))
+}
+
 /// Finds and installs what instances run on. Making the instances is
 /// [`Instances`](instances::Instances)' work, and starting them the host's.
 pub struct Games {
@@ -73,7 +83,9 @@ impl Game {
 
     /// Its name on this computer, which its files have too.
     pub fn id(&self) -> String {
-        installed_id(self.version(), self.loader.as_ref())
+        let loader = self.loader.as_ref();
+        let loader = loader.map(|picked| (picked.loader, &*picked.id));
+        installed_id(&self.version().id, loader)
     }
 
     /// Whether it is `id` or newer.
@@ -112,9 +124,9 @@ impl Games {
         wanted: Option<&str>,
         side: Side,
     ) -> crate::Result<Option<PickedLoader>> {
-        if on_launcher_meta(loader).is_none() {
+        let Some(wanted_loader) = on_launcher_meta(loader) else {
             return Ok(None);
-        }
+        };
         let wanted = wanted.unwrap_or("latest");
         // The saved list may be older than the loader version, or than the game version.
         for freshness in [Freshness::Any, Freshness::New] {
@@ -126,6 +138,7 @@ impl Games {
                 &listed,
                 &self.directories.game_folders(),
                 game_version,
+                wanted_loader,
                 wanted,
                 install_side(side),
             );

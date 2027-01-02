@@ -149,14 +149,7 @@ pub(super) async fn game_format(
             return Ok(Some(PackFormat { major, minor: 0 }));
         }
     }
-    let version_jar = content_set.loader_version.as_ref().map_or_else(
-        || version.clone(),
-        |loader| format!("{version}-{loader}"),
-    );
-    let path = state
-        .directories
-        .version_dir(&version_jar)
-        .join(format!("{version_jar}.jar"));
+    let path = state.directories.client_jar(content_set);
     if !path.exists() {
         return Ok(None);
     }

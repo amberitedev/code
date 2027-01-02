@@ -1,5 +1,6 @@
 //! Where the versions of each mod loader are listed.
 
+use derive_more::Display;
 use url::Url;
 
 use crate::Side;
@@ -10,40 +11,38 @@ use crate::meta::profile::{
     CURRENT_NEOFORGE_FORMAT_VERSION, CURRENT_QUILT_FORMAT_VERSION,
     DUMMY_REPLACE_STRING,
 };
+use crate::version::installed_id;
 
 /// A mod loader that is listed on launcher-meta. Paper is not one: see [`crate::paper`].
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Display, PartialEq, Eq)]
 pub enum Loader {
+    #[display("fabric")]
     Fabric,
+    #[display("quilt")]
     Quilt,
+    #[display("forge")]
     Forge,
+    #[display("neoforge")]
     NeoForge,
 }
 
 /// A version of a loader that can be installed, or is.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PickedLoader {
+    pub loader: Loader,
     pub id: String,
     /// Where its version info is. `None` when it is no longer listed: it still starts from what is
     /// installed.
     pub url: Option<Url>,
 }
 
-impl From<&LoaderVersion> for PickedLoader {
-    fn from(version: &LoaderVersion) -> Self {
-        Self {
-            id: version.id.clone(),
-            url: Some(version.url.clone()),
-        }
-    }
-}
-
-/// Picks the version of a loader that `wanted` means for `game_version`: `latest`, `stable`, or one
-/// version. One that `manifest` no longer lists counts while it is installed for `side`.
+/// Picks the version of `loader` that `wanted` means for `game_version`: `latest`, `stable`, or one
+/// version. One that its `manifest` no longer lists counts while it is installed for `side`.
 pub fn pick(
     manifest: &Manifest,
     folders: &Folders,
     game_version: &str,
+    loader: Loader,
     wanted: &str,
     side: Side,
 ) -> Option<PickedLoader> {
@@ -57,19 +56,29 @@ pub fn pick(
         id => listed.iter().find(|version| version.id == id),
     };
     if let Some(found) = found {
-        return Some(found.into());
+        return Some(PickedLoader {
+            loader,
+            id: found.id.clone(),
+            url: Some(found.url.clone()),
+        });
     }
     let installed = !matches!(wanted, "" | "latest" | "stable")
         && folders
-            .version_info(&format!("{game_version}-{wanted}"), true, side)
+            .version_info(
+                &installed_id(game_version, Some((loader, wanted))),
+                true,
+                side,
+            )
             .is_file();
     installed.then(|| {
         tracing::info!(
             game_version,
-            loader = wanted,
+            %loader,
+            version = wanted,
             "Using an installed loader version that is no longer listed"
         );
         PickedLoader {
+            loader,
             id: wanted.to_owned(),
             url: None,
         }
@@ -137,40 +146,44 @@ mod tests {
     fn a_loader_version_is_picked_from_the_list_or_from_what_is_installed() {
         let folder = tempfile::tempdir().unwrap();
         let folders = Folders::new(folder.path());
-        let loader = |id: &str, stable| json!({"id": id, "url": format!("https://meta.test/{id}.json"), "stable": stable});
+        let version = |id: &str, stable| json!({"id": id, "url": format!("https://meta.test/{id}.json"), "stable": stable});
         let manifest: Manifest = serde_json::from_value(json!({
             "gameVersions": [
-                {"id": "1.20", "stable": true, "loaders": [loader("3", false), loader("2", true), loader("1", true)]},
-                {"id": "1.21", "stable": true, "loaders": [loader("5", false), loader("4", false)]},
+                {"id": "1.20", "stable": true, "loaders": [version("3", false), version("2", true), version("1", true)]},
+                {"id": "1.21", "stable": true, "loaders": [version("5", false), version("4", false)]},
                 {"id": "1.22", "stable": true, "versionGroup": "new", "loaders": []},
             ],
-            "versionGroups": [{"id": "new", "loaders": [loader("6", true)]}],
+            "versionGroups": [{"id": "new", "loaders": [version("6", true)]}],
         }))
         .unwrap();
-        let installed = folders.version_info("1.20-0", true, Side::Server);
+        let installed =
+            folders.version_info("1.20-forge-0", true, Side::Server);
         std::fs::create_dir_all(installed.parent().unwrap()).unwrap();
         std::fs::write(installed, "").unwrap();
 
-        for (game_version, wanted, side, expected) in [
-            ("1.20", "latest", Side::Client, Some("3")),
-            ("1.20", "stable", Side::Client, Some("2")),
-            ("1.20", "1", Side::Client, Some("1")),
-            ("1.21", "stable", Side::Client, Some("5")),
-            ("1.22", "latest", Side::Client, Some("6")),
-            ("1.20", "0", Side::Server, Some("0")),
-            ("1.20", "0", Side::Client, None),
-            ("1.20", "", Side::Client, None),
-            ("1.23", "latest", Side::Client, None),
+        let (forge, neo) = (Loader::Forge, Loader::NeoForge);
+        for (game_version, loader, wanted, side, expected) in [
+            ("1.20", forge, "latest", Side::Client, Some("3")),
+            ("1.20", forge, "stable", Side::Client, Some("2")),
+            ("1.20", forge, "1", Side::Client, Some("1")),
+            ("1.21", forge, "stable", Side::Client, Some("5")),
+            ("1.22", forge, "latest", Side::Client, Some("6")),
+            ("1.20", forge, "0", Side::Server, Some("0")),
+            ("1.20", neo, "0", Side::Server, None),
+            ("1.20", forge, "0", Side::Client, None),
+            ("1.20", forge, "", Side::Client, None),
+            ("1.23", forge, "latest", Side::Client, None),
         ] {
-            let picked = pick(&manifest, &folders, game_version, wanted, side);
+            let picked =
+                pick(&manifest, &folders, game_version, loader, wanted, side);
             assert_eq!(
                 picked.as_ref().map(|picked| picked.id.as_str()),
                 expected,
-                "{game_version} {wanted}"
+                "{game_version} {loader} {wanted}"
             );
             assert_eq!(
                 picked.is_some_and(|picked| picked.url.is_none()),
-                wanted == "0" && side == Side::Server
+                wanted == "0" && expected.is_some()
             );
         }
     }
@@ -185,8 +198,14 @@ mod tests {
             ]}],
         }))
         .unwrap();
-        let picked =
-            pick(&manifest, &folders, "1.21.1", "0.16.14", Side::Client);
+        let picked = pick(
+            &manifest,
+            &folders,
+            "1.21.1",
+            Loader::Fabric,
+            "0.16.14",
+            Side::Client,
+        );
         assert_eq!(picked.unwrap().id, "0.16.14");
     }
 }

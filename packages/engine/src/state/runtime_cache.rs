@@ -273,7 +273,11 @@ impl References {
             }
             _ => (
                 true,
-                format!("{}-{}", content.game_version, loader_version?),
+                crate::games::installed_as(
+                    &content.game_version,
+                    content.loader,
+                    Some(loader_version?),
+                ),
             ),
         };
         let version_dir = dirs.version_dir(&version_id);
@@ -484,7 +488,8 @@ mod tests {
             .to_string()
         };
         let plain = "versions/1.21.1/1.21.1.json";
-        let fabric = "versions/1.21.1-0.16.9/1.21.1-0.16.9-server.json";
+        let fabric =
+            "versions/1.21.1-fabric-0.16.9/1.21.1-fabric-0.16.9-server.json";
         let paper = "paper/paper-1.21.1-130.jar";
         for (loader, version, unused) in [
             ("vanilla", None, vec![fabric, paper]),
@@ -506,7 +511,7 @@ mod tests {
             .unwrap();
             for (path, content) in [
                 (plain, info("1.21.1")),
-                (fabric, info("1.21.1-0.16.9")),
+                (fabric, info("1.21.1-fabric-0.16.9")),
                 (paper, String::new()),
                 ("paper/paper-1.21.1-129.jar", String::new()),
                 ("versions/1.21.1/server.jar", String::new()),

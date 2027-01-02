@@ -10,7 +10,7 @@ use zip::result::ZipError;
 
 use crate::InstallError;
 use crate::download::{
-    DownloadError, Downloads, Existing, Hash, Source, copy, download,
+    DownloadError, Downloads, Existing, Hash, Source, copy, download, is_right,
 };
 use crate::folders::Folders;
 use crate::meta::minecraft::{
@@ -31,7 +31,7 @@ pub struct Install<'a> {
     pub java_arch: &'a str,
     /// Whether the version is 1.19 or newer, which runs natively on Apple's own chips.
     pub minecraft_updated: bool,
-    /// What happens to files that are already there. A repair replaces them.
+    /// What happens to files that are already there. A repair replaces those that are not right.
     pub existing: Existing,
 }
 
@@ -52,6 +52,28 @@ enum Target {
     },
     /// A jar of native code to unpack in this folder.
     Natives(PathBuf),
+}
+
+impl Job {
+    /// The file it downloads, if it keeps one.
+    fn file(&self) -> Option<&Path> {
+        match &self.to {
+            Target::File(path)
+            | Target::Guess(path)
+            | Target::Asset { path, .. } => Some(path),
+            Target::Natives(_) => None,
+        }
+    }
+
+    /// Whether a repair has something to do for it.
+    async fn is_needed(&self) -> Result<bool, DownloadError> {
+        let Some(path) = self.file() else {
+            return Ok(true);
+        };
+        let right = is_right(&self.source, path).await?;
+        let copies = matches!(&self.to, Target::Asset { legacy, .. } if !legacy.is_empty());
+        Ok(!right || copies)
+    }
 }
 
 impl Install<'_> {
@@ -312,12 +334,22 @@ async fn run(
     jobs.sort_by_key(|job| matches!(job.to, Target::Guess(_)));
     let mut files = HashSet::new();
     let mut natives = HashSet::new();
-    jobs.retain(|job| match &job.to {
-        Target::File(path)
-        | Target::Guess(path)
-        | Target::Asset { path, .. } => files.insert(path.clone()),
-        Target::Natives(_) => natives.insert(job.source.url.clone()),
+    jobs.retain(|job| match job.file() {
+        Some(path) => files.insert(path.to_owned()),
+        None => natives.insert(job.source.url.clone()),
     });
+    if existing == Existing::Replace {
+        // All of them first: one that is broken and in use stops a repair before it replaces any.
+        jobs = stream::iter(jobs)
+            .map(|job| async move {
+                let needed = job.is_needed().await?;
+                Ok::<_, DownloadError>(needed.then_some(job))
+            })
+            .buffer_unordered(AT_ONCE)
+            .try_filter_map(|job| std::future::ready(Ok(job)))
+            .try_collect()
+            .await?;
+    }
     let total = jobs.iter().map(|job| job.bytes).sum();
     let done = AtomicU64::new(0);
     progress(0, total);

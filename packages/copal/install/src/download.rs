@@ -4,6 +4,7 @@ use std::future::Future;
 use std::io;
 use std::path::{Path, PathBuf};
 
+use copal_files::{Folder, is_held_elsewhere};
 use serde::de::DeserializeOwned;
 use tempfile::TempPath;
 
@@ -63,6 +64,12 @@ pub enum DownloadError {
     DiskFull(#[source] io::Error),
     #[error("could not read or write {}", path.display())]
     Disk { path: PathBuf, source: io::Error },
+    /// Windows lets nobody replace a file that Java runs from.
+    #[error(
+        "could not replace {}, because another program has it open. Close the games and servers that use it and try again",
+        path.display()
+    )]
+    InUse { path: PathBuf, source: io::Error },
     /// The program is closing.
     #[error("the download was stopped")]
     Stopped,
@@ -75,6 +82,10 @@ impl DownloadError {
             io::ErrorKind::StorageFull | io::ErrorKind::QuotaExceeded => {
                 Self::DiskFull(source)
             }
+            _ if is_held_elsewhere(&source) => Self::InUse {
+                path: path.to_owned(),
+                source,
+            },
             _ => Self::Disk {
                 path: path.to_owned(),
                 source,
@@ -88,7 +99,7 @@ impl DownloadError {
 pub enum Existing {
     /// It stays as it is, even when it is not the file that was downloaded.
     Keep,
-    /// The download takes its place, such as in a repair.
+    /// The download takes its place, such as in a repair. A file with the right hash stays.
     Replace,
 }
 
@@ -100,9 +111,54 @@ pub async fn download(
     existing: Existing,
     progress: &(dyn Fn(u64) + Send + Sync),
 ) -> Result<(), DownloadError> {
+    if existing == Existing::Replace && is_right(source, path).await? {
+        return Ok(());
+    }
     let folder = folder_of(path).await?;
     let file = downloads.fetch(source, folder, progress).await?;
     place(file, path, existing).await
+}
+
+/// Whether the file at `path` has the hash of `source`, so a repair leaves it alone. Fails when it
+/// does not and cannot be replaced now.
+pub(crate) async fn is_right(
+    source: &Source,
+    path: &Path,
+) -> Result<bool, DownloadError> {
+    let Hash::Sha1(expected) = source.hash else {
+        return Ok(false);
+    };
+    let file = path.to_owned();
+    blocking(path, move || {
+        if sha1(&file) == Some(expected.to_string()) {
+            return Ok(true);
+        }
+        in_use(&file).map_or(Ok(false), Err)
+    })
+    .await
+}
+
+/// The SHA-1 of the file at `path`, or `None` when it cannot be read.
+fn sha1(path: &Path) -> Option<String> {
+    let name = path.file_name()?.to_str()?;
+    Folder::open(path.parent()?).ok()?.sha1(name).ok()?
+}
+
+/// The error of replacing the file at `path` while a program keeps it from being replaced.
+fn in_use(path: &Path) -> Option<io::Error> {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        /// The right to delete or rename it, which every program that has it open must share.
+        const DELETE: u32 = 0x0001_0000;
+        let opened = std::fs::OpenOptions::new().access_mode(DELETE).open(path);
+        opened.err().filter(is_held_elsewhere)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = path;
+        None
+    }
 }
 
 /// Reads the JSON at `url`, whose hash nobody publishes. It is in `folder` until it is read.
@@ -210,10 +266,16 @@ async fn place(
 }
 
 /// Renames `file` over `to`. Not with `persist`, which Windows refuses while anyone reads `to`.
+/// When `to` cannot be replaced but holds the same already, it stays.
 fn replace(file: TempPath, to: &Path) -> io::Result<()> {
     let file = file.keep().map_err(|error| error.error)?;
-    std::fs::rename(&file, to).inspect_err(|_| {
+    std::fs::rename(&file, to).or_else(|error| {
+        let new = sha1(&file);
         let _ = std::fs::remove_file(&file);
+        if new.is_some() && new == sha1(to) {
+            return Ok(());
+        }
+        Err(in_use(to).unwrap_or(error))
     })
 }
 

@@ -2,7 +2,7 @@
 pub(crate) mod move_app_directory;
 use crate::ErrorKind;
 use crate::feeds::Feeds;
-use ::instances::InstanceFolders;
+use ::instances::{ContentSet, InstanceFolders};
 use anyhow::Context;
 use copal_install::folders::Folders;
 use rsfx::sql_sqlite::SqliteClient;
@@ -115,6 +115,15 @@ impl DirectoryInfo {
     #[inline]
     pub fn version_dir(&self, version: &str) -> PathBuf {
         self.versions_dir().join(version)
+    }
+
+    /// The jar of the game that `content` starts from, whether it is there or not.
+    pub fn client_jar(&self, content: &ContentSet) -> PathBuf {
+        self.game_folders().client_jar(&crate::games::installed_as(
+            &content.game_version,
+            content.loader,
+            content.loader_version.as_deref(),
+        ))
     }
 
     /// The resolved version info of `version` in its folder. A server's holds what its loader

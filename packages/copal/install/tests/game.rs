@@ -16,7 +16,7 @@ use copal_install::download::{
 };
 use copal_install::folders::Folders;
 use copal_install::game::Install;
-use copal_install::loaders::PickedLoader;
+use copal_install::loaders::{Loader, PickedLoader};
 use copal_install::meta::minecraft::Version;
 use copal_install::meta::util::Sha1;
 use copal_install::version::{ResolvedVersion, VersionInfo};
@@ -247,6 +247,105 @@ async fn only_a_repair_replaces_a_file_that_is_there() {
     assert_eq!(fs::read(&client).unwrap(), b"client");
 }
 
+/// The SHA-1 of "client" and of "library".
+const CLIENT_SHA1: &str = "d2a04d71301a8915217dd5faf81d12cffd6cd958";
+const LIBRARY_SHA1: &str = "00299a408dc3498a3cd7bae6db588f3324654d76";
+
+/// [`version`], with the real hash of its jar and its library.
+fn version_with_hashes() -> ResolvedVersion {
+    let mut value = serde_json::to_value(version("1")).unwrap();
+    value["downloads"]["client"]["sha1"] = json!(CLIENT_SHA1);
+    for library in [1_usize, 2] {
+        value["libraries"][library]["downloads"]["artifact"]["sha1"] =
+            json!(LIBRARY_SHA1);
+    }
+    serde_json::from_value(value).unwrap()
+}
+
+#[tokio::test]
+async fn a_repair_downloads_only_what_is_broken_or_has_no_hash() {
+    let folder = tempfile::tempdir().unwrap();
+    let folders = Folders::new(folder.path());
+    let version = version_with_hashes();
+    let files = files();
+    let keep = install(&folders, &version, Existing::Keep);
+    keep.game(&files, &|_, _| ()).await.unwrap();
+    files.asked();
+    let library = folders.libraries().join("org/library/1/library-1.jar");
+    fs::write(&library, "broken").unwrap();
+
+    let repair = install(&folders, &version, Existing::Replace);
+    repair.game(&files, &|_, _| ()).await.unwrap();
+
+    assert_eq!(fs::read(&library).unwrap(), b"library");
+    let asked = files.asked();
+    assert!(asked.iter().any(|url| url == LIBRARY));
+    assert!(!asked.iter().any(|url| url == CLIENT), "{asked:?}");
+}
+
+/// Opens a file as Java does with a jar that it runs from: nobody can replace it meanwhile.
+#[cfg(windows)]
+fn open_as_java(path: &Path) -> fs::File {
+    use std::os::windows::fs::OpenOptionsExt;
+    const SHARE_READ_AND_WRITE: u32 = 1 | 2;
+    fs::OpenOptions::new()
+        .read(true)
+        .share_mode(SHARE_READ_AND_WRITE)
+        .open(path)
+        .unwrap()
+}
+
+#[cfg(windows)]
+#[tokio::test]
+async fn a_repair_works_while_another_game_runs_from_the_same_files() {
+    let folder = tempfile::tempdir().unwrap();
+    let folders = Folders::new(folder.path());
+    let version = version_with_hashes();
+    let mut files = files();
+    files.files.insert(GUESS, b"guess".to_vec());
+    let keep = install(&folders, &version, Existing::Keep);
+    keep.game(&files, &|_, _| ()).await.unwrap();
+    let guess = folders.libraries().join("org/guess/1/guess-1.jar");
+    let _running =
+        [&folders.client_jar("1.0"), &guess].map(|it| open_as_java(it));
+
+    let repair = install(&folders, &version, Existing::Replace);
+    repair.game(&files, &|_, _| ()).await.unwrap();
+
+    assert!(!files_in(folder.path()).iter().any(|it| it.contains(".tmp")));
+}
+
+#[cfg(windows)]
+#[tokio::test]
+async fn a_broken_file_in_use_stops_a_repair_before_it_replaces_any() {
+    let folder = tempfile::tempdir().unwrap();
+    let folders = Folders::new(folder.path());
+    let version = version_with_hashes();
+    let files = files();
+    let keep = install(&folders, &version, Existing::Keep);
+    keep.game(&files, &|_, _| ()).await.unwrap();
+    let client = folders.client_jar("1.0");
+    let library = folders.libraries().join("org/library/1/library-1.jar");
+    for path in [&client, &library] {
+        fs::write(path, "broken").unwrap();
+    }
+    let _running = open_as_java(&client);
+
+    let error = install(&folders, &version, Existing::Replace)
+        .game(&files, &|_, _| ())
+        .await
+        .unwrap_err();
+
+    assert_eq!(
+        error.to_string(),
+        format!(
+            "could not replace {}, because another program has it open. Close the games and servers that use it and try again",
+            client.display()
+        )
+    );
+    assert_eq!(fs::read(&library).unwrap(), b"broken");
+}
+
 #[tokio::test]
 async fn a_download_never_takes_the_place_of_a_file_made_meanwhile() {
     let folder = tempfile::tempdir().unwrap();
@@ -471,6 +570,7 @@ async fn a_paper_build_that_is_not_there_is_named() {
 
 const GAME: &str = "https://mojang.test/1.0.json";
 const FORGE: &str = "https://meta.test/forge/v0/versions/9.json";
+const NEO: &str = "https://meta.test/neo/v0/versions/9.json";
 const INSTALLER: &str = "https://maven.minecraftforge.net/net/minecraftforge/forge/1.0-9/forge-1.0-9-installer.jar";
 const INSTALLER_HASH: &str = "https://maven.minecraftforge.net/net/minecraftforge/forge/1.0-9/forge-1.0-9-installer.jar.sha256";
 const INSTALLER_SHA1: &str = "https://maven.minecraftforge.net/net/minecraftforge/forge/1.0-9/forge-1.0-9-installer.jar.sha1";
@@ -528,16 +628,21 @@ fn game_version() -> Version {
     .unwrap()
 }
 
+fn forge() -> PickedLoader {
+    PickedLoader {
+        loader: Loader::Forge,
+        id: "9".to_owned(),
+        url: Some(FORGE.parse().unwrap()),
+    }
+}
+
 #[tokio::test]
 async fn version_info_is_downloaded_once_for_each_side() {
     let folder = tempfile::tempdir().unwrap();
     let folders = Folders::new(folder.path());
     let game = game_version();
     let files = version_files();
-    let forge = PickedLoader {
-        id: "9".to_owned(),
-        url: Some(FORGE.parse().unwrap()),
-    };
+    let forge = forge();
     let info = |side| VersionInfo {
         folders: &folders,
         game: &game,
@@ -547,7 +652,7 @@ async fn version_info_is_downloaded_once_for_each_side() {
 
     let client = info(Side::Client);
     let loaded = client.load(&files, Existing::Keep).await.unwrap();
-    assert_eq!(loaded.id.to_string(), "1.0-9");
+    assert_eq!(loaded.id.to_string(), "1.0-forge-9");
     assert_eq!(loaded.main_class, "ForgeMain");
     assert_eq!(loaded.server_arguments, None);
     assert_eq!(files.asked(), [FORGE, GAME]);
@@ -580,8 +685,8 @@ async fn version_info_is_downloaded_once_for_each_side() {
     assert_eq!(
         files_in(folder.path()),
         [
-            "versions/1.0-9/1.0-9-server.json",
-            "versions/1.0-9/1.0-9.json"
+            "versions/1.0-forge-9/1.0-forge-9-server.json",
+            "versions/1.0-forge-9/1.0-forge-9.json"
         ]
     );
 
@@ -603,10 +708,7 @@ async fn an_installer_without_a_sha256_is_checked_against_its_sha1() {
     files
         .files
         .insert(INSTALLER_SHA1, "cd".repeat(20).into_bytes());
-    let forge = PickedLoader {
-        id: "9".to_owned(),
-        url: Some(FORGE.parse().unwrap()),
-    };
+    let forge = forge();
     let info = VersionInfo {
         folders: &folders,
         game: &game,
@@ -623,36 +725,31 @@ async fn an_installer_without_a_sha256_is_checked_against_its_sha1() {
     );
 }
 
-/// Forge and NeoForge for 1.20.1 have some of the same version numbers, so one file name.
+/// Forge and NeoForge for 1.20.1 have some of the same version numbers.
 #[tokio::test]
-async fn a_repair_does_not_keep_how_another_loader_starts() {
+async fn two_loaders_with_the_same_version_number_have_their_own_info() {
     let folder = tempfile::tempdir().unwrap();
     let folders = Folders::new(folder.path());
     let game = game_version();
     let mut files = version_files();
-    let forge = PickedLoader {
-        id: "9".to_owned(),
-        url: Some(FORGE.parse().unwrap()),
+    let neo = String::from_utf8(files.files[FORGE].clone()).unwrap();
+    let neo = neo.replace("ForgeMain", "NeoMain");
+    files.files.insert(NEO, neo.into_bytes());
+    let neo = PickedLoader {
+        loader: Loader::NeoForge,
+        url: Some(NEO.parse().unwrap()),
+        ..forge()
     };
-    let info = VersionInfo {
-        folders: &folders,
-        game: &game,
-        loader: Some(&forge),
-        side: Side::Server,
-    };
-    info.load(&files, Existing::Keep).await.unwrap();
-    files.asked();
-
-    let profile = String::from_utf8(files.files[FORGE].clone()).unwrap();
-    let profile = profile.replace("net.minecraftforge:", "net.neoforged:");
-    files.files.insert(FORGE, profile.into_bytes());
-    info.load(&files, Existing::Replace).await.unwrap_err();
-    assert!(
-        files
-            .asked()
-            .iter()
-            .any(|url| url.starts_with("https://maven.neoforged.net/"))
-    );
+    for (loader, main) in [(forge(), "ForgeMain"), (neo, "NeoMain")] {
+        let info = VersionInfo {
+            folders: &folders,
+            game: &game,
+            loader: Some(&loader),
+            side: Side::Client,
+        };
+        let loaded = info.load(&files, Existing::Keep).await.unwrap();
+        assert_eq!(loaded.main_class, main);
+    }
 }
 
 #[tokio::test]
@@ -661,10 +758,7 @@ async fn a_loader_that_is_no_longer_listed_starts_from_what_is_installed() {
     let folders = Folders::new(folder.path());
     let game = game_version();
     let files = version_files();
-    let forge = PickedLoader {
-        id: "9".to_owned(),
-        url: Some(FORGE.parse().unwrap()),
-    };
+    let forge = forge();
     let info = |loader| VersionInfo {
         folders: &folders,
         game: &game,
@@ -694,10 +788,7 @@ async fn a_build_whose_server_start_is_unknown_is_named() {
     let game = game_version();
     let mut files = version_files();
     files.files.insert(INSTALLER, jar(&[]));
-    let forge = PickedLoader {
-        id: "9".to_owned(),
-        url: Some(FORGE.parse().unwrap()),
-    };
+    let forge = forge();
     let info = VersionInfo {
         folders: &folders,
         game: &game,

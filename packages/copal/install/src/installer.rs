@@ -65,7 +65,6 @@ pub enum InstallerError {
 }
 
 /// One build of Forge or NeoForge.
-#[derive(PartialEq, Eq)]
 pub(crate) struct Build {
     /// Its folder in a maven, such as `net/neoforged/neoforge/21.1.77`.
     folder: String,

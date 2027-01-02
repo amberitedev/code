@@ -4,12 +4,11 @@ use std::path::PathBuf;
 
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
-use url::Url;
 
 use crate::download::{DownloadError, Downloads, Existing, json, save};
 use crate::folders::Folders;
 use crate::installer::{Build, server_arguments, server_steps};
-use crate::loaders::PickedLoader;
+use crate::loaders::{Loader, PickedLoader};
 use crate::meta::minecraft::{
     Download, DownloadType, Version, VersionManifest,
 };
@@ -100,17 +99,22 @@ pub struct VersionInfo<'a> {
     pub side: Side,
 }
 
-/// The name of `game` with `loader` on this computer, which its files have too.
-pub fn installed_id(game: &Version, loader: Option<&PickedLoader>) -> String {
+/// The name of `game_version` with this version of a loader on this computer, which its files have
+/// too. Forge and NeoForge for 1.20.1 share some version numbers, so the loader is in it.
+pub fn installed_id(
+    game_version: &str,
+    loader: Option<(Loader, &str)>,
+) -> String {
     match loader {
-        Some(loader) => format!("{}-{}", game.id, loader.id),
-        None => game.id.to_string(),
+        Some((loader, version)) => format!("{game_version}-{loader}-{version}"),
+        None => game_version.to_owned(),
     }
 }
 
 impl VersionInfo<'_> {
     pub fn id(&self) -> String {
-        installed_id(self.game, self.loader)
+        let loader = self.loader.map(|picked| (picked.loader, &*picked.id));
+        installed_id(&self.game.id, loader)
     }
 
     pub fn path(&self) -> PathBuf {
@@ -128,16 +132,18 @@ impl VersionInfo<'_> {
         let path = self.path();
         let there = path.exists();
         let loader = match self.loader {
-            Some(PickedLoader { id, url: None }) if !there => {
+            Some(PickedLoader { id, url: None, .. }) if !there => {
                 return Err(InstallError::NoLongerListed {
                     loader: id.clone(),
                     game_version: self.game.id.to_string(),
                 });
             }
-            Some(PickedLoader { id, url }) => Some((id, url.as_ref())),
+            Some(PickedLoader { loader, id, url }) => {
+                Some((loader, id, url.as_ref()))
+            }
             None => None,
         };
-        let gone = matches!(loader, Some((_, None)));
+        let gone = matches!(loader, Some((_, _, None)));
         if there && (existing == Existing::Keep || gone) {
             let read = tokio::fs::read(&path).await;
             let bytes =
@@ -151,14 +157,17 @@ impl VersionInfo<'_> {
         let folder = self.folders.root();
         let mut info: ResolvedVersion =
             json(downloads, self.game.url.to_string(), folder).await?;
-        if let Some((loader, Some(url))) = loader {
+        if let Some((loader, version, Some(url))) = loader {
             let partial: ProfileMetadata =
                 json(downloads, url.to_string(), folder).await?;
-            let server = if self.has_installer(url) {
+            // Only the installer of these describes their server.
+            let server = if self.side == Side::Server
+                && matches!(loader, Loader::Forge | Loader::NeoForge)
+            {
                 let start = self.server_start(downloads, &partial, &info);
                 let start =
                     start.await.map_err(|error| InstallError::ServerStart {
-                        loader: loader.clone(),
+                        loader: version.clone(),
                         game_version: self.game.id.to_string(),
                         source: Box::new(error),
                     })?;
@@ -191,7 +200,7 @@ impl VersionInfo<'_> {
     ) -> Result<(Vec<String>, Vec<Processor>), InstallError> {
         let build = Build::of(&profile.libraries, &self.game.id.0)?;
         let steps = server_steps(profile)?;
-        let arguments = match self.installed_arguments(&build).await {
+        let arguments = match self.installed_arguments().await {
             Some(arguments) => arguments,
             None => {
                 let folder = self.folders.root();
@@ -202,20 +211,12 @@ impl VersionInfo<'_> {
         Ok((arguments, steps))
     }
 
-    /// The arguments of the server when `build` is installed. An installer never changes, so a
-    /// repair works without it. Forge and NeoForge for 1.20.1 share some version numbers.
-    async fn installed_arguments(&self, build: &Build) -> Option<Vec<String>> {
+    /// The arguments of the server when it is installed. An installer never changes, so a repair
+    /// works without it.
+    async fn installed_arguments(&self) -> Option<Vec<String>> {
         let bytes = tokio::fs::read(self.path()).await.ok()?;
         let info: ResolvedVersion = serde_json::from_slice(&bytes).ok()?;
-        let installed = Build::of(&info.libraries, &self.game.id.0).ok()?;
-        info.server_arguments.filter(|_| installed == *build)
-    }
-
-    /// Whether the loader version at `url` is one whose server only its installer describes.
-    fn has_installer(&self, url: &Url) -> bool {
-        let path = url.path();
-        self.side == Side::Server
-            && (path.starts_with("/forge/") || path.starts_with("/neo/"))
+        info.server_arguments
     }
 }
 

@@ -66,14 +66,7 @@ impl GameOptionsDocument {
     ) -> engine::Result<Option<Self>> {
         let content_set = &metadata.applied_content_set;
         let version = &content_set.game_version;
-        let version_jar = content_set.loader_version.as_ref().map_or_else(
-            || version.clone(),
-            |loader| format!("{version}-{loader}"),
-        );
-        let path = state
-            .directories
-            .version_dir(&version_jar)
-            .join(format!("{version_jar}.jar"));
+        let path = state.directories.client_jar(content_set);
         let embedded_version = if path.exists() {
             engine::read_game_version_metadata_from_jar(&path)
                 .await?
