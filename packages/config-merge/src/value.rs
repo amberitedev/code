@@ -9,6 +9,19 @@ pub(crate) struct Written {
     pub value: Value,
 }
 
+impl Written {
+    pub fn empty_section() -> Self {
+        Self {
+            raw: "{}".to_owned(),
+            value: Value::Table(BTreeMap::new()),
+        }
+    }
+
+    pub fn is_empty_section(&self) -> bool {
+        matches!(&self.value, Value::Table(table) if table.is_empty())
+    }
+}
+
 impl PartialEq for Written {
     fn eq(&self, other: &Self) -> bool {
         self.value == other.value
@@ -23,7 +36,7 @@ pub(crate) enum Value {
     Text(String),
     Date(String),
     List(Vec<Self>),
-    /// Only inside a list. Elsewhere each of its entries is a setting of its own.
+    /// Only inside a list, or empty. Elsewhere each of its entries is a setting of its own.
     Table(BTreeMap<String, Self>),
 }
 

@@ -1,11 +1,11 @@
 //! JSON. Only the values that change are replaced in the text, so everything else stays as it is.
 
-use crate::merge::{Setting, Values};
+use crate::merge::{Setting, Taken, Values};
 use crate::value::{Number, Value, Written};
 use serde::de::{Deserialize, Deserializer, MapAccess, Visitor};
 use serde_json::value::RawValue;
+use std::collections::BTreeMap;
 use std::collections::hash_map::{Entry, HashMap};
-use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::ops::Range;
 
@@ -36,6 +36,9 @@ pub(crate) fn read(text: &str) -> Option<Values> {
 }
 
 fn collect(object: &Object, path: &mut Vec<String>, values: &mut Values) {
+    if object.members.is_empty() && !path.is_empty() {
+        values.insert(Setting(path.clone()), Written::empty_section());
+    }
     for member in &object.members {
         path.push(member.name.clone());
         match &member.node {
@@ -49,11 +52,7 @@ fn collect(object: &Object, path: &mut Vec<String>, values: &mut Values) {
 }
 
 /// `new` with the settings in `take` as `yours` has them.
-pub(crate) fn write(
-    new: &str,
-    yours: &str,
-    take: &BTreeSet<Setting>,
-) -> Option<String> {
+pub(crate) fn write(new: &str, yours: &str, take: &Taken) -> Option<String> {
     let (root, yours) = (root(new)?, root(yours)?);
     let (gap, step) = match root.gap() {
         Some(gap) => (gap, gap.rsplit_once('\n').map_or("", |(_, step)| step)),
@@ -84,7 +83,7 @@ pub(crate) fn write(
 
 struct Writer<'a> {
     new: &'a str,
-    take: &'a BTreeSet<Setting>,
+    take: &'a Taken,
     /// One level of indentation.
     step: &'a str,
     edits: Vec<(Range<usize>, String)>,
@@ -111,12 +110,15 @@ impl Writer<'_> {
                 {
                     self.object(new, yours, path, &gap);
                 }
-                (Some(here), Node::Value(written)) if self.takes(path) => {
+                (Some(here), _) if self.take.has(path) => {
                     self.edits
-                        .push((self.range(here.raw), written.raw.clone()));
+                        .push((self.range(here.raw), member.raw.to_owned()));
                 }
-                (Some(_), _) => {}
-                (None, _) => added.extend(self.added(member, path, &gap)),
+                (None, _) if self.take.has_any(path) => {
+                    let name = serde_json::Value::from(&*member.name);
+                    added.push(format!("{name}: {}", member.raw));
+                }
+                _ => {}
             }
             path.pop();
         }
@@ -136,40 +138,6 @@ impl Writer<'_> {
             }
             None => (self.range(new.raw), format!("{{{gap}{added}{outer}}}")),
         });
-    }
-
-    /// A member only `yours` has, with what is taken of it.
-    fn added(
-        &self,
-        member: &Member,
-        path: &mut Vec<String>,
-        outer: &str,
-    ) -> Option<String> {
-        let value = match &member.node {
-            Node::Value(written) => {
-                self.takes(path).then(|| written.raw.clone())?
-            }
-            Node::Object(object) => {
-                let gap = format!("{outer}{}", self.step);
-                let mut inner = Vec::new();
-                for member in &object.members {
-                    path.push(member.name.clone());
-                    inner.extend(self.added(member, path, &gap));
-                    path.pop();
-                }
-                if inner.is_empty() {
-                    return None;
-                }
-                let inner = inner.join(&format!(",{gap}"));
-                format!("{{{gap}{inner}{outer}}}")
-            }
-        };
-        let name = serde_json::to_string(&member.name).ok()?;
-        Some(format!("{name}: {value}"))
-    }
-
-    fn takes(&self, path: &[String]) -> bool {
-        self.take.contains(&Setting(path.to_vec()))
     }
 
     /// Where a piece of `new` is in it. Every `raw` of a parsed file is a slice of its text.

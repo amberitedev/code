@@ -1,12 +1,15 @@
 //! TOML, with `toml_edit`, which keeps the comments and the order of a file.
 
-use crate::merge::{Setting, Values};
+use crate::merge::{Setting, Taken, Values};
 use crate::value::{Number, Value, Written};
-use std::collections::BTreeSet;
-use toml_edit::{DocumentMut, Item, RawString, Table, TableLike};
+use toml_edit::visit::{self, Visit};
+use toml_edit::{
+    Datetime, Decor, DocumentMut, Formatted, InlineTable, Item, RawString,
+    Table, TableLike,
+};
 
 pub(crate) fn read(text: &str) -> Option<Values> {
-    let document: DocumentMut = text.parse().ok()?;
+    let document = parse(text)?;
     let mut values = Values::new();
     collect(document.as_table(), &mut Vec::new(), &mut values)?;
     Some(values)
@@ -20,6 +23,9 @@ fn collect(
     for (name, item) in table.iter() {
         path.push(name.to_owned());
         match item.as_table_like() {
+            Some(table) if table.is_empty() => {
+                values.insert(Setting(path.clone()), Written::empty_section());
+            }
             Some(table) => collect(table, path, values)?,
             None => {
                 values.insert(Setting(path.clone()), written(item)?);
@@ -64,14 +70,74 @@ fn value(from: &toml_edit::Value) -> Option<Value> {
     })
 }
 
+/// `toml_edit` reads TOML 1.1, and mods read 1.0. A file with something new in it is not certain to
+/// be read, so it counts as unreadable.
+fn parse(text: &str) -> Option<DocumentMut> {
+    if nests_deep(text) {
+        return None;
+    }
+    let document: DocumentMut = text.parse().ok()?;
+    let mut newer = Newer(false);
+    newer.visit_document(&document);
+    (!newer.0).then_some(document)
+}
+
+/// `toml_edit` lets each `{` hold a name of 80 parts, so a made-up file of a few kB could use up the
+/// stack. Counts braces in text and comments too, which real files have in pairs.
+fn nests_deep(text: &str) -> bool {
+    const MOST: usize = 12;
+    let mut depth = 0_usize;
+    text.bytes().any(|byte| {
+        match byte {
+            b'{' => depth += 1,
+            b'}' => depth = depth.saturating_sub(1),
+            _ => {}
+        }
+        depth > MOST
+    })
+}
+
+/// Whether a file has what TOML 1.1 added.
+struct Newer(bool);
+
+impl<'doc> Visit<'doc> for Newer {
+    fn visit_inline_table(&mut self, table: &'doc InlineTable) {
+        let breaks = |text: Option<&RawString>| {
+            text.and_then(RawString::as_str)
+                .is_some_and(|text| text.contains('\n'))
+        };
+        let decor_breaks =
+            |decor: &Decor| breaks(decor.prefix()) || breaks(decor.suffix());
+        self.0 |= table.trailing_comma()
+            || breaks(Some(table.trailing()))
+            || table.iter().any(|(name, value)| {
+                decor_breaks(value.decor())
+                    || table
+                        .key(name)
+                        .is_some_and(|key| decor_breaks(key.leaf_decor()))
+            });
+        visit::visit_inline_table(self, table);
+    }
+
+    fn visit_string(&mut self, text: &'doc Formatted<String>) {
+        let raw = text.display_repr();
+        let mut chars = raw.chars();
+        while raw.starts_with('"')
+            && let Some(char) = chars.next()
+        {
+            self.0 |= char == '\\' && matches!(chars.next(), Some('e' | 'x'));
+        }
+    }
+
+    fn visit_datetime(&mut self, date: &'doc Formatted<Datetime>) {
+        self.0 |= date.value().time.is_some_and(|time| time.second.is_none());
+    }
+}
+
 /// `new` with the settings in `take` as `yours` has them.
-pub(crate) fn write(
-    new: &str,
-    yours: &str,
-    take: &BTreeSet<Setting>,
-) -> Option<String> {
-    let mut document: DocumentMut = new.parse().ok()?;
-    let yours: DocumentMut = yours.parse().ok()?;
+pub(crate) fn write(new: &str, yours: &str, take: &Taken) -> Option<String> {
+    let mut document = parse(new)?;
+    let yours = parse(yours)?;
     put(
         document.as_item_mut(),
         yours.as_item(),
@@ -90,7 +156,7 @@ fn put(
     new: &mut Item,
     yours: &Item,
     path: &mut Vec<String>,
-    take: &BTreeSet<Setting>,
+    take: &Taken,
 ) -> Option<()> {
     for (name, item) in yours.as_table_like()?.iter() {
         path.push(name.to_owned());
@@ -98,16 +164,15 @@ fn put(
             Some(here) if here.is_table_like() && item.is_table_like() => {
                 put(here, item, path, take)?;
             }
-            Some(_) if take.contains(&Setting(path.clone())) => {
+            Some(_) if take.has(path) => {
                 replace(new, name, item)?;
             }
-            Some(_) => {}
-            None => {
+            None if take.has_any(path) => {
                 let mut item = item.clone();
-                if keep_taken(&mut item, path, take) {
-                    add(new, yours, name, item)?;
-                }
+                set_positions(&mut item, None);
+                add(new, yours, name, item)?;
             }
+            _ => {}
         }
         path.pop();
     }
@@ -127,37 +192,45 @@ fn replace(table: &mut Item, name: &str, item: &Item) -> Option<()> {
     // One of them is a list written as `[[name]]`, which cannot be inside `{ }`.
     let table = table.as_table_mut()?;
     let (key, here) = table.get_key_value(name)?;
-    let (above, position) = match here.as_array_of_tables() {
-        Some(list) => {
+    let (above, behind, position) = match here {
+        Item::Value(here) => (key.leaf_decor(), here.decor(), None),
+        Item::ArrayOfTables(list) => {
             let first = list.get(0)?;
-            (first.decor().prefix().cloned(), first.position())
+            (first.decor(), first.decor(), first.position())
         }
-        None => (key.leaf_decor().prefix().cloned(), None),
+        Item::None | Item::Table(_) => return None,
     };
-    let above = above.filter(has_comment);
+    let above = above.prefix().filter(has_comment).cloned();
+    let behind = behind.suffix().filter(has_comment).cloned();
     set_positions(&mut item, position);
+    let comment = |decor: &mut Decor,
+                   above: Option<RawString>,
+                   behind: Option<RawString>| {
+        if let Some(above) = above {
+            decor.set_prefix(above);
+        }
+        if let Some(behind) = behind {
+            decor.set_suffix(behind);
+        }
+    };
     match &mut item {
         Item::ArrayOfTables(list) => {
-            if let Some(above) = above {
-                list.get_mut(0)?.decor_mut().set_prefix(above);
-            }
+            comment(list.get_mut(0)?.decor_mut(), above, behind);
             table.insert(name, item);
         }
         Item::Value(value) => {
             value.decor_mut().clear();
+            comment(value.decor_mut(), None, behind);
             table.insert(name, item);
-            if let Some(above) = above {
-                let mut key = table.key_mut(name)?;
-                key.leaf_decor_mut().set_prefix(above);
-            }
+            comment(table.key_mut(name)?.leaf_decor_mut(), above, None);
         }
         Item::None | Item::Table(_) => return None,
     }
     Some(())
 }
 
-fn has_comment(above: &RawString) -> bool {
-    above.as_str().is_some_and(|above| above.contains('#'))
+fn has_comment(text: &&RawString) -> bool {
+    text.as_str().is_some_and(|text| text.contains('#'))
 }
 
 /// Adds a setting or section that only `yours` has, below what is in the table already.
@@ -184,30 +257,6 @@ fn add(
         table.insert(name, value);
     }
     Some(())
-}
-
-/// Takes out what is not in `take`. Whether anything is left.
-fn keep_taken(
-    item: &mut Item,
-    path: &mut Vec<String>,
-    take: &BTreeSet<Setting>,
-) -> bool {
-    set_positions(item, None);
-    let Some(table) = item.as_table_like_mut() else {
-        return take.contains(&Setting(path.clone()));
-    };
-    let names: Vec<_> = table.iter().map(|(name, _)| name.to_owned()).collect();
-    for name in names {
-        path.push(name.clone());
-        let keep = table
-            .get_mut(&name)
-            .is_some_and(|item| keep_taken(item, path, take));
-        path.pop();
-        if !keep {
-            table.remove(&name);
-        }
-    }
-    !table.is_empty()
 }
 
 /// `toml_edit` writes tables by their place in the file they came from. `None` puts one behind the

@@ -1,9 +1,9 @@
 //! `.properties`, read as Java does. A line that other readers could take differently, such as a
 //! name without `=` or `:`, makes the whole file unreadable.
 
-use crate::merge::{Setting, Values};
+use crate::merge::{Setting, Taken, Values};
 use crate::value::{Value, Written};
-use std::collections::{BTreeSet, HashMap};
+use std::collections::HashMap;
 use std::ops::Range;
 
 struct Entry {
@@ -27,15 +27,10 @@ pub(crate) fn read(text: &str) -> Option<Values> {
 }
 
 /// `new` with the settings in `take` as `yours` has them.
-pub(crate) fn write(
-    new: &str,
-    yours: &str,
-    take: &BTreeSet<Setting>,
-) -> Option<String> {
+pub(crate) fn write(new: &str, yours: &str, take: &Taken) -> Option<String> {
     let mut taken = Vec::new();
     for entry in entries(yours)? {
-        let setting = Setting(vec![entry.name.clone()]);
-        if take.contains(&setting) {
+        if take.has(std::slice::from_ref(&entry.name)) {
             taken.push(entry);
         }
     }

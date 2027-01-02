@@ -9,7 +9,7 @@ mod value;
 
 pub use merge::{Merged, SetBy, Setting};
 
-use merge::{Values, merge, own_versions};
+use merge::{Taken, Values, merge};
 use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -40,12 +40,7 @@ impl Format {
         }
     }
 
-    fn write(
-        self,
-        new: &str,
-        yours: &str,
-        take: &BTreeSet<Setting>,
-    ) -> Option<String> {
+    fn write(self, new: &str, yours: &str, take: &Taken) -> Option<String> {
         match self {
             Self::Json => json::write(new, yours, take),
             Self::Toml => toml::write(new, yours, take),
@@ -59,8 +54,8 @@ pub struct MergedFile {
     /// What to put in the instance: the pack's new file, with your settings in it. Your file as it
     /// is when the pack changed no setting, such as the same pack installed again.
     pub text: String,
-    /// Every setting where you and the pack differ, as written in the files. When there are any,
-    /// keep a copy of your file. Empty: you changed no setting that the new file does not have.
+    /// Every setting that was decided between you and the pack, as written in the files. When there
+    /// are any, keep a copy of your file. Empty: `text` has everything you set.
     pub settings: BTreeMap<Setting, Merged<String>>,
 }
 
@@ -81,30 +76,33 @@ pub fn merge_file(
         format.read(your_body)?,
         format.read(body)?,
     ];
+    // A crash leaves an empty file, and nobody removes every setting.
+    if your_values.is_empty() && !old_values.is_empty() {
+        return None;
+    }
     if old_values == expected {
         return Some(MergedFile {
             text: yours.to_owned(),
             settings: BTreeMap::new(),
         });
     }
-    let merged = merge(
-        &old_values,
-        &your_values,
-        &expected,
-        &own_versions(&your_values),
-    );
+    let merged = merge(&old_values, &your_values, &expected);
 
     let mut take = BTreeSet::new();
     for (setting, merged) in &merged {
         if let (SetBy::You, Some(value)) = (merged.by, &merged.value) {
             take.insert(setting.clone());
+            for section in setting.sections() {
+                // It was an empty one.
+                expected.remove(&section);
+            }
             expected.insert(setting.clone(), value.clone());
         }
     }
     let text = if take.is_empty() {
         new.to_owned()
     } else {
-        let text = format.write(body, your_body, &take)?;
+        let text = format.write(body, your_body, &Taken(take))?;
         if format.read(&text)? != expected {
             return None;
         }

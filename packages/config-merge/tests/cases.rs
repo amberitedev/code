@@ -38,6 +38,19 @@ fn cases() {
     assert!(wrong.is_empty(), "{}", wrong.join("\n\n"));
 }
 
+/// Each `{` can hold a name of many parts, so a few kB would be thousands of levels.
+#[test]
+fn a_file_too_deep_to_read_is_no_crash() {
+    let open = format!("{} = {{", ["a"; 79].join(".")).repeat(40);
+    let toml = format!("{open}{}", "}".repeat(40));
+    let json = format!("{}1{}", r#"{"a":"#.repeat(9000), "}".repeat(9000));
+    for (format, old, deep) in
+        [(Format::Toml, "a = 1", toml), (Format::Json, "{}", json)]
+    {
+        assert_eq!(merge_file(format, old, old, &deep), None);
+    }
+}
+
 fn line(name: &str, merged: &Merged<String>) -> String {
     let by = match merged.by {
         SetBy::You => "you",
@@ -185,7 +198,7 @@ const CASES: &[Case] = &[
         yours: "{\"mobs\": {\"pig\": 2, \"cow\": 1, \"ant\": [\n3]}, \"empty\": {\"x\": 4}, \"mine\": {\"deep\": {\"y\": 5}}}",
         new: "{\r\n  \"mobs\": {\r\n    \"cow\": 9\r\n  },\r\n  \"empty\": {}\r\n}",
         want: Some((
-            "{\r\n  \"mobs\": {\r\n    \"cow\": 9,\r\n    \"pig\": 2,\r\n    \"ant\": [\n3]\r\n  },\r\n  \"empty\": {\r\n    \"x\": 4\r\n  },\r\n  \"mine\": {\r\n    \"deep\": {\r\n      \"y\": 5\r\n    }\r\n  }\r\n}",
+            "{\r\n  \"mobs\": {\r\n    \"cow\": 9,\r\n    \"pig\": 2,\r\n    \"ant\": [\n3]\r\n  },\r\n  \"empty\": {\r\n    \"x\": 4\r\n  },\r\n  \"mine\": {\"deep\": {\"y\": 5}}\r\n}",
             &[
                 "you: empty.x = 4, not nothing",
                 "you: mine.deep.y = 5, not nothing",
@@ -193,6 +206,79 @@ const CASES: &[Case] = &[
                 "you: mobs.pig = 2, not nothing",
             ],
         )),
+    },
+    Case {
+        what: "an empty section you added counts, also in one that was empty",
+        file: "a.json",
+        old: r#"{"hud": {}, "a": 1, "z": 1}"#,
+        yours: r#"{"hud": {"clock": {}}, "a": {}, "rule": {"type": "x", "when": {}}, "z": 1}"#,
+        new: r#"{"hud": {}, "a": 1, "z": 2}"#,
+        want: Some((
+            "{\"hud\": {\"clock\": {}}, \"a\": {}, \"z\": 2, \"rule\": {\"type\": \"x\", \"when\": {}}}",
+            &[
+                "you: a = {}, not nothing",
+                "you: hud.clock = {}, not nothing",
+                "you: rule.type = \"x\", not nothing",
+                "you: rule.when = {}, not nothing",
+            ],
+        )),
+    },
+    Case {
+        what: "a section you emptied is filled again, and named",
+        file: "a.json",
+        old: r#"{"s": {"a": 1}, "z": 1}"#,
+        yours: r#"{"s": {}, "z": 1}"#,
+        new: r#"{"s": {"a": 1}, "z": 2}"#,
+        want: Some((
+            r#"{"s": {"a": 1}, "z": 2}"#,
+            &["pack: s.a = 1, not nothing"],
+        )),
+    },
+    Case {
+        what: "the pack only added an empty section",
+        file: "a.json",
+        old: r#"{"z": 1}"#,
+        yours: r#"{"z": 5}"#,
+        new: r#"{"z": 1, "b": {}}"#,
+        want: Some((r#"{"z": 5, "b": {}}"#, &["you: z = 5, not nothing"])),
+    },
+    Case {
+        what: "a section only you have keeps its own version",
+        file: "a.json",
+        old: r#"{"z": 1}"#,
+        yours: r#"{"z": 1, "mine": {"version": "1.2"}}"#,
+        new: r#"{"z": 2}"#,
+        want: Some((
+            r#"{"z": 2, "mine": {"version": "1.2"}}"#,
+            &["you: mine.version = \"1.2\", not nothing"],
+        )),
+    },
+    Case {
+        what: "an empty file is what a crash leaves",
+        file: "a.toml",
+        old: "a = 1\n",
+        yours: "",
+        new: "a = 1\n",
+        want: None,
+    },
+    Case {
+        what: "TOML: an empty section you added",
+        file: "a.toml",
+        old: "z = 1\n",
+        yours: "z = 1\n\n# why\n[mine]\n",
+        new: "z = 2\n",
+        want: Some((
+            "z = 2\n\n# why\n[mine]\n",
+            &["you: mine = {}, not nothing"],
+        )),
+    },
+    Case {
+        what: "TOML of version 1.1, which mods cannot read",
+        file: "a.toml",
+        old: "z = 1\nr = []\n",
+        yours: "z = 1\nr = [{ a = 1,\n b = 2 }]\n",
+        new: "z = 2\nr = []\n",
+        want: None,
     },
     Case {
         what: "a section the pack removed does not come back for what you added to it",
@@ -339,9 +425,9 @@ const CASES: &[Case] = &[
         file: "a.toml",
         old: "[s]\nr = []\nq = 1\n",
         yours: "[s]\nq = 1\n[[s.r]]\nx = 1\n",
-        new: "[s]\n# rules\nr = []\nq = 2\n\n[z]\na = 1\n",
+        new: "[s]\n# rules\nr = [] # none\nq = 2\n\n[z]\na = 1\n",
         want: Some((
-            "[s]\nq = 2\n# rules\n[[s.r]]\nx = 1\n\n[z]\na = 1\n",
+            "[s]\nq = 2\n# rules\n[[s.r]] # none\nx = 1\n\n[z]\na = 1\n",
             &["you: s.r = [{ x = 1 }], not nothing"],
         )),
     },
