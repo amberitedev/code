@@ -5,6 +5,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use ::instances::apply::{Placed, placed_files, set_placed_file};
 use ::instances::content::{ContentError, InstallContent};
 use ::instances::{ContentSourceKind, InstanceFile, ProjectType};
 
@@ -153,4 +154,27 @@ async fn a_removed_mod_that_someone_edited_is_kept_in_the_library() {
         .unwrap();
     assert!(on_disk(&mods).is_empty());
     assert!(is_kept(&engine, "edited").await);
+}
+
+#[tokio::test]
+async fn a_removed_mod_is_no_longer_the_packs() {
+    let dir = tempfile::tempdir().unwrap();
+    let (engine, _) = with_mod(dir.path()).await;
+    let path = "mods/a-1.jar";
+    let placed = Placed {
+        sha1: sha1_smol::Sha1::from("one").hexdigest(),
+        by: ContentSourceKind::ModrinthModpack,
+        project_id: None,
+        on: true,
+    };
+    engine
+        .pool
+        .with_transaction(async |tx| {
+            set_placed_file(&mut *tx, ID, path, Some(&placed)).await
+        })
+        .await
+        .unwrap();
+
+    engine.content_files.remove_project(ID, path).await.unwrap();
+    assert!(placed_files(&engine.pool, ID).await.unwrap().is_empty());
 }

@@ -417,6 +417,10 @@ fn plan_removal(
             old: Old::Gone,
         });
     }
+    // Added again by hand, it is theirs and not the pack's.
+    if current.placed.contains_key(canonical) {
+        plan.rows.placed.insert(canonical.to_owned(), None);
+    }
     if let Some(row) = row {
         let path = row.relative_path.clone();
         revive(&mut plan, row, &path);
@@ -429,7 +433,7 @@ fn plan_removal(
 fn is_file(current: &Current, path: &str) -> Result<bool, StoreError> {
     match current.disk.get(&current.key(path)) {
         Some(OnDisk::File { .. }) => Ok(true),
-        Some(OnDisk::Other) => Err(StoreError::NotAFile(
+        Some(OnDisk::Folder | OnDisk::Other) => Err(StoreError::NotAFile(
             "a link or a folder is in the place of this content; move it away first",
         )),
         None => Ok(false),
