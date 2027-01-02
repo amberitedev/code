@@ -32,7 +32,7 @@ use std::future::Future;
 use std::path::Path;
 use std::pin::Pin;
 use std::sync::{Arc, LazyLock};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 use tokio::io::AsyncWriteExt;
 use tokio::sync::Semaphore;
 use tracing::warn;
@@ -101,6 +101,46 @@ pub static NO_TIMEOUT_REQWEST_CLIENT: LazyLock<reqwest::Client> =
     });
 
 const FETCH_ATTEMPTS: usize = 2;
+
+/// For a server that gets too many requests and does not say when it takes more.
+const RETRY_AFTER_FALLBACK: Duration = Duration::from_secs(10);
+/// A server that wants to be left alone for longer than this fails the download.
+const LONGEST_WAIT: Duration = Duration::from_secs(60);
+
+/// How long a server that got too many requests wants to be left alone.
+fn asked_to_wait(response: &reqwest::Response) -> Option<Duration> {
+    if response.status() != reqwest::StatusCode::TOO_MANY_REQUESTS {
+        return None;
+    }
+    let wait = response
+        .headers()
+        .get(reqwest::header::RETRY_AFTER)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| parse_retry_after(value, SystemTime::now()))
+        .unwrap_or(RETRY_AFTER_FALLBACK);
+    Some(wait.max(Duration::from_secs(1)))
+}
+
+/// Waits `retry_in` after the 1-based `attempt`, or fails when nothing would come of it.
+async fn wait_for_turn(
+    retry_in: Duration,
+    attempt: usize,
+) -> crate::Result<()> {
+    if attempt > FETCH_ATTEMPTS || retry_in > LONGEST_WAIT {
+        bail!(ErrorKind::RateLimited { retry_in });
+    }
+    tokio::time::sleep(retry_in).await;
+    Ok(())
+}
+
+fn parse_retry_after(value: &str, now: SystemTime) -> Option<Duration> {
+    if let Ok(seconds) = value.parse::<u64>() {
+        return Some(Duration::from_secs(seconds));
+    }
+
+    let retry_at = httpdate::parse_http_date(value).ok()?;
+    Some(retry_at.duration_since(now).unwrap_or(Duration::ZERO))
+}
 
 pub type FetchProgressFn<'a> = dyn FnMut(
         u64,
@@ -690,7 +730,7 @@ async fn fetch_advanced_with_target(
             ));
         }
 
-        let _permit = loop {
+        let permit = loop {
             let permit = semaphore.0.acquire().await?;
             if is_api_url && let Err(error) = GLOBAL_API_RATE_LIMIT.check() {
                 let retry_after =
@@ -774,6 +814,13 @@ async fn fetch_advanced_with_target(
                         "Modrinth API returned HTTP 429"
                     );
                     return Err(error.into());
+                }
+
+                if let Some(retry_in) = asked_to_wait(&resp) {
+                    warn!(url, ?retry_in, "A server got too many requests");
+                    drop((resp, permit));
+                    wait_for_turn(retry_in, attempt).await?;
+                    continue;
                 }
 
                 if resp.status().is_server_error() {

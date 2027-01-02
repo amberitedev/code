@@ -11,6 +11,7 @@ use governor::{DefaultDirectRateLimiter, Quota, RateLimiter};
 use parking_lot::Mutex;
 use tracing::{debug, info};
 
+use super::parse_retry_after;
 use crate::ErrorKind;
 
 const API_RETRY_AFTER_FALLBACK: Duration = Duration::from_secs(60);
@@ -145,12 +146,3 @@ impl ApiRateLimit {
 
 pub(super) static GLOBAL_API_RATE_LIMIT: LazyLock<ApiRateLimit> =
     LazyLock::new(ApiRateLimit::new);
-
-fn parse_retry_after(value: &str, now: SystemTime) -> Option<Duration> {
-    if let Ok(seconds) = value.parse::<u64>() {
-        return Some(Duration::from_secs(seconds));
-    }
-
-    let retry_at = httpdate::parse_http_date(value).ok()?;
-    Some(retry_at.duration_since(now).unwrap_or(Duration::ZERO))
-}

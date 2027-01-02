@@ -6,7 +6,10 @@ use ::instances::io::{self, IOError};
 use anyhow::{Context, bail};
 use tokio::{fs::File, io::AsyncWriteExt};
 
-use super::{FETCH_ATTEMPTS, reqwest_client_builder_with_timeout};
+use super::{
+    FETCH_ATTEMPTS, asked_to_wait, reqwest_client_builder_with_timeout,
+    wait_for_turn,
+};
 use crate::ErrorKind;
 
 /// The client a server downloads pack content with: only allowed hosts, public
@@ -46,13 +49,18 @@ pub(crate) async fn fetch_pack_file(
     }
     let staged = path.with_extension("part");
     let mut last = None;
-    for _ in 0..=FETCH_ATTEMPTS {
+    for number in 1..=(FETCH_ATTEMPTS + 1) {
         let attempt = async {
-            let mut response = client
+            let response = client
                 .get(url)
                 .send()
                 .await
-                .and_then(reqwest::Response::error_for_status)
+                .with_context(|| format!("failed to download {url}"))?;
+            if let Some(retry_in) = asked_to_wait(&response) {
+                bail!(ErrorKind::RateLimited { retry_in });
+            }
+            let mut response = response
+                .error_for_status()
                 .with_context(|| format!("failed to download {url}"))?;
             let mut file = File::create(&staged)
                 .await
@@ -102,6 +110,11 @@ pub(crate) async fn fetch_pack_file(
             Ok(()) => return Ok(()),
             Err(error) => {
                 let _ = tokio::fs::remove_file(&staged).await;
+                if let Some(ErrorKind::RateLimited { retry_in }) =
+                    error.downcast_ref()
+                {
+                    wait_for_turn(*retry_in, number).await?;
+                }
                 last = Some(error);
             }
         }
