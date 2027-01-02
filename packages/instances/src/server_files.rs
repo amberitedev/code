@@ -102,26 +102,22 @@ pub fn property_key(line: &str) -> Option<&str> {
 
 /// The world folder `server.properties` names, `world` by default. At most 1 MB of it is read.
 pub fn level_name(folder: &Folder) -> String {
-    folder
-        .open_file(PROPERTIES)
-        .ok()
-        .flatten()
-        .and_then(|file| {
-            let mut text = String::new();
-            file.take(1024 * 1024).read_to_string(&mut text).ok()?;
-            Some(text)
-        })
-        .and_then(|text| {
-            text.lines().find_map(|line| {
-                (property_key(line) == Some("level-name"))
-                    .then(|| {
-                        line.split_once(['=', ':'])
-                            .map(|(_, v)| v.trim().to_owned())
-                    })
-                    .flatten()
-            })
-        })
-        .and_then(|name| clean(&name).ok())
+    let properties = folder.open_file(PROPERTIES).ok().flatten();
+    let properties = properties.and_then(|file| {
+        let mut text = Vec::new();
+        file.take(1024 * 1024).read_to_end(&mut text).ok()?;
+        Some(text)
+    });
+    level_name_in(&properties.unwrap_or_default())
+}
+
+/// The world folder these bytes of a `server.properties` name, `world` by default. An old one can be
+/// in Latin-1.
+pub fn level_name_in(properties: &[u8]) -> String {
+    String::from_utf8_lossy(properties)
+        .lines()
+        .find(|line| property_key(line) == Some("level-name"))
+        .and_then(|line| clean(line.split_once(['=', ':'])?.1.trim()).ok())
         .unwrap_or_else(|| "world".into())
 }
 

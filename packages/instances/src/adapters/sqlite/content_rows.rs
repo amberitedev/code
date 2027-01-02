@@ -922,6 +922,7 @@ pub async fn upsert_instance_file_from_parts(
     upsert_instance_file(&file, tx).await
 }
 
+/// Also moves what a pack or a share placed there, so the next version of that still replaces it.
 pub async fn rename_instance_file(
     instance_id: &str,
     old_relative_path: &str,
@@ -1035,6 +1036,14 @@ pub async fn rename_instance_file(
         instance_id,
         old_relative_path,
     )
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query(
+        "UPDATE OR REPLACE placed_files SET path = ? WHERE instance_id = ? AND path = ?",
+    )
+    .bind(new_relative_path)
+    .bind(instance_id)
+    .bind(old_relative_path)
     .execute(&mut *tx)
     .await?;
 
@@ -1452,6 +1461,11 @@ impl EntrySides {
         self.server_requirement == ContentRequirement::Unsupported
     }
 
+    /// Whether the file is on where it is: neither off for both sides nor for the server alone.
+    pub fn runs(&self) -> bool {
+        self.enabled && !self.off_for_server()
+    }
+
     /// These sides for a file whose name on disk says whether the server runs it.
     pub fn as_on_disk(mut self, runs: bool) -> Self {
         if runs {
@@ -1607,8 +1621,30 @@ pub async fn upsert_tracked_file(
     content_set_id: &str,
     file: &TrackedFile,
 ) -> Result<(), RecordError> {
-    let now = Utc::now().timestamp();
+    let project_type = server_addon_type(&file.relative_path);
     pool.with_transaction(async |tx| {
+        write_tracked_file(
+            &mut *tx,
+            instance_id,
+            content_set_id,
+            file,
+            project_type,
+        )
+        .await
+    })
+    .await?;
+    Ok(())
+}
+
+/// [`upsert_tracked_file`] in an open transaction. Returns the id of the file's row.
+pub(crate) async fn write_tracked_file(
+    tx: &mut Transaction<Sqlite>,
+    instance_id: &str,
+    content_set_id: &str,
+    file: &TrackedFile,
+    project_type: Option<ProjectType>,
+) -> Result<String, RecordError> {
+    let now = Utc::now().timestamp();
     remove_file_rows(&mut *tx, instance_id, &file.relative_path, true).await?;
     let previous: Option<(String, String)> = sqlx::query_as(
         "SELECT id, sha1 FROM instance_files WHERE instance_id = ? AND relative_path = ? \
@@ -1661,7 +1697,7 @@ pub async fn upsert_tracked_file(
     .bind(instance_id)
     .bind(content_set_id)
     .bind(&file_id)
-    .bind(server_addon_type(&file.relative_path).map(|kind| kind.get_name()))
+    .bind(project_type.map(|kind| kind.get_name()))
     .bind(&file.project_id)
     .bind(&file.version_id)
     .bind(file.source_kind.as_str())
@@ -1669,9 +1705,7 @@ pub async fn upsert_tracked_file(
     .bind(now)
     .execute(&mut *tx)
     .await?;
-        Ok::<_, RecordError>(())
-    }).await?;
-    Ok(())
+    Ok(file_id)
 }
 
 /// Forget a tracked file, its sides with it.
@@ -1681,11 +1715,19 @@ pub async fn remove_tracked_file(
     relative_path: &str,
 ) -> Result<(), RecordError> {
     pool.with_transaction(async |tx| {
-        remove_file_rows(&mut *tx, instance_id, relative_path, false).await?;
-        Ok::<_, RecordError>(())
+        forget_tracked_file(&mut *tx, instance_id, relative_path).await
     })
     .await?;
     Ok(())
+}
+
+/// [`remove_tracked_file`] in an open transaction.
+pub(crate) async fn forget_tracked_file(
+    tx: &mut Transaction<Sqlite>,
+    instance_id: &str,
+    relative_path: &str,
+) -> Result<(), RecordError> {
+    Ok(remove_file_rows(tx, instance_id, relative_path, false).await?)
 }
 
 /// Record a tracked file's sides. `false` when the engine does not track the file.
@@ -1706,6 +1748,17 @@ pub async fn set_entry_sides(
     let Some(file_id) = file_id else {
         return Ok(false);
     };
+        write_entry_sides(&mut *tx, &file_id, sides).await?;
+        Ok::<_, RecordError>(true)
+    }).await
+}
+
+/// [`set_entry_sides`] of the file with this id, in an open transaction.
+pub(crate) async fn write_entry_sides(
+    tx: &mut Transaction<Sqlite>,
+    file_id: &str,
+    sides: &EntrySides,
+) -> Result<(), RecordError> {
     let now = Utc::now().timestamp();
     sqlx::query(
         "UPDATE instance_content_entries SET enabled = ?, server_requirement = ?, \
@@ -1718,31 +1771,26 @@ pub async fn set_entry_sides(
     .bind(sides.unlocked)
     .bind(sides.server_override)
     .bind(now)
-    .bind(&file_id)
+    .bind(file_id)
     .execute(&mut *tx)
     .await?;
     // The file runs on the server unless it is off for both or for the server alone.
     sqlx::query("UPDATE instance_files SET enabled = ? WHERE id = ?")
-        .bind(
-            sides.enabled && !sides.off_for_server(),
-        )
-        .bind(&file_id)
+        .bind(sides.runs())
+        .bind(file_id)
         .execute(&mut *tx)
         .await?;
-        Ok::<_, RecordError>(true)
-    }).await
+    Ok(())
 }
 
-/// Record the client-only files of the pack the server follows, whose files are `by`, in place of
+/// Record the client-only files of the pack the server follows, each with who brings it, in place of
 /// those recorded before. A path the engine already tracks keeps its row.
-pub async fn set_skipped_files(
-    pool: &SqliteClient,
+pub(crate) async fn write_skipped_files<'a>(
+    tx: &mut Transaction<Sqlite>,
     instance_id: &str,
     content_set_id: &str,
-    by: ContentSourceKind,
-    skipped: &[SkippedFile],
+    skipped: impl IntoIterator<Item = (ContentSourceKind, &'a SkippedFile)>,
 ) -> Result<(), RecordError> {
-    pool.with_transaction(async |tx| {
     sqlx::query(
         "DELETE FROM instance_content_entries WHERE file_id IN (SELECT id FROM instance_files \
          WHERE instance_id = ? AND missing = 1)",
@@ -1756,12 +1804,10 @@ pub async fn set_skipped_files(
     .bind(instance_id)
     .execute(&mut *tx)
     .await?;
-    for file in skipped {
+    for (by, file) in skipped {
         insert_skipped_file(&mut *tx, instance_id, content_set_id, by, file)
             .await?;
     }
-        Ok::<_, RecordError>(())
-    }).await?;
     Ok(())
 }
 
@@ -1853,27 +1899,6 @@ pub async fn server_overrides(
         on.projects.extend(project_id);
     }
     Ok(on)
-}
-
-/// Mark the pack files at `paths` as turned on for the server by hand
-/// ([`EntrySides::server_override`]): a pack update placed them only because they were.
-pub async fn set_server_overrides(
-    pool: &SqliteClient,
-    instance_id: &str,
-    paths: &HashSet<String>,
-) -> Result<(), RecordError> {
-    for path in paths {
-        sqlx::query(
-            "UPDATE instance_content_entries SET server_override = 1, sides_unlocked = 1 \
-             WHERE file_id = (SELECT id FROM instance_files \
-             WHERE instance_id = ? AND relative_path = ? AND missing = 0)",
-        )
-        .bind(instance_id)
-        .bind(path)
-        .execute(pool)
-        .await?;
-    }
-    Ok(())
 }
 
 /// The client-only files of the pack the server follows, by path.

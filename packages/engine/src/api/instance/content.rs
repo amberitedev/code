@@ -6,7 +6,7 @@ use futures::Stream;
 use serde::{Deserialize, Serialize};
 
 use crate::api::pack::sandboxed_install::{
-    instance_dir, instance_metadata, open_folder, pack_kind, place_turned_on,
+    instance_dir, instance_metadata, open_folder, place_turned_on,
     repair_server_pack,
 };
 use crate::saved::Freshness;
@@ -20,6 +20,7 @@ use ::instances::{
         instance_rows,
     },
     addon_files::server_addon_type,
+    apply::set_placed_file,
     changes::keys,
 };
 use copal_files::Folder;
@@ -315,38 +316,30 @@ pub async fn set_content_side(
     let metadata = instance_metadata(state, instance_id).await?;
     server_only(&metadata)?;
     server_first(&metadata)?;
+    if side == ContentSide::Server
+        && enabled
+        && content_rows::skipped_files(&state.pool, instance_id)
+            .await?
+            .iter()
+            .any(|file| file.relative_path == path)
+    {
+        return place_turned_on(state, instance_id, &path).await;
+    }
     state
-        .instance_locks
-        .content(instance_id, async {
+        .content_files
+        .locked(instance_id, async {
             let folder = open_folder(&instance_dir(state, &metadata)).await?;
-            if side == ContentSide::Server {
-                if enabled
-                    && let Some(skipped) =
-                        content_rows::skipped_files(&state.pool, instance_id)
-                            .await?
-                            .into_iter()
-                            .find(|file| file.relative_path == path)
-                {
-                    place_client_only_file(state, &metadata, &folder, skipped)
-                        .await?;
-                    changed(state, instance_id, &path);
-                    return Ok(());
-                }
-                if !enabled
-                    && let Some((row, sides)) = content_rows::tracked_file(
-                        &state.pool,
-                        instance_id,
-                        &path,
-                    )
-                    .await?
-                    && sides.server_override
-                    && row.by_pack()
-                {
-                    return_client_only_file(state, &metadata, &folder, row)
-                        .await?;
-                    changed(state, instance_id, &path);
-                    return Ok(());
-                }
+            if side == ContentSide::Server
+                && !enabled
+                && let Some((row, sides)) =
+                    content_rows::tracked_file(&state.pool, instance_id, &path)
+                        .await?
+                && sides.server_override
+                && row.by_pack()
+            {
+                return_client_only_file(state, &metadata, &folder, row).await?;
+                changed(state, instance_id, &path);
+                return Ok(());
             }
             let (path, on_disk) = locate(&folder, &path)?;
             let mut sides = sides(state, instance_id, &path)
@@ -390,8 +383,8 @@ pub(super) async fn toggle_off_the_server(
     }
     let path = path.trim_end_matches(".disabled");
     state
-        .instance_locks
-        .content(instance_id, async {
+        .content_files
+        .locked(instance_id, async {
             let folder = open_folder(&instance_dir(state, &metadata)).await?;
             let mut sides = sides(state, instance_id, path).await?;
             if !sides.off_for_server() || folder.exists(path) {
@@ -421,8 +414,8 @@ pub async fn set_content_sides_unlocked(
     server_only(&metadata)?;
     server_first(&metadata)?;
     state
-        .instance_locks
-        .content(instance_id, async {
+        .content_files
+        .locked(instance_id, async {
             let folder = open_folder(&instance_dir(state, &metadata)).await?;
             let (path, _) = locate(&folder, &path)?;
             let mut sides = sides(state, instance_id, &path).await?;
@@ -442,46 +435,7 @@ pub async fn repair_content(
     repair_server_pack(state, instance_id).await
 }
 
-/// Place a client-only file of the pack on the server, from the pack it follows, and record
-/// that someone turned it on for the server.
-async fn place_client_only_file(
-    state: &Engine,
-    metadata: &InstanceMetadata,
-    folder: &Arc<Folder>,
-    skipped: SkippedFile,
-) -> crate::Result<()> {
-    let id = metadata.instance.id.as_str();
-    let path = skipped.relative_path;
-    let (sha1, size) = place_turned_on(state, metadata, folder, &path).await?;
-    content_rows::upsert_tracked_file(
-        &state.pool,
-        id,
-        &metadata.applied_content_set.id,
-        &TrackedFile {
-            relative_path: path.clone(),
-            source_kind: pack_kind(&metadata.link),
-            sha1,
-            size,
-            project_id: skipped.project_id,
-            version_id: skipped.version_id,
-        },
-    )
-    .await?;
-    content_rows::set_entry_sides(
-        &state.pool,
-        id,
-        &path,
-        &EntrySides {
-            unlocked: true,
-            server_override: true,
-            ..EntrySides::default()
-        },
-    )
-    .await?;
-    Ok(())
-}
-
-/// Turn the server side of a file [`place_client_only_file`] placed off: its file goes, enabled or
+/// Turn the server side of a file [`place_turned_on`] placed off: its file goes, enabled or
 /// disabled, and it is client only again.
 async fn return_client_only_file(
     state: &Engine,
@@ -491,6 +445,13 @@ async fn return_client_only_file(
 ) -> crate::Result<()> {
     folder.remove(&row.relative_path)?;
     folder.remove(&format!("{}.disabled", row.relative_path))?;
+    let id = metadata.instance.id.as_str();
+    state
+        .pool
+        .with_transaction(async |tx| {
+            set_placed_file(&mut *tx, id, &row.relative_path, None).await
+        })
+        .await?;
     Ok(content_rows::return_to_client_only(
         &state.pool,
         &metadata.instance.id,

@@ -31,20 +31,6 @@ pub struct NoRoom {
     pub room: u64,
 }
 
-impl NoRoom {
-    /// Refuse `what` unless `needed` bytes fit in `room`.
-    pub fn check(what: &str, needed: u64, room: u64) -> Result<(), Self> {
-        if needed > room {
-            return Err(Self {
-                what: what.to_owned(),
-                needed: Some(needed),
-                room,
-            });
-        }
-        Ok(())
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -52,11 +38,13 @@ mod tests {
     #[test]
     fn no_room_says_what_is_needed_and_what_can_be_used() {
         const GB: u64 = 1024 * 1024 * 1024;
-        assert!(NoRoom::check("the pack", GB, GB).is_ok());
+        let error = NoRoom {
+            what: "the pack".into(),
+            needed: Some(2 * GB),
+            room: GB,
+        };
         assert_eq!(
-            NoRoom::check("the pack", 2 * GB, GB)
-                .unwrap_err()
-                .to_string(),
+            error.to_string(),
             "There is not enough disk space on the Core for the pack: it needs about 2.0 GB and 1.0 GB can be used. The Core keeps 256 MB free."
         );
     }

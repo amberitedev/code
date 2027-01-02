@@ -22,7 +22,8 @@ use crate::api::pack::install_mrpack::{
     install_zipped_mrpack_files_with_reporter, mrpack_instance_paths,
 };
 use crate::api::pack::sandboxed_install::{instance_dir, open_folder};
-use crate::install::new_worlds::NewWorlds;
+use crate::install::new_worlds::{GATHERING, NewWorlds};
+use crate::install::plan::is_properties;
 use crate::install::recovery::without_linked;
 use crate::state::Engine;
 use crate::util::fetch::DownloadReason;
@@ -638,7 +639,7 @@ async fn pack_paths(
 
 /// What undoing an install that brings `paths` puts back. No install writes to a world that is
 /// there, or to the files a server owns and has and its lists of players, so no backup may hold
-/// those.
+/// those. `server.properties` is the exception: a pack adds settings to it.
 pub(crate) async fn undone_paths(
     state: &Engine,
     instance_id: &str,
@@ -651,10 +652,11 @@ pub(crate) async fn undone_paths(
         if metadata.instance.kind.is_server() {
             let level = server_files::level_name(&folder);
             paths.retain(|path| {
-                !server_files::is_player_list(path)
-                    && !((server_files::is_never_shared(path)
-                        || server_files::is_server_owned(path, &level))
-                        && folder.exists(path))
+                is_properties(path)
+                    || !server_files::is_player_list(path)
+                        && !((server_files::is_never_shared(path)
+                            || server_files::is_server_owned(path, &level))
+                            && folder.exists(path))
             });
         }
         worlds.brings(paths.iter().map(String::as_str));
@@ -662,6 +664,11 @@ pub(crate) async fn undone_paths(
             .iter()
             .filter_map(|path| worlds.undone(path))
             .collect::<Vec<_>>();
+        // A new world of only data packs has no `level.dat` to know it by.
+        if metadata.instance.kind.is_server() {
+            paths.push(GATHERING.to_owned());
+        }
+        paths.sort();
         paths.dedup();
         paths
     })

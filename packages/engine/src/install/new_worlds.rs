@@ -25,7 +25,7 @@ use ::instances::{
 
 /// Holds the worlds still being gathered. Minecraft lists a folder only by the `level.dat` directly
 /// in it, so it does not show these.
-const GATHERING: &str = ".amberite-installing";
+pub(crate) const GATHERING: &str = ".amberite-installing";
 
 /// Where an install puts a file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

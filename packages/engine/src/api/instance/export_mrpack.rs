@@ -53,6 +53,7 @@ const NEVER_EXPORTABLE_PATH_PREFIXES: &[&str] = &[
     "profile.json",
     // A server on copal-run keeps it locked while it runs.
     "copal-run.lock",
+    copal_files::TX_FOLDER,
     "modrinth_logs",
     "mods/.connector",
     ".sable/natives",
