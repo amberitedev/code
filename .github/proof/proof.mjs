@@ -479,6 +479,25 @@ await part('a Java of Debian', async () => {
 	await call('SetJava', { serverId, path: null })
 })
 
+await part('a program that waits for the port', async () => {
+	if (!windows) return
+	await until('it to stop', async () => (await power()) === 'stopped', 90)
+	const lan = Object.values(os.networkInterfaces()).flat().find((it) => it.family === 'IPv4' && !it.internal).address
+	for (const host of ['127.0.0.2', '::1', lan]) {
+		const waits = net.createServer(() => {})
+		await new Promise((done, fail) => waits.once('error', fail).listen(ports[serverId], host, done))
+		const said = await setPower('start').then(() => 'it started', String)
+		check(`the start is refused while another has ${host}`, /uses port/.test(said) && said.includes(host), said.slice(0, 400))
+		check('no Java runs', !javaOf(serverId))
+		await new Promise((done) => waits.close(done))
+	}
+	await setPower('start')
+	await ready()
+	await joins('a player can join once it is gone', serverId)
+	await setPower('stop')
+	await until('it to stop', async () => (await power()) === 'stopped', 90)
+})
+
 await part('a world on another disk', async () => {
 	if (windows) return
 	const world = path.join(dataDir, 'servers', serverId, 'world_nether')
