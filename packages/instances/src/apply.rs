@@ -86,12 +86,14 @@ pub enum OnDisk {
         size: u64,
         modified: Option<SystemTime>,
     },
-    /// A folder, a link, or anything in a world, which is not read.
+    Folder,
+    /// A link, or anything in a world, which is not read.
     Other,
 }
 
-/// The file a pack or a share last sent to a path, also when the same bytes were there already. A
-/// file on disk that differs from it was edited.
+/// The file a pack or a share last sent to a path, also when the same bytes were there already. Not
+/// one the owner added themselves, which stays theirs when a pack has the same. A file on disk that
+/// differs from it was edited.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Placed {
     pub sha1: String,

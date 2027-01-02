@@ -354,8 +354,12 @@ impl<'a> Planning<'a> {
     /// A file that is the source's: in no world, or a data pack.
     fn want_here(&mut self, path: &str, want: &WantedFile) {
         let was = self.was_at(path);
-        // A link or a folder stays.
-        if was.is_none() && self.is_there(path) {
+        // A link stays. With a folder there, the change fails and names it.
+        let is_link = |on| {
+            let key = self.current.key(&place_on_disk(path, on));
+            self.current.disk.get(&key) == Some(&OnDisk::Other)
+        };
+        if was.is_none() && (is_link(true) || is_link(false)) {
             return;
         }
         let is_here = matches!(want.from, Source::Here);
@@ -384,6 +388,22 @@ impl<'a> Planning<'a> {
             placed.is_none_or(|placed| !same(&placed.sha1, &was.sha1));
         let is_new =
             placed.is_none_or(|placed| !same(&placed.sha1, &want.sha1));
+        let is_owners = placed.is_none()
+            && self.rows.get(&old_key).is_some_and(|(row, _)| {
+                row.source_kind == ContentSourceKind::Local
+            });
+        // A mod they added stays theirs, also once the pack has the same one no more.
+        if is_right
+            && same_path
+            && is_owners
+            && !matches!(
+                want.by,
+                ContentSourceKind::Local | ContentSourceKind::SharedInstance
+            )
+            && !matches!(want.state, FileState::On | FileState::OnForServer)
+        {
+            return;
+        }
         if !same_path {
             self.done.insert(old_key);
         }
@@ -783,7 +803,7 @@ mod tests {
                 if is_world {
                     current.worlds.insert(folder.into());
                 }
-                current.disk.insert(folder.into(), OnDisk::Other);
+                current.disk.insert(folder.into(), OnDisk::Folder);
             }
             let file = OnDisk::File {
                 sha1: (*sha1).into(),
@@ -1095,6 +1115,22 @@ mod tests {
         let one = plan(&current, &wanted, "aside");
         assert!(changes(&one).is_empty());
         assert_eq!(one.rows.moved["Config/A.toml"], "config/a.toml");
+    }
+
+    #[test]
+    fn a_mod_the_owner_added_stays_theirs_when_a_pack_has_it_for_a_while() {
+        let mine = [("mods/mine.jar", "x1")];
+        let mut current = has(Side::Server, &[], &mine);
+        let theirs = TrackedFile {
+            source_kind: ContentSourceKind::Local,
+            ..row("mods/mine.jar", "x1")
+        };
+        current.rows.push((theirs, EntrySides::default()));
+        let same = plan(&current, &pack(&mine), "aside");
+        assert!(changes(&same).is_empty());
+        assert!(same.rows.placed.is_empty() && same.rows.tracked.is_empty());
+        let newer = plan(&current, &pack(&[("mods/mine.jar", "x2")]), "aside");
+        assert!(newer.rows.placed.contains_key("mods/mine.jar"));
     }
 
     #[test]
