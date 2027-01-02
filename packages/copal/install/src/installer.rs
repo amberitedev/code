@@ -1,6 +1,7 @@
 //! How a Forge or NeoForge server starts, worked out from what its installer would leave in a
 //! server folder, without running it. launcher-meta only says how a client starts.
 
+use std::borrow::Cow;
 use std::collections::{BTreeSet, HashMap};
 use std::io::{self, Read, Seek};
 use std::path::Path;
@@ -181,11 +182,12 @@ fn java_arguments<R: Read + Seek>(
     let in_maven = format!("maven/{path}");
     let jar = installer
         .file_names()
+        .filter_map(Result::ok)
         .find(|name| {
             *name == in_maven
                 || name.ends_with("-universal.jar") && !name.contains('/')
         })
-        .map_or(in_maven.clone(), str::to_owned);
+        .map_or_else(|| in_maven.clone(), Cow::into_owned);
     let manifest = manifest(&mut nested(installer, &jar)?)?;
     let classpath = std::iter::once(format!("libraries/{path}"))
         .chain(words(&manifest, "Class-Path"))
