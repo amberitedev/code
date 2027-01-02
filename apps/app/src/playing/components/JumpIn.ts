@@ -308,7 +308,7 @@ const instanceCard = (h: Html.H<LibraryMessage>, state: JumpInState, instance: I
 	return card(h, cardMenus(state), {
 		key,
 		open: t(libraryMessages.openWithName, { name }),
-		href: installing ? undefined : AppRoute.InstanceContent.href({ params: { id } }),
+		href: installing ? undefined : state.hrefOf(instance),
 		feel: '[--active-scale:0.99] [--hover-brightness:1.1]',
 		fresh: neverPlayed,
 		menuLabel: t(libraryMessages.instanceActions),

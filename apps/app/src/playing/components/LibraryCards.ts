@@ -1,4 +1,4 @@
-import type { ListedInstance, ServerOnCore } from '@amberite/client-runtime/instanceList'
+import type { ListedInstance } from '@amberite/client-runtime/instanceList'
 import type { AccessibleShare } from '@amberite/client-runtime/queries/sharing'
 import type { Person } from '@amberite/contracts/desktop'
 import type { Instance } from '@amberite/contracts/engine'
@@ -34,9 +34,6 @@ import type { Html } from 'effect/ui/html'
 
 import { nameOf } from '@amberite/ui/utils/names'
 import { InstanceIcon } from '../../components/InstanceIcon.ts'
-import { AppRoute } from '../../routes.ts'
-import { ServerIcon } from '../../servers/components/ServerIcon.ts'
-import { runs } from '../../servers/servers.ts'
 import { isInstalling, isPlaying, loaderLabel } from '../instance.ts'
 import { isPicked, type LibrarySelection, pickKey, UNGROUPED } from '../library.ts'
 import { LibraryMessage } from '../libraryMessage.ts'
@@ -75,6 +72,8 @@ export interface LibraryCardsState {
 	/** Only an account can hide something from its library. */
 	readonly signedIn: boolean
 	readonly repairing: boolean
+	/** The page an instance's card opens. */
+	readonly hrefOf: (instance: Instance) => string
 	/** The keys of the cards being dragged. */
 	readonly dragging: ReadonlyArray<string>
 	/** Lets the card with this key be dragged to another group. */
@@ -148,8 +147,6 @@ export const libraryCard = (
 	switch (entry._tag) {
 		case 'Local':
 			return instanceCard(h, state, groupId, entry.instance)
-		case 'Server':
-			return serverCard(h, state, entry)
 		case 'Share':
 			return shareCard(h, state, groupId, entry.share)
 	}
@@ -576,7 +573,7 @@ const instanceCard = (
 				compact,
 				press: {
 					label: t(messages.openWithName, { name }),
-					href: AppRoute.InstanceContent.href({ params: { id } }),
+					href: state.hrefOf(instance),
 				},
 				select,
 				picture: h.div
@@ -594,35 +591,6 @@ const instanceCard = (
 		),
 	)
 }
-
-/**
- * A server on one of the account's Cores: the card opens its page. Dimmed while its Core is off,
- * and out of reach while instances are picked or dragged: it can't be in a group.
- */
-const serverCard = (
-	h: Html.H<LibraryMessage>,
-	{ intl, compact, selection, dragging }: LibraryCardsState,
-	{ server, coreId, coreName, online }: ServerOnCore,
-) =>
-	LibraryCard(h, {
-		key: server.serverId,
-		name: server.name,
-		about: online
-			? [runs(server) ?? intl.formatMessage(messages.notSetUp), coreName].join(' · ')
-			: intl.formatMessage(messages.coreOffline, { name: coreName }),
-		compact,
-		inert: selection.picks.length > 0 || dragging.length > 0,
-		press: {
-			label: intl.formatMessage(messages.openWithName, { name: server.name }),
-			href: AppRoute.ServerManageOverview.href({ params: { id: server.serverId } }),
-		},
-		picture: h.div.class('flex size-full', !online && 'opacity-50').children(
-			ServerIcon(h, {
-				key: `icon:${server.serverId}`,
-				props: { coreId, coreName, serverId: server.serverId, icon: server.icon, size: 'fill' },
-			}),
-		),
-	})
 
 /** A share this computer does not have: the card installs it, and its menu gives it up. */
 const shareCard = (

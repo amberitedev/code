@@ -52,9 +52,15 @@ const queue: BackupsQueue = {
 	],
 }
 
+const survival = { coreId: 'core', serverId: 'survival', name: 'Survival' }
+
 const scene = (steps: (scene: HtmlScene.Steps<typeof Activity>) => void) =>
-	Effect.map(HtmlScene.make(Activity, { coreId: 'core', serverId: 'survival' }), (scene) =>
-		steps(scene.shared(I18n, englishIntl).loaded('backups', queue)),
+	Effect.map(HtmlScene.make(Activity, { servers: [survival] }), (scene) =>
+		steps(
+			scene
+				.shared(I18n, englishIntl)
+				.loadedMany('backups', [{ args: { coreId: 'core', serverId: 'survival' }, value: queue }]),
+		),
 	)
 
 const args = (scene: HtmlScene.Steps<typeof Activity>) =>
@@ -99,8 +105,7 @@ it.effect('asks the Core for only what the time frame, filters and order pick', 
 			.loaded('activity', found)
 			.click(HtmlLocator.role('columnheader', { name: 'Time' }))
 		assert.deepStrictEqual(args(s), {
-			coreId: 'core',
-			serverId: 'survival',
+			servers: [{ coreId: 'core', serverId: 'survival' }],
 			actions: ['BackupCreated'],
 			users: ['bob'],
 			from: null,

@@ -1,10 +1,12 @@
 import './QuickInstances.css'
 
 import { Desktop } from '@amberite/client-runtime/desktop'
+import { AccountCores } from '@amberite/client-runtime/queries/cores'
 import { HiddenInstances } from '@amberite/client-runtime/queries/playing/HiddenInstances'
 import { LocalInstances } from '@amberite/client-runtime/queries/playing/LocalInstances'
 import { Processes } from '@amberite/client-runtime/queries/playing/Processes'
 import { ClientSettings } from '@amberite/client-runtime/queries/settings/ClientSettings'
+import { CoreServers } from '@amberite/client-runtime/servers'
 import { IconConfig, type Instance } from '@amberite/contracts/engine'
 import { QUICK_INSTANCES_MAX } from '@amberite/contracts/settings'
 import { IconEditorModal } from '@amberite/ui/components/base/icon-editor-modal/IconEditorModal'
@@ -33,10 +35,10 @@ import { Command, Component, Mount, UiSchema } from 'effect/ui'
 import { Html, HtmlSubscription } from 'effect/ui/html'
 
 import { InstanceIcon } from '../../components/InstanceIcon.ts'
-import { AppRoute } from '../../routes.ts'
 import { NavButton } from '../../shell/nav-button.ts'
 import { OpenedSettings, Settings } from '../../shell/open-settings.ts'
 import { SettingsTab } from '../../settings/message.ts'
+import { coresOf, instanceHref, serversOf } from '../../sharing/linked-servers.ts'
 import {
 	ActionFailed,
 	ChangeInstanceIcon,
@@ -254,9 +256,10 @@ const Model = Schema.Struct({
 export const QuickInstancesNoDeps = Html.component({
 	name: 'QuickInstances',
 	props: Schema.Struct({
-		activeInstanceId: Schema.NullOr(Schema.String),
-		/** The instance that content is being added to, lit as the page above. */
-		browsedInstanceId: Schema.optional(Schema.NullOr(Schema.String)),
+		/** The instance whose page shows, or a server inside it. */
+		activeId: Schema.NullOr(Schema.String),
+		/** The instance or server that content is being added to, whose instance is lit as the page above. */
+		browsedId: Schema.optional(Schema.NullOr(Schema.String)),
 	}),
 	model: Model,
 	message: Message,
@@ -266,6 +269,11 @@ export const QuickInstancesNoDeps = Html.component({
 		hidden: { query: HiddenInstances, args: () => ({}) },
 		processes: { query: Processes, args: () => ({}) },
 		settings: { query: ClientSettings, args: () => ({}) },
+		cores: { query: AccountCores, args: () => ({}) },
+		servers: {
+			queryMany: CoreServers,
+			args: ({ queries }) => coresOf(queries.cores).map(({ id }) => ({ coreId: id })),
+		},
 		recentIcons: {
 			query: RecentIcons,
 			args: ({ model }) => (model.dialog?.kind === 'icon' ? {} : undefined),
@@ -457,7 +465,7 @@ export const QuickInstancesNoDeps = Html.component({
 						)
 			}
 			case 'Deleted':
-				return $.props.activeInstanceId === message.instanceId
+				return $.props.activeId === message.instanceId
 					? $.run(GoHome.make().pipe(Command.asNoop))
 					: $.model
 			case 'NeededMinecraftAccount':
@@ -529,6 +537,11 @@ export const QuickInstancesNoDeps = Html.component({
 										Message.ClickedStop({ instanceId: instance.id, force }),
 									)
 									const installed = instance.installStage === 'installed'
+									const serverIds = serversOf(instance, h.queries.cores, h.queries.servers).map(
+										({ server }) => server.serverId,
+									)
+									const isOf = (id: string | null | undefined) =>
+										id === instance.id || serverIds.some((serverId) => serverId === id)
 									const menu = ActionMenu(h, {
 										key: instance.id,
 										label: intl.formatMessage(messages.instanceActions),
@@ -609,9 +622,9 @@ export const QuickInstancesNoDeps = Html.component({
 														{
 															key: `tooltip:${instance.id}`,
 															label: instance.name,
-															href: AppRoute.InstanceContent.href({ params: { id: instance.id } }),
-															primary: h.props.activeInstanceId === instance.id,
-															subpage: h.props.browsedInstanceId === instance.id,
+															href: instanceHref(instance, h.queries.cores, h.queries.servers),
+															primary: isOf(h.props.activeId),
+															subpage: isOf(h.props.browsedId),
 														},
 														InstanceIcon(h, {
 															key: `icon:${instance.id}`,
@@ -785,6 +798,8 @@ export const QuickInstances = QuickInstancesNoDeps.pipe(
 			HiddenInstances.layer,
 			Processes.layer,
 			ClientSettings.layer,
+			AccountCores.layer,
+			CoreServers.layer,
 			PlayInstance.layer,
 			StopInstance.layer,
 			UseInstanceFolder.layer,

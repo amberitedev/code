@@ -19,13 +19,14 @@ import {
 	SaveQuickInstanceCount,
 } from './QuickInstances.ts'
 
-const rail = (quickInstanceCount: number, activeInstanceId: string | null = null) =>
-	Effect.map(HtmlScene.make(QuickInstancesNoDeps, { activeInstanceId }), (scene) =>
+const rail = (quickInstanceCount: number, activeId: string | null = null) =>
+	Effect.map(HtmlScene.make(QuickInstancesNoDeps, { activeId }), (scene) =>
 		scene
 			.shared(I18n, englishIntl)
 			.loaded('instances', [instance('One'), instance('Two'), instance('Three')])
 			.loaded('hidden', [])
 			.loaded('processes', [])
+			.loaded('cores', [])
 			.loaded('settings', { ...clientSettings, quickInstanceCount })
 			.mounted(MeasureRoom, 10)
 			.expectMount(OpenMenusOnShiftEnter({})),

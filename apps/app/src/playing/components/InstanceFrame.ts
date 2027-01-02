@@ -38,11 +38,13 @@ import HistoryIcon from '@modrinth/assets/icons/history.svg?view'
 import ImageIcon from '@modrinth/assets/icons/image.svg?view'
 import MoreVerticalIcon from '@modrinth/assets/icons/more-vertical.svg?view'
 import PackageIcon from '@modrinth/assets/icons/package.svg?view'
+import GlobeIcon from '@modrinth/assets/icons/globe.svg?view'
+import LayoutTemplateIcon from '@modrinth/assets/icons/layout-template.svg?view'
 import PlayIcon from '@modrinth/assets/icons/play.svg?view'
 import SettingsIcon from '@modrinth/assets/icons/settings.svg?view'
 import StopCircleIcon from '@modrinth/assets/icons/stop-circle.svg?view'
 import TerminalSquareIcon from '@modrinth/assets/icons/terminal-square.svg?view'
-import UserPlusIcon from '@modrinth/assets/icons/user-plus.svg?view'
+import UsersIcon from '@modrinth/assets/icons/users.svg?view'
 import { FileUrls } from '@rsfx/platform-tauri'
 import * as Effect from 'effect/Effect'
 import * as Layer from 'effect/Layer'
@@ -54,6 +56,7 @@ import { Html, HtmlSubscription } from 'effect/ui/html'
 
 import { InstanceIcon } from '../../components/InstanceIcon.ts'
 import { AppRoute } from '../../routes.ts'
+import { ServerSwitch } from '../../servers/components/ServerSwitch.ts'
 import { isUp, playAddress } from '../../servers/servers.ts'
 import { PageLoadingBar } from '../../shell/page-layout.ts'
 import { CheckShare } from '../../sharing/checkShare.ts'
@@ -79,7 +82,7 @@ import { DuplicateInstanceModal } from './DuplicateInstanceModal.ts'
 import { ExportModpackModal } from './ExportModpackModal.ts'
 import { SettingsTab } from '../../settings/message.ts'
 import { InstanceBanners, isWrongAccount } from '../../sharing/components/InstanceBanners.ts'
-import { coresOf } from '../../sharing/linked-servers.ts'
+import { coresOf, serversOf } from '../../sharing/linked-servers.ts'
 import { UpdateModal } from '../../sharing/components/UpdateModal.ts'
 import {
 	instanceBadge,
@@ -101,12 +104,13 @@ import { MinecraftRequiredModal } from './MinecraftRequiredModal.ts'
 import { type Stop, stopOf } from '../stop.ts'
 
 const messages = defineMessages({
+	overviewTab: { id: 'app.instance.tab.overview', defaultMessage: 'Overview' },
 	contentTab: { id: 'app.instance.tab.content', defaultMessage: 'Content' },
 	filesTab: { id: 'app.instance.tab.files', defaultMessage: 'Files' },
 	screenshotsTab: { id: 'app.instance.tab.screenshots', defaultMessage: 'Screenshots' },
-	quickplayTab: { id: 'app.instance.tab.quickplay', defaultMessage: 'Quickplay' },
+	worldsTab: { id: 'app.instance.tab.worlds', defaultMessage: 'Worlds' },
 	logsTab: { id: 'app.instance.tab.logs', defaultMessage: 'Logs' },
-	shareTab: { id: 'app.instance.tab.share', defaultMessage: 'Share' },
+	playersTab: { id: 'app.instance.tab.players', defaultMessage: 'Players' },
 	historyTab: { id: 'app.instance.tab.history', defaultMessage: 'History' },
 	instanceSettings: { id: 'instance.action.settings', defaultMessage: 'Instance settings' },
 	moreActions: { id: 'instance.action.more-actions', defaultMessage: 'More actions' },
@@ -143,6 +147,7 @@ const messages = defineMessages({
 
 /** The tab of the instance page that a route shows. */
 export const InstanceTab = Schema.Literals([
+	'overview',
 	'content',
 	'files',
 	'screenshots',
@@ -193,7 +198,7 @@ const Message = UiSchema.TaggedEnum({
 	ClosedLaunchError: {},
 	FailedAction: { reason: Schema.String },
 	ListedInstances: {},
-	/** The instance is not there, or its Share or History is no longer. */
+	/** The instance is not there, or the tab is one it no longer has. */
 	LostInstance: {},
 	LostTab: {},
 	FollowedSettingsLink: {},
@@ -250,6 +255,8 @@ export const InstanceFrameNoDeps = Html.component({
 		path: Schema.String,
 		/** The link asked for the instance's settings. */
 		openSettings: Schema.optional(Schema.Boolean),
+		/** The tab shows one of the instance's servers, which brings its own switch between them. */
+		serverPicked: Schema.optional(Schema.Boolean),
 	}),
 	model: Schema.Struct({
 		minecraftRequired: Schema.Boolean,
@@ -293,14 +300,7 @@ export const InstanceFrameNoDeps = Html.component({
 		settings: { query: WatchClientSettings, args: () => ({}) },
 		recentIcons: { query: RecentIcons, args: ({ model }) => (model.iconEditor ? {} : undefined) },
 		accounts: { query: WatchAccounts, args: () => ({}) },
-		// Only a shared instance can play a server on one of them, or show that server's history.
-		cores: {
-			query: AccountCores,
-			args: ({ props, queries }) =>
-				(findInstance(queries.instances, props.instanceId)?.sharedInstance ?? null) === null
-					? undefined
-					: {},
-		},
+		cores: { query: AccountCores, args: () => ({}) },
 		servers: {
 			queryMany: CoreServers,
 			args: ({ queries }) => coresOf(queries.cores).map(({ id }) => ({ coreId: id })),
@@ -564,7 +564,15 @@ export const InstanceFrameNoDeps = Html.component({
 		const appSettings = AsyncResult.isSuccess(h.queries.settings) ? h.queries.settings.value : null
 		const server = playedServer(h.queries, instance.id)
 		const id = instance.id
+		const servers = serversOf(instance, h.queries.cores, h.queries.servers)
+		const { tab } = h.props
 		const tabs = [
+			{
+				label: intl.formatMessage(messages.overviewTab),
+				href: AppRoute.InstanceOverview.href({ params: { id } }),
+				icon: LayoutTemplateIcon,
+				shown: servers.length > 0,
+			},
 			{
 				label: intl.formatMessage(messages.contentTab),
 				href: AppRoute.InstanceContent.href({ params: { id } }),
@@ -583,10 +591,11 @@ export const InstanceFrameNoDeps = Html.component({
 				shown: appSettings?.showScreenshotsTabInInstances === true,
 			},
 			{
-				label: intl.formatMessage(messages.quickplayTab),
+				label: intl.formatMessage(messages.worldsTab),
 				href: AppRoute.InstanceWorlds.href({ params: { id } }),
-				icon: PlayIcon,
-				shown: appSettings?.showWorldsTabInInstances === true,
+				icon: GlobeIcon,
+				// Its servers are only there.
+				shown: appSettings?.showWorldsTabInInstances === true || servers.length > 0,
 			},
 			{
 				label: intl.formatMessage(messages.logsTab),
@@ -594,9 +603,9 @@ export const InstanceFrameNoDeps = Html.component({
 				icon: TerminalSquareIcon,
 			},
 			{
-				label: intl.formatMessage(messages.shareTab),
+				label: intl.formatMessage(messages.playersTab),
 				href: AppRoute.InstanceShare.href({ params: { id } }),
-				icon: UserPlusIcon,
+				icon: UsersIcon,
 				shown:
 					!instance.quarantined &&
 					instance.sharedInstance?.role !== 'member' &&
@@ -614,7 +623,7 @@ export const InstanceFrameNoDeps = Html.component({
 			},
 		]
 		// The logs' console takes what is left of the window.
-		const fills = h.props.tab === 'logs'
+		const fills = tab === 'logs'
 		const showPlayTime = appSettings?.showPlayTime === true
 		return h.div.class(fills && 'flex min-h-full flex-col').children(
 			ActionMenu(h, {
@@ -672,7 +681,30 @@ export const InstanceFrameNoDeps = Html.component({
 					},
 				}),
 			),
-			h.div.class('px-6 pb-6', fills && 'flex flex-1 flex-col').children(h.slots.default),
+			h.div.class('px-6 pb-6', fills && 'flex flex-1 flex-col').children(
+				servers.length > 0 &&
+					h.props.serverPicked !== true &&
+					(tab === 'content' || tab === 'files' || tab === 'share') &&
+					h.div
+						.key('server-switch')
+						.class('flex min-h-[42px] items-center pb-4')
+						.children(
+							ServerSwitch(h, {
+								intl,
+								inside: {
+									instanceId: id,
+									instanceName: instance.name,
+									servers: servers.map(({ server }) => ({
+										id: server.serverId,
+										name: server.name,
+									})),
+								},
+								page: tab === 'share' ? 'access' : tab,
+								picked: null,
+							}),
+						),
+				h.slots.default,
+			),
 			model.updating !== null &&
 				UpdateModal(h, {
 					key: 'update',
@@ -824,13 +856,16 @@ const lostTab = (
 	queries: Queries,
 ) => {
 	const instance = findInstance(queries.instances, instanceId)
-	if (instance === undefined || (tab !== 'share' && tab !== 'history')) return false
+	if (instance === undefined || (tab !== 'overview' && tab !== 'share' && tab !== 'history'))
+		return false
+	const answered =
+		!AsyncResult.isInitial(queries.cores) &&
+		queries.servers.every(({ result }) => !AsyncResult.isInitial(result))
+	if (tab === 'overview')
+		return answered && serversOf(instance, queries.cores, queries.servers).length === 0
 	if (instance.quarantined) return true
 	if (tab === 'share') return false
-	const known =
-		playShareId(instance) === null ||
-		(!AsyncResult.isInitial(queries.cores) &&
-			queries.servers.every(({ result }) => !AsyncResult.isInitial(result)))
+	const known = playShareId(instance) === null || answered
 	return (
 		known &&
 		instanceHistory(instance, serversOnCores(coresOf(queries.cores), queries.servers)) === null

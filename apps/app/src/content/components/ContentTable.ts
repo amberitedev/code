@@ -18,6 +18,7 @@ import {
 	contentLayout,
 	rowActionsOf,
 	SERVER_LAYOUT,
+	INSTANCE_SIDES_LAYOUT,
 	SIDES_LAYOUT,
 } from './ContentRow.ts'
 import { ContentSummary, ContentVersion, summarize } from './ContentSummary.ts'
@@ -72,16 +73,18 @@ export const ContentTable = (
 	const t = intl.formatMessage
 	const layout = list.sides
 		? SIDES_LAYOUT
-		: menus
-			? contentLayout(
-					list.shown.map((entry) =>
-						rowActionsOf(entry, {
-							menu: true,
-							switchable: linksOf(entry).switchTarget !== undefined,
-						}),
-					),
-				)
-			: SERVER_LAYOUT
+		: list.servers
+			? INSTANCE_SIDES_LAYOUT
+			: menus
+				? contentLayout(
+						list.shown.map((entry) =>
+							rowActionsOf(entry, {
+								menu: true,
+								switchable: linksOf(entry).switchTarget !== undefined,
+							}),
+						),
+					)
+				: SERVER_LAYOUT
 	const grouped = list.sections.length > 0
 	const custom = list.groupBy === 'custom'
 	const sections: ReadonlyArray<ContentSection> = grouped
@@ -140,6 +143,7 @@ export const ContentTable = (
 			}),
 			onSwitchVersion:
 				links.switchTarget && ContentMessage.ClickedSwitchVersion({ target: links.switchTarget }),
+			showSide: list.servers,
 			onSide: list.sides
 				? (side, enabled) => ContentMessage.ClickedSide({ path, side, enabled })
 				: undefined,
@@ -228,7 +232,7 @@ export const ContentTable = (
 							}),
 							columnHeader(t(commonMessages.projectLabel)),
 						),
-						list.sides && EnabledForHeader(h, intl),
+						(list.sides || list.servers) && EnabledForHeader(h, intl),
 						columnHeader(t(commonMessages.versionLabel)).class(layout.wideOnly),
 						columnHeader(t(commonMessages.actionsLabel)).class('justify-self-end text-right'),
 					),

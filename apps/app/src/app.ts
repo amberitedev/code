@@ -34,7 +34,6 @@ import { InstancePage } from './pages/instance/InstancePage.ts'
 import { NotFoundPage } from './pages/not-found.ts'
 import { ScreenshotsPage } from './pages/ScreenshotsPage.ts'
 import { ServerPage } from './pages/server.ts'
-import { ServersPage } from './pages/servers.ts'
 import { NewInstanceModal } from './playing/components/NewInstanceModal.ts'
 import { ModpackAlreadyInstalledModal } from './content/components/ModpackAlreadyInstalledModal.ts'
 import type { FilesPlace } from './files/FileList.ts'
@@ -287,24 +286,24 @@ const ShellView = Html.component({
 						onOpenAppSettings: instanceSettingsTab,
 						fallback,
 					}),
-				Servers: () =>
-					ServersPage(h, {
-						key: 'servers',
-						fallback,
-						props: {},
-						onEmit: { CoreSettings: () => ShellMessage.OpenedSettings({ tab: 'cores' }) },
-					}),
 				ServerManageOverview: ({ params, search }) =>
-					server(h, fallback, params.id, 'overview', search),
-				ServerManagePlay: ({ params }) => server(h, fallback, params.id, 'play'),
-				ServerManageContent: ({ params }) => server(h, fallback, params.id, 'content'),
+					server(h, instanceSettingsTab, fallback, params.id, 'overview', search),
+				ServerManagePlay: ({ params }) =>
+					server(h, instanceSettingsTab, fallback, params.id, 'play'),
+				ServerManageContent: ({ params }) =>
+					server(h, instanceSettingsTab, fallback, params.id, 'content'),
 				ServerManageContentFilter: ({ params }) =>
-					server(h, fallback, params.id, 'content', { projectType: params.type }),
+					server(h, instanceSettingsTab, fallback, params.id, 'content', {
+						projectType: params.type,
+					}),
 				ServerManageFiles: ({ params, search }) =>
-					server(h, fallback, params.id, 'files', { files: search }),
-				ServerManageBackups: ({ params }) => server(h, fallback, params.id, 'backups'),
-				ServerManageAccess: ({ params }) => server(h, fallback, params.id, 'access'),
-				ServerManageHistory: ({ params }) => server(h, fallback, params.id, 'history'),
+					server(h, instanceSettingsTab, fallback, params.id, 'files', { files: search }),
+				ServerManageBackups: ({ params }) =>
+					server(h, instanceSettingsTab, fallback, params.id, 'backups'),
+				ServerManageAccess: ({ params }) =>
+					server(h, instanceSettingsTab, fallback, params.id, 'access'),
+				ServerManageHistory: ({ params }) =>
+					server(h, instanceSettingsTab, fallback, params.id, 'history'),
 				Browse: (route) =>
 					BrowsePage(h, {
 						key: AppRoute.print(route),
@@ -340,6 +339,7 @@ const ShellView = Html.component({
 				Versions: (route) => projectPage(h, fallback, 'versions', route),
 				Version: (route) => projectPage(h, fallback, 'version', route, route.params.version),
 				Gallery: (route) => projectPage(h, fallback, 'gallery', route),
+				InstanceOverview: (route) => InstancePage(h, route, instanceSettingsTab, fallback),
 				InstanceContent: (route) => InstancePage(h, route, instanceSettingsTab, fallback),
 				InstanceWorlds: (route) => InstancePage(h, route, instanceSettingsTab, fallback),
 				InstanceShare: (route) => InstancePage(h, route, instanceSettingsTab, fallback),
@@ -467,6 +467,7 @@ const Shell = Component.provide(ShellView, {
 /** A server's page, keyed by the server so switching tabs keeps its state. */
 const server = <M, R>(
 	h: Html.H<M>,
+	onOpenSettings: (tab: SettingsTab) => M,
 	fallback: PageFallback<M, R>,
 	id: string,
 	tab: ServerTab,
@@ -475,7 +476,13 @@ const server = <M, R>(
 		readonly projectType?: string
 		readonly open?: ServerOpens | undefined
 	} = {},
-) => ServerPage(h, { key: `server/${id}`, fallback, props: { files: {}, ...at, id, tab } })
+) =>
+	ServerPage(h, {
+		key: `server/${id}`,
+		fallback,
+		props: { files: {}, ...at, id, tab },
+		onEmit: { OpenAppSettings: ({ tab }) => onOpenSettings(tab) },
+	})
 
 // One page per project and target, so switching its tabs keeps what it loaded.
 const projectPage = <M, R>(

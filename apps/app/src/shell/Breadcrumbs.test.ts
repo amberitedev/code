@@ -64,7 +64,16 @@ it.effect('a version opened from an instance trails back through its instance an
 	),
 )
 
-it.effect('Browse opened for a server trails back through the servers and that one', () =>
+const linkedInstance = {
+	id: 'lifesteal',
+	name: 'lifesteal',
+	state: 'upToDate',
+	error: null,
+	sharedInstanceId: null,
+	version: null,
+} as const
+
+it.effect('Browse opened for a server trails back through its instance and that server', () =>
 	Effect.map(
 		HtmlScene.make(BreadcrumbsNoDeps, {
 			route: {
@@ -89,9 +98,12 @@ it.effect('Browse opened for a server trails back through the servers and that o
 						lastSeen: '',
 					},
 				])
-				.loadedMany('servers', [{ args: { coreId: 'home' }, value: [onCore('survival').server] }])
-				.expect(Locator.attr('href', '/hosting/manage'))
-				.toExist()
+				.loadedMany('servers', [
+					{ args: { coreId: 'home' }, value: [onCore('survival', { linkedInstance }).server] },
+				])
+				.loaded('instances', [instance('lifesteal')])
+				.expect(Locator.attr('href', '/instance/lifesteal/overview'))
+				.toHaveText('lifesteal')
 				.expect(Locator.attr('href', '/hosting/manage/survival'))
 				.toHaveText('survival')
 				.expect(Locator.attr('aria-current', 'page'))

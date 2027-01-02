@@ -11,6 +11,7 @@ import TriangleAlertIcon from '@modrinth/assets/icons/triangle-alert.svg?view'
 import XIcon from '@modrinth/assets/icons/x.svg?view'
 import type { Html } from 'effect/ui/html'
 
+import { type ContentEntry, environmentOf, isPlayerOnly } from '../content.ts'
 import type { SideQuestion } from '../message.ts'
 import type { ContentSide, Sides } from '../sides.ts'
 
@@ -23,6 +24,8 @@ const messages = defineMessages({
 	},
 	server: { id: 'content.enabled-for.server', defaultMessage: 'Server' },
 	player: { id: 'content.enabled-for.player', defaultMessage: 'Player' },
+	serverOnly: { id: 'content.enabled-for.server-only', defaultMessage: 'Server only' },
+	playerOnly: { id: 'content.enabled-for.player-only', defaultMessage: 'Player only' },
 	serverTooltip: {
 		id: 'content.enabled-for.server-tooltip',
 		defaultMessage: 'Install this content on your server.',
@@ -103,6 +106,22 @@ export const EnabledForHeader = <M>(h: Html.H<M>, intl: VIntl) =>
 					.children(InfoIcon(h).attr('aria-hidden', 'true').class('size-4')),
 			}),
 		)
+
+/** Says that only the servers or only the players of an instance use a file, and nothing when both do. */
+export const OnlyFor = <M>(
+	h: Html.H<M>,
+	{ intl, entry }: { readonly intl: VIntl; readonly entry: ContentEntry },
+) => {
+	const environment = isPlayerOnly(entry) ? 'client' : environmentOf(entry)
+	if (environment !== 'client' && environment !== 'server') return null
+	return h.span
+		.class(
+			'inline-flex h-8 items-center whitespace-nowrap rounded-lg border border-solid border-surface-5 px-3 text-sm font-medium text-primary',
+		)
+		.children(
+			intl.formatMessage(environment === 'client' ? messages.playerOnly : messages.serverOnly),
+		)
+}
 
 /** Turns a server's file on or off for the server and for its players. */
 export const EnabledFor = <M>(

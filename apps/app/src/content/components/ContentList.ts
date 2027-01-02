@@ -271,6 +271,7 @@ interface Shown {
 		readonly instanceId: string
 		readonly projectType?: string | undefined
 		readonly sides?: boolean | undefined
+		readonly servers?: boolean | undefined
 	}
 	readonly model: typeof ContentListModel.Type
 	readonly queries: {
@@ -316,6 +317,7 @@ const shownOf = ({ props, model, queries }: Shown) => {
 		retained: model.retained,
 		createdGroups: model.createdGroups,
 		sides: props.sides === true,
+		servers: props.servers === true,
 	})
 	return {
 		instance,
@@ -448,6 +450,8 @@ export const ContentListNoDeps = Html.component({
 		provided: Schema.optional(Schema.Boolean),
 		/** Whether each file can be turned on or off for the server and for its players. */
 		sides: Schema.optional(Schema.Boolean),
+		/** Whether the instance has servers, which run part of it. */
+		servers: Schema.optional(Schema.Boolean),
 		/** Why nothing can change now, for a reason the page already shows. */
 		busy: Schema.optional(Schema.String),
 	}),
@@ -1218,7 +1222,6 @@ export const ContentListNoDeps = Html.component({
 													updates: updatesOf(entries, instance),
 													refreshing,
 													creatingGroup: model.groupPending === 'creating',
-													wraps: where._tag === 'Core',
 												}),
 												list.items.length === 0
 													? EmptyState(h, {

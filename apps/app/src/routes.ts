@@ -42,7 +42,7 @@ const browseFilters = {
 }
 
 /** What a server's page opens with, once: its setup, its settings, or a link to invite friends. */
-export const ServerOpens = Schema.Literals(['setup', 'installation', 'invite'])
+export const ServerOpens = Schema.Literals(['setup', 'settings', 'installation', 'invite'])
 export type ServerOpens = typeof ServerOpens.Type
 
 /** The open folder and file of a Files tab, so Back goes up a folder or closes the file. */
@@ -59,7 +59,7 @@ const PROJECT_TYPES = new Set(['mod', 'plugin', 'datapack', 'resourcepack', 'sha
 export const AppRoute = Route.union(
 	{
 		Home: Route.make('/'),
-		Servers: Route.make('/hosting/manage'),
+		// A server's pages show inside the tabs of the instance it belongs to.
 		ServerManageOverview: Route.make('/hosting/manage/:id', {
 			...id,
 			search: { open: Schema.optional(ServerOpens) },
@@ -96,6 +96,8 @@ export const AppRoute = Route.union(
 			/** `?settings=true` opens the instance's settings, once. */
 			search: { settings: Schema.optional(Schema.String) },
 		}),
+		/** The instance's servers together. One server's overview is `ServerManageOverview`. */
+		InstanceOverview: Route.make('/instance/:id/overview', id),
 		InstanceWorlds: Route.make('/instance/:id/worlds', {
 			...id,
 			/** The world or server a card on Home led to, as `worldId` names it. */

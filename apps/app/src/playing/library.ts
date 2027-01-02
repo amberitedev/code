@@ -7,7 +7,7 @@ import * as Schema from 'effect/Schema'
 
 import { lastActive, timePlayed } from './instance.ts'
 
-/** What is installed, on this computer or a Core, and the shares this computer can install. */
+/** What is installed on this computer, and the shares it can install. */
 export const LibraryTab = Schema.Literals(['installed', 'cloud'])
 export type LibraryTab = typeof LibraryTab.Type
 
@@ -162,22 +162,6 @@ const factsOf = (entry: ListedInstance) => {
 				timePlayed: timePlayed(instance),
 				created: instance.created.epochMilliseconds,
 				modified: instance.modified.epochMilliseconds,
-			}
-		}
-		case 'Server': {
-			const { server } = entry
-			const created = server.createdAt.epochMilliseconds
-			return {
-				name: server.name,
-				type: 'server' as const,
-				loader: server.gameVersion === null ? '' : (server.loader ?? 'vanilla'),
-				gameVersion: server.gameVersion ?? '',
-				shared: server.sharedInstanceId !== null,
-				mine: true,
-				lastActive: server.runningSince?.epochMilliseconds ?? created,
-				timePlayed: 0,
-				created,
-				modified: created,
 			}
 		}
 		case 'Share': {
@@ -395,11 +379,7 @@ export const pickableCards = (
 	const folded = groupBy === 'none' || isSearching(view) ? [] : collapsed
 	return groups
 		.filter(({ id }) => !folded.includes(id))
-		.flatMap((group) =>
-			group.entries
-				.filter((entry) => entry._tag !== 'Server')
-				.map(({ id }) => ({ groupId: group.id, id })),
-		)
+		.flatMap((group) => group.entries.map(({ id }) => ({ groupId: group.id, id })))
 }
 
 /**

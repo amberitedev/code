@@ -11,7 +11,6 @@ import ChevronRightIcon from '@modrinth/assets/icons/chevron-right.svg?view'
 import CompassIcon from '@modrinth/assets/icons/compass.svg?view'
 import ImageIcon from '@modrinth/assets/icons/image.svg?view'
 import PlayIcon from '@modrinth/assets/icons/play.svg?view'
-import ServerStackIcon from '@modrinth/assets/icons/server-stack.svg?view'
 import ShirtIcon from '@modrinth/assets/icons/shirt.svg?view'
 import VersionIcon from '@modrinth/assets/icons/version.svg?view'
 import * as Effect from 'effect/Effect'
@@ -26,10 +25,10 @@ import { Html } from 'effect/ui/html'
 import { InstanceIcon } from '../components/InstanceIcon.ts'
 import { AppRoute } from '../routes.ts'
 import { ServerIcon } from '../servers/components/ServerIcon.ts'
+import { instanceOfServer } from '../sharing/linked-servers.ts'
 
 const messages = defineMessages({
 	home: { id: 'app.navigation.home', defaultMessage: 'Home' },
-	servers: { id: 'app.breadcrumbs.servers', defaultMessage: 'Servers' },
 	skins: { id: 'app.breadcrumbs.skins', defaultMessage: 'Skin selector' },
 	screenshots: { id: 'app.screenshots.heading', defaultMessage: 'Screenshots' },
 	discover: { id: 'app.browse.discover-project-type', defaultMessage: 'Discover {projectType}' },
@@ -59,6 +58,7 @@ type Crumb = {
 /** The id of the instance of this computer a route is in, or installs to with `?i=`. */
 const instanceOf = (route: Page): string | undefined => {
 	switch (route._tag) {
+		case 'InstanceOverview':
 		case 'InstanceContent':
 		case 'InstanceWorlds':
 		case 'InstanceShare':
@@ -216,7 +216,7 @@ export const BreadcrumbsNoDeps = Html.component({
 		instances: {
 			query: LocalInstances,
 			args: ({ props, model }) =>
-				follow(model.trail, props.route).some((page) => instanceOf(page) !== undefined)
+				follow(model.trail, props.route).some((page) => targetId(page) !== undefined)
 					? {}
 					: undefined,
 		},
@@ -294,27 +294,46 @@ export const BreadcrumbsNoDeps = Html.component({
 			const serverId = serverOf(page)
 			if (serverId === undefined) return []
 			const cores = loaded(h.queries.cores) ?? []
-			return [
-				servers,
-				...h.queries.servers.flatMap(({ args, result }) =>
-					(loaded(result) ?? [])
-						.filter((server) => server.serverId === serverId)
-						.map(({ serverId: id, name, icon }) => ({
-							key: `server:${id}`,
-							label: name,
-							href: AppRoute.ServerManageOverview.href({ params: { id } }),
-							visual: {
-								server: {
-									coreId: args.coreId,
-									coreName: cores.find((core) => core.id === args.coreId)?.name ?? '',
-									serverId: id,
-									icon,
-									size: '20px' as const,
+			return h.queries.servers.flatMap(({ args, result }) =>
+				(loaded(result) ?? [])
+					.filter((server) => server.serverId === serverId)
+					.flatMap((server): ReadonlyArray<Crumb> => {
+						const { serverId: id, name, icon } = server
+						const instance = instanceOfServer(server, loaded(h.queries.instances) ?? [])
+						return [
+							...(instance === undefined
+								? []
+								: [
+										{
+											key: `instance:${instance.id}`,
+											label: instance.name,
+											href: AppRoute.InstanceOverview.href({ params: { id: instance.id } }),
+											visual: {
+												instance: {
+													instanceId: instance.id,
+													name: '',
+													iconPath: instance.iconPath,
+												},
+											},
+										},
+									]),
+							{
+								key: `server:${id}`,
+								label: name,
+								href: AppRoute.ServerManageOverview.href({ params: { id } }),
+								visual: {
+									server: {
+										coreId: args.coreId,
+										coreName: cores.find((core) => core.id === args.coreId)?.name ?? '',
+										serverId: id,
+										icon,
+										size: '20px' as const,
+									},
 								},
 							},
-						})),
-				),
-			]
+						]
+					}),
+			)
 		}
 		const root = (key: string, label: string, href: string, icon: Icon): Crumb => ({
 			key,
@@ -322,7 +341,6 @@ export const BreadcrumbsNoDeps = Html.component({
 			href,
 			visual: { icon },
 		})
-		const servers = root('servers', t(messages.servers), AppRoute.Servers.href({}), ServerStackIcon)
 		const discover = (projectType: string) =>
 			projectType === 'server'
 				? t(messages.discoverServers)
@@ -332,8 +350,6 @@ export const BreadcrumbsNoDeps = Html.component({
 			switch (page._tag) {
 				case 'Home':
 					return [root('home', t(messages.home), AppRoute.Home.href({}), PlayIcon)]
-				case 'Servers':
-					return [servers]
 				case 'ServerManageOverview':
 				case 'ServerManagePlay':
 				case 'ServerManageContent':
@@ -395,6 +411,7 @@ export const BreadcrumbsNoDeps = Html.component({
 						),
 					]
 				}
+				case 'InstanceOverview':
 				case 'InstanceContent':
 				case 'InstanceWorlds':
 				case 'InstanceShare':

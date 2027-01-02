@@ -246,6 +246,13 @@ export class AnalyseLog extends Command.Service<AnalyseLog>()('playing/AnalyseLo
 	)
 }
 
+/** A server whose console is shown together with others'. */
+const MixedServer = Schema.Struct({
+	coreId: Schema.String,
+	serverId: Schema.String,
+	name: Schema.String,
+})
+
 /** What the log console reports to its component. */
 const ConsoleReport = UiSchema.TaggedEnum({
 	HasLines: { any: Schema.Boolean, debug: Schema.Boolean, trace: Schema.Boolean },
@@ -276,6 +283,8 @@ export const ShowLog = Mount.makeStream(
 		args: {
 			where: Where,
 			instanceId: Schema.String,
+			/** Shows these servers' consoles as one in place of `instanceId`'s. */
+			mixed: Schema.optional(Schema.Array(MixedServer)),
 			source: LogSource,
 			search: Schema.String,
 			filters: Schema.Array(ConsoleFilterLevel),
@@ -360,37 +369,79 @@ export const ShowLog = Mount.makeStream(
 						),
 						Effect.ignore,
 					)
+				const watchMixed = (servers: ReadonlyArray<typeof MixedServer.Type>) => {
+					const width = Math.max(...servers.map(({ name }) => name.length))
+					// A line without a time of its own, as in a stack trace, stays below the one before it.
+					const clocks = new Map<string, string>()
+					return Stream.mergeAll(
+						servers.map(({ coreId, serverId, name }) => {
+							let seen = -1
+							return Stream.unwrap(
+								Effect.map(cores.client(coreId), (core) => core.WatchConsole({ serverId })),
+							).pipe(
+								Stream.retry(Schedule.spaced('2 seconds')),
+								Stream.filter((line) => line.seq > seen),
+								Stream.map(({ seq, text }) => {
+									seen = seq
+									const clock = /^\[(\d\d:\d\d:\d\d)/.exec(text)?.[1] ?? clocks.get(serverId) ?? ''
+									clocks.set(serverId, clock)
+									const lines = textLines(text).map((line) => ({
+										...line,
+										text: `${name.padEnd(width)}  ${line.text}`,
+									}))
+									return { clock, lines }
+								}),
+							)
+						}),
+						{ concurrency: 'unbounded' },
+					).pipe(
+						// Each Core replays its last lines at once, which this puts in order between servers.
+						Stream.groupedWithin(MAX_LINES, '250 millis'),
+						Stream.runForEach((more) =>
+							Effect.sync(() =>
+								append(
+									more
+										.toSorted((a, b) => (a.clock < b.clock ? -1 : a.clock > b.clock ? 1 : 0))
+										.flatMap(({ lines }) => lines),
+								),
+							),
+						),
+						Effect.ignore,
+					)
+				}
 				const load = (source: LogSource) =>
-					source._tag === 'Live' && args.where._tag === 'Core'
-						? watchCore(args.where.coreId)
-						: source._tag === 'Live'
-							? engine.WatchLiveLog({ instanceId: args.instanceId }).pipe(
-									Stream.tapError((error) => Effect.logWarning('Lost the live log', error)),
-									Stream.retry(Schedule.spaced('2 seconds')),
-									Stream.runForEach((event) =>
-										Effect.sync(() =>
-											event._tag === 'Buffered'
-												? replace(textLines(event.output))
-												: append(liveLines(event)),
+					args.mixed !== undefined
+						? watchMixed(args.mixed)
+						: source._tag === 'Live' && args.where._tag === 'Core'
+							? watchCore(args.where.coreId)
+							: source._tag === 'Live'
+								? engine.WatchLiveLog({ instanceId: args.instanceId }).pipe(
+										Stream.tapError((error) => Effect.logWarning('Lost the live log', error)),
+										Stream.retry(Schedule.spaced('2 seconds')),
+										Stream.runForEach((event) =>
+											Effect.sync(() =>
+												event._tag === 'Buffered'
+													? replace(textLines(event.output))
+													: append(liveLines(event)),
+											),
 										),
-									),
-									Effect.ignore,
-								)
-							: engine
-									.GetInstanceLogOutput({
-										instanceId: args.instanceId,
-										logType: source.logType,
-										filename: source.filename,
-									})
-									.pipe(
-										Effect.match({
-											onSuccess: (output) => replace(textLines(output)),
-											onFailure: (error) => {
-												replace([])
-												report(ConsoleReport.FailedRead({ reason: error.message }))
-											},
-										}),
+										Effect.ignore,
 									)
+								: engine
+										.GetInstanceLogOutput({
+											instanceId: args.instanceId,
+											logType: source.logType,
+											filename: source.filename,
+										})
+										.pipe(
+											Effect.match({
+												onSuccess: (output) => replace(textLines(output)),
+												onFailure: (error) => {
+													replace([])
+													report(ConsoleReport.FailedRead({ reason: error.message }))
+												},
+											}),
+										)
 				const loading = yield* FiberHandle.make()
 				const searching = yield* FiberHandle.make()
 				yield* FiberHandle.run(loading, load(args.source))
@@ -487,6 +538,10 @@ interface ServerConsole {
 	readonly connected: boolean
 }
 
+/** Whether it shows an instance of this computer. */
+const isLocal = ({ server, mixed }: { readonly server?: unknown; readonly mixed?: unknown }) =>
+	server === undefined && mixed === undefined
+
 const isRunning = ({ power, connected }: ServerConsole) => connected && power === 'running'
 
 const whereOf = (server: { readonly coreId: string } | undefined): Where =>
@@ -494,7 +549,8 @@ const whereOf = (server: { readonly coreId: string } | undefined): Where =>
 
 /**
  * The running game's output and the instance's saved logs and crash reports: an instance's Logs
- * tab, and with `server` the console of a server on a Core, which also takes commands.
+ * tab, and with `server` the console of a server on a Core, which also takes commands. With `mixed`
+ * it is the consoles of several servers as one, each line under its server's name.
  */
 export const InstanceLogsNoDeps = Html.component({
 	name: 'InstanceLogs',
@@ -508,6 +564,7 @@ export const InstanceLogsNoDeps = Html.component({
 				connected: Schema.Boolean,
 			}),
 		),
+		mixed: Schema.optional(Schema.Array(MixedServer)),
 	}),
 	model: Model,
 	message: Message,
@@ -515,20 +572,22 @@ export const InstanceLogsNoDeps = Html.component({
 	queries: {
 		processes: {
 			query: Processes,
-			args: ({ props }) => (props.server === undefined ? {} : undefined),
+			args: ({ props }) => (isLocal(props) ? {} : undefined),
 		},
 		logs: {
 			query: InstanceLogFiles,
-			args: ({ props: { instanceId, server }, queries }) =>
-				server !== undefined
-					? { where: whereOf(server), instanceId, running: isRunning(server) }
-					: AsyncResult.isSuccess(queries.processes)
-						? {
-								where: whereOf(server),
-								instanceId,
-								running: isPlaying(queries.processes.value, instanceId),
-							}
-						: undefined,
+			args: ({ props: { instanceId, server, mixed }, queries }) =>
+				mixed !== undefined
+					? undefined
+					: server !== undefined
+						? { where: whereOf(server), instanceId, running: isRunning(server) }
+						: AsyncResult.isSuccess(queries.processes)
+							? {
+									where: whereOf(server),
+									instanceId,
+									running: isPlaying(queries.processes.value, instanceId),
+								}
+							: undefined,
 		},
 	},
 }).make({
@@ -564,7 +623,7 @@ export const InstanceLogsNoDeps = Html.component({
 					? Stream.empty
 					: Stream.make(running ? Message.StartedRunning() : Message.StoppedRunning()),
 		),
-		props.server === undefined &&
+		isLocal(props) &&
 			Subscription.make('network', null, () =>
 				offlineChanges((offline) => Message.ChangedOffline({ offline })),
 			),
@@ -587,7 +646,7 @@ export const InstanceLogsNoDeps = Html.component({
 			}),
 		// A Core keeps the log it shows, so its console is only emptied here.
 		ClickedClear: ($) =>
-			$.props.server === undefined
+			isLocal($.props)
 				? $.run(ClearLiveLog.make({ instanceId: $.props.instanceId }))
 				: $.evolve({ clears: $.model.clears + 1 }),
 		ClickedScroll: ($) => $.evolve({ scrolls: $.model.scrolls + 1 }),
@@ -684,7 +743,7 @@ export const InstanceLogsNoDeps = Html.component({
 	},
 	view: (h, model) => {
 		const intl = h.reads.intl
-		const { server, instanceId } = h.props
+		const { server, mixed, instanceId } = h.props
 		const { processes } = h.queries
 		const running =
 			server !== undefined
@@ -701,9 +760,11 @@ export const InstanceLogsNoDeps = Html.component({
 		// A server that crashed, or a game that ended, leaves output to read.
 		const idle =
 			live &&
-			(server !== undefined
-				? isOff(server.power) && (server.power !== 'crashed' || !model.hasLines)
-				: AsyncResult.isSuccess(processes) && !running && !model.hasLines)
+			(mixed !== undefined
+				? !model.hasLines
+				: server !== undefined
+					? isOff(server.power) && (server.power !== 'crashed' || !model.hasLines)
+					: AsyncResult.isSuccess(processes) && !running && !model.hasLines)
 		// The search and filters cannot be cleared while greyed, so they hide nothing then.
 		const { search, filters } = idle ? UNFILTERED : model
 		const greyed = idle && 'opacity-50'
@@ -857,17 +918,14 @@ export const InstanceLogsNoDeps = Html.component({
 						h.div
 							.class(
 								'relative mb-2 mt-1 flex-1 overflow-hidden',
-								model.fullscreen
-									? 'min-h-0'
-									: server === undefined
-										? 'min-h-[550px]'
-										: 'min-h-[28rem]',
+								model.fullscreen ? 'min-h-0' : isLocal(h.props) ? 'min-h-[550px]' : 'min-h-[28rem]',
 							)
 							.children(
 								h.div.class('absolute inset-0').onMount(
 									ShowLog({
 										where: whereOf(server),
 										instanceId,
+										...(mixed === undefined ? {} : { mixed }),
 										source: model.source,
 										search,
 										filters,

@@ -306,10 +306,19 @@ const actorOf = (entry: ActionEntry, users: Readonly<Record<string, ActivityUser
 	}
 }
 
-/** What people did on a server, as Modrinth's activity log: by time, narrowed by when, who and what. */
+/**
+ * What people did on a server, as Modrinth's activity log: by time, narrowed by when, who and what.
+ * With more than one server each entry names its own.
+ */
 export const Activity = Html.component({
 	name: 'Activity',
-	props: Schema.Struct({ coreId: Schema.String, serverId: Schema.String }),
+	props: Schema.Struct({
+		servers: Schema.Array(
+			Schema.Struct({ coreId: Schema.String, serverId: Schema.String, name: Schema.String }),
+		),
+		/** A table at any width, as beside the console, instead of cards in a narrow place. */
+		alwaysTable: Schema.optional(Schema.Boolean),
+	}),
 	model: Model,
 	message: Message,
 	reads: { intl: I18n },
@@ -317,8 +326,7 @@ export const Activity = Html.component({
 		activity: {
 			query: ServerActivity,
 			args: ({ props, model }) => ({
-				coreId: props.coreId,
-				serverId: props.serverId,
+				servers: props.servers.map(({ coreId, serverId }) => ({ coreId, serverId })),
 				actions: model.actions.length === 0 ? null : model.actions,
 				users: model.users.length === 0 ? null : model.users,
 				from: model.from,
@@ -342,8 +350,8 @@ export const Activity = Html.component({
 						: undefined,
 		},
 		backups: {
-			query: ServerBackups,
-			args: ({ props }) => ({ coreId: props.coreId, serverId: props.serverId }),
+			queryMany: ServerBackups,
+			args: ({ props }) => props.servers.map(({ coreId, serverId }) => ({ coreId, serverId })),
 		},
 	},
 })
@@ -393,7 +401,8 @@ export const Activity = Html.component({
 			},
 		},
 		view: (h, model) => {
-			const { serverId } = h.props
+			const { servers, alwaysTable = false } = h.props
+			const serverNames = new Map(servers.map(({ serverId, name }) => [serverId, name]))
 			const intl = h.reads.intl
 			const t = intl.formatMessage
 			const ago = useRelativeTime(intl)
@@ -409,9 +418,11 @@ export const Activity = Html.component({
 				(loaded?.pages ?? []).flatMap((page) => Object.entries(page.users)),
 			)
 			const backups = new Map(
-				AsyncResult.isSuccess(h.queries.backups)
-					? h.queries.backups.value.backups.map((backup) => [backup.id, backup.name] as const)
-					: [],
+				h.queries.backups.flatMap(({ result }) =>
+					AsyncResult.isSuccess(result)
+						? result.value.backups.map((backup) => [backup.id, backup.name] as const)
+						: [],
+				),
 			)
 			const entries = inOrder(loaded?.items ?? [], model.order)
 			const more = loaded?.more._tag
@@ -465,7 +476,16 @@ export const Activity = Html.component({
 				})
 			}
 			const event = (entry: ActionEntry, key: string) =>
-				activityEvent(h, { key, action: entry.action, serverId, backups, intl })
+				activityEvent(h, {
+					key,
+					action: entry.action,
+					serverId: entry.serverId ?? '',
+					backups,
+					intl,
+					...(servers.length > 1 && entry.serverId !== null
+						? { server: serverNames.get(entry.serverId) }
+						: {}),
+				})
 			const time = (entry: ActionEntry, key: string) => {
 				const at = DateTime.toEpochMillis(entry.at)
 				return Tooltip(h, {
@@ -478,22 +498,22 @@ export const Activity = Html.component({
 			}
 
 			const table = () =>
-				h.div.class('audit-log-table hidden @[800px]:block').children(
-					Table<typeof Message.Type, 'user' | 'event' | 'time', { id: number; entry: ActionEntry }>(
+				h.div.class('audit-log-table', !alwaysTable && 'hidden @[800px]:block').children(
+					Table<typeof Message.Type, 'user' | 'event' | 'time', { id: string; entry: ActionEntry }>(
 						h,
 						{
 							columns: [
 								{ key: 'user', label: t(messages.user), width: '26%' },
-								{ key: 'event', label: t(messages.actions), width: '58%' },
+								{ key: 'event', label: t(messages.actions), width: alwaysTable ? '50%' : '58%' },
 								{
 									key: 'time',
 									label: t(messages.time),
 									align: 'right',
 									enableSorting: true,
-									width: '16%',
+									width: alwaysTable ? '24%' : '16%',
 								},
 							],
-							data: entries.map((entry) => ({ id: entry.id, entry })),
+							data: entries.map((entry) => ({ id: `${entry.serverId}-${entry.id}`, entry })),
 							sortColumn: 'time',
 							sortDirection: model.order,
 							onSort: (_, order) => Message.Sorted({ order }),
@@ -510,17 +530,17 @@ export const Activity = Html.component({
 				h.div.class('flex flex-col gap-3 @[800px]:hidden').children(
 					entries.map((entry) =>
 						h.div
-							.key(String(entry.id))
+							.key(`${entry.serverId}-${entry.id}`)
 							.class('card-surface flex min-w-0 flex-col items-start gap-3 bg-surface-2 p-4')
 							.children(
-								user(entry, `card-${entry.id}`, '24px'),
+								user(entry, `card-${entry.serverId}-${entry.id}`, '24px'),
 								h.div
 									.class('flex min-w-0 max-w-full flex-col gap-1')
 									.children(
 										h.span
 											.class('text-sm font-semibold text-secondary')
 											.children(t(messages.actions)),
-										event(entry, `card-${entry.id}`),
+										event(entry, `card-${entry.serverId}-${entry.id}`),
 									),
 								h.div
 									.class('grid w-full grid-cols-2 gap-3')
@@ -531,7 +551,7 @@ export const Activity = Html.component({
 												h.span
 													.class('text-sm font-semibold text-secondary')
 													.children(t(messages.time)),
-												time(entry, `card-${entry.id}`),
+												time(entry, `card-${entry.serverId}-${entry.id}`),
 											),
 									),
 							),
@@ -601,7 +621,7 @@ export const Activity = Html.component({
 						.class('relative')
 						.attr('aria-busy', loadingFilter ? 'true' : 'false')
 						.children(
-							entries.length === 0 ? empty() : [table(), cards()],
+							entries.length === 0 ? empty() : [table(), !alwaysTable && cards()],
 							h.div
 								.key('loading')
 								.attr('aria-hidden', 'true')

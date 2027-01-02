@@ -172,7 +172,10 @@ export const serverFacts = <M>(
 	]
 }
 
-/** A server's icon, name and what it runs, with its power buttons and settings. */
+/**
+ * A server's icon, name and what it runs, with its power buttons and settings. `onlyActions` leaves
+ * just the buttons, for a server shown inside its instance's page.
+ */
 export const ServerHeader = Html.component({
 	name: 'ServerHeader',
 	props: Schema.Struct({
@@ -184,6 +187,7 @@ export const ServerHeader = Html.component({
 		live: Schema.Boolean,
 		/** Why power can't change now, such as while a backup is made. */
 		busy: Schema.NullOr(Schema.String),
+		onlyActions: Schema.optional(Schema.Boolean),
 	}),
 	model: Schema.Struct({
 		/** What was asked of the server and not answered yet. */
@@ -238,14 +242,15 @@ export const ServerHeader = Html.component({
 		},
 		view: (h, model) => {
 			const t = h.reads.intl.formatMessage
-			const { coreId, coreName, server, live, busy } = h.props
+			const { coreId, coreName, server, live, busy, onlyActions = false } = h.props
+			const size = onlyActions ? 'lg' : 'xl'
 			const { power } = server
 			const project = AsyncResult.isSuccess(h.queries.project) ? h.queries.project.value : null
 			const unavailable = !live || busy !== null
 			const blocked = unavailable || model.pending !== null
 			const starting = power === 'starting'
 			const why = starting ? t(messages.isStarting) : busy
-			const red = { type: 'colored', color: 'red', size: 'xl' } as const
+			const red = { type: 'colored', color: 'red', size } as const
 
 			const stop = (stopping: boolean) =>
 				SplitButton(h, {
@@ -273,7 +278,7 @@ export const ServerHeader = Html.component({
 					],
 				})
 			const waiting = (label: string) =>
-				Button(h, { type: 'colored', color: 'brand', size: 'xl', disabled: true })
+				Button(h, { type: 'colored', color: 'brand', size, disabled: true })
 					.class('shrink-0')
 					.children(LoaderCircleIcon(h).class('size-5').attr('aria-hidden', 'true'), label)
 
@@ -290,7 +295,7 @@ export const ServerHeader = Html.component({
 										trigger: Button(h, {
 											type: 'colored',
 											color: 'orange',
-											size: 'xl',
+											size,
 											disabled: blocked || starting,
 										})
 											.on('click', Message.ClickedPower({ action: 'restart' }))
@@ -307,7 +312,7 @@ export const ServerHeader = Html.component({
 											trigger: Button(h, {
 												type: 'colored',
 												color: 'brand',
-												size: 'xl',
+												size,
 												disabled: blocked || server.needsSetup,
 											})
 												.on('click', Message.ClickedPower({ action: 'start' }))
@@ -316,6 +321,29 @@ export const ServerHeader = Html.component({
 									]
 
 			const settings = t(messages.settings)
+			const actions = PageHeaderActions(h).children(
+				...powerButtons,
+				Tooltip(h, {
+					key: 'settings',
+					text: settings,
+					trigger: IconButton(h, { label: settings, size })
+						.on('click', Message.ClickedSettings())
+						.children(SettingsIcon(h)),
+				}),
+				model.pushing !== null &&
+					PublishModal(h, {
+						key: 'push',
+						props: {
+							instanceId: server.serverId,
+							serverCoreId: null,
+							server: { coreId, running: isUp(power), before: model.pushing },
+						},
+						onEmit: {
+							Closed: ({ pushed }) => Message.ClosedPush({ pushed: pushed !== null }),
+						},
+					}),
+			)
+			if (onlyActions) return actions
 			return PageHeader(h, {
 				title: server.name,
 				rowClass: 'md:items-center',
@@ -350,30 +378,7 @@ export const ServerHeader = Html.component({
 								}),
 							),
 				],
-				actions: [
-					PageHeaderActions(h).children(
-						...powerButtons,
-						Tooltip(h, {
-							key: 'settings',
-							text: settings,
-							trigger: IconButton(h, { label: settings, size: 'xl' })
-								.on('click', Message.ClickedSettings())
-								.children(SettingsIcon(h)),
-						}),
-						model.pushing !== null &&
-							PublishModal(h, {
-								key: 'push',
-								props: {
-									instanceId: server.serverId,
-									serverCoreId: null,
-									server: { coreId, running: isUp(power), before: model.pushing },
-								},
-								onEmit: {
-									Closed: ({ pushed }) => Message.ClosedPush({ pushed: pushed !== null }),
-								},
-							}),
-					),
-				],
+				actions: [actions],
 			})
 		},
 	})

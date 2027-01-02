@@ -55,6 +55,7 @@ import { Html, HtmlSubscription } from 'effect/ui/html'
 
 import { SettingsTab } from '../../settings/message.ts'
 import { InstallShare, JoinShare } from '../../sharing/components/JoinShare.ts'
+import { instanceHref } from '../../sharing/linked-servers.ts'
 import { shareFailedNotification } from '../../sharing/share-errors.ts'
 import { offlineChanges } from '../../shell/offline.ts'
 import {
@@ -194,17 +195,15 @@ const entriesOf = (queries: Loaded): ReadonlyArray<ListedInstance> =>
 		? visibleEntries(
 				instanceList({
 					local: queries.instances.value,
-					servers: serversOnCores(coresOf(queries.cores), queries.servers),
 					shares: heldOr(queries.shares, []),
 				}),
 				new Set(heldOr(queries.hidden, [])),
 			)
 		: []
 
-/** Whether this computer, the backend and every Core answered, so what is missing is missing. */
-const isSettled = ({ instances, shares, cores, servers }: Loaded) =>
-	AsyncResult.isSuccess(instances) &&
-	[shares, cores, ...servers.map(({ result }) => result)].every(({ _tag }) => _tag !== 'Initial')
+/** Whether this computer and the backend answered, so what is missing is missing. */
+const isSettled = ({ instances, shares }: Loaded) =>
+	AsyncResult.isSuccess(instances) && !AsyncResult.isInitial(shares)
 
 /** Whether the welcome screen shows: nothing is here yet, and nothing ever was. */
 const welcomes = (queries: Loaded & { readonly onboarding: Result<Onboarding> }) =>
@@ -379,8 +378,7 @@ const atRest = {
 
 /**
  * Every instance of the account as cards, searched, sorted and grouped, in two tabs: this
- * computer's and the Cores' servers, and the shares to install. A card opens its instance or
- * server, or installs its share.
+ * computer's, and the shares to install. A card opens its instance, or installs its share.
  */
 export const LibraryNoDeps = Html.component({
 	name: 'Library',
@@ -1018,6 +1016,7 @@ export const LibraryNoDeps = Html.component({
 			submenu: model.submenu,
 			signedIn: heldOr(queries.cores, undefined) !== null,
 			repairing: h.isRunning(RepairInstance),
+			hrefOf: (instance: Instance) => instanceHref(instance, queries.cores, queries.servers),
 			memberships: userGroups.memberships,
 			people: [
 				...(heldOr(queries.friends, null)?.friends ?? []),

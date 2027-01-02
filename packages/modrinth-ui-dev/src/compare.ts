@@ -28,8 +28,8 @@ const SIZES = [
 /** How many screens to photograph at once. Three starve a computer with 16 GB. */
 const LANES = 2
 
-/** What `fixtures/modrinth.ts` and Modrinth's side both have. */
-const NAMES = ['Cozy survival', 'Plain vanilla', 'Fabulously Optimized', 'Running server']
+/** The instances `fixtures/modrinth.ts` and Modrinth's side both have. */
+const NAMES = ['Cozy survival', 'Plain vanilla', 'Fabulously Optimized']
 
 const { values, positionals } = NodeUtil.parseArgs({
 	allowPositionals: true,
@@ -127,20 +127,15 @@ async function namedIds(page: Page, of: Side) {
 			['Running server', 'running'],
 		])
 	const ids = new Map<string, string>()
-	const read = async (links: string) => {
-		for (const link of await page.locator(links).all()) {
-			const id = (await link.getAttribute('href'))
-				?.split(/[/?]/)
-				.at(links.includes('manage') ? 3 : 2)
-			const text = `${await link.getAttribute('aria-label')} ${await link.textContent()}`
-			const name = NAMES.find((each) => text.includes(each))
-			if (id !== undefined && name !== undefined) ids.set(name, id)
-		}
+	for (const link of await page.locator('a[href^="/instance/"]').all()) {
+		const id = (await link.getAttribute('href'))?.split(/[/?]/).at(2)
+		const text = `${await link.getAttribute('aria-label')} ${await link.textContent()}`
+		const name = NAMES.find((each) => text.includes(each))
+		if (id !== undefined && name !== undefined) ids.set(name, id)
 	}
-	await read('a[href^="/instance/"]')
-	await page.goto(`${app.origin}/hosting/manage`)
-	await page.locator('.app-viewport').getByText('Running server').first().waitFor()
-	await read('a[href^="/hosting/manage/"]')
+	// It belongs to no instance, so nothing in the App links to it. Its folder is named by its id.
+	const [server] = NodeFS.readdirSync(NodePath.join(worktree, '.data/cores/1/servers'))
+	if (server !== undefined) ids.set('Running server', server)
 	return ids
 }
 

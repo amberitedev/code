@@ -37,6 +37,7 @@ const frame = (
 					.shared(InstanceSettings, { open: false, section: 'general', run: 0 })
 					.loaded('processes', [])
 					.loaded('launching', [])
+					.keepPending('cores')
 					.loaded('accounts', { signedIn: { userId: 'me', token: 'token' }, saved: ['me'] }),
 			),
 	)
@@ -100,7 +101,7 @@ it.effect('the App settings choose the optional tabs', () =>
 			.toExist()
 			.expect(link('Screenshots'))
 			.toExist()
-			.expect(link('Quickplay'))
+			.expect(link('Worlds'))
 			.toBeAbsent()
 			.loaded('settings', {
 				...clientSettings,
@@ -111,19 +112,18 @@ it.effect('the App settings choose the optional tabs', () =>
 			.toBeAbsent()
 			.expect(link('Screenshots'))
 			.toBeAbsent()
-			.expect(link('Quickplay'))
+			.expect(link('Worlds'))
 			.toExist(),
 	),
 )
 
-it.effect('leaves the Share tab once the instance is locked', () =>
+it.effect('leaves the Players tab once the instance is locked', () =>
 	frame('share', (scene) => {
 		const leaving = (subscriptions: ReadonlyArray<string>) =>
 			subscriptions.some((key) => key.includes('lost-tab'))
 		scene
 			.keepPending('settings')
 			.loaded('instances', [sharedAs('owner')])
-			.keepPending('cores')
 			.expectMount(TrackRows({}))
 			.check(({ subscriptions }) => expect(leaving(subscriptions())).toBe(false))
 			.loaded('instances', [sharedAs('owner', { quarantined: true })])
@@ -161,7 +161,6 @@ it.effect('a member plays an update the owner pushed once it is in, and not with
 		scene
 			.keepPending('settings')
 			.loaded('instances', [sharedAs('member')])
-			.keepPending('cores')
 			.expectMount(TrackRows({}))
 			.click(play)
 			.expectExact(CheckShare.make({ instanceId: 'Survival' }))
