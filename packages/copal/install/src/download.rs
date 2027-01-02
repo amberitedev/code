@@ -49,6 +49,9 @@ pub enum DownloadError {
     /// Nothing answered, the connection broke, or the answer was an error.
     #[error("could not download {url}")]
     NoAnswer { url: String, source: BoxError },
+    /// The host answered that it has no such file.
+    #[error("there is nothing at {url}")]
+    NotFound { url: String },
     #[error(
         "{url} is not the file it should be: its hash is {found}, not {expected}"
     )]
@@ -105,28 +108,38 @@ pub async fn download(
     place(file, path, existing).await
 }
 
+/// The most that is downloaded of a file to read, which nobody publishes a hash or a size of.
+pub(crate) const MAX_BYTES: u64 = 64 * 1024 * 1024;
+
 /// Reads the JSON at `url`, whose hash nobody publishes. It is in `folder` until it is read.
-pub(crate) async fn json<T: DeserializeOwned>(
+pub async fn json<T: DeserializeOwned>(
     downloads: &impl Downloads,
     url: String,
     folder: &Path,
 ) -> Result<T, InstallError> {
+    let bytes = bytes(downloads, url.clone(), folder).await?;
+    serde_json::from_slice(&bytes)
+        .map_err(|source| InstallError::Answer { url, source })
+}
+
+/// Reads the file at `url` as [`json`] does.
+pub(crate) async fn bytes(
+    downloads: &impl Downloads,
+    url: String,
+    folder: &Path,
+) -> Result<Vec<u8>, DownloadError> {
     let source = Source {
         url,
         hash: Hash::NotPublished,
-        max_bytes: Some(32 * 1024 * 1024),
+        max_bytes: Some(MAX_BYTES),
     };
     tokio::fs::create_dir_all(folder)
         .await
         .map_err(|error| DownloadError::disk(folder, error))?;
     let file = downloads.fetch(&source, folder, &|_| ()).await?;
-    let bytes = tokio::fs::read(&file)
+    tokio::fs::read(&file)
         .await
-        .map_err(|error| DownloadError::disk(&file, error))?;
-    serde_json::from_slice(&bytes).map_err(|error| InstallError::Answer {
-        url: source.url,
-        source: error,
-    })
+        .map_err(|error| DownloadError::disk(&file, error))
 }
 
 /// Writes `bytes` to `to` in place of what is there, as whole as [`download`] does.

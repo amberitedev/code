@@ -606,9 +606,9 @@ fn record_error_code(error: &RecordError) -> &'static str {
 
 fn install_error_code(error: &InstallError) -> &'static str {
     match error {
-        InstallError::Download(DownloadError::NoAnswer { .. }) => {
-            "network_error"
-        }
+        InstallError::Download(
+            DownloadError::NoAnswer { .. } | DownloadError::NotFound { .. },
+        ) => "network_error",
         InstallError::Download(DownloadError::WrongHash { .. }) => "hash_error",
         InstallError::Download(
             DownloadError::DiskFull(_) | DownloadError::Disk { .. },

@@ -121,6 +121,14 @@ fn download_error(
         let io = std::io::Error::new(io.kind(), format!("{error:#}"));
         return DownloadError::disk(folder, io);
     }
+    let status = error
+        .chain()
+        .find_map(|cause| cause.downcast_ref::<reqwest::Error>()?.status());
+    if status == Some(reqwest::StatusCode::NOT_FOUND) {
+        return DownloadError::NotFound {
+            url: source.url.clone(),
+        };
+    }
     DownloadError::NoAnswer {
         url: source.url.clone(),
         source: error.into(),
@@ -206,7 +214,7 @@ mod tests {
         ));
         assert!(matches!(
             get("gone", sha256, None).await,
-            Err(DownloadError::NoAnswer { .. })
+            Err(DownloadError::NotFound { .. })
         ));
         assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 0);
     }

@@ -24,7 +24,6 @@ on:
       - '!apps/server-meta/**'
       - apps/server-meta/Cargo.toml
       - '!docs/**'
-      - '!meta/**'
       - '!packages/client-runtime/**'
       - '!packages/fixtures/**'
       - '!packages/modrinth-ui-dev/**'

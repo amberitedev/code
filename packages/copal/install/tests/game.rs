@@ -18,7 +18,9 @@ use copal_install::folders::Folders;
 use copal_install::game::Install;
 use copal_install::loaders::PickedLoader;
 use copal_install::meta::minecraft::Version;
-use copal_install::version::{ResolvedVersion, VersionInfo};
+use copal_install::version::{
+    ResolvedVersion, ServerProfileSource, VersionInfo,
+};
 use copal_install::{Side, paper, server};
 use serde_json::json;
 use tempfile::TempPath;
@@ -39,6 +41,8 @@ const GUESS: &str = "https://maven.test/org/guess/1/guess-1.jar";
 #[derive(Default)]
 struct Files {
     files: HashMap<&'static str, Vec<u8>>,
+    /// A URL that gives no answer.
+    down: Option<&'static str>,
     asked: Mutex<Vec<(String, Hash)>>,
 }
 
@@ -67,10 +71,15 @@ impl Downloads for Files {
             .lock()
             .unwrap()
             .push((source.url.clone(), source.hash));
-        let Some(bytes) = self.files.get(source.url.as_str()) else {
+        if self.down == Some(source.url.as_str()) {
             return Err(DownloadError::NoAnswer {
                 url: source.url.clone(),
-                source: "nothing is there".into(),
+                source: "nobody is there".into(),
+            });
+        }
+        let Some(bytes) = self.files.get(source.url.as_str()) else {
+            return Err(DownloadError::NotFound {
+                url: source.url.clone(),
             });
         };
         let mut file = tempfile::NamedTempFile::new_in(folder).unwrap();
@@ -84,12 +93,18 @@ impl Downloads for Files {
     }
 }
 
-fn natives() -> Vec<u8> {
+fn jar(files: &[(&str, &str)]) -> Vec<u8> {
     let mut jar = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
-    jar.start_file("native.txt", zip::write::SimpleFileOptions::default())
-        .unwrap();
-    jar.write_all(b"native").unwrap();
+    for (name, text) in files {
+        jar.start_file(*name, zip::write::SimpleFileOptions::default())
+            .unwrap();
+        jar.write_all(text.as_bytes()).unwrap();
+    }
     jar.finish().unwrap().into_inner()
+}
+
+fn natives() -> Vec<u8> {
+    jar(&[("native.txt", "native")])
 }
 
 fn files() -> Files {
@@ -106,7 +121,7 @@ fn files() -> Files {
             (NATIVES, natives()),
             (ASSET, b"asset".to_vec()),
         ]),
-        asked: Mutex::default(),
+        ..Files::default()
     }
 }
 
@@ -275,7 +290,7 @@ async fn a_failed_download_fails_the_install() {
 
     assert!(matches!(
         error,
-        InstallError::Download(DownloadError::NoAnswer { url, .. }) if url == CLIENT
+        InstallError::Download(DownloadError::NotFound { url }) if url == CLIENT
     ));
     assert!(!folders.client_jar("1.0").exists());
 }
@@ -383,7 +398,7 @@ async fn a_server_needs_the_libraries_it_names_whatever_mojangs_rules_say() {
         .unwrap_err();
     assert!(matches!(
         error,
-        InstallError::Download(DownloadError::NoAnswer { url, .. }) if url == GUESS
+        InstallError::Download(DownloadError::NotFound { url }) if url == GUESS
     ));
 }
 
@@ -403,7 +418,7 @@ fn paper_files() -> Files {
             (PAPER_BUILDS, builds.to_string().into_bytes()),
             (PAPER, b"paper".to_vec()),
         ]),
-        asked: Mutex::default(),
+        ..Files::default()
     }
 }
 
@@ -489,7 +504,7 @@ fn version_files() -> Files {
     ];
     Files {
         files: HashMap::from(files),
-        asked: Mutex::default(),
+        ..Files::default()
     }
 }
 
@@ -521,7 +536,7 @@ async fn version_info_is_downloaded_once_for_each_side() {
         game: &game,
         loader: Some(&forge),
         side,
-        server_profiles: "https://servers.test/",
+        server_profiles: ServerProfileSource::MetaUrl("https://servers.test/"),
     };
 
     let client = info(Side::Client);
@@ -564,7 +579,7 @@ async fn a_loader_that_is_no_longer_listed_starts_from_what_is_installed() {
         game: &game,
         loader: Some(loader),
         side: Side::Client,
-        server_profiles: "",
+        server_profiles: ServerProfileSource::DirectInstaller,
     };
     let gone = PickedLoader {
         url: None,
@@ -582,36 +597,139 @@ async fn a_loader_that_is_no_longer_listed_starts_from_what_is_installed() {
     assert!(files.asked().is_empty());
 }
 
-/// A folder of server profiles, such as `meta/` while someone works on them.
+const FORGE_BUILDS: &str = "https://files.minecraftforge.net/net/minecraftforge/forge/maven-metadata.json";
+const INSTALLER: &str = "https://maven.minecraftforge.net/net/minecraftforge/forge/1.0-9/forge-1.0-9-installer.jar";
+const NETTY: &str =
+    "https://libraries.minecraft.net/io/netty/netty/4/netty-4.jar";
+
+/// What can be downloaded of Forge 9 decides where its server profile comes from.
 #[tokio::test]
-async fn server_profiles_can_be_in_a_folder() {
-    let folder = tempfile::tempdir().unwrap();
-    let folders = Folders::new(folder.path().join("app"));
+async fn a_server_profile_comes_from_the_link_or_the_installer() {
+    const LINK: &str = "https://servers.test/";
     let game = game_version();
-    let files = version_files();
-    let profiles = format!("{}/", folder.path().display());
-    let path = folder.path().join("forge/v0/versions/9.json");
     let forge = PickedLoader {
         id: "9".to_owned(),
         url: Some(FORGE.parse().unwrap()),
     };
-    let info = VersionInfo {
-        folders: &folders,
-        game: &game,
-        loader: Some(&forge),
-        side: Side::Server,
-        server_profiles: &profiles,
+    let published = json!({
+        "arguments": ["published"],
+        "libraries": [],
+        "processors": [],
+    });
+    // Both files name the same libraries, one of which launcher-meta does not list.
+    let arguments = |separator| {
+        format!(
+            "-p libraries/org/forge/9/forge-9.jar{separator}libraries/io/netty/netty/4/netty-4.jar Main"
+        )
     };
+    let installer = jar(&[
+        ("data/unix_args.txt", &arguments(":")),
+        ("data/win_args.txt", &arguments(";")),
+    ]);
+    let read = [
+        "-p",
+        "${library_directory}/org/forge/9/forge-9.jar${classpath_separator}${library_directory}/io/netty/netty/4/netty-4.jar",
+        "Main",
+    ];
 
-    let error = info.load(&files, Existing::Keep).await.unwrap_err();
-    assert!(matches!(
-        error,
-        InstallError::ServerProfile { loader, .. } if loader == "9"
-    ));
-    assert!(!info.path().exists());
+    #[derive(Clone, Copy, Debug)]
+    enum Link {
+        Has,
+        Lacks,
+        Down,
+        Broken,
+    }
+    use ServerProfileSource::{DirectInstaller, MetaUrl, MetaWithFallback};
+    for (source, link, arguments, asked) in [
+        (
+            MetaUrl(LINK),
+            Link::Has,
+            Some(&["published"][..]),
+            &[FORGE_SERVER][..],
+        ),
+        (MetaUrl(LINK), Link::Lacks, None, &[FORGE_SERVER]),
+        (
+            DirectInstaller,
+            Link::Has,
+            Some(&read),
+            &[FORGE_BUILDS, NETTY, INSTALLER],
+        ),
+        (
+            MetaWithFallback(LINK),
+            Link::Has,
+            Some(&["published"]),
+            &[FORGE_SERVER],
+        ),
+        (
+            MetaWithFallback(LINK),
+            Link::Lacks,
+            Some(&read),
+            &[FORGE_BUILDS, NETTY, INSTALLER, FORGE_SERVER],
+        ),
+        (
+            MetaWithFallback(LINK),
+            Link::Down,
+            Some(&read),
+            &[FORGE_BUILDS, NETTY, INSTALLER, FORGE_SERVER],
+        ),
+        (MetaWithFallback(LINK), Link::Broken, None, &[FORGE_SERVER]),
+    ] {
+        let case = format!("{source:?} {link:?}");
+        let folder = tempfile::tempdir().unwrap();
+        let folders = Folders::new(folder.path());
+        let mut files = version_files();
+        files.files.extend([
+            (FORGE_BUILDS, br#"{"1.0": ["1.0-9"]}"#.to_vec()),
+            (INSTALLER, installer.clone()),
+            (NETTY, b"netty".to_vec()),
+        ]);
+        match link {
+            Link::Has => {
+                let published = published.to_string().into_bytes();
+                files.files.insert(FORGE_SERVER, published);
+            }
+            Link::Lacks => {
+                files.files.remove(FORGE_SERVER);
+            }
+            Link::Down => files.down = Some(FORGE_SERVER),
+            Link::Broken => {
+                files.files.insert(FORGE_SERVER, b"<html>".to_vec());
+            }
+        }
+        let info = VersionInfo {
+            folders: &folders,
+            game: &game,
+            loader: Some(&forge),
+            side: Side::Server,
+            server_profiles: source,
+        };
 
-    fs::create_dir_all(path.parent().unwrap()).unwrap();
-    fs::write(path, &files.files[FORGE_SERVER]).unwrap();
-    let loaded = info.load(&files, Existing::Keep).await.unwrap();
-    assert_eq!(loaded.server_arguments.unwrap(), ["-p", "forge.jar"]);
+        let loaded = info.load(&files, Existing::Keep).await;
+
+        let mut urls = files.asked();
+        urls.retain(|url| url != GAME && url != FORGE);
+        assert_eq!(urls, asked, "{case}");
+        let Some(arguments) = arguments else {
+            assert!(
+                matches!(
+                    loaded,
+                    Err(InstallError::ServerProfile { loader, .. }) if loader == "9"
+                ),
+                "{case}"
+            );
+            assert!(!info.path().exists(), "{case}");
+            continue;
+        };
+        let loaded = loaded.unwrap();
+        assert_eq!(
+            loaded.server_arguments.as_deref().unwrap(),
+            arguments,
+            "{case}"
+        );
+        let netty = loaded
+            .libraries
+            .iter()
+            .any(|library| library.name == "io.netty:netty:4");
+        assert_eq!(netty, arguments == read, "{case}");
+    }
 }

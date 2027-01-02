@@ -100,6 +100,7 @@ The App and a Core do the same things to an instance with one engine and one pro
 - `packages/sync` - Rust. Keeps a player's game settings, packs, server list and hotbars the same in every instance.
 - `apps/desktop` - Rust and Tauri. Desktop-only features, in `apps/desktop/src/<domain>`.
 - `apps/core` - Rust. The Core, package `amberite-core`, with its CLI `core-cli`.
+- `apps/server-meta` - Rust. Writes how each Forge and NeoForge server starts, as `copal-install` reads it from the installer. [amberitedev/meta](https://github.com/amberitedev/meta) runs it every 6 hours and publishes the files, which a Core reads.
 - `apps/backend` - TypeScript on Cloudflare Workers. Accounts, friends and share details.
 - `packages/contracts` - TypeScript. Effect schemas and RPC groups for every program. No logic.
 - `packages/shared` - Rust and TypeScript. Rules and constants more than one program needs, and small helpers. Each TypeScript file is its own import path, such as `@amberite/shared/markdown`, so one helper never loads another's dependencies.
