@@ -92,6 +92,7 @@ async fn core_with_backend(backend: Option<&str>) -> Core {
         paths.clone(),
         db.clone(),
         Arc::clone(&engine),
+        crate::servers::CORE_PORT,
         Some(std::net::Ipv4Addr::LOCALHOST.into()),
     )
     .await

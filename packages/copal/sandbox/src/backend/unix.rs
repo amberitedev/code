@@ -17,7 +17,7 @@ use futures::FutureExt;
 
 use crate::{
     SandboxExitStatus, SandboxStdio,
-    backend::{Pipes, SandboxChildOp},
+    backend::{Pipes, SandboxChildOp, on_a_thread_of_its_own},
     util::{RawStringVec, SandboxArg},
 };
 
@@ -617,7 +617,7 @@ mod macos_posix_spawn {
 pub struct UnixChild {
     pid: libc::pid_t,
     exit_status: Option<SandboxExitStatus>,
-    wait_task: Option<tokio::task::JoinHandle<Result<libc::c_int>>>,
+    wait_task: Option<tokio::sync::oneshot::Receiver<Result<libc::c_int>>>,
 }
 
 #[async_trait]
@@ -668,7 +668,7 @@ impl SandboxChildOp for UnixChild {
 
         let wait_for_pid = self.pid;
         let task = self.wait_task.get_or_insert_with(|| {
-            tokio::task::spawn_blocking(move || {
+            on_a_thread_of_its_own(move || {
                 let mut status = 0 as libc::c_int;
                 cvt_r(|| unsafe {
                     libc::waitpid(wait_for_pid, &raw mut status, 0)
