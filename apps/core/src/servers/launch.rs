@@ -343,7 +343,7 @@ mod tests {
             set_address(dir.path(), 25570, None).unwrap();
             assert_eq!(
                 std::fs::read_to_string(&path).unwrap(),
-                if cfg!(windows) { &local } else { &owners }
+                if cfg!(windows) { local.clone() } else { owners }
             );
         }
     }
