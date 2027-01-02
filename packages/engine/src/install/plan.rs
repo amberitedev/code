@@ -23,6 +23,8 @@ pub(crate) struct Wanted {
     /// They are the pack of a share: the share's own file stays over one of them, and none of them
     /// decides how the server runs.
     pub shared: bool,
+    /// Puts the pack's files back also where the owner edited one.
+    pub repair: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -190,7 +192,7 @@ impl Current {
                 };
                 let sha1 = match hashed {
                     // Forgotten, an old mod would stay beside the new one. A wanted file is
-                    // written over.
+                    // written over, or stays when the pack did not change it.
                     Err(error) if !wanted.files.contains_key(file) => {
                         return Err(error);
                     }
@@ -273,9 +275,9 @@ impl Current {
     }
 }
 
-/// What gives a server the files of `wanted`. The pack's own files are overwritten, edited or not,
-/// and stay turned off. One it no longer has goes, unless its owner edited it. A file that is the
-/// server's own, or in a world, is placed only where there is none.
+/// What gives a server the files of `wanted`. The pack's own files are overwritten, and stay turned
+/// off. One its owner edited stays while the pack has no new version of it, and when the pack drops
+/// it. A file that is the server's own, or in a world, is placed only where there is none.
 pub(crate) fn plan(current: &Current, wanted: &Wanted) -> Plan {
     let rows: HashMap<String, &TrackedFile> = current
         .rows
@@ -329,9 +331,14 @@ pub(crate) fn plan(current: &Current, wanted: &Wanted) -> Plan {
         }
 
         let on_disk = current.file(path);
-        let is_right = on_disk.is_some_and(|(_, sha1, _)| sha1 == want.sha1);
         // The project a row names stays with the file it was recorded for.
         let known = row.filter(|row| row.sha1 == want.sha1);
+        let stays = !wanted.repair && known.is_some_and(TrackedFile::by_pack);
+        // Also what could not be read: a link to a file the owner keeps elsewhere is an edit too.
+        let is_there =
+            current.is_there(path) || current.is_there(&turned_off(path));
+        let is_right = (stays && is_there)
+            || on_disk.is_some_and(|(_, sha1, _)| sha1 == want.sha1);
         let (project_id, version_id) = match &want.project {
             Some((project, version)) if !is_right => {
                 (Some(project.clone()), Some(version.clone()))
@@ -478,6 +485,7 @@ mod tests {
             files,
             by: KIND,
             shared: false,
+            repair: false,
         };
         plan(&current, &wanted)
     }
@@ -500,18 +508,20 @@ mod tests {
     }
 
     #[test]
-    fn an_update_overwrites_the_packs_files_edited_or_not() {
+    fn an_update_overwrites_an_edited_file_only_when_the_pack_changed_it() {
         let rows = [
             row("config/edited.toml", KIND, "e1"),
             row("config/same.toml", KIND, "s1"),
             row("mods/deleted.jar", KIND, "d1"),
             row("mods/kept.jar", KIND, "k1"),
             row("mods/mine.jar", ContentSourceKind::Local, "x1"),
+            row("config/tuned.toml", KIND, "t1"),
         ];
         let plan = run(
             &rows,
             &[
                 ("config/edited.toml", "e2"),
+                ("config/tuned.toml", "t1"),
                 ("config/same.toml", "s2"),
                 ("mods/deleted.jar", "d1"),
                 ("mods/kept.jar", "k1"),
@@ -520,6 +530,7 @@ mod tests {
             &[
                 ("config/edited.toml", "owner"),
                 ("config/same.toml", "s1"),
+                ("config/tuned.toml", "owner"),
                 ("mods/kept.jar", "k1"),
                 ("mods/mine.jar", "x1"),
             ],
@@ -534,7 +545,30 @@ mod tests {
             ]
         );
         assert_eq!(plan.rows["mods/kept.jar"], Some(rows[3].clone()));
+        assert_eq!(plan.rows["config/tuned.toml"], Some(rows[5].clone()));
         assert!(!plan.rows.contains_key("mods/mine.jar"));
+    }
+
+    #[test]
+    fn a_link_in_place_of_a_file_stays_while_the_pack_did_not_change_it() {
+        let current = Current {
+            rows: vec![row("config/a.toml", KIND, "a1")],
+            disk: HashMap::from([("config/a.toml".into(), OnDisk::Other)]),
+            level_name: "world".into(),
+            ignores_case: false,
+        };
+        let plan = |sha1, repair| {
+            let wanted = Wanted {
+                files: [("config/a.toml".to_owned(), want(sha1))].into(),
+                by: KIND,
+                shared: false,
+                repair,
+            };
+            plan(&current, &wanted).files
+        };
+        assert!(plan("a1", false).is_empty());
+        assert_eq!(plan("a1", true), [write("config/a.toml", "a1")]);
+        assert_eq!(plan("a2", false), [write("config/a.toml", "a2")]);
     }
 
     #[test]

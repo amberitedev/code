@@ -40,6 +40,11 @@ const messages = defineMessages({
 		defaultMessage:
 			'Reinstalling will reset all installed or modified content to what is provided by the modpack, removing any mods or content you have added on top of the original installation.',
 	},
+	reinstallServerBody: {
+		id: 'instance.confirm-reinstall.admonition-body.server',
+		defaultMessage:
+			"Mods and files you added or edited stay, unless the new pack changed them. Mods of the pack that you updated or deleted come back in the pack's version. Repair puts all of the pack's files back.",
+	},
 	unlinkHeader: { id: 'content.confirm-unlink.header', defaultMessage: 'Unlink modpack' },
 	unlinkWarning: {
 		id: 'content.confirm-unlink.admonition-header',
@@ -160,7 +165,10 @@ export const ConfirmInstallation = Html.component({
 				icon: DownloadIcon,
 				confirm: t(messages.reinstall),
 				color: 'red',
-				warning: [t(messages.reinstallWarning), t(messages.reinstallBody)],
+				warning: [
+					t(messages.reinstallWarning),
+					t(isServer ? messages.reinstallServerBody : messages.reinstallBody),
+				],
 			},
 			unlink: {
 				header: t(followsInstance ? messages.unlinkInstanceHeader : messages.unlinkHeader),

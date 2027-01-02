@@ -58,6 +58,11 @@ const messages = defineMessages({
 		defaultMessage:
 			'Reinstalling the modpack resets the {type} content to its original state, removing any mods or content you have added.',
 	},
+	reinstallServerDescription: {
+		id: 'installation-settings.reinstall-modpack.description.server',
+		defaultMessage:
+			'Installs the modpack again from its file. Mods and files you added or edited stay, unless the new pack changed them.',
+	},
 	edit: {
 		id: 'installation-settings.edit-installation.title',
 		defaultMessage: 'Edit installation',
@@ -116,7 +121,6 @@ const messages = defineMessages({
 	modpack: { id: 'installation-settings.linked.modpack', defaultMessage: 'modpack' },
 	server: { id: 'installation-settings.type.server', defaultMessage: 'server' },
 	instance: { id: 'installation-settings.type.instance', defaultMessage: 'instance' },
-	servers: { id: 'installation-settings.type.server-possessive', defaultMessage: "server's" },
 	instances: { id: 'installation-settings.type.instance-possessive', defaultMessage: "instance's" },
 	loaderVersion: { id: 'installation-settings.loader-version', defaultMessage: '{loader} version' },
 	saving: { id: 'installation-settings.saving', defaultMessage: 'Saving...' },
@@ -548,9 +552,9 @@ export const InstallationSettings = Html.component({
 						),
 					),
 					h.span.class('text-primary').children(
-						t(messages.reinstallDescription, {
-							type: t(isServer ? messages.servers : messages.instances),
-						}),
+						isServer
+							? t(messages.reinstallServerDescription)
+							: t(messages.reinstallDescription, { type: t(messages.instances) }),
 					),
 				)
 
