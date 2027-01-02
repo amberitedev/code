@@ -1,0 +1,70 @@
+name: Scratch batch on an Intel Mac (throwaway)
+on:
+  push:
+    branches: [scratch/batch-6-core-mac]
+permissions:
+  contents: read
+concurrency:
+  group: scratch-batch-core-mac
+  cancel-in-progress: true
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0
+jobs:
+  compile:
+    name: ${{ matrix.part }} (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15-intel]
+        part: [lint, core, engine]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          submodules: true
+          persist-credentials: false
+      - uses: actions/setup-java@b843ebf9b913146b38da2eaa7aeddf76074ae1ad # v6.1.0
+        with:
+          distribution: temurin
+          java-version: 17
+      - if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q libseccomp-dev bubblewrap xdg-dbus-proxy
+          sudo sysctl kernel.apparmor_restrict_unprivileged_userns=0
+      - uses: actions-rust-lang/setup-rust-toolchain@2b1f5e9b395427c92ee4e3331786ca3c37afe2d7 # v1.16.0
+        with:
+          components: clippy, rustfmt
+          cache: false
+      - shell: bash
+        run: corepack enable && pnpm install --frozen-lockfile
+      - if: ${{ (runner.os == 'Linux') && matrix.part == 'lint' }}
+        run: cargo fmt --all --check
+      - name: Clippy
+        if: ${{ matrix.part == 'lint' }}
+        id: clippy
+        run: cargo clippy -p amberite-core -p copal-files -p copal-sandbox -p copal-run -p engine --all-targets --locked --keep-going -- -D warnings
+      - name: App
+        if: ${{ (!cancelled() && runner.os == 'Windows') && matrix.part == 'lint' }}
+        shell: bash
+        run: mkdir -p apps/app/dist && cargo check -p amberite-app --locked
+      - name: Tests
+        if: ${{ (!cancelled()) && matrix.part == 'core' }}
+        run: cargo test -p amberite-core --bins --tests --locked --no-fail-fast
+      - name: Relay
+        if: ${{ (!cancelled() && runner.os == 'Windows') && matrix.part == 'core' }}
+        run: cargo test -p copal-run --lib --locked relay
+      - name: Sandbox
+        if: ${{ (!cancelled() && runner.os == 'macOS') && matrix.part == 'engine' }}
+        run: cargo test -p copal-sandbox --all-features --locked --no-fail-fast -- --include-ignored
+      - name: Sandbox, what needs none
+        if: ${{ (!cancelled() && runner.os == 'Linux') && matrix.part == 'engine' }}
+        run: cargo test -p copal-sandbox --all-features --locked --no-fail-fast a_java_has
+      - name: Games and install steps
+        if: ${{ (!cancelled()) && matrix.part == 'engine' }}
+        shell: bash
+        run: |
+          cargo test -p engine --features copal-sandbox/os-sandbox --lib --locked steps
+          [ "$RUNNER_OS" = Linux ] || cargo test -p engine --features copal-sandbox/os-sandbox --lib --locked a_sandboxed_game -- --include-ignored
