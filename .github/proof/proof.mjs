@@ -479,9 +479,9 @@ await part('a Java of Debian', async () => {
 	await call('SetJava', { serverId, path: null })
 })
 
-const listensAt = async (host) => {
+const listensAt = async (host, port = ports[serverId]) => {
 	const waits = net.createServer(() => {})
-	await new Promise((done, fail) => waits.once('error', fail).listen(ports[serverId], host, done))
+	await new Promise((done, fail) => waits.once('error', fail).listen(port, host, done))
 	return () => new Promise((done) => waits.close(done))
 }
 const refusedWhile = async (host) => {
@@ -501,6 +501,23 @@ await part('a program that waits for the port', async () => {
 	await setPower('start')
 	await ready()
 	await joins('a player can join once it is gone', serverId)
+	await setPower('stop')
+	await until('it to stop', async () => (await power()) === 'stopped', 90)
+
+	const rcon = (custom) => call('SetProperties', { serverId, known: {}, custom })
+	await rcon({ 'enable-rcon': 'true', 'rcon.port': '25599', 'rcon.password': 'proof' })
+	const end = await listensAt('127.0.0.2', 25599)
+	const said = await setPower('start').then(() => 'it started', String)
+	check("the start is refused while another has rcon's port", /has port 25599/.test(said) && said.includes('rcon'), said.slice(0, 400))
+	await end()
+	await until('it to stop', async () => /stopped|crashed/.test(await power()), 90)
+	await setPower('start')
+	await ready()
+	const who = () => ps("Get-NetTCPConnection -LocalPort 25599 -State Listen -ErrorAction SilentlyContinue | ForEach-Object { \"$($_.LocalAddress) $($_.OwningProcess)\" }").out
+	await until('rcon to listen', async () => who() !== '', 30)
+	check('only the server has it then', who().split(/\r?\n/).every((one) => one.endsWith(` ${javaOf(serverId).pid}`)), who())
+	await joins('and a player can join', serverId)
+	await rcon({ 'enable-rcon': 'false' })
 	await setPower('stop')
 	await until('it to stop', async () => (await power()) === 'stopped', 90)
 })
