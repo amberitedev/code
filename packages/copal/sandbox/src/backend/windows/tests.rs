@@ -511,7 +511,10 @@ impl Asking {
 }
 
 /// Without [`KeptPorts`] a server that is stopped or starts loses its players to another one.
-#[ignore = "listens at every address, which the firewall can ask about"]
+#[cfg_attr(
+    windows,
+    ignore = "needs a firewall that does not ask about listening at every address"
+)]
 #[tokio::test(flavor = "multi_thread")]
 async fn no_sandbox_takes_a_port_that_is_kept_for_another() {
     let fixture = Fixture::new();
@@ -567,7 +570,10 @@ async fn no_sandbox_takes_a_port_that_is_kept_for_another() {
 
 /// For a server that listens everywhere, and for one that only listens at 127.0.0.2, which leaves
 /// 127.0.0.1 open to anybody.
-#[ignore = "listens at every address, which the firewall can ask about"]
+#[cfg_attr(
+    windows,
+    ignore = "needs a firewall that does not ask about listening at every address"
+)]
 #[tokio::test(flavor = "multi_thread")]
 async fn no_sandbox_takes_127_0_0_1_from_us() {
     let fixture = Fixture::new();
