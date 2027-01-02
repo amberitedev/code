@@ -489,8 +489,12 @@ impl Servers {
             outcome,
             last_lines,
         };
-        info!(server = %id, run = %run_id, ?end, ?outcome, "run ended");
-        match server_rows::end_run(&self.db, run_id, &ended).await {
+        let ended = server_rows::end_run(&self.db, run_id, &ended).await;
+        // A start that was refused had no run yet.
+        if !matches!(ended, Ok(false)) {
+            info!(server = %id, run = %run_id, ?end, ?outcome, "run ended");
+        }
+        match ended {
             Ok(true) if outcome == Outcome::Crashed => {
                 let memory_mb = server_rows::get(&self.db, &self.engine, id)
                     .await
@@ -727,17 +731,16 @@ impl Servers {
             }
         })?;
         launch.never_listen = self.closed_ports(id).await?;
-        #[cfg(windows)]
-        {
-            launch.ports = self.ports_to_keep(server).await?;
-        }
         let run_folder = self.paths.minecraft(id);
         // Its console is still being written.
         if Server::find(&run_folder).await?.is_some() {
             return Err(ServerError::AlreadyRunning);
         }
         #[cfg(windows)]
-        let doorway = self.take_doorway(server).await?;
+        let doorway = {
+            launch.kept_ports = self.keep_ports(server).await?;
+            self.take_doorway(server).await?
+        };
         // What an earlier run printed must not be mistaken for why this one fails.
         if_present(std::fs::remove_file(Output::file(&run_folder)))?;
         server_rows::start_run(&self.db, id, run_id, now()).await?;

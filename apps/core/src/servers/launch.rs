@@ -66,7 +66,7 @@ fn launch(
         memory_limit_mb: memory_limit(server.memory_mb),
         never_listen: BTreeSet::new(),
         #[cfg(windows)]
-        ports: super::here::Ports::default(),
+        kept_ports: copal_sandbox::KeptPorts::default(),
         warnings,
     }
 }
@@ -193,9 +193,16 @@ fn set_address(
     };
     #[cfg(windows)]
     let local_only = {
+        use std::net::{Ipv4Addr, Ipv6Addr};
+
         let owners = super::properties::values(&text).remove("server-ip");
         let here = owners.is_some_and(|ip| {
-            ["127.0.0.1", "localhost", "::1"].contains(&ip.trim())
+            let ip = ip.trim();
+            ip.eq_ignore_ascii_case("localhost")
+                || ip.parse::<IpAddr>().is_ok_and(|ip| {
+                    let ip = ip.to_canonical();
+                    ip == Ipv4Addr::LOCALHOST || ip == Ipv6Addr::LOCALHOST
+                })
         });
         (here || local_only.is_some())
             .then_some(IpAddr::V4(super::here::MINECRAFT))
@@ -329,13 +336,16 @@ mod tests {
         let local = format!("motd=Hi\nserver-port=25570\nserver-ip={ip}\n");
         assert_eq!(std::fs::read_to_string(&path).unwrap(), local);
         // As an owner can write it on a Core for everybody.
-        let owners = "motd=Hi\nserver-ip=localhost\nserver-port=25570\n";
-        std::fs::write(&path, owners).unwrap();
-        set_address(dir.path(), 25570, None).unwrap();
-        assert_eq!(
-            std::fs::read_to_string(&path).unwrap(),
-            if cfg!(windows) { &local } else { owners }
-        );
+        for ip in ["localhost", "0:0:0:0:0:0:0:1"] {
+            let owners =
+                format!("motd=Hi\nserver-ip={ip}\nserver-port=25570\n");
+            std::fs::write(&path, &owners).unwrap();
+            set_address(dir.path(), 25570, None).unwrap();
+            assert_eq!(
+                std::fs::read_to_string(&path).unwrap(),
+                if cfg!(windows) { &local } else { &owners }
+            );
+        }
     }
 
     #[test]

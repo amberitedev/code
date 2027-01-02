@@ -18,11 +18,14 @@ use tokio::{
     time::{Instant, sleep},
 };
 use windows::Win32::{
-    Foundation::{HANDLE, WAIT_TIMEOUT},
+    Foundation::{HANDLE, WAIT_OBJECT_0, WAIT_TIMEOUT},
     System::Threading::WaitForSingleObject,
 };
 
-use super::localhost::{self, Protocol, listeners};
+use super::{
+    localhost::{self, Protocol, listeners},
+    lock,
+};
 
 /// How often we look whether the server listens.
 const LOOK_EVERY: Duration = Duration::from_millis(100);
@@ -34,7 +37,7 @@ const REST_LISTENS_WITHIN: Duration = Duration::from_mins(10);
 pub struct PortTaken(pub SocketAddr);
 
 /// See [`keep`](Self::keep). Dropping it lets go of them.
-#[derive(Debug)]
+#[derive(Debug, Default)]
 pub struct KeptPorts(Vec<Kept>);
 
 #[derive(Debug)]
@@ -108,7 +111,10 @@ impl KeptPorts {
     /// Lets go of each port once `process` listens there on every address. Returns when that is all of
     /// them, or when it has ended.
     pub async fn hand_over(mut self, process: u32) {
-        let Some(running) = localhost::look_at(process) else {
+        let Some(running) = lock::open(process) else {
+            tracing::warn!(
+                "no longer keeping the ports of process {process}: it has ended, or is closed to us"
+            );
             return;
         };
         let tcp = |kept: &[Kept]| {
@@ -125,8 +131,15 @@ impl KeptPorts {
             let waited = unsafe {
                 WaitForSingleObject(HANDLE(running.as_raw_handle()), 0)
             };
-            if waited != WAIT_TIMEOUT {
+            if waited == WAIT_OBJECT_0 {
                 return;
+            }
+            if waited != WAIT_TIMEOUT && until.is_none() {
+                tracing::warn!(
+                    "unable to see whether process {process} still runs: {}",
+                    io::Error::last_os_error()
+                );
+                until = Some(Instant::now() + MODS_LISTEN_WITHIN);
             }
             self.0.retain(|kept| {
                 !has(kept.protocol, |ip, port, by| {
@@ -175,7 +188,7 @@ async fn take<T>(
     address: SocketAddr,
     bind: impl Fn() -> io::Result<T>,
 ) -> Result<Option<T>, PortTaken> {
-    for _ in 0..20 {
+    for tries in 0..20 {
         let error = match bind() {
             Ok(socket) => return Ok(Some(socket)),
             Err(error) => error,
@@ -193,10 +206,11 @@ async fn take<T>(
                 && port == address.port()
                 && by == std::process::id()
         });
-        if !ours {
+        // What we had for the run before can still be closing, and Windows doesn't list a TCP port that
+        // nobody listens on.
+        if !ours && tries == 5 {
             return Err(PortTaken(address));
         }
-        // What we did for the run before can still be closing.
         sleep(LOOK_EVERY).await;
     }
     Ok(None)

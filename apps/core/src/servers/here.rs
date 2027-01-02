@@ -15,7 +15,7 @@ use std::{
 
 use color_eyre::eyre::{Result, eyre};
 use copal_run::{Output, Server};
-use copal_sandbox::{PortTaken, take_tcp, take_udp};
+use copal_sandbox::{KeptPorts, PortTaken, take_tcp, take_udp};
 use ring::rand::{SecureRandom, SystemRandom};
 use tokio::{
     net::{TcpListener, TcpSocket, TcpStream, UdpSocket},
@@ -25,7 +25,7 @@ use tracing::{debug, warn};
 
 use super::{
     ServerError, Servers,
-    java::{FROM_CORE, NotStarted},
+    java::FROM_CORE,
     ports, properties,
     server_rows::{self, ServerRow},
 };
@@ -50,15 +50,17 @@ pub fn reached_at(dir: &Path) -> Option<Ipv4Addr> {
     }
 }
 
-/// Where a server is about to listen on every address. Core keeps these for it until then.
-#[derive(Default)]
-pub struct Ports {
-    /// Minecraft's, which `tcp` has too.
-    pub game: u16,
-    pub tcp: BTreeSet<u16>,
-    pub udp: BTreeSet<u16>,
-    /// Also at the addresses for other computers.
-    pub networks: bool,
+fn port_taken(PortTaken(at): PortTaken, game: u16) -> ServerError {
+    let instead = if at.port() == game {
+        "give this server another port"
+    } else {
+        "choose another port for its rcon, query or voice chat in the server's files"
+    };
+    ServerError::StartFailed(format!(
+        "Another program has port {} at {}, or Windows keeps it for itself. End that program, or {instead}",
+        at.port(),
+        at.ip()
+    ))
 }
 
 /// What the made-up addresses of a server's players come from, so that a ban holds. The server cannot
@@ -229,23 +231,21 @@ impl Servers {
         })
     }
 
-    /// What to keep for `server`, whose files are ready for its start.
-    pub(super) async fn ports_to_keep(
+    /// Keeps the ports of `server`, whose files are ready for its start, where it will listen on every
+    /// address.
+    pub(super) async fn keep_ports(
         &self,
         server: &ServerRow,
-    ) -> Result<Ports> {
+    ) -> Result<KeptPorts, ServerError> {
         let dir = self.paths.server(&server.id);
-        let game = u16::try_from(server.port)?;
+        let game = u16::try_from(server.port).map_err(|error| eyre!(error))?;
         let claimed = self.claimed_ports(&server.id).await?;
         let (mut tcp, mut udp) = ports::everywhere(&dir, game);
         tcp.retain(|port| *port == game || may_have(*port, &claimed));
         udp.retain(|port| may_have(*port, &claimed));
-        Ok(Ports {
-            game,
-            tcp,
-            udp,
-            networks: self.local_only.is_none(),
-        })
+        KeptPorts::keep(&tcp, &udp, self.local_only.is_none())
+            .await
+            .map_err(|taken| port_taken(taken, game))
     }
 
     async fn door(&self, id: &str, java: &Arc<Server>) -> Result<JoinSet<()>> {
@@ -257,7 +257,12 @@ impl Servers {
             .await?
             .ok_or_else(|| eyre!("it is gone"))?;
         let game = u16::try_from(row.port)?;
-        let udp = self.door_udp(id, &dir, game).await?;
+        let doorway = self.doorways().remove(id);
+        let udp = match &doorway {
+            // Without those that the door of another server had first.
+            Some(doorway) => doorway.udp.keys().copied().collect(),
+            None => self.door_udp(id, &dir, game).await?,
+        };
         let door = Door {
             id: id.to_owned(),
             java: Arc::clone(java),
@@ -265,8 +270,7 @@ impl Servers {
             key: key(&self.paths.relay_key(id))?,
             run_folder: self.paths.minecraft(id),
         };
-        let doorway = self.doorways().remove(id).unwrap_or_default();
-        Ok(door.open(game, udp, doorway))
+        Ok(door.open(game, udp, doorway.unwrap_or_default()))
     }
 
     /// The UDP ports that the server `id` has a door for.
@@ -297,13 +301,7 @@ impl Servers {
         }
         let here = |port| SocketAddr::from((Ipv4Addr::LOCALHOST, port));
         let game = u16::try_from(server.port).map_err(|error| eyre!(error))?;
-        let taken = |PortTaken(at)| {
-            let error = NotStarted::PortTaken {
-                at,
-                is_minecrafts: at.port() == game,
-            };
-            ServerError::StartFailed(error.to_string())
-        };
+        let taken = |taken| port_taken(taken, game);
         let mut doorway = Doorway {
             game: take_tcp(here(game)).await.map_err(taken)?,
             udp: BTreeMap::new(),
