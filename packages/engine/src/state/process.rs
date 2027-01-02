@@ -1428,7 +1428,7 @@ impl ProcessManager {
         let id = metadata.uuid;
         if force {
             self.killed.insert(id);
-            server.kill().await.map_err(IOError::from)?;
+            self.kill(instance_id, &server).await?;
         } else if metadata.stop == Stop::Ask {
             self.set_stop(id, Stop::Asked);
             let manager = Arc::clone(self);
@@ -1446,6 +1446,23 @@ impl ProcessManager {
             });
         }
         Ok(())
+    }
+
+    /// Ends a game at once, without saving.
+    async fn kill(
+        &self,
+        instance_id: &str,
+        server: &Server,
+    ) -> crate::Result<()> {
+        let file = self.directories.sandbox_file(instance_id);
+        match sandbox::end(file).await {
+            Ok(true) => return Ok(()),
+            Ok(false) => {}
+            Err(error) => tracing::warn!(
+                "Failed to end the sandbox of {instance_id}: {error:#}"
+            ),
+        }
+        Ok(server.kill().await.map_err(IOError::from)?)
     }
 
     /// Asks every game to save its world and close, and returns once all of them have ended. For where no

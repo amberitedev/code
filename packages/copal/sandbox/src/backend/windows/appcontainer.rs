@@ -97,7 +97,7 @@ use super::{
     desktop::{Desktop, hidden_station},
     drag_intercept::DragInterceptHandle,
     home::link_into_sandbox_home,
-    keep, localhost,
+    keep, keeper, localhost,
     lock::ProcessLock,
     relay::SavedRelay,
     sid::{Sid, wide},
@@ -698,8 +698,19 @@ fn spawn(
         .finalize_pruning(&not_revoked)
         .context("finalizing AppContainer ACL pruning")?;
 
-    let job = Job::create(command.die_with_parent, command.memory_limit)
-        .context("creating the sandbox's job object")?;
+    let job =
+        Job::create(command.die_with_parent, command.memory_limit, &run_text)
+            .context("creating the sandbox's job object")?;
+    // Dropped when this returns: the sandbox runs then, or never will.
+    let _keeper = (!command.die_with_parent
+        && !command.helper_dir.as_os_str().is_empty())
+    .then(|| {
+        let folder = &command.helper_dir;
+        localhost::check_folder(folder, |path| path_set.can_write(path))?;
+        keeper::start(env.make_helper, folder, &run_text)
+    })
+    .transpose()
+    .context("starting what lets the next launcher end the sandbox")?;
     let lock = ProcessLock::new(&label)?;
     let (pipes, child) = super::spawn(
         command.executable.clone().into(),
@@ -909,13 +920,30 @@ pub struct SavedAppContainer {
 
 impl SavedAppContainer {
     pub(crate) fn end_all(&self) -> Result<()> {
-        ensure!(self.open()?.is_none(), "the sandbox still runs");
+        ensure!(!self.process.is_alive()?, "the sandbox still runs");
+        // What closed itself to us is only in the job. The other way waits until they are gone, and
+        // needs no job.
+        let job = self.kill().map(|_| ());
         let ended =
             Sid::parse(&self.run).and_then(|run| super::lock::end_all(&run));
-        if let Err(err) = ended {
+        if let Err(err) = job.and(ended) {
             tracing::warn!("unable to end what a sandbox started: {err:#}");
         }
         Ok(())
+    }
+
+    /// See [`SavedSandbox::kill`].
+    pub(crate) fn kill(&self) -> Result<bool> {
+        let Some(job) = Job::open(&self.run)? else {
+            return Ok(false);
+        };
+        job.end()?;
+        Ok(true)
+    }
+
+    #[cfg(all(test, feature = "os-sandbox"))]
+    pub(super) fn job_name(&self) -> String {
+        Job::name(&self.run)
     }
 
     pub(super) fn open(&self) -> Result<Option<OwnedHandle>> {
@@ -1953,6 +1981,12 @@ pub fn run_helper(
             .join()
             .map_err(|_| anyhow::anyhow!("the helper stopped by a bug"))?
             .map(|()| true);
+    }
+    if let [helper, run] = args.as_slice()
+        && helper == keeper::HELPER
+    {
+        let run = run.to_str().context("reading which job to keep")?;
+        return keeper::run(run).map(|()| true);
     }
     let [changes] = args.as_slice() else {
         bail!("invalid arguments");

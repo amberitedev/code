@@ -17,7 +17,7 @@ use uuid::Uuid;
 
 use super::{GameRow, ProcessMetadata, Stop};
 use crate::access::BoxFuture;
-use crate::launcher::{command_for, serve_every_test};
+use crate::launcher::command_for;
 use crate::state::tests::{add_instance, config, engine};
 use crate::state::{Engine, InstanceHooks};
 use crate::util::rpc::{RpcServer, RpcServerBuilder};
@@ -34,8 +34,10 @@ const TWO_SANDBOXED: &str = "AMBERITE_TEST_TWO_SANDBOXED";
 /// Does what a test puts in `say`, or prints it, and takes a moment to save when it is asked to close.
 const GAME: &str = r#"
 import java.io.*;
+import java.lang.management.ManagementFactory;
 import java.net.*;
 import java.nio.file.*;
+import java.util.stream.Collectors;
 
 public class Game {
     /// What another game said to an address of ours.
@@ -91,8 +93,18 @@ public class Game {
             if (text.equals("where is the launcher")) {
                 return System.getProperty("modrinth.sandboxagent.address");
             }
+            if (text.startsWith("close with ")) {
+                ProcessBuilder program = new ProcessBuilder(text.substring(11), "--exact",
+                    "state::process::outlives::close_the_game", "--nocapture");
+                String me = ManagementFactory.getRuntimeMXBean().getName().split("@")[0];
+                program.environment().put("AMBERITE_TEST_GAME_TO_CLOSE", me);
+                Process running = program.redirectErrorStream(true).start();
+                String output = new BufferedReader(new InputStreamReader(running.getInputStream()))
+                    .lines().collect(Collectors.joining("\n"));
+                return "closed: " + running.waitFor() + " " + output;
+            }
             return text.equals("ask the launcher") ? "launcher: " + ask() : text;
-        } catch (IOException error) {
+        } catch (IOException | InterruptedException error) {
             return "failed: " + text;
         }
     }
@@ -666,7 +678,7 @@ async fn closing_every_game_waits_until_they_have_saved() {
 
 /// Bubblewrap cannot give a sandbox something in `/tmp`.
 fn sandbox_dir() -> tempfile::TempDir {
-    serve_every_test();
+    crate::launcher::sandbox::serve_every_test();
     if cfg!(target_os = "linux") {
         let program = std::env::current_exe().unwrap();
         tempfile::tempdir_in(program.parent().unwrap()).unwrap()
@@ -896,6 +908,117 @@ async fn a_sandboxed_game_cannot_take_the_place_of_the_launcher() {
         engine.process_manager.stop(id, true).await.unwrap();
     }
     games(&engine, <[_]>::is_empty).await;
+}
+
+/// What a hostile mod can do in a sandbox: nobody can open the game anymore, nor change that.
+#[cfg(windows)]
+#[test]
+fn close_the_game() {
+    use windows::Win32::Foundation::HANDLE;
+    use windows::Win32::Security::Authorization::{
+        ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1,
+    };
+    use windows::Win32::Security::{
+        DACL_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR,
+        SetKernelObjectSecurity,
+    };
+    use windows::Win32::Storage::FileSystem::WRITE_DAC;
+    use windows::Win32::System::Threading::{
+        OpenProcess, PROCESS_ACCESS_RIGHTS,
+    };
+    use windows::core::{Owned, w};
+
+    let Ok(game) = std::env::var("AMBERITE_TEST_GAME_TO_CLOSE") else {
+        return;
+    };
+    let mut nobody = PSECURITY_DESCRIPTOR::default();
+    // SAFETY: the text ends in a zero, the handle is ours, and Windows makes the descriptor.
+    unsafe {
+        ConvertStringSecurityDescriptorToSecurityDescriptorW(
+            w!("D:P(D;;GA;;;WD)(D;;GA;;;OW)"),
+            SDDL_REVISION_1,
+            &raw mut nobody,
+            None,
+        )
+        .unwrap();
+        let access = PROCESS_ACCESS_RIGHTS(WRITE_DAC.0);
+        let game: Owned<HANDLE> = Owned::new(
+            OpenProcess(access, false, game.parse().unwrap()).unwrap(),
+        );
+        SetKernelObjectSecurity(*game, DACL_SECURITY_INFORMATION, nobody)
+            .unwrap();
+    }
+}
+
+/// GitHub's machines are an administrator, who may open everything with this.
+#[cfg(windows)]
+fn give_up_debugging() {
+    use windows::Win32::Foundation::HANDLE;
+    use windows::Win32::Security::{
+        AdjustTokenPrivileges, LookupPrivilegeValueW, SE_DEBUG_NAME,
+        SE_PRIVILEGE_REMOVED, TOKEN_ADJUST_PRIVILEGES, TOKEN_PRIVILEGES,
+    };
+    use windows::Win32::System::Threading::{
+        GetCurrentProcess, OpenProcessToken,
+    };
+    use windows::core::Owned;
+
+    let mut change = TOKEN_PRIVILEGES {
+        PrivilegeCount: 1,
+        ..Default::default()
+    };
+    change.Privileges[0].Attributes = SE_PRIVILEGE_REMOVED;
+    let mut token = HANDLE::default();
+    // SAFETY: everything they fill in is here, and the token is ours.
+    unsafe {
+        LookupPrivilegeValueW(
+            None,
+            SE_DEBUG_NAME,
+            &raw mut change.Privileges[0].Luid,
+        )
+        .unwrap();
+        OpenProcessToken(
+            GetCurrentProcess(),
+            TOKEN_ADJUST_PRIVILEGES,
+            &raw mut token,
+        )
+        .unwrap();
+        let token = Owned::new(token);
+        AdjustTokenPrivileges(
+            *token,
+            false,
+            Some(&raw const change),
+            0,
+            None,
+            None,
+        )
+        .unwrap();
+    }
+}
+
+#[cfg(windows)]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_sandboxed_game_that_closed_itself_can_still_be_ended() {
+    give_up_debugging();
+    let dir = sandbox_dir();
+    let dir = dir.path();
+    leave_a_sandboxed_game(dir).await;
+    let program = instance(dir).join("closes.exe");
+    std::fs::copy(std::env::current_exe().unwrap(), &program).unwrap();
+    say(dir, &format!("close with {}", program.display()));
+
+    let engine = engine(dir.to_owned()).await;
+    printed(&engine, "closed: 0").await;
+    games(&engine, |games| games.len() == 1).await;
+    let run_folder = engine.directories.run_folder("local:a");
+    let server = copal_run::Server::find(&run_folder).await.unwrap().unwrap();
+    server.kill().await.unwrap_err();
+    assert!(server.is_running().unwrap());
+
+    engine.process_manager.stop("local:a", true).await.unwrap();
+    games(&engine, <[_]>::is_empty).await;
+    assert!(!server.is_running().unwrap());
+    assert!(!engine.directories.sandbox_file("local:a").exists());
 }
 
 /// On other systems its leftovers go, and nothing happens to the game.
