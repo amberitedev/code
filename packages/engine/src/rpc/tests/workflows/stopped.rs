@@ -646,18 +646,18 @@ fn files_in(dir: &Path) -> BTreeMap<String, String> {
                 let count = all.len();
                 add(root, &path, all);
                 if all.len() == count {
-                    all.insert(timeless(name + "/"), String::new());
+                    all.insert(name + "/", String::new());
                 }
             } else {
                 let bytes = fs::read(&path).unwrap();
-                let text = String::from_utf8_lossy(&bytes).into();
-                all.insert(timeless(name), text);
+                all.insert(name, String::from_utf8_lossy(&bytes).into());
             }
         }
     }
     let mut all = BTreeMap::new();
     add(dir, dir, &mut all);
-    all
+    let all = all.into_iter();
+    all.map(|(name, text)| (timeless(name), text)).collect()
 }
 
 /// The differences without what a stop may leave: one more copy of an edited file, and the folder of
