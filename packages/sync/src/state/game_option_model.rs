@@ -48,6 +48,8 @@ pub(crate) struct StoredOption {
     pub(crate) value: Option<CanonicalValue>,
     pub(crate) seeded: bool,
     pub(crate) revision: u64,
+    /// The Minecraft of the instance it came from, `None` when the player set it in the App.
+    pub(crate) source_game_version: Option<String>,
 }
 
 /// Whether the user chose to sync this setting.
