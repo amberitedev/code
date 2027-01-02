@@ -30,6 +30,7 @@ use crate::{
         pathset::ReadWritePathSet,
         unix,
     },
+    command_line::{self, SecretsFile},
     path_access::{PathPermission, PathRules},
 };
 
@@ -111,6 +112,12 @@ async fn spawn(
         })
         .collect::<Result<BTreeMap<_, _>>>()?;
 
+    let secrets = command
+        .hide_secrets(&command.private_dir.join(command_line::FILE), |file| {
+            std::fs::create_dir_all(file.parent().unwrap_or(file))?;
+            crate::backend::create_private(file)
+        })
+        .context("writing what Java starts with")?;
     let (path_set, path_rules) = command.take_paths()?;
 
     let cwd_path = match command.working_directory {
@@ -372,7 +379,7 @@ async fn spawn(
         stdout,
         stderr,
         on_finish: command.on_finish,
-        leftovers: Vec::new(),
+        leftovers: secrets.map(SecretsFile::keep).into_iter().collect(),
         saved: None,
         handle: SandboxHandle::Flatpak(FlatpakSandboxHandle {
             path_set: Arc::new(path_set),

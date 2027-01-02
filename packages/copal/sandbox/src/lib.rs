@@ -21,6 +21,7 @@
 
 pub mod api;
 mod backend;
+mod command_line;
 mod default_rules;
 mod error;
 pub mod helper;
@@ -277,8 +278,9 @@ pub struct SandboxCommand {
     pub shared_read_only_paths: Vec<PathBuf>,
     /// Host paths mounted read-write at the same path in the sandbox.
     pub read_write_paths: Vec<PathBuf>,
-    /// (Windows only) Directory for the program's own home, app data and temporary
-    /// files. Created if missing, and has to be this sandbox's alone.
+    /// (Windows and Flatpak only) Directory for the program's own home, app data and temporary
+    /// files, and for its [`secret_options`](Self::secret_options). Created if missing, and has to be
+    /// this sandbox's alone.
     pub private_dir: PathBuf,
     /// (Windows only) Where a copy of [the helper](helper) goes, which looks after the connections to
     /// this computer and keeps what [`SavedSandbox::kill`] needs, until the sandbox ends. Other programs
@@ -303,10 +305,17 @@ pub struct SandboxCommand {
     /// If set, performs some extra platform-specific setup to get the JVM to
     /// work.
     pub is_jvm: bool,
-    /// How many of the last [`args`](Self::args) are the main class of Java and what it gets. With
-    /// [`local_programs`](Self::local_programs), these and our own options are not on the command line on
-    /// macOS, where other sandboxes can read it.
+    /// How many of the last [`args`](Self::args) are the main class of Java and what it gets. They are
+    /// kept off the command line like [`secret_options`](Self::secret_options), but on Linux and macOS a
+    /// sandbox without [`local_programs`](Self::local_programs) has them there.
     pub java_main_args: usize,
+    /// Options for Java that no other program may see, all of them `-D`. They are in a file that only
+    /// this sandbox can read, until it ends. Our Java agent reads it, so on Linux and macOS this needs
+    /// [`local_programs`](Self::local_programs).
+    pub secret_options: Vec<SandboxArg>,
+    /// Where that file goes without a sandbox. No sandbox may have access to this folder.
+    /// `CommandLine.java` deletes the file as soon as it has read it.
+    pub secrets_dir: PathBuf,
     /// Whether the spawned child should terminate when the parent process
     /// terminates. macOS has nothing for this, so there it runs on.
     pub die_with_parent: bool,
@@ -388,6 +397,8 @@ impl Default for SandboxCommand {
             local_programs: LocalPrograms::default(),
             is_jvm: false,
             java_main_args: 0,
+            secret_options: Vec::new(),
+            secrets_dir: PathBuf::new(),
             die_with_parent: false,
             memory_limit: None,
             stdin: SandboxStdio::Null,
