@@ -18,7 +18,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-15-intel, macos-15]
+        os: [ubuntu-latest, windows-latest, macos-15-intel, macos-latest, macos-14]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 100
     defaults: { run: { shell: bash } }

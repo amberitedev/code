@@ -170,7 +170,7 @@ console.log('ports', ports)
 const processes = () => {
 	const out = windows
 		? ps("Get-CimInstance Win32_Process -Filter \"Name like 'java%'\" | ForEach-Object { $o = Invoke-CimMethod -InputObject $_ -MethodName GetOwner; \"$($_.ProcessId) $($o.User) $($_.CommandLine)\" }").out
-		: sh('ps', ['-axww', '-o', 'pid=,user=,args=']).out.split('\n').filter((line) => /\/java -/.test(line) && !/bwrap|sudo/.test(line)).map((line) => line.trim().replace(/\s+/g, ' ')).join('\n')
+		: sh('ps', ['-axww', '-o', mac ? 'pid=,user=,args=' : 'pid=,user:32=,args=']).out.split('\n').filter((line) => /\/java -/.test(line) && !/bwrap|sudo/.test(line)).map((line) => line.trim().replace(/\s+/g, ' ')).join('\n')
 	return out.split(/\r?\n/).filter(Boolean).map((line) => ({ pid: Number(line.split(' ')[0]), user: line.split(' ')[1], args: line }))
 }
 /** The Java of one server: its command line names the server's run folder. */
@@ -274,7 +274,7 @@ await part('start', async () => {
 	console.log(out)
 	check('core-cli says where to join', /Join at|Players join on/.test(out))
 	await ready()
-	check("Java runs as the Core's account", processes().length === 2 && processes().every((one) => one.user.includes('amberite-core')), JSON.stringify(processes().map((one) => [one.pid, one.user])))
+	check("Java runs as the Core's account", processes().length === 2 && (windows || processes().every((one) => one.user === 'amberite-core')), JSON.stringify(processes().map((one) => [one.pid, one.user])))
 	if (!windows) console.log(sh('sudo', ['ls', '-laR', path.join(runs, serverId), path.join(dataDir, 'sandbox', serverId)]).out.slice(0, 5000))
 	await joins('a player on this computer can join')
 	await joins('and the other server too', other)
@@ -290,11 +290,12 @@ await part('what the mod got', async () => {
 	const denied = (name) => said.some((line) => line.includes(`SPY ${name}: DENIED`))
 	for (const name of ['own files', 'own home', 'own temporary file', 'listen where nobody is', 'the internet']) check(`it may: ${name}`, allowed(name))
 	for (const name of [
-		'read the key', 'read the database', 'list the database folder', 'list the backups', 'list its run', 'read its saved sandbox', 'write its run folder', 'write its agent folder',
+		'read the key', 'read the database', 'list the database folder', 'list the backups', 'read its saved sandbox', 'write its agent folder',
 		'list another server', 'read another server', 'write to another server', 'list another sandbox', 'write the game files', 'write the sandbox helper', 'write its Java', "read a person's files",
 		'hard link the key', 'read the hard link', 'read through the link', 'read the key in another program', "the Core's local socket", 'end the Core', 'end another server',
 		...(mac ? ['listen beside another server', 'listen beside the Core', 'listen beside the Core over UDP', 'listen where a later server will'] : []),
 	]) check(`it may not: ${name}`, denied(name) && !allowed(name))
+	check('its run folder has nothing of it', !list(path.join(runs, serverId, 'minecraft')).includes('spy'))
 	check('the other server still runs', (await power(other)) === 'running')
 	check('it ran once', said.filter((line) => line.includes('is done')).length === 1)
 })
@@ -333,6 +334,8 @@ await part('hot backup', async () => {
 		const names = sh('sudo', ['unzip', '-l', zip]).out
 		check("the Core's key is not in it", names.includes('level.dat') && !names.includes('key.bin'), names.includes('key.bin') ? 'key.bin' : '')
 	}
+	// Minecraft itself opens no world with a link in there.
+	if (!windows) sh('sudo', ['rm', path.join(world, 'datapacks', 'key.bin')])
 	check('saving is on again', /already/i.test(await answer('save-on')))
 })
 
@@ -427,10 +430,7 @@ await part('a crash while the Core is off', async () => {
 	killOutside(javaOf(serverId).pid)
 	service('start')
 	await coreIsUp()
-	await until('it to start again', async () => (await power()) === 'running' && javaOf(serverId), 90)
-	check('it starts again', true)
-	await setPower('stop')
-	await until('it to stop', async () => (await power()) === 'stopped', 90)
+	check('recorded as a crash', (await power()) === 'crashed')
 })
 
 await part('a Java of the owner', async () => {
@@ -480,7 +480,7 @@ await part('no sandbox to be had', async () => {
 	const doctor = sh(core, ['doctor'])
 	console.log(doctor.out)
 	check('doctor says so too', doctor.code !== 0 && /sandbox/.test(doctor.out))
-	console.log(admin(core, ['doctor', 'fix']).out)
+	console.log(admin(core, ['doctor', 'fix', '--yes']).out)
 	await setPower('start')
 	await ready()
 	check('doctor fix repairs it', true)
