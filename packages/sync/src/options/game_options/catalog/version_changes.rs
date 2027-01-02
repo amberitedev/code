@@ -973,6 +973,8 @@ pub(crate) fn convert_to_version(
     document: &mut GameOptionsDocument,
     game_version: &str,
 ) -> engine::Result<()> {
+    let version = release_version(game_version);
+    let since = |release| version.is_some_and(|version| version >= release);
     for definition in all_supported_settings() {
         let Some(key) =
             observed_physical_key(definition, document, game_version)
@@ -981,12 +983,14 @@ pub(crate) fn convert_to_version(
         };
         let target = physical_variant_for_version(definition, game_version)
             .map_or(key.as_str(), |variant| variant.key);
-        if key != target && target == "graphicsPreset" {
-            continue;
-        }
         let Some(raw) = document.value(&key) else {
             continue;
         };
+        if key != target && target == "graphicsPreset" {
+            let mode = decode_value(definition, &key, raw);
+            split_graphics_mode(document, mode.as_ref())?;
+            continue;
+        }
         if key == target
             && physical_representation_supported_for_target(
                 definition,
@@ -1004,12 +1008,20 @@ pub(crate) fn convert_to_version(
             document.set(target, &converted, true)?;
         }
     }
-    // Any other preset replaces the render distance and more at every start. Minecraft does this too.
-    if document.value("graphicsPreset").is_none()
-        && release_version(game_version)
-            .is_some_and(|version| version >= (1, 21, 11))
+    if since((1, 21, 11)) {
+        split_graphics_mode(document, None)?;
+    }
+    if since((1, 19, 4)) && document.value("onboardAccessibility").is_none() {
+        document.set("onboardAccessibility", "false", true)?;
+    }
+    if since((1, 14, 0))
+        && document.value("textBackgroundOpacity").is_none()
+        && let Some(chat) = document
+            .value("chatOpacity")
+            .and_then(|opacity| opacity.parse::<f64>().ok())
     {
-        document.set("graphicsPreset", "\"custom\"", true)?;
+        let background = format_decimal((chat * 0.9 + 0.1) / 2.0);
+        document.set("textBackgroundOpacity", &background, true)?;
     }
     if uses_modern_key_tokens(game_version) {
         // Mods' keys too: one number left makes Minecraft give up on the whole file.
@@ -1035,15 +1047,12 @@ pub(crate) fn convert_to_version(
             document.set(&key, &token, false)?;
         }
     }
-    if release_version(game_version)
-        .is_some_and(|version| version >= (1, 11, 0))
+    if since((1, 11, 0))
         && let Some(lang) = document.value("lang").map(str::to_lowercase)
     {
         document.set("lang", &lang, false)?;
     }
-    if release_version(game_version)
-        .is_some_and(|version| version >= (1, 19, 3))
-    {
+    if since((1, 19, 3)) {
         for key in ["resourcePacks", "incompatibleResourcePacks"] {
             if let Some(packs) = document.value(key) {
                 let packs =
@@ -1053,6 +1062,41 @@ pub(crate) fn convert_to_version(
         }
     }
     Ok(())
+}
+
+/// Whether shared graphics came from a Minecraft before 1.21.11, which had modes, not presets.
+pub(crate) fn is_graphics_mode(graphics: &StoredOption) -> bool {
+    graphics
+        .source_game_version
+        .as_deref()
+        .and_then(release_version)
+        .is_some_and(|version| version < (1, 21, 11))
+}
+
+/// Gives a file for 1.21.11 or later what Minecraft splits the older graphics `mode` into. The mode
+/// does not become a preset: those replace the render distance and more at every start.
+pub(crate) fn split_graphics_mode(
+    document: &mut GameOptionsDocument,
+    mode: Option<&CanonicalValue>,
+) -> engine::Result<()> {
+    let mut absent = |key: &str, value: &str| {
+        if document.value(key).is_none() {
+            document.set(key, value, true)?;
+        }
+        engine::Result::Ok(())
+    };
+    absent("graphicsPreset", "\"custom\"")?;
+    let Some(CanonicalValue::Enum(mode)) = mode else {
+        return Ok(());
+    };
+    let fast = mode == "fast";
+    absent("cutoutLeaves", if fast { "false" } else { "true" })?;
+    absent("weatherRadius", if fast { "5" } else { "10" })?;
+    absent("vignette", if fast { "false" } else { "true" })?;
+    absent(
+        "improvedTransparency",
+        if mode == "fabulous" { "true" } else { "false" },
+    )
 }
 
 pub(crate) fn format_decimal(value: f64) -> String {

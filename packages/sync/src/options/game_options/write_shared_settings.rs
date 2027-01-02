@@ -22,6 +22,9 @@ use crate::state::{
 };
 use instances::{InstanceMetadata, SyncedOption, io};
 
+/// From here on, Minecraft converts a file with the names of keys in it, not only their numbers.
+const KEY_NAMES_DATA_VERSION: i32 = 1446;
+
 struct AppliedSettings {
     count: usize,
     used_migration: bool,
@@ -123,6 +126,14 @@ async fn apply_shared_settings_to_document(
         let Some(key) = key else {
             continue;
         };
+
+        if key == "graphicsPreset" && is_graphics_mode(stored) {
+            if document.value(&key).is_none() {
+                split_graphics_mode(document, Some(value))?;
+                count += 1;
+            }
+            continue;
+        }
 
         let migrated = definition.is_some_and(|definition| {
             alias_migration_needed(definition, document, &key)
@@ -281,18 +292,18 @@ pub(super) async fn apply_shared_settings_to_instance(
     if file_was_missing && applied.count == 0 {
         return Ok(SyncOutcome::WaitingForFile);
     }
-    // An older file that sync changed nothing in stays for Minecraft, which converts it best.
+    let game_version = &metadata.applied_content_set.game_version;
+    let covered = supported_settings_cover_game_version(game_version);
+    // An older file that sync changed nothing in stays for Minecraft, which converts it best. It
+    // also converts one with the settings of mods in it, once keys have names.
     if !file_was_missing
         && (document.serialize()? != input_bytes
             || applied.count > 0 && document.value("version").is_none())
+        && (covered || document.data_version() < KEY_NAMES_DATA_VERSION)
     {
-        let game_version = &metadata.applied_content_set.game_version;
         let new = GameOptionsDocument::for_instance(metadata, state)
             .await?
-            .filter(|new| {
-                !document.is_older_than(new)
-                    || supported_settings_cover_game_version(game_version)
-            });
+            .filter(|new| covered || !document.is_older_than(new));
         let Some(new) = new else {
             // Or all of it would count as the player's changes as soon as one thing in it does.
             remember_synced_file(&metadata.instance.id, &input_bytes, state)

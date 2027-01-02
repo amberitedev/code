@@ -614,11 +614,25 @@ pub(crate) mod tests {
         known_versions(
             &engine,
             &[
+                ["26.4", "release", "2026-12-01"],
+                ["1.21.11", "release", "2025-12-09"],
                 ["1.20.1", "release", "2023-06-12"],
                 ["1.13.2", "release", "2018-10-22"],
             ],
         )
         .await;
+        let folder = engine.directories.version_dir("1.21.11");
+        std::fs::create_dir_all(&folder).unwrap();
+        let jar = std::fs::File::create(folder.join("1.21.11.jar")).unwrap();
+        let mut jar = zip::ZipWriter::new(jar);
+        jar.start_file(
+            "version.json",
+            zip::write::SimpleFileOptions::default(),
+        )
+        .unwrap();
+        std::io::Write::write_all(&mut jar, br#"{"world_version":4671}"#)
+            .unwrap();
+        jar.finish().unwrap();
         let add = async |game_version: &str, file: &str| {
             let kind = InstanceKind::Client(ClientConfig {});
             let id = create_as(&engine, kind, game_version).await.instance.id;
@@ -642,7 +656,12 @@ pub(crate) mod tests {
         sync::sync_game_options_before_launch(synced, &id)
             .await
             .unwrap();
-        std::fs::read_to_string(path).unwrap()
+        let launched = std::fs::read_to_string(&path).unwrap();
+        sync::sync_game_options_before_launch(synced, &id)
+            .await
+            .unwrap();
+        assert_eq!(std::fs::read_to_string(path).unwrap(), launched);
+        launched
     }
 
     const SHARED: &str = "version:1631\nkey_key.forward:key.keyboard.up\n";
@@ -663,8 +682,8 @@ pub(crate) mod tests {
     #[tokio::test(flavor = "multi_thread")]
     async fn an_older_options_file_that_sync_leaves_alone_stays_for_minecraft()
     {
-        let file = "version:1343\nkey_key.left:30\nrenderDistance:9\n";
-        let shared = "version:1631\nrenderDistance:9\n";
+        let file = "version:1343\nkey_key.left:30\ninvertYMouse:true\n";
+        let shared = "version:1631\ninvertYMouse:true\n";
         assert_eq!(options_after_launch(shared, "1.13.2", file).await, file);
     }
 
@@ -679,6 +698,42 @@ pub(crate) mod tests {
             .await,
             "version:3465\nkey_key.forward:key.keyboard.up\n"
         );
+    }
+
+    // Minecraft applies a preset at every start, over the player's own render distance.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_shared_graphics_mode_never_becomes_a_preset_in_an_options_file()
+    {
+        let shared = "version:1631\nfancyGraphics:true\n";
+        for file in [
+            "version:3465\ngraphicsMode:0\nrenderDistance:9\n",
+            "version:4671\nrenderDistance:9\n",
+        ] {
+            let launched = options_after_launch(shared, "1.21.11", file).await;
+            for line in [
+                "version:4671",
+                "renderDistance:9",
+                "graphicsPreset:\"custom\"",
+                "cutoutLeaves:true",
+                "improvedTransparency:false",
+            ] {
+                assert!(launched.lines().any(|l| l == line), "{launched}");
+            }
+        }
+    }
+
+    // We do not know 26.4's settings, and Minecraft converts a file that has key names already.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn an_options_file_of_an_unknown_minecraft_still_gets_the_keys_of_mods()
+     {
+        let shared = "version:1631\nkey_key.some_mod:key.keyboard.z\n";
+        let file = "version:3465\n";
+        assert_eq!(
+            options_after_launch(shared, "26.4", file).await,
+            "version:3465\nkey_key.some_mod:key.keyboard.z\n"
+        );
+        let old = "version:1343\nkey_key.forward:17\n";
+        assert_eq!(options_after_launch(shared, "26.4", old).await, old);
     }
 
     // Nothing says which version 1.20.1 writes until Minecraft is downloaded.
