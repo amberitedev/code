@@ -150,9 +150,9 @@ console.log(sh(core, ['doctor']).out)
 
 section('make two servers')
 await call('AcceptEula')
-const make = async (name, loader) => {
+const make = async (name, loader, loaderVersion = null) => {
 	const { serverId } = await call('CreateServer', { name })
-	await call('InstallLoader', { serverId, loader, loaderVersion: null, gameVersion: minecraft })
+	await call('InstallLoader', { serverId, loader, loaderVersion, gameVersion: minecraft })
 	const properties = await call('GetProperties', { serverId })
 	const known = Object.fromEntries(Object.keys(properties.known ?? {}).map((key) => [key, undefined]))
 	await call('SetProperties', { serverId, known: { ...known, levelType: 'minecraft:flat', viewDistance: '3', simulationDistance: '3', maxTickTime: '-1' }, custom: {} })
@@ -465,7 +465,9 @@ await part('a Java of Debian', async () => {
 	check('it is the one that runs', javaOf(serverId).args.includes(own), javaOf(serverId).args.slice(0, 200))
 	await setPower('stop')
 	await until('it to stop', async () => (await power()) === 'stopped', 90)
-	await call('SetJava', { serverId, path: '/opt/no/bin/java' })
+	sh('sudo', ['ln', '-s', own, '/opt/java-for-now'])
+	await call('SetJava', { serverId, path: '/opt/java-for-now' })
+	sh('sudo', ['rm', '/opt/java-for-now'])
 	const gone = await setPower('start').then(() => 'it started', String)
 	check('one that is gone is refused, and says so', /is gone/.test(gone), gone)
 	await call('SetJava', { serverId, path: null })
@@ -496,7 +498,7 @@ await part('the installer of NeoForge', async () => {
 	await setPower('stop', other)
 	await until('it to stop', async () => (await power(other)) === 'stopped', 90)
 	const from = Date.now()
-	forge = await make('Forge', 'neoforge')
+	forge = await make('Forge', 'neoforge', '21.1.267')
 	console.log(`installed in ${Date.now() - from} ms`)
 	ports[forge] = (await row(forge)).net.gamePort
 	await setPower('start', forge)
@@ -517,7 +519,7 @@ await part('no sandbox to be had', async () => {
 	// Its steps run again only when what they made is gone.
 	for (const name of ['libraries', 'loader-installs']) console.log(name, list(path.join(dataDir, 'meta', name)).join(' '))
 	sh('sudo', ['rm', '-rf', path.join(dataDir, 'meta', 'libraries', 'net', 'neoforged'), path.join(dataDir, 'meta', 'libraries', 'net', 'minecraft')])
-	const noForge = await make('Forge again', 'neoforge').then(() => 'it was installed', String)
+	const noForge = await make('Forge again', 'neoforge', '21.1.267').then(() => 'it was installed', String)
 	check('NeoForge is refused too, and says what to do', /core-cli doctor/.test(noForge), noForge.slice(0, 600))
 	const doctor = sh(core, ['doctor'])
 	console.log(doctor.out)
@@ -531,7 +533,7 @@ await part('no sandbox to be had', async () => {
 })
 
 await part('a Core for this computer alone', async () => {
-	await setPower('stop', other)
+	if ((await power(other)) === 'running') await setPower('stop', other)
 	await until('it to stop', async () => (await power(other)) === 'stopped', 90)
 	service('stop')
 	await sleep(2000)
