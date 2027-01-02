@@ -1,5 +1,6 @@
-use super::io::IOError;
+use super::io::{IOError, open_plain_file};
 use bytes::Bytes;
+use copal_files::can_be_hashed;
 use sha2::{Digest, Sha512};
 use std::path::Path;
 use tokio::fs::File;
@@ -50,6 +51,15 @@ pub async fn hash_file(path: &Path) -> std::io::Result<FileHashes> {
     hash_file_with_progress(path, &|_| {}).await
 }
 
+/// Like [`hash_file`], for a file that a game or server may have put in place of ours: not a pipe, and
+/// not one that would take hours.
+pub async fn hash_changed_file(path: &Path) -> std::io::Result<FileHashes> {
+    let file = open_plain_file(path).await?;
+    let size = file.metadata().await?.len();
+    can_be_hashed(size, &path.to_string_lossy())?;
+    copy_and_hash(file.take(size), &mut tokio::io::sink(), &|_| {}).await
+}
+
 pub async fn hash_file_with_progress(
     path: &Path,
     on_read: &(dyn Fn(u64) + Send + Sync),
@@ -96,13 +106,22 @@ pub async fn sha1_file_async(
 
 pub async fn sha1_file_async_with_progress<E: From<IOError>>(
     path: impl AsRef<Path>,
-    mut progress: impl FnMut(u64, u64) -> Result<(), E>,
+    progress: impl FnMut(u64, u64) -> Result<(), E>,
 ) -> Result<(u64, String), E> {
     let path = path.as_ref();
     // Local files can be multi-gigabyte .mrpacks, so hash them without materializing bytes.
     let mut file = File::open(path)
         .await
         .map_err(|e| IOError::with_path(e, path))?;
+    sha1_open_file(&mut file, path, progress).await
+}
+
+/// Like [`sha1_file_async_with_progress`], for a file already opened at `path`.
+pub async fn sha1_open_file<E: From<IOError>>(
+    file: &mut File,
+    path: &Path,
+    mut progress: impl FnMut(u64, u64) -> Result<(), E>,
+) -> Result<(u64, String), E> {
     let total = file
         .metadata()
         .await

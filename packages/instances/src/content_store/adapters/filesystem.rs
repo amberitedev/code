@@ -1,5 +1,3 @@
-use crate::content_hash::hash_file;
-use crate::content_store::model::InstancePathContent;
 use crate::content_store::{PathError, StoreError};
 use crate::io;
 use std::fs::Metadata;
@@ -56,34 +54,6 @@ async fn make_writable(destination: &Path) -> std::io::Result<()> {
     permissions.set_readonly(false);
     fs::set_permissions(destination, permissions).await
 }
-pub(in crate::content_store) async fn move_instance_file(
-    source: &Path,
-    target: &Path,
-) -> Result<(), StoreError> {
-    let metadata = fs::symlink_metadata(source).await?;
-    if metadata.is_dir() {
-        return Err(StoreError::NotAFile(
-            "refusing to move a directory as content",
-        ));
-    }
-    let parent = target
-        .parent()
-        .ok_or(StoreError::Broken("content destination has no parent"))?;
-    fs::create_dir_all(parent).await?;
-    if symlink_metadata_if_exists(target).await?.is_some() {
-        return Err(StoreError::DestinationExists);
-    }
-    // On this task: after a cancel another thread would still do it, while the undo runs.
-    io::before_change();
-    std::fs::rename(source, target)?;
-    if let Some(source_parent) = source.parent() {
-        sync_directory(source_parent).await?;
-    }
-    if source.parent() != Some(parent) {
-        sync_directory(parent).await?;
-    }
-    Ok(())
-}
 
 #[cfg(windows)]
 pub fn link_unavailable(error: &std::io::Error) -> bool {
@@ -93,7 +63,7 @@ pub fn link_unavailable(error: &std::io::Error) -> bool {
     ) || cfg!(windows) && matches!(error.raw_os_error(), Some(1 | 50 | 1314))
 }
 
-/// On this task, like [`move_instance_file`].
+/// On this task: after a cancel another thread would still do it, while the undo runs.
 pub async fn remove_instance_file(path: &Path) -> Result<(), StoreError> {
     let metadata = fs::symlink_metadata(path).await?;
     if metadata.is_dir() {
@@ -151,18 +121,6 @@ pub async fn validate_parent_directories(
         }
     }
     Ok(())
-}
-
-pub(in crate::content_store) async fn inspect_instance_path(
-    path: &Path,
-) -> std::io::Result<InstancePathContent> {
-    Ok(match symlink_metadata_if_exists(path).await? {
-        None => InstancePathContent::Missing,
-        Some(metadata) if metadata.is_file() => {
-            InstancePathContent::File(hash_file(path).await?.sha512)
-        }
-        Some(_) => InstancePathContent::Conflict,
-    })
 }
 
 pub(in crate::content_store) async fn path_exists(

@@ -118,30 +118,24 @@ impl ContentFiles {
             ProjectType::get_from_parent_folder(new_project_path);
         if project_type == Some(ProjectType::ShaderPack) {
             let scope = resolve_content_scope(instance_id, &self.pool).await?;
+            let settings = |pack: &str| {
+                format!("{}.txt", pack.trim_end_matches(".disabled"))
+            };
+            let old = settings(old_project_path);
+            let new = settings(new_project_path);
             let base = self.folders.instances.join(&scope.instance.path);
-
-            let old_txt_path = base.join(format!(
-                "{}.txt",
-                old_project_path.trim_end_matches(".disabled")
-            ));
-            let new_txt_path = base.join(format!(
-                "{}.txt",
-                new_project_path.trim_end_matches(".disabled")
-            ));
-
-            if old_txt_path.exists() {
-                if new_txt_path.exists()
-                    && io::canonicalize(&old_txt_path)?
-                        == io::canonicalize(&new_txt_path)?
-                {
-                    return Ok(());
-                }
-
-                // On this task: another thread would still move it after a cancel, while the undo
-                // puts it back.
-                std::fs::rename(&old_txt_path, &new_txt_path).map_err(
-                    |error| io::IOError::with_path(error, &old_txt_path),
-                )?;
+            if let (Ok(old), Ok(new)) = (
+                io::canonicalize(base.join(&old)),
+                io::canonicalize(base.join(&new)),
+            ) && old == new
+            {
+                return Ok(());
+            }
+            let path = &scope.instance.path;
+            let old = self.content_store.instance_place(path, &old).await?;
+            let new = self.content_store.instance_place(path, &new).await?;
+            if old.metadata().await?.is_some() {
+                old.replace(&new).await?;
             }
         }
 

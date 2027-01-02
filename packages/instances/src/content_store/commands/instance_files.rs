@@ -1,13 +1,12 @@
-use crate::content_store::adapters::filesystem;
 use crate::content_store::adapters::filesystem::symlink_metadata_if_exists;
+use crate::content_store::adapters::instance_place::InstancePlace;
 use crate::content_store::adapters::sqlite as catalog;
-use crate::content_store::model::InstancePathContent;
 use crate::content_store::{
     ContentStore, FileStorageKind, InstanceFileStatus, InstanceFileStorage,
     StoreError, StoredFileHandle, content_file_path, file_path_on_disk,
 };
 use crate::{Instance, InstanceFile};
-use copal_files::Folder;
+use copal_files::{Folder, LARGEST_HASHED};
 use std::collections::HashMap;
 use std::path::Path;
 use std::sync::Arc;
@@ -41,30 +40,41 @@ impl ContentStore {
         use_cached_hash: bool,
     ) -> Result<InstanceFileStatus, StoreError> {
         let opposite = self
-            .instance_path(
+            .instance_place(
                 &instance.path,
                 &file_path_on_disk(&file.relative_path, !file.enabled),
             )
             .await?;
-        if symlink_metadata_if_exists(&opposite).await?.is_some() {
+        if opposite.metadata().await?.is_some() {
             return Ok(InstanceFileStatus::Conflict);
         }
-        let path = self
-            .instance_path(&instance.path, &content_file_path(file))
+        let place = self
+            .instance_place(&instance.path, &content_file_path(file))
             .await?;
+        let sha512 = &binding.blob_sha512;
         if use_cached_hash {
-            let content = match symlink_metadata_if_exists(&path).await? {
-                None => InstancePathContent::Missing,
-                Some(metadata) if metadata.is_file() => {
-                    InstancePathContent::File(
-                        self.verified_files.hash_file(&path).await?,
-                    )
-                }
-                Some(_) => InstancePathContent::Conflict,
-            };
-            return Ok(content.status(&binding.blob_sha512));
+            let most = self.size_of(sha512).await?;
+            let content =
+                place.content_cached(most, &self.verified_files).await?;
+            return Ok(content.status(sha512));
         }
-        self.check_instance_path(&path, &binding.blob_sha512).await
+        self.check_place(&place, sha512).await
+    }
+
+    /// Whether the file at `place` is the one with this hash.
+    pub(in crate::content_store) async fn check_place(
+        &self,
+        place: &InstancePlace,
+        sha512: &str,
+    ) -> Result<InstanceFileStatus, StoreError> {
+        let most = self.size_of(sha512).await?;
+        Ok(place.content(most).await?.status(sha512))
+    }
+
+    /// The size of the file with this hash, or the largest it can have when the store lost it.
+    async fn size_of(&self, sha512: &str) -> Result<u64, StoreError> {
+        let stored = self.library.get(sha512.parse()?).await?;
+        Ok(stored.map_or(LARGEST_HASHED, |stored| stored.size))
     }
 
     pub async fn restore_instance_files(
@@ -100,13 +110,10 @@ impl ContentStore {
                 ));
                 continue;
             }
-            let path = self
-                .instance_path(&instance.path, &content_file_path(file))
+            let place = self
+                .instance_place(&instance.path, &content_file_path(file))
                 .await?;
-            match self
-                .check_instance_path(&path, &binding.blob_sha512)
-                .await?
-            {
+            match self.check_place(&place, &binding.blob_sha512).await? {
                 InstanceFileStatus::Healthy => {
                     restored.push((
                         &binding.file_id,
@@ -127,8 +134,7 @@ impl ContentStore {
                 .lookup(&binding.blob_sha512)
                 .await?
                 .ok_or(StoreError::Damaged("rollback content".into()))?;
-            let storage_kind =
-                self.create_instance_file(&stored_file, &path).await?;
+            let storage_kind = self.place_file(&stored_file, &place).await?;
             restored.push((
                 &binding.file_id,
                 &binding.blob_sha512,
@@ -154,26 +160,38 @@ impl ContentStore {
 
     pub async fn instance_file_matches(
         &self,
-        path: &Path,
+        instance: &Instance,
+        file: &InstanceFile,
         sha512: &str,
     ) -> Result<bool, StoreError> {
-        Ok(self.check_instance_path(path, sha512).await?
+        let place = self
+            .instance_place(&instance.path, &content_file_path(file))
+            .await?;
+        Ok(self.check_place(&place, sha512).await?
             == InstanceFileStatus::Healthy)
     }
 
-    pub(in crate::content_store) async fn check_instance_path(
+    /// Writes a copy of `stored_file` to `place`, unless something is there.
+    pub(in crate::content_store) async fn place_file(
         &self,
-        path: &Path,
-        sha512: &str,
-    ) -> Result<InstanceFileStatus, StoreError> {
-        Ok(self.inspect_instance_path(path).await?.status(sha512))
+        stored_file: &StoredFileHandle,
+        place: &InstancePlace,
+    ) -> Result<FileStorageKind, StoreError> {
+        if place.metadata().await?.is_some() {
+            return Err(StoreError::DestinationExists);
+        }
+        self.library
+            .place(&stored_file.stored, &place.folder, &place.path)
+            .await?;
+        Ok(FileStorageKind::Copy)
     }
 
-    pub async fn create_instance_file(
+    /// Writes a copy of `stored_file` to `target`, in a folder only Amberite changes.
+    pub async fn copy_out(
         &self,
         stored_file: &StoredFileHandle,
         target: &Path,
-    ) -> Result<FileStorageKind, StoreError> {
+    ) -> Result<(), StoreError> {
         let (Some(parent), Some(name)) = (
             target.parent(),
             target.file_name().and_then(|name| name.to_str()),
@@ -188,13 +206,6 @@ impl ContentStore {
         self.library
             .place(&stored_file.stored, &folder, name)
             .await?;
-        Ok(FileStorageKind::Copy)
-    }
-
-    pub(in crate::content_store) async fn inspect_instance_path(
-        &self,
-        path: &Path,
-    ) -> Result<InstancePathContent, StoreError> {
-        Ok(filesystem::inspect_instance_path(path).await?)
+        Ok(())
     }
 }

@@ -1,8 +1,4 @@
 use crate::adapters::sqlite::content_rows;
-use crate::content_store::adapters::filesystem::symlink_metadata_if_exists;
-use crate::content_store::adapters::filesystem::{
-    move_instance_file, remove_instance_file,
-};
 use crate::content_store::adapters::sqlite as catalog;
 use crate::content_store::domain::{journal_move, journal_noop};
 use crate::content_store::model::{
@@ -64,13 +60,15 @@ impl ContentStore {
                 .unwrap_or_else(|| requested_source.to_string())
         };
         let target_relative = file_path_on_disk(canonical_path, enabled);
-        let source =
-            self.instance_path(&instance.path, &source_relative).await?;
-        let target =
-            self.instance_path(&instance.path, &target_relative).await?;
+        let source = self
+            .instance_place(&instance.path, &source_relative)
+            .await?;
+        let target = self
+            .instance_place(&instance.path, &target_relative)
+            .await?;
         if stored_file.is_some()
-            && source != target
-            && symlink_metadata_if_exists(&target).await?.is_some()
+            && source_relative != target_relative
+            && target.metadata().await?.is_some()
         {
             return Err(StoreError::Duplicate {
                 source_path: source_relative,
@@ -81,7 +79,7 @@ impl ContentStore {
             Some(file) => catalog::file_storage(&self.pool, &file.id).await?,
             None => None,
         };
-        let metadata = symlink_metadata_if_exists(&source).await?;
+        let metadata = source.metadata().await?;
         if previous_content.is_some() && metadata.is_none() {
             return Err(StoreError::ChangedOutside(
                 "legacy content disappeared before it could be adopted".into(),
@@ -97,12 +95,21 @@ impl ContentStore {
                 let previous = if let Some(known) = previous_content {
                     known.clone()
                 } else {
-                    self.store_file(&source).await?
+                    // Before the store takes in what is there now, which can be huge.
+                    if let Some(binding) = &binding
+                        && self
+                            .check_place(&source, &binding.blob_sha512)
+                            .await?
+                            != InstanceFileStatus::Healthy
+                    {
+                        return Err(changed_outside());
+                    }
+                    self.store_instance_file(&source).await?
                 };
                 if let Some(binding) = &binding
                     && previous.sha512 != binding.blob_sha512
                 {
-                    return Err(StoreError::ChangedOutside("the content file was changed outside the app; preserve or re-import it before continuing".into()));
+                    return Err(changed_outside());
                 }
                 let file_status = FileState {
                     relative_path: source_relative.clone(),
@@ -236,6 +243,11 @@ impl ContentStore {
         Ok(())
     }
 }
+
+fn changed_outside() -> StoreError {
+    StoreError::ChangedOutside("the content file was changed outside the app; preserve or re-import it before continuing".into())
+}
+
 impl PendingFileChange {
     pub async fn apply(
         &mut self,
@@ -263,40 +275,42 @@ impl PendingFileChange {
         }
         if let Some((before, after)) = journal_move(&self.journal) {
             let source = store
-                .instance_path(
+                .instance_place(
                     &self.journal.instance_path,
                     &before.relative_path,
                 )
                 .await?;
             let target = store
-                .instance_path(
+                .instance_place(
                     &self.journal.instance_path,
                     &after.relative_path,
                 )
                 .await?;
-            if !store.instance_file_matches(&source, &before.sha512).await? {
+            if store.check_place(&source, &before.sha512).await?
+                != InstanceFileStatus::Healthy
+            {
                 return Err(StoreError::ChangedOutside(
                     "content changed before the toggle could be applied".into(),
                 ));
             }
-            if symlink_metadata_if_exists(&target).await?.is_some() {
+            if target.metadata().await?.is_some() {
                 return Err(StoreError::DestinationExists);
             }
             *mutation_started = true;
-            move_instance_file(&source, &target).await?;
+            source.move_to(&target).await?;
             return Ok(());
         }
         if let Some(before) = &self.journal.before {
-            let path = store
-                .instance_path(
+            let place = store
+                .instance_place(
                     &self.journal.instance_path,
                     &before.relative_path,
                 )
                 .await?;
-            match store.check_instance_path(&path, &before.sha512).await? {
+            match store.check_place(&place, &before.sha512).await? {
                 InstanceFileStatus::Healthy => {
                     *mutation_started = true;
-                    remove_instance_file(&path).await?;
+                    place.remove().await?;
                 }
                 InstanceFileStatus::Missing if !before.present => {}
                 InstanceFileStatus::Missing => {
@@ -318,15 +332,15 @@ impl PendingFileChange {
                 .stored_file
                 .as_ref()
                 .ok_or(StoreError::Broken("missing content lease"))?;
-            let path = store
-                .instance_path(
+            let place = store
+                .instance_place(
                     &self.journal.instance_path,
                     &after.relative_path,
                 )
                 .await?;
             *mutation_started = true;
             after.storage_kind =
-                Some(store.create_instance_file(stored_file, &path).await?);
+                Some(store.place_file(stored_file, &place).await?);
         }
         Ok(())
     }

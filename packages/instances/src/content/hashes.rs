@@ -1,9 +1,11 @@
 //! The SHA-1 of each content file, saved so a file that did not change is read only once.
 
 use std::collections::HashMap;
+use std::io::ErrorKind;
 use std::path::PathBuf;
 use std::time::Duration;
 
+use copal_files::can_be_hashed;
 use futures::StreamExt;
 use rsfx::persistence::{
     Persistable, PersistableExit, Persistence, PersistenceError,
@@ -11,7 +13,8 @@ use rsfx::persistence::{
 };
 use rsfx::{Exit, Never};
 
-use crate::content_hash::sha1_file_async;
+use crate::content_hash::sha1_open_file;
+use crate::io::{IOError, open_plain_file};
 
 const KEEP_FOR: Duration = Duration::from_secs(37 * 24 * 60 * 60);
 const HASHED_AT_ONCE: usize = 64;
@@ -124,8 +127,18 @@ impl FileHashes {
 
     async fn hash(&self, file: &FileStamp) -> Option<String> {
         let path = self.instances_dir.join(&file.path);
-        let (_, hash) = sha1_file_async(&path).await.ok()?;
-        let metadata = tokio::fs::metadata(&path).await.ok()?;
+        let mut open = open_plain_file(&path).await.ok()?;
+        can_be_hashed(file.size, &file.path).ok()?;
+        // It no longer fits its stamp, and could grow for hours.
+        let progress = |read, _| {
+            if read > file.size {
+                return Err(IOError::from(ErrorKind::FileTooLarge.into()));
+            }
+            Ok(())
+        };
+        let (_, hash) =
+            sha1_open_file(&mut open, &path, progress).await.ok()?;
+        let metadata = open.metadata().await.ok()?;
         let now = FileStamp::new(file.path.clone(), &metadata).ok()?;
         (now == *file).then_some(hash)
     }
