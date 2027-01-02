@@ -17,6 +17,12 @@ pub(crate) const FILE: &str = "command-line";
 
 const FILE_OPTION: &str = "-Dmodrinth.sandboxagent.commandline=";
 const CLASS: &str = "com.modrinth.sandboxagent.CommandLine";
+/// The drivers of NVIDIA and AMD look for these on the command line, and then use their settings for
+/// Minecraft. The second starts the versions before 1.6, and Forge up to 1.12.2.
+const MINECRAFT: [&str; 2] = [
+    "net.minecraft.client.main.Main",
+    "net.minecraft.launchwrapper.Launch",
+];
 
 /// Deleted when dropped.
 pub(crate) struct SecretsFile(PathBuf);
@@ -81,6 +87,12 @@ impl SandboxCommand {
         } else {
             // Not first, as there can be another program before Java.
             self.args.extend([option.into(), OsStr::new(CLASS).into()]);
+            // Our class does nothing with it.
+            let minecraft = MINECRAFT
+                .iter()
+                .find(|name| main.iter().any(|arg| arg.as_os_str() == **name));
+            self.args
+                .extend(minecraft.map(|name| OsStr::new(name).into()));
         }
         Ok(Some(secrets))
     }
@@ -99,15 +111,18 @@ mod tests {
 
     #[test]
     fn nothing_secret_stays_on_the_command_line() {
+        let [_, minecraft] = MINECRAFT;
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join(FILE);
         let elsewhere = dir.path().join("elsewhere");
         fs::write(&elsewhere, "mine").unwrap();
         fs::hard_link(&elsewhere, &file).unwrap();
         let mut command = SandboxCommand {
-            args: ["wrapper", "java", "-Xmx1G", "Main", "--token", "real", ""]
-                .map(Into::into)
-                .into(),
+            args: [
+                "wrapper", "java", "-Xmx1G", minecraft, "--token", "real", "",
+            ]
+            .map(Into::into)
+            .into(),
             java_main_args: 4,
             secret_options: vec!["-Da.key=1=2".into()],
             ..Default::default()
@@ -121,10 +136,11 @@ mod tests {
             .iter()
             .map(|arg| arg.as_os_str().to_str().unwrap())
             .collect();
-        assert_eq!(args, ["wrapper", "java", "-Xmx1G", &option, CLASS]);
+        let shown = ["wrapper", "java", "-Xmx1G", &option, CLASS, minecraft];
+        assert_eq!(args, shown);
         assert_eq!(
             fs::read_to_string(&file).unwrap(),
-            "a.key=1=2\0\0Main\0--token\0real\0"
+            format!("a.key=1=2\0\0{minecraft}\0--token\0real\0")
         );
         assert_eq!(fs::read_to_string(&elsewhere).unwrap(), "mine");
 
