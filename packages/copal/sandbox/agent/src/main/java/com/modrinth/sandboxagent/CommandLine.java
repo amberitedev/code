@@ -10,25 +10,24 @@ import java.nio.file.Paths;
 import java.util.Arrays;
 
 /**
- * What the launcher keeps from the command line, because macOS shows that to every other sandbox: options
- * with secrets, and the main class with what it gets. {@code relay.rs} writes it into the folder of this
- * sandbox, and starts this class instead.
+ * What the launcher keeps from the command line, because other programs can read that: options with
+ * secrets, and the main class with what it gets. {@code command_line.rs} writes it, and starts this class
+ * instead.
  */
 public final class CommandLine {
+    private static final String FILE = "modrinth.sandboxagent.commandline";
+
     private static String[] main;
 
-    /** Before anything looks at the options. */
+    /** Before anything looks at the options. The file stays: a game that starts itself again needs it too. */
     static void load() throws IOException {
-        String folder = System.getProperty(Relay.FOLDER);
-        if (folder == null) {
-            return;
-        }
-        Path file = Paths.get(folder, "command-line");
-        if (!Files.exists(file)) {
+        String file = System.getProperty(FILE);
+        if (file == null) {
             return;
         }
         // The options, an empty one, and the rest
-        String[] all = new String(Files.readAllBytes(file), StandardCharsets.UTF_8).split("\0", -1);
+        String text = new String(Files.readAllBytes(Paths.get(file)), StandardCharsets.UTF_8);
+        String[] all = text.split("\0", -1);
         int at = 0;
         for (; !all[at].isEmpty(); at++) {
             String[] option = all[at].split("=", 2);
@@ -38,6 +37,16 @@ public final class CommandLine {
     }
 
     public static void main(String[] args) throws Throwable {
+        if (main == null) {
+            // There is no agent without a sandbox, and the real token of the player is in there then
+            load();
+            Path file = Paths.get(System.getProperty(FILE));
+            try {
+                Files.delete(file);
+            } catch (IOException e) {
+                System.err.println("The launcher has to delete what this game started with: " + e);
+            }
+        }
         Method method = Class.forName(main[0]).getMethod("main", String[].class);
         method.setAccessible(true);
         try {

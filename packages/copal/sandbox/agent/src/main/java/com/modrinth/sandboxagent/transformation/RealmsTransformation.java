@@ -1,7 +1,6 @@
 package com.modrinth.sandboxagent.transformation;
 
 import com.modrinth.sandboxagent.MinecraftVersionInfo;
-import com.modrinth.sandboxagent.SandboxApi;
 import com.modrinth.sandboxagent.transformer.TransformerMap;
 import org.objectweb.asm.tree.AbstractInsnNode;
 
@@ -47,7 +46,7 @@ public class RealmsTransformation {
     }
 
     public static String createUrl(String path, String query) {
-        String url = SandboxApi.getOrInit().getBaseUrl() + "/sandboxrealms/" + path;
+        String url = System.getProperty("modrinth.sandboxagent.realms") + "/" + path;
         if (query != null) {
             url += "?" + query;
         }

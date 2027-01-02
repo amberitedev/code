@@ -39,10 +39,6 @@ public class SandboxApi {
 		return sandboxApi;
     }
 
-    public String getBaseUrl() {
-        return this.baseUrl;
-    }
-
     public void openUri(URI uri) {
         HttpURLConnection conn = null;
         try {

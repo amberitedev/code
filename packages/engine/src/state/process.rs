@@ -810,6 +810,10 @@ impl ProcessManager {
         self: &Arc<Self>,
         engine: &Weak<Engine>,
     ) -> crate::Result<()> {
+        let files = self.directories.launcher_files_dir();
+        if let Err(error) = copal_sandbox::minecraft::forget_secrets(&files) {
+            tracing::warn!("Cannot delete what games started with: {error}");
+        }
         for row in GameRow::all(&self.pool).await? {
             self.unsure.insert(row.instance_id.clone());
             if let Some(row) = self.look_for(row, engine).await {
