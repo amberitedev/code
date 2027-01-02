@@ -22,7 +22,10 @@ use tokio::{
 };
 use tracing::{debug, warn};
 
-use super::{Servers, ports, properties, server_rows};
+use super::{
+    Servers, ports, properties,
+    server_rows::{self, ServerRow},
+};
 
 /// Leads to a Minecraft that listens on every address, where 127.0.0.1 leads to Core.
 pub const MINECRAFT: Ipv4Addr = Ipv4Addr::new(127, 0, 0, 2);
@@ -44,9 +47,13 @@ pub fn reached_at(dir: &Path) -> Option<Ipv4Addr> {
     }
 }
 
-/// Whether Core can listen for the players of a server on `port`.
-pub fn is_free(port: u16) -> bool {
-    std::net::TcpListener::bind((Ipv4Addr::LOCALHOST, port)).is_ok()
+/// Where a server is about to listen on every address. Core keeps these for it until then.
+#[derive(Default)]
+pub struct Ports {
+    pub tcp: BTreeSet<u16>,
+    pub udp: BTreeSet<u16>,
+    /// Also at the addresses for other computers.
+    pub networks: bool,
 }
 
 /// What the made-up addresses of a server's players come from, so that a ban holds. The server cannot
@@ -162,6 +169,16 @@ impl Door {
     }
 }
 
+/// Which of these ports Core takes for a server. A mod writes the files they are from.
+fn may_have(
+    ports: impl IntoIterator<Item = u16>,
+    claimed: &BTreeSet<u16>,
+) -> impl Iterator<Item = u16> {
+    ports
+        .into_iter()
+        .filter(|port| *port >= 1024 && !claimed.contains(port))
+}
+
 impl Servers {
     /// Let players on this computer join the server `id`, until the result is dropped. Nobody can
     /// when it says why in the log.
@@ -176,6 +193,22 @@ impl Servers {
         })
     }
 
+    /// What to keep for `server`, whose files are ready for its start.
+    pub(super) async fn ports_to_keep(
+        &self,
+        server: &ServerRow,
+    ) -> Result<Ports> {
+        let dir = self.paths.server(&server.id);
+        let game = u16::try_from(server.port)?;
+        let claimed = self.claimed_ports(&server.id).await?;
+        let (tcp, udp) = ports::everywhere(&dir, game);
+        Ok(Ports {
+            tcp,
+            udp: may_have(udp, &claimed).collect(),
+            networks: self.local_only.is_none(),
+        })
+    }
+
     async fn door(&self, id: &str, java: &Arc<Server>) -> Result<JoinSet<()>> {
         let dir = self.paths.server(id);
         let at = reached_at(&dir).ok_or_else(|| {
@@ -186,11 +219,8 @@ impl Servers {
             .ok_or_else(|| eyre!("it is gone"))?;
         let game = u16::try_from(row.port)?;
         let claimed = self.claimed_ports(id).await?;
-        // A mod writes these files, and Core listens on what is in there.
-        let udp = [ports::voice(&dir, game), ports::query(&dir)]
-            .into_iter()
-            .flatten()
-            .filter(|port| *port >= 1024 && !claimed.contains(port))
+        let udp = [ports::voice(&dir, game), ports::query(&dir)];
+        let udp = may_have(udp.into_iter().flatten(), &claimed)
             .chain([game])
             .collect::<BTreeSet<_>>();
         let door = Door {
