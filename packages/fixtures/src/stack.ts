@@ -242,32 +242,43 @@ async function started<T>(
 	}
 }
 
+/**
+ * Waits for the App to open its data, which takes minutes while the machine compiles for other
+ * checkouts, then checks the sign-in it tried once on the way.
+ */
 async function appSignedIn(name: string, index: number): Promise<void> {
 	const app = { index, name }
-	await started(`app:${index}`, `${name}'s App starts`, () => answers(`app:${index}`))
-	let reason = 'it never answered'
-	try {
-		await until(
-			`${name}'s App signs in`,
-			() =>
-				desktop(app, (rpc) =>
-					rpc.WatchAccounts().pipe(
-						Stream.filter((accounts) => accounts.signedIn !== null),
-						Stream.runHead,
-						Effect.map(Option.isSome),
-						Effect.timeoutOrElse({ duration: '5 seconds', orElse: () => Effect.succeed(false) }),
-					),
-				).catch((error: unknown) => {
-					reason = String(error)
-					return false
-				}),
-			{ timeoutMs: 30_000 },
-		)
-	} catch {
+	const label = `app:${index}`
+	const log = `More is in ${NodePath.join(current().data, 'dev.log')}`
+	await started(label, `${name}'s App starts`, () => answers(label))
+	const startup = await until(
+		`${name}'s App opens its data`,
+		() => {
+			const program = runtime().programs[label]
+			if (program !== 'starting' && program !== 'running')
+				throw new FixtureError({ message: `${name}'s App ${program} while it started. ${log}` })
+			return desktop(app, (rpc) =>
+				rpc.WatchStartup().pipe(
+					Stream.filter((state) => state._tag !== 'Starting'),
+					Stream.runHead,
+					Effect.map(Option.getOrUndefined),
+					Effect.timeoutOrElse({ duration: '5 seconds', orElse: () => Effect.undefined }),
+				),
+			).catch(() => undefined)
+		},
+		{ timeoutMs: START_MS },
+	)
+	if (startup._tag === 'Failed') {
+		const { reason } = startup
 		throw new FixtureError({
-			message: `${name}'s App started but did not sign in: ${reason}. More is in ${NodePath.join(current().data, 'dev.log')}`,
+			message: `${name}'s App could not start: ${reason._tag === 'Unknown' ? reason.detail : reason._tag}. ${log}`,
 		})
 	}
+	const accounts = await desktop(app, (rpc) =>
+		rpc.WatchAccounts().pipe(Stream.runHead, Effect.timeout('1 minute')),
+	)
+	if (Option.isNone(accounts) || accounts.value.signedIn === null)
+		throw new FixtureError({ message: `${name}'s App started but could not sign in. ${log}` })
 }
 
 /** One value from a Core's own database, or `undefined` while the Core has not made it yet. */
