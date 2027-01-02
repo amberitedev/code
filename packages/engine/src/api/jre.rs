@@ -30,7 +30,7 @@ impl From<Java> for JavaVersion {
     fn from(java: Java) -> Self {
         let mut path = dunce::canonicalize(&java.path).unwrap_or(java.path);
         if cfg!(windows) {
-            // The Java that opens no console window beside a game.
+            // The Java that opens no console window for who starts it by hand.
             let windowless = path.with_file_name("javaw.exe");
             if windowless.is_file() {
                 path = windowless;

@@ -536,6 +536,11 @@ fn wrap(command: &mut SandboxCommand, mut wrapper: Vec<String>) {
         &mut command.executable,
         PathBuf::from(wrapper_executable),
     );
+    // Commands like `start` would open a window for the output of `java.exe`.
+    #[cfg(windows)]
+    let java = Some(java.with_file_name("javaw.exe"))
+        .filter(|javaw| javaw.is_file())
+        .unwrap_or(java);
     let mut args = Vec::with_capacity(wrapper.len() + 1 + command.args.len());
     args.extend(wrapper.into_iter().map(Into::into));
     args.push(java.into_os_string().into());

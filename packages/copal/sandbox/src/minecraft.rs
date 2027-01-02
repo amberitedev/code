@@ -246,7 +246,9 @@ pub async fn setup_minecraft_command(
         }
         #[cfg(windows)]
         {
-            minecraft.jre_path.join("bin").join("javaw.exe")
+            // `javaw.exe` shows an error in a window, and waits until somebody closes it. Only Discord
+            // knows Minecraft by that name. The drivers of NVIDIA and AMD look at the command line.
+            minecraft.jre_path.join("bin").join("java.exe")
         }
     };
 

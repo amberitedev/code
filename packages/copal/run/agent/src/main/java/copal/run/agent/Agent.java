@@ -43,6 +43,9 @@ public final class Agent {
             End.watch(writes, recorded);
             if (game) {
                 Minecraft.isGame();
+                if (System.getProperty("os.name").startsWith("Windows")) {
+                    GameExit.prepare(instrumentation);
+                }
             } else {
                 System.setIn(new NoInput());
                 instrumentation.addTransformer(new ServerTransformer());
