@@ -1491,6 +1491,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "config-merge"
+version = "0.0.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "toml_edit 0.25.17+spec-1.1.0",
+ "toml_parser",
+]
+
+[[package]]
 name = "connect"
 version = "0.0.0"
 dependencies = [
@@ -9255,6 +9265,7 @@ dependencies = [
  "indexmap 2.14.2",
  "toml_datetime 1.1.2+spec-1.1.0",
  "toml_parser",
+ "toml_writer",
  "winnow 1.0.4",
 ]
 

@@ -85,6 +85,15 @@ async fn watch_until(
     client: &RpcClient<crate::EngineRpcs>,
     done: impl Fn(&BTreeMap<String, WorkflowRun>) -> bool,
 ) -> BTreeMap<String, WorkflowRun> {
+    watch_within(Duration::from_secs(30), client, done).await
+}
+
+/// [`watch_until`], which fails after `limit`.
+async fn watch_within(
+    limit: Duration,
+    client: &RpcClient<crate::EngineRpcs>,
+    done: impl Fn(&BTreeMap<String, WorkflowRun>) -> bool,
+) -> BTreeMap<String, WorkflowRun> {
     let mut changes = client.stream(WatchWorkflows {});
     let mut rows = BTreeMap::new();
     let wait = async {
@@ -99,7 +108,7 @@ async fn watch_until(
             }
         }
     };
-    let in_time = tokio::time::timeout(Duration::from_secs(30), wait).await;
+    let in_time = tokio::time::timeout(limit, wait).await;
     assert!(in_time.is_ok(), "the runs still wait: {rows:#?}");
     rows
 }

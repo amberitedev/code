@@ -27,6 +27,11 @@ const messages = defineMessages({
 		defaultMessage:
 			'Repairing reinstalls the loader and Minecraft dependencies without deleting your content. This may resolve issues if your server is not starting correctly.',
 	},
+	repairServerPack: {
+		id: 'instance.confirm-repair.body.server-pack',
+		defaultMessage:
+			"Puts all of the modpack's files back, also the ones you edited. Mods and files you added stay.",
+	},
 	repair: { id: 'instance.confirm-repair.repair-button', defaultMessage: 'Repair' },
 	instance: { id: 'instance.confirm-repair.instance-label', defaultMessage: 'instance' },
 	server: { id: 'instance.confirm-repair.server-label', defaultMessage: 'server' },
@@ -39,6 +44,11 @@ const messages = defineMessages({
 		id: 'instance.confirm-reinstall.admonition-body',
 		defaultMessage:
 			'Reinstalling will reset all installed or modified content to what is provided by the modpack, removing any mods or content you have added on top of the original installation.',
+	},
+	reinstallServerBody: {
+		id: 'instance.confirm-reinstall.admonition-body.server',
+		defaultMessage:
+			"Mods and files you added or edited stay, unless the new pack changed them. Mods of the pack that you updated or deleted come back in the pack's version. Repair puts all of the pack's files back.",
 	},
 	unlinkHeader: { id: 'content.confirm-unlink.header', defaultMessage: 'Unlink modpack' },
 	unlinkWarning: {
@@ -160,7 +170,10 @@ export const ConfirmInstallation = Html.component({
 				icon: DownloadIcon,
 				confirm: t(messages.reinstall),
 				color: 'red',
-				warning: [t(messages.reinstallWarning), t(messages.reinstallBody)],
+				warning: [
+					t(messages.reinstallWarning),
+					t(isServer ? messages.reinstallServerBody : messages.reinstallBody),
+				],
 			},
 			unlink: {
 				header: t(followsInstance ? messages.unlinkInstanceHeader : messages.unlinkHeader),
@@ -201,7 +214,15 @@ export const ConfirmInstallation = Html.component({
 						? h.span
 								.key('repair')
 								.class('text-primary')
-								.children(t(isServer ? messages.repairServer : messages.repairInstance))
+								.children(
+									t(
+										!isServer
+											? messages.repairInstance
+											: packTitle !== null && !followsInstance
+												? messages.repairServerPack
+												: messages.repairServer,
+									),
+								)
 						: h.div
 								.key('warned')
 								.class('flex flex-col gap-6')
