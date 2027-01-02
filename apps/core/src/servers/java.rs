@@ -80,7 +80,7 @@ pub enum NotStarted {
         if *.is_minecrafts {
             "give this server another port"
         } else {
-            "choose another port for the server's query or voice chat"
+            "choose another port for its rcon, query or voice chat in the server's files"
         }
     )]
     PortTaken {
@@ -170,7 +170,7 @@ async fn start_in_sandbox(
             .await
             .map_err(|PortTaken(at)| NotStarted::PortTaken {
                 at,
-                is_minecrafts: ports.tcp.contains(&at.port()),
+                is_minecrafts: at.port() == ports.game,
             })?
     };
 

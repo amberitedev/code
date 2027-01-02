@@ -26,8 +26,8 @@ use super::localhost::{self, Protocol, listeners};
 
 /// How often we look whether the server listens.
 const LOOK_EVERY: Duration = Duration::from_millis(100);
-/// What we still have this long after Minecraft listens belongs to a mod that is turned off.
-const MODS_LISTEN_WITHIN: Duration = Duration::from_mins(10);
+/// What we still have this long after Minecraft listens belongs to something that is turned off.
+const REST_LISTENS_WITHIN: Duration = Duration::from_mins(10);
 
 #[derive(Debug, Error)]
 #[error("another program has port {} at {}, or Windows keeps it", .0.port(), .0.ip())]
@@ -111,6 +111,12 @@ impl KeptPorts {
         let Some(running) = localhost::look_at(process) else {
             return;
         };
+        let tcp = |kept: &[Kept]| {
+            kept.iter()
+                .filter(|kept| kept.protocol == Protocol::Tcp)
+                .count()
+        };
+        let all = tcp(&self.0);
         let mut until = None;
         while !self.0.is_empty()
             && until.is_none_or(|until| Instant::now() < until)
@@ -127,8 +133,8 @@ impl KeptPorts {
                     by == process && port == kept.port && ip.is_unspecified()
                 })
             });
-            if !self.0.iter().any(|kept| kept.protocol == Protocol::Tcp) {
-                until.get_or_insert(Instant::now() + MODS_LISTEN_WITHIN);
+            if all == 0 || tcp(&self.0) < all {
+                until.get_or_insert(Instant::now() + REST_LISTENS_WITHIN);
             }
             sleep(LOOK_EVERY).await;
         }

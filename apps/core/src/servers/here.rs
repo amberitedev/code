@@ -53,6 +53,8 @@ pub fn reached_at(dir: &Path) -> Option<Ipv4Addr> {
 /// Where a server is about to listen on every address. Core keeps these for it until then.
 #[derive(Default)]
 pub struct Ports {
+    /// Minecraft's, which `tcp` has too.
+    pub game: u16,
     pub tcp: BTreeSet<u16>,
     pub udp: BTreeSet<u16>,
     /// Also at the addresses for other computers.
@@ -208,14 +210,9 @@ impl Door {
     }
 }
 
-/// Which of these ports Core takes for a server. A mod writes the files they are from.
-fn may_have(
-    ports: impl IntoIterator<Item = u16>,
-    claimed: &BTreeSet<u16>,
-) -> impl Iterator<Item = u16> {
-    ports
-        .into_iter()
-        .filter(|port| *port >= 1024 && !claimed.contains(port))
+/// Whether Core takes `port` for a server. A mod writes the files it is from.
+fn may_have(port: u16, claimed: &BTreeSet<u16>) -> bool {
+    port >= 1024 && !claimed.contains(&port)
 }
 
 impl Servers {
@@ -240,10 +237,13 @@ impl Servers {
         let dir = self.paths.server(&server.id);
         let game = u16::try_from(server.port)?;
         let claimed = self.claimed_ports(&server.id).await?;
-        let (tcp, udp) = ports::everywhere(&dir, game);
+        let (mut tcp, mut udp) = ports::everywhere(&dir, game);
+        tcp.retain(|port| *port == game || may_have(*port, &claimed));
+        udp.retain(|port| may_have(*port, &claimed));
         Ok(Ports {
+            game,
             tcp,
-            udp: may_have(udp, &claimed).collect(),
+            udp,
             networks: self.local_only.is_none(),
         })
     }
@@ -278,7 +278,10 @@ impl Servers {
     ) -> Result<BTreeSet<u16>> {
         let claimed = self.claimed_ports(id).await?;
         let udp = [ports::voice(dir, game), ports::query(dir)];
-        Ok(may_have(udp.into_iter().flatten(), &claimed)
+        Ok(udp
+            .into_iter()
+            .flatten()
+            .filter(|port| may_have(*port, &claimed))
             .chain([game])
             .collect())
     }
