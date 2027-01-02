@@ -95,6 +95,7 @@ use super::{
         AppliedAclLedger, Grant, GrantKind, PermissionType, ProcessIdentity,
         paths_equal,
     },
+    blocked,
     desktop::{Desktop, hidden_station},
     drag_intercept::DragInterceptHandle,
     home::link_into_sandbox_home,
@@ -636,7 +637,14 @@ fn spawn(
             relay = Some((task, saved));
             relay_options = options;
         }
-        if this_computer {
+        let blocked_file = command.blocked_file.take().filter(|file| {
+            blocked::clear(file, |path| path_set.can_write(path))
+                .inspect_err(|err| {
+                    tracing::warn!("not keeping what is blocked: {err:#}");
+                })
+                .is_ok()
+        });
+        if this_computer || blocked_file.is_some() {
             let folder = &command.helper_dir;
             let started = localhost::check_folder(folder, |path| {
                 path_set.can_write(path)
@@ -646,7 +654,11 @@ fn spawn(
                     env.make_helper,
                     folder,
                     &run_text,
-                    &command.closed_programs,
+                    localhost::Rules::new(
+                        this_computer,
+                        &command.closed_programs,
+                        blocked_file,
+                    ),
                 )
             });
             match started {

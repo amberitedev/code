@@ -106,6 +106,22 @@ export type Progress = typeof Progress.Type
 export const DebugExportStage = Schema.Literals(['preparing', 'exporting', 'finishing'])
 export type DebugExportStage = typeof DebugExportStage.Type
 
+/** Why the sandbox refused a program: the instance may not use the network, or nothing may reach it. */
+export const BlockedReason = Schema.Literals(['networkOff', 'neverAllowed'])
+export type BlockedReason = typeof BlockedReason.Type
+
+/**
+ * A program on this computer that an instance tried to reach and could not. A mod chose the address,
+ * so it is only for showing.
+ */
+export const BlockedProgram = Schema.Struct({
+	address: Schema.String,
+	/** Its file name, or null when the App may not look at it. */
+	name: Schema.NullOr(Schema.String),
+	reason: BlockedReason,
+})
+export type BlockedProgram = typeof BlockedProgram.Type
+
 /** How far a debug export got. It cannot be canceled once it is `finishing`. */
 export const DebugExportProgress = Schema.Struct({
 	...Progress.fields,
@@ -179,6 +195,14 @@ export const HostRpcs = RpcGroup.make(
 	Rpc.make('ClearCache', {}),
 	/** Why instances cannot run sandboxed on this computer, or null when they can. */
 	Rpc.make('GetSandboxUnavailableReason', { success: Schema.NullOr(Schema.String) }),
+	/**
+	 * What the sandbox refused the instance since it last started in one, or null when nobody looked:
+	 * only Windows can say it.
+	 */
+	Rpc.make('GetBlockedPrograms', {
+		payload: { instanceId: Schema.String },
+		success: Schema.NullOr(Schema.Array(BlockedProgram)),
+	}),
 
 	/**
 	 * Zips what helps find a problem to `path`, with accounts, addresses and passwords hidden: one

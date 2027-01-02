@@ -19,6 +19,8 @@ rsfx::import!({
     AppDirectory,
     AppFolder,
     AppInfo,
+    BlockedProgram,
+    BlockedReason,
     DebugExportProgress,
     DebugExportStage,
     HostRpcs,
@@ -275,6 +277,24 @@ pub fn handlers(
                 }
             }
         })
+        .handle({
+            let host = host.clone();
+            move |GetBlockedPrograms { instance_id }, _| {
+                let host = host.clone();
+                async move {
+                    let desktop = host.ready().await?;
+                    let blocked = engine::settings::blocked_programs(
+                        &desktop,
+                        &instance_id,
+                    )
+                    .await
+                    .map_err(die)?;
+                    Ok(blocked.map(|all| {
+                        all.into_iter().map(blocked_program).collect()
+                    }))
+                }
+            }
+        })
         .handle_stream({
             let host = host.clone();
             move |ExportDebugInfo { path, instance_id }, _| {
@@ -383,6 +403,20 @@ where
     )
     .take_while(|item| std::future::ready(item.is_some()))
     .filter_map(std::future::ready)
+}
+
+fn blocked_program(
+    blocked: engine::settings::BlockedProgram,
+) -> BlockedProgram {
+    use engine::settings::BlockedBy;
+    BlockedProgram {
+        address: blocked.address.to_string(),
+        name: blocked.name,
+        reason: match blocked.by {
+            BlockedBy::ThisComputer => BlockedReason::NetworkOff,
+            BlockedBy::ClosedProgram => BlockedReason::NeverAllowed,
+        },
+    }
 }
 
 fn export_progress(progress: DebugInfoExportProgress) -> DebugExportProgress {

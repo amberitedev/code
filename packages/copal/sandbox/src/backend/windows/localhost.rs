@@ -55,11 +55,15 @@ use windows::{
 use super::{
     acl::{ProcessIdentity, paths_equal},
     appcontainer::strip_verbatim_prefix,
+    blocked::BlockedPrograms,
     lock::{has_capability, is_sandboxed},
     relay::{self, Relay, SavedRelay, Target},
     sid::Sid,
 };
-use crate::helper::MakeHelper;
+use crate::{
+    blocked::{BlockedBy, BlockedProgram},
+    helper::MakeHelper,
+};
 
 pub(super) const HELPER: &str = "localhost";
 
@@ -91,7 +95,33 @@ const CARRIED: u8 = 2;
 struct Setup {
     relay: SavedRelay,
     run: String,
+    rules: Rules,
+}
+
+/// What the helper goes by, which no sandbox can change.
+#[derive(Deserialize, Serialize)]
+pub(super) struct Rules {
+    /// Otherwise it carries nothing, and only keeps what it refused.
+    this_computer: bool,
     closed_programs: Vec<PathBuf>,
+    blocked_file: Option<PathBuf>,
+}
+
+impl Rules {
+    pub(super) fn new(
+        this_computer: bool,
+        closed_programs: &[PathBuf],
+        blocked_file: Option<PathBuf>,
+    ) -> Self {
+        Self {
+            this_computer,
+            closed_programs: closed_programs
+                .iter()
+                .map(|program| full_path(program))
+                .collect(),
+            blocked_file,
+        }
+    }
 }
 
 /// The process that carries a sandbox's connections. It ends when this is dropped before it knows
@@ -105,15 +135,12 @@ pub(super) fn start(
     make_helper: MakeHelper,
     folder: &Path,
     run: &str,
-    closed_programs: &[PathBuf],
+    rules: Rules,
 ) -> Result<(Helper, OsString, OsString)> {
     let setup = Setup {
         relay: SavedRelay::new(),
         run: run.to_owned(),
-        closed_programs: closed_programs
-            .iter()
-            .map(|program| full_path(program))
-            .collect(),
+        rules,
     };
     let mut started = start_copy(make_helper, folder, &[HELPER], Stdio::null)?;
     let mut input = started.stdin.take().context("it has no input")?;
@@ -230,7 +257,9 @@ pub(super) fn run_helper() -> Result<()> {
             run: setup.run.clone(),
             target: Target::ThisComputer(Arc::new(ThisComputer {
                 run: setup.run,
-                closed_programs: setup.closed_programs,
+                this_computer: setup.rules.this_computer,
+                closed_programs: setup.rules.closed_programs,
+                blocked: BlockedPrograms::new(setup.rules.blocked_file),
                 tcp: Semaphore::new(MAX_CONNECTIONS),
                 udp: Semaphore::new(MAX_CONNECTIONS),
             })),
@@ -257,7 +286,9 @@ pub(super) fn run_helper() -> Result<()> {
 pub(super) struct ThisComputer {
     /// The capability of this one sandbox.
     run: String,
+    this_computer: bool,
     closed_programs: Vec<PathBuf>,
+    blocked: BlockedPrograms,
     tcp: Semaphore,
     /// Its own, because nothing says when Java is done with one.
     udp: Semaphore,
@@ -325,7 +356,25 @@ impl ThisComputer {
             Protocol::Udp => decide_udp,
         };
         let owner = |process| self.owner(process);
-        Ok(decide(asked, &listeners(protocol)?, &is_ours, &owner))
+        let listeners = listeners(protocol)?;
+        let decision = decide(asked, &listeners, &is_ours, &owner);
+        let (by, blocked) = match decision {
+            Decision::Blocked => (BlockedBy::ClosedProgram, Owner::Closed),
+            Decision::Carry(_) if !self.this_computer => {
+                (BlockedBy::ThisComputer, Owner::Other)
+            }
+            _ => return Ok(decision),
+        };
+        self.blocked.add(|| BlockedProgram {
+            address: SocketAddr::new(asked.ip().to_canonical(), asked.port()),
+            name: who_listens(asked, &listeners)
+                .into_iter()
+                .flatten()
+                .find(|process| owner(*process) == blocked)
+                .and_then(name_of),
+            by,
+        });
+        Ok(Decision::Blocked)
     }
 
     fn owner(&self, process: u32) -> Owner {
@@ -376,7 +425,7 @@ async fn carry_packets(
         if decided.0.elapsed() >= decide_again {
             let carries = match decide()? {
                 Decision::Carry(_) => true,
-                Decision::Refused => false,
+                Decision::Refused | Decision::Blocked => false,
                 // The agent asks again, and hears it then.
                 Decision::ConnectYourself(_) => {
                     return Err(ErrorKind::ConnectionAborted.into());
@@ -445,7 +494,10 @@ enum Owner {
 
 #[derive(Debug, PartialEq)]
 enum Decision {
+    /// Nobody listens there.
     Refused,
+    /// Somebody does, and it may not.
+    Blocked,
     /// Windows allows it, or it is not for us.
     ConnectYourself(IpAddr),
     Carry(SocketAddr),
@@ -502,7 +554,7 @@ fn decide(
     } else if ip.is_loopback() && owners.concat().contains(&Owner::Itself) {
         Decision::ConnectYourself(ITSELF)
     } else if is_first(Owner::Closed) {
-        Decision::Refused
+        Decision::Blocked
     } else {
         Decision::Carry(SocketAddr::new(ip, asked.port()))
     }
@@ -741,6 +793,13 @@ pub(super) fn look_at(process: u32) -> Option<OwnedHandle> {
     super::to_owned_handle(process.ok()?).ok()
 }
 
+fn name_of(process: u32) -> Option<String> {
+    let process = look_at(process)?;
+    let program = program_of(HANDLE(process.as_raw_handle())).ok()?;
+    let name = Path::new(&program).file_name()?;
+    Some(name.to_string_lossy().into_owned())
+}
+
 pub(super) fn program_of(process: HANDLE) -> Result<String> {
     let mut name = vec![0_u16; 32768];
     let mut length = name.len() as u32;
@@ -843,7 +902,7 @@ mod tests {
             for listener in [to, "0.0.0.0:80", "[::]:80"] {
                 assert_eq!(
                     asked(to, &[(listener, Owner::Closed)]),
-                    Decision::Refused
+                    Decision::Blocked
                 );
             }
         }

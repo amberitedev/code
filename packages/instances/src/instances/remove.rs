@@ -32,6 +32,10 @@ impl Instances {
                                 self.folders.instances.join(&instance.path);
                             let private = self.folders.private(&instance.id);
                             let run = self.folders.run(&instance.id);
+                            // One that stays does no harm.
+                            let blocked =
+                                self.folders.blocked_file(&instance.id);
+                            let _ = io::remove_file(blocked).await;
                             let mut removed = Ok(());
                             for path in [path, private, run] {
                                 if path.exists() {

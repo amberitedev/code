@@ -130,6 +130,7 @@ On Windows, with `SandboxRules::this_computer`, Java in a sandbox reaches every 
 
 - is a copy of the launcher's own program in `helper_dir`, started with `helper::run_default`. It is a copy because Windows can't replace a program that runs. It runs from the start of the sandbox to its end, so connections stay when the launcher closes. When it crashes, only these connections stop.
 - decides alone, because mods run in the same Java as the agent. It never connects to another computer, nor to one of `closed_programs`. It looks up who listens for each connection, and every second for UDP, as a program can come back on another port.
+- keeps the programs it refused in `blocked_file`, at most 50, for a person whose mod does not work. With a `blocked_file` it also runs without `this_computer`, and then refuses every program.
 - lets Java connect to itself and to other sandboxes directly, which Windows allows.
 
 Not for `AsynchronousSocketChannel`, native code, or programs that the sandbox starts and that are not Java. Not for UDP to a program that listens only at the computer's network address, from a socket that connected before anyone listened or that is bound to one address which does not start with 127, or in Java 8 from a `MulticastSocket` or with `java.net.preferIPv4Stack`. A port that Windows itself passes on without a program that listens, as WSL can do, counts as closed.

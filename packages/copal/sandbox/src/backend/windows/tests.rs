@@ -79,8 +79,8 @@ use super::{
     sid::{Sid, wide},
 };
 use crate::{
-    KeptPorts, LocalPrograms, SandboxChild, SandboxCommand, SandboxEnv,
-    SandboxRules, SandboxStdio, SavedSandbox,
+    BlockedBy, BlockedProgram, KeptPorts, LocalPrograms, SandboxChild,
+    SandboxCommand, SandboxEnv, SandboxRules, SandboxStdio, SavedSandbox,
     api::service::tests::{request_that_says_nothing, service},
     backend::tests::{
         ACTIONS, DENIED, Fixture, INSIDE, LONG, OK, action, local_program,
@@ -430,7 +430,11 @@ async fn java_reaches_only_the_local_programs_it_is_given() {
     sandbox.finish().await;
 }
 
-/// Java in a sandbox that may reach this computer, with our helper beside it.
+fn blocked_file(fixture: &Fixture) -> PathBuf {
+    fixture.dir.path().join("lists").join("blocked.json")
+}
+
+/// Java in a sandbox with our helper beside it.
 struct Asking {
     child: Option<SandboxChild>,
     input: PipeWriter,
@@ -439,6 +443,14 @@ struct Asking {
 
 impl Asking {
     async fn start(fixture: &Fixture, closed_programs: Vec<PathBuf>) -> Self {
+        Self::start_with(fixture, closed_programs, true).await
+    }
+
+    async fn start_with(
+        fixture: &Fixture,
+        closed_programs: Vec<PathBuf>,
+        this_computer: bool,
+    ) -> Self {
         let java = PathBuf::from(std::env::var_os("JAVA_HOME").unwrap());
         let folder = fixture.folder("Game");
         let program = folder.join("Connect.java");
@@ -451,14 +463,15 @@ impl Asking {
         command.read_write_paths.push(folder);
         command.helper_dir = fixture.dir.path().join("helper");
         command.closed_programs = closed_programs;
+        command.blocked_file = Some(blocked_file(fixture));
         command.extra_environment = [
             ("SAY".into(), "hello".into()),
             ("PROGRAM".into(), program.into()),
         ]
         .into();
-        // Games have both.
-        command.rules.internet = true;
-        command.rules.this_computer = true;
+        // Games have both or none.
+        command.rules.internet = this_computer;
+        command.rules.this_computer = this_computer;
         command.die_with_parent = false;
         let env = SandboxEnv::with_helper(helper_command).await.unwrap();
         let mut child = env.spawn(command).await.unwrap();
@@ -846,6 +859,12 @@ async fn java_reaches_this_computer_for_as_long_as_the_sandbox_runs() {
 async fn java_never_reaches_a_closed_program() {
     let fixture = Fixture::new();
     let ourselves = std::env::current_exe().unwrap();
+    let our_name = ourselves
+        .file_name()
+        .unwrap()
+        .to_string_lossy()
+        .into_owned();
+    let mut launchers = Vec::new();
     let mut java = Asking::start(&fixture, vec![ourselves]).await;
     // Only now, like a launcher that starts again during a game.
     for _ in 0..2 {
@@ -860,8 +879,16 @@ async fn java_never_reaches_a_closed_program() {
         let heard = program.recv_from(&mut [0; 100]).unwrap_err();
         assert_eq!(heard.kind(), std::io::ErrorKind::WouldBlock);
         java.child = None;
+        launchers.extend([address, udp.replace("udp/", "")]);
     }
     assert_eq!(java.ask(["itself"]), ["itself!"]);
+    let blocked = BlockedProgram::load(&blocked_file(&fixture)).unwrap();
+    let addresses = blocked.unwrap().into_iter().map(|it| {
+        assert_eq!(it.by, BlockedBy::ClosedProgram);
+        assert_eq!(it.name.as_ref(), Some(&our_name));
+        it.address.to_string()
+    });
+    assert_eq!(addresses.collect::<Vec<_>>(), launchers);
 
     let [helper, _keeper] = helpers_of(&fixture)[..] else {
         panic!("one helper and a keeper")
@@ -869,6 +896,47 @@ async fn java_never_reaches_a_closed_program() {
     let helper = open_to_end(helper);
     drop(java);
     wait_for_the_end_of(&helper);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn java_without_this_computer_only_hears_that_it_is_blocked() {
+    let fixture = Fixture::new();
+    let mut java = Asking::start_with(&fixture, Vec::new(), false).await;
+    let program = local_program("program").await;
+    let udp = local_udp_program(0);
+    let nobody = {
+        let free = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        free.local_addr().unwrap()
+    };
+    assert_eq!(
+        java.ask([
+            &program.to_string(),
+            &format!("nio/{program}"),
+            &nobody.to_string(),
+            "itself",
+        ]),
+        [
+            "ConnectException",
+            "ConnectException",
+            "ConnectException",
+            "itself!",
+        ]
+    );
+    let [answer] = java.ask([format!("udp/{udp}").as_str()]);
+    assert_ne!(answer, "hello hello hello");
+    let blocked = BlockedProgram::load(&blocked_file(&fixture)).unwrap();
+    let ourselves = std::env::current_exe().unwrap();
+    let name = ourselves
+        .file_name()
+        .unwrap()
+        .to_string_lossy()
+        .into_owned();
+    let expected = [program, udp].map(|address| BlockedProgram {
+        address,
+        name: Some(name.clone()),
+        by: BlockedBy::ThisComputer,
+    });
+    assert_eq!(blocked.unwrap(), expected);
 }
 
 #[test]

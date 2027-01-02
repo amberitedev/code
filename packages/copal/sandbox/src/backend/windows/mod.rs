@@ -61,6 +61,7 @@ use crate::{
 
 mod acl;
 pub(crate) mod appcontainer;
+mod blocked;
 mod desktop;
 mod drag_intercept;
 mod home;

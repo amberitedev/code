@@ -32,6 +32,12 @@ impl InstanceFolders {
     pub fn run(&self, instance_id: &str) -> PathBuf {
         self.runs.join(folder_name(instance_id))
     }
+
+    /// What the sandbox refused the instance's game. Beside the run folder, as the game gets parts of
+    /// that.
+    pub fn blocked_file(&self, instance_id: &str) -> PathBuf {
+        self.run(instance_id).with_added_extension("blocked.json")
+    }
 }
 
 /// An ID such as `local:<uuid>` can't be a folder name on Windows, and removing the instance deletes

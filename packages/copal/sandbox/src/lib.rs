@@ -21,6 +21,7 @@
 
 pub mod api;
 mod backend;
+mod blocked;
 mod command_line;
 mod default_rules;
 mod error;
@@ -47,6 +48,7 @@ use futures::future::BoxFuture;
 pub use backend::SandboxExitStatus;
 #[cfg(windows)]
 pub use backend::{KeptPorts, PortTaken, take_tcp, take_udp};
+pub use blocked::{BlockedBy, BlockedProgram};
 pub use error::{ForbiddenBy, SandboxError};
 pub use local_programs::LocalPrograms;
 pub use path_access::{PathPermission, PathRule};
@@ -292,6 +294,10 @@ pub struct SandboxCommand {
     /// (Windows only) Programs that [`SandboxRules::this_computer`] does not open, wherever they listen,
     /// such as the launcher itself.
     pub closed_programs: Vec<PathBuf>,
+    /// (Windows only) Where the programs on this computer go that Java asked for and did not get,
+    /// for [`BlockedProgram::load`]. Each start empties it, and it keeps only so many. It needs a
+    /// [`helper_dir`](Self::helper_dir), and the sandbox may not write to its folder.
+    pub blocked_file: Option<PathBuf>,
     /// What it may do besides that.
     pub rules: SandboxRules,
     /// What directory the executable is ran from.
@@ -393,6 +399,7 @@ impl Default for SandboxCommand {
             private_dir: PathBuf::new(),
             helper_dir: PathBuf::new(),
             closed_programs: Vec::new(),
+            blocked_file: None,
             rules: SandboxRules::default(),
             working_directory: None,
             extra_environment: BTreeMap::new(),

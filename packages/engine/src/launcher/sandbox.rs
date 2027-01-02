@@ -344,6 +344,12 @@ pub(super) fn prepare_command(
     command.private_dir =
         input.directories.instance_private_dir(input.instance_id);
     command.launcher_files_dir = Some(input.directories.launcher_files_dir());
+    command.blocked_file = Some(
+        input
+            .directories
+            .instance_folders()
+            .blocked_file(input.instance_id),
+    );
     command.read_only_paths = input.granted_paths.read_only;
     command
         .shared_read_only_paths

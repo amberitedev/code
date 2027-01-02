@@ -5,12 +5,27 @@ use crate::feeds::Feeds;
 use crate::state::DirectoryInfo;
 pub use crate::state::StoreUsage;
 use ::instances::content_store::ContentStore;
+pub use copal_sandbox::{BlockedBy, BlockedProgram};
 use rsfx::sql_sqlite::SqliteClient;
 use std::path::{Path, PathBuf};
 
 /// Why sandboxing can't be set up on this system, or [`None`] if it's available.
 pub fn sandbox_unavailable_reason(state: &Engine) -> Option<String> {
     state.sandbox_env.as_ref().err().cloned()
+}
+
+/// The programs on this computer that the sandbox refused the instance's game since it last started
+/// in one, or [`None`] when nobody looked.
+pub async fn blocked_programs(
+    state: &Engine,
+    instance_id: &str,
+) -> crate::Result<Option<Vec<BlockedProgram>>> {
+    let folders = state.directories.instance_folders();
+    let file = folders.blocked_file(instance_id);
+    Ok(
+        tokio::task::spawn_blocking(move || BlockedProgram::load(&file))
+            .await??,
+    )
 }
 
 pub async fn store_usage(state: &Engine) -> crate::Result<StoreUsage> {

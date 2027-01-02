@@ -59,6 +59,8 @@ pub struct MinecraftCommand {
     /// [`private_dir`]: Self::private_dir
     /// [`assets_path`]: Self::assets_path
     pub launcher_files_dir: Option<PathBuf>,
+    /// Where to keep what the game was refused. See [`SandboxCommand::blocked_file`].
+    pub blocked_file: Option<PathBuf>,
     /// Extra host paths that can be read by the sandboxed application.
     /// Ignored if blocked by [`MinecraftCommand::rules`]
     pub read_only_paths: Vec<PathBuf>,
@@ -112,6 +114,7 @@ impl Default for MinecraftCommand {
             app_container_name: SandboxArg::default(),
             private_dir: PathBuf::new(),
             launcher_files_dir: None,
+            blocked_file: None,
             read_only_paths: Vec::new(),
             shared_read_only_paths: Vec::new(),
             read_write_paths: Vec::new(),
@@ -471,6 +474,7 @@ pub async fn setup_minecraft_command(
         helper_dir,
         // Its services trust programs on this computer more than a mod
         closed_programs: vec![std::env::current_exe()?],
+        blocked_file: minecraft.blocked_file,
         rules,
         working_directory: Some(instance_path),
         extra_environment,
