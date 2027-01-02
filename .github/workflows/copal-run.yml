@@ -77,7 +77,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        os: [ubuntu-latest, windows-latest, macos-15-intel]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     steps:
@@ -140,7 +140,7 @@ jobs:
             servers: vanilla-26.4.1 paper-26.4.1 fabric-1.21.1 neoforge-21.1
           - os: ubuntu-latest
             servers: vanilla-1.6.4 vanilla-1.7.10 forge-1.7.10 paper-1.7.10 paper-1.8.8 paper-1.16.5
-          - os: macos-latest
+          - os: macos-15-intel
             servers: vanilla-1.21.11 paper-1.21.1 vanilla-26.4.1
     runs-on: ${{ matrix.os }}
     timeout-minutes: 40
