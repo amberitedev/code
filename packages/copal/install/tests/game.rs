@@ -562,8 +562,9 @@ async fn version_info_is_downloaded_once_for_each_side() {
     let all = [INSTALLER, INSTALLER_HASH, FORGE, GAME];
     assert_eq!(files.asked(), all);
     let again = server.load(&files, Existing::Keep).await.unwrap();
+    let arguments = again.server_arguments;
     assert_eq!(
-        again.server_arguments.unwrap(),
+        arguments.as_deref().unwrap(),
         [
             "-p",
             "${library_directory}/a.jar${classpath_separator}${library_directory}/b.jar",
@@ -582,6 +583,10 @@ async fn version_info_is_downloaded_once_for_each_side() {
         ]
     );
 
+    let repaired = server.load(&files, Existing::Replace).await.unwrap();
+    assert_eq!(repaired.server_arguments, arguments);
+    assert_eq!(files.asked(), [FORGE, GAME]);
+    fs::write(server.path(), "cut off").unwrap();
     server.load(&files, Existing::Replace).await.unwrap();
     assert_eq!(files.asked(), all);
 }

@@ -8,7 +8,7 @@ use url::Url;
 
 use crate::download::{DownloadError, Downloads, Existing, json, save};
 use crate::folders::Folders;
-use crate::installer::server_start;
+use crate::installer::{ServerStart, server_start};
 use crate::loaders::PickedLoader;
 use crate::meta::minecraft::{
     Download, DownloadType, Version, VersionManifest,
@@ -154,7 +154,11 @@ impl VersionInfo<'_> {
         if let Some((loader, Some(url))) = loader {
             let partial: ProfileMetadata =
                 json(downloads, url.to_string(), folder).await?;
-            let server = if self.has_installer(url) {
+            let server = if !self.has_installer(url) {
+                None
+            } else if let Some(start) = self.installed_start().await {
+                Some(start)
+            } else {
                 let start = server_start(downloads, folder, &partial, &info);
                 let start =
                     start.await.map_err(|error| InstallError::ServerStart {
@@ -163,8 +167,6 @@ impl VersionInfo<'_> {
                         source: Box::new(error),
                     })?;
                 Some(start)
-            } else {
-                None
             };
             info = merge_partial_version(partial, info);
             if let Some(server) = server {
@@ -180,6 +182,17 @@ impl VersionInfo<'_> {
             })?;
         save(bytes, &path).await?;
         Ok(info)
+    }
+
+    /// How the server starts, when it is installed. Its installer never changes, so a repair works
+    /// without it.
+    async fn installed_start(&self) -> Option<ServerStart> {
+        let bytes = tokio::fs::read(self.path()).await.ok()?;
+        let info: ResolvedVersion = serde_json::from_slice(&bytes).ok()?;
+        Some(ServerStart {
+            arguments: info.server_arguments?,
+            steps: info.processors.unwrap_or_default(),
+        })
     }
 
     /// Whether the loader version at `url` is one whose server only its installer describes.
