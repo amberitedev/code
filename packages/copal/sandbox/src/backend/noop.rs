@@ -47,7 +47,7 @@ async fn spawn(mut command: SandboxCommand) -> Result<crate::SandboxChild> {
             .with_context(|| anyhow!("creating directory {directory:?}"))?;
     }
 
-    let file = command.secrets_dir.join(Uuid::new_v4().to_string());
+    let file = command.secrets_dir.join(Uuid::now_v7().to_string());
     let secrets = command
         .hide_secrets(&file, |file| {
             ensure!(file.is_absolute(), "a program needs a `secrets_dir`");
