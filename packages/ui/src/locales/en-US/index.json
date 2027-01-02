@@ -2324,6 +2324,9 @@
   "installation-settings.reinstall-modpack.description": {
     "defaultMessage": "Reinstalling the modpack resets the {type} content to its original state, removing any mods or content you have added."
   },
+  "installation-settings.reinstall-modpack.description.server": {
+    "defaultMessage": "Installs the modpack again from its file. Mods and files you added or edited stay, unless the new pack changed them."
+  },
   "installation-settings.reinstall-modpack.title": {
     "defaultMessage": "Reinstall modpack"
   },
@@ -2398,6 +2401,9 @@
   },
   "instance.confirm-reinstall.admonition-body": {
     "defaultMessage": "Reinstalling will reset all installed or modified content to what is provided by the modpack, removing any mods or content you have added on top of the original installation."
+  },
+  "instance.confirm-reinstall.admonition-body.server": {
+    "defaultMessage": "Mods and files you added or edited stay, unless the new pack changed them. Mods of the pack that you updated or deleted come back in the pack's version. Repair puts all of the pack's files back."
   },
   "instance.confirm-reinstall.admonition-header": {
     "defaultMessage": "Reinstallation warning"
