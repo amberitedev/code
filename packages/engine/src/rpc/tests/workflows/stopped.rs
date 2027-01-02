@@ -163,7 +163,7 @@ fn everywhere(job: Job) {
     let wrong = Mutex::new(Vec::new());
     let problem = |what: String| wrong.lock().unwrap().push(what);
     let is = |what: &str, at: usize, seen: &Seen, wanted: &[&Value]| {
-        if !wanted.contains(&&seen.all) {
+        if !wanted.iter().any(|all| lasting(all, &seen.all).is_empty()) {
             let failed = seen.failed.as_deref().unwrap_or_default();
             let differs = differences(wanted[0], &seen.all);
             problem(format!("{what} {at}: {failed}\n{differs}"));
@@ -646,11 +646,12 @@ fn files_in(dir: &Path) -> BTreeMap<String, String> {
                 let count = all.len();
                 add(root, &path, all);
                 if all.len() == count {
-                    all.insert(name + "/", String::new());
+                    all.insert(timeless(name + "/"), String::new());
                 }
             } else {
                 let bytes = fs::read(&path).unwrap();
-                all.insert(name, String::from_utf8_lossy(&bytes).into());
+                let text = String::from_utf8_lossy(&bytes).into();
+                all.insert(timeless(name), text);
             }
         }
     }
@@ -659,11 +660,38 @@ fn files_in(dir: &Path) -> BTreeMap<String, String> {
     all
 }
 
+/// The differences without what a stop may leave: one more copy of an edited file, and the folder of
+/// a transaction with nothing in it, which the next one deletes.
+fn lasting(wanted: &Value, seen: &Value) -> Vec<String> {
+    let may_stay = |line: &str| {
+        line.starts_with("  + files ")
+            && (line.contains("/replaced-files/WHEN ")
+                && line.ends_with(" \"mine\"")
+                || line.ends_with("/.copal-tx/ \"\"")
+                || line.ends_with("/.copal-tx/lock \"\""))
+    };
+    let all = differences(wanted, seen);
+    let lines = all.lines().filter(|line| !may_stay(line));
+    lines.map(str::to_owned).collect()
+}
+
+/// The name without the time in it, which is another one in each run.
+fn timeless(name: String) -> String {
+    const FOLDER: &str = "/replaced-files/";
+    let Some((before, kept)) = name.split_once(FOLDER) else {
+        return name;
+    };
+    match kept.get("2027-01-02 07.39.12".len()..) {
+        Some(rest) => format!("{before}{FOLDER}WHEN{rest}"),
+        None => name,
+    }
+}
+
 /// Whether nothing of `before` changed, and all that is new are worlds that were in place already,
 /// which a cancel never deletes, with the instance they are in when the run made it.
 fn only_adds_a_world(before: &Value, seen: &Value) -> bool {
     let mut has_world = false;
-    let only_adds = differences(before, seen).lines().all(|line| {
+    let only_adds = lasting(before, seen).iter().all(|line| {
         let Some(line) = line.strip_prefix("  + ") else {
             return false;
         };
