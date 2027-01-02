@@ -976,6 +976,9 @@ pub(crate) fn convert_to_version(
         };
         let target = physical_variant_for_version(definition, game_version)
             .map_or(key.as_str(), |variant| variant.key);
+        if key != target && target == "graphicsPreset" {
+            continue;
+        }
         let Some(raw) = document.value(&key) else {
             continue;
         };
@@ -995,6 +998,13 @@ pub(crate) fn convert_to_version(
         if let Some(converted) = converted {
             document.set(target, &converted, true)?;
         }
+    }
+    // Any other preset replaces the render distance and more at every start. Minecraft does this too.
+    if document.value("graphicsPreset").is_none()
+        && release_version(game_version)
+            .is_some_and(|version| version >= (1, 21, 11))
+    {
+        document.set("graphicsPreset", "\"custom\"", true)?;
     }
     if uses_modern_key_tokens(game_version) {
         // Mods' keys too: one number left makes Minecraft give up on the whole file.

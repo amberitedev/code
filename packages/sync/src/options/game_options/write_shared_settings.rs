@@ -285,6 +285,9 @@ pub(super) async fn apply_shared_settings_to_instance(
         let Some(new) =
             GameOptionsDocument::for_instance(metadata, state).await?
         else {
+            // Or all of it would count as the player's changes as soon as one thing in it does.
+            remember_synced_file(&metadata.instance.id, &input_bytes, state)
+                .await?;
             return Ok(SyncOutcome::Deferred);
         };
         document

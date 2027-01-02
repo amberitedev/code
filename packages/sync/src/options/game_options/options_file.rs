@@ -421,6 +421,7 @@ mod tests {
             key_key.attack:-100\n\
             key_key.swapHands:33\n\
             key_key.some_mod:9999\n\
+            key_key.macro:103\n\
             fancyGraphics:false\n\
             lang:de_DE\n\
             unknown:30\n";
@@ -432,6 +433,7 @@ mod tests {
             ("key_key.attack", "key.mouse.left"),
             ("key_key.swapOffhand", "key.keyboard.f"),
             ("key_key.some_mod", "key.keyboard.unknown"),
+            ("key_key.macro", "key.keyboard.f16"),
             ("graphicsMode", "0"),
             ("lang", "de_de"),
             ("unknown", "30"),
@@ -439,6 +441,28 @@ mod tests {
         ] {
             assert_eq!(document.value(key), Some(value), "{key}");
         }
+    }
+
+    // Minecraft applies any other preset at every start, over the player's own render distance.
+    #[test]
+    fn an_old_graphics_mode_does_not_become_a_preset() {
+        for old in ["fancyGraphics:true\n", "graphicsMode:1\n", ""] {
+            let file = format!("{old}renderDistance:20\n");
+            assert_eq!(
+                with_version(&file, "1.21.11", "4671"),
+                format!("{file}graphicsPreset:\"custom\"\nversion:4671\n")
+            );
+        }
+    }
+
+    #[test]
+    fn a_game_before_1_10_gets_no_version() {
+        let file = "key_key.forward:17\nlang:en_US\n";
+        let mut document = GameOptionsDocument::parse(file.as_bytes()).unwrap();
+        document
+            .take_version(&GameOptionsDocument::empty(), "1.8.9")
+            .unwrap();
+        assert_eq!(document.serialize().unwrap(), file.as_bytes());
     }
 
     #[test]
