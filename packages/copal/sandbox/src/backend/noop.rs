@@ -4,8 +4,9 @@ use std::{
     process::Stdio,
 };
 
-use anyhow::{Context, Result, anyhow};
+use anyhow::{Context, Result, anyhow, ensure};
 use async_trait::async_trait;
+use uuid::Uuid;
 
 use crate::{
     SandboxCommand, SandboxExitStatus, SandboxStdio,
@@ -45,6 +46,17 @@ async fn spawn(mut command: SandboxCommand) -> Result<crate::SandboxChild> {
             .await
             .with_context(|| anyhow!("creating directory {directory:?}"))?;
     }
+
+    let file = command.secrets_dir.join(Uuid::new_v4().to_string());
+    let secrets = command
+        .hide_secrets(&file, |file| {
+            ensure!(file.is_absolute(), "a program needs a `secrets_dir`");
+            std::fs::create_dir_all(file.parent().unwrap_or(file))?;
+            super::create_private(file)
+        })
+        .context("writing what Java starts with")?;
+    // Java deletes it itself, unless it never got to read it
+    command.on_finish.push(Box::new(move || drop(secrets)));
 
     let environment = command.take_environment();
     let mut builder = tokio::process::Command::new(&command.executable);

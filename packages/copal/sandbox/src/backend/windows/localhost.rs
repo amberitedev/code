@@ -100,13 +100,13 @@ pub(super) struct Helper {
     input: ChildStdin,
 }
 
-/// Starts it, from a copy in `folder`. The options are for Java.
+/// Starts it, from a copy in `folder`. The options are for Java, and the second one is secret.
 pub(super) fn start(
     make_helper: MakeHelper,
     folder: &Path,
     run: &str,
     closed_programs: &[PathBuf],
-) -> Result<(Helper, Vec<OsString>)> {
+) -> Result<(Helper, OsString, OsString)> {
     let setup = Setup {
         relay: SavedRelay::new(),
         run: run.to_owned(),
@@ -118,7 +118,11 @@ pub(super) fn start(
     let mut started = start_copy(make_helper, folder, &[HELPER], Stdio::null)?;
     let mut input = started.stdin.take().context("it has no input")?;
     write_line(&mut input, &setup)?;
-    Ok((Helper { input }, setup.relay.options("localhost").into()))
+    Ok((
+        Helper { input },
+        setup.relay.pipe_option("localhost"),
+        setup.relay.token_option("localhost"),
+    ))
 }
 
 /// Starts a copy of our own program in `folder`, which goes on when this one ends. It reads from us.

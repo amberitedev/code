@@ -1,6 +1,7 @@
 //! Games that go on when the program that started them ends. A small Java program is the game, and
 //! this test program, started once more, is the one that ends.
 
+use std::ffi::OsStr;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -31,6 +32,9 @@ const SANDBOXED: &str = "AMBERITE_TEST_SANDBOXED";
 /// Has it start a second game too, both in the sandbox.
 const TWO_SANDBOXED: &str = "AMBERITE_TEST_TWO_SANDBOXED";
 
+/// What the App puts in the command of a game without a sandbox.
+const REAL_TOKEN: &str = crate::launcher::sandbox::tests::REAL_TOKEN;
+
 /// Does what a test puts in `say`, or prints it, and takes a moment to save when it is asked to close.
 const GAME: &str = r#"
 import java.io.*;
@@ -38,6 +42,7 @@ import java.lang.management.ManagementFactory;
 import java.net.*;
 import java.nio.file.*;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 public class Game {
     /// What another game said to an address of ours.
@@ -80,6 +85,9 @@ public class Game {
                 new RandomAccessFile(text.substring(5), "rw").close();
                 return "could open it";
             }
+            if (text.startsWith("look for ")) {
+                return (commandLines().contains(text.substring(9)) ? "saw " : "no sign of ") + text.substring(9);
+            }
             if (text.startsWith("tell ")) {
                 String[] parts = text.split(" ", 3);
                 try (Socket test = new Socket("127.0.0.1", Integer.parseInt(parts[1]))) {
@@ -90,6 +98,9 @@ public class Game {
             if (text.startsWith("take ")) return "took" + take(text.substring(5).split(" "));
             if (text.equals("what did you hear")) return heard.toString();
             if (text.equals("what were you given")) return given;
+            if (text.startsWith("were you given ")) {
+                return given.equals("--accessToken " + text.substring(15)) ? "yes, I was" : given;
+            }
             if (text.equals("where is the launcher")) {
                 return System.getProperty("modrinth.sandboxagent.address");
             }
@@ -104,9 +115,20 @@ public class Game {
                 return "closed: " + running.waitFor() + " " + output;
             }
             return text.equals("ask the launcher") ? "launcher: " + ask() : text;
-        } catch (IOException | InterruptedException error) {
+        } catch (IOException | InterruptedException | ReflectiveOperationException error) {
             return "failed: " + text;
         }
+    }
+
+    /// Of every program that this one can see. Java 8 has nothing for it, and compiles this too.
+    static String commandLines() throws ReflectiveOperationException {
+        Class<?> program = Class.forName("java.lang.ProcessHandle");
+        StringBuilder lines = new StringBuilder();
+        Stream<?> all = (Stream<?>) program.getMethod("allProcesses").invoke(null);
+        for (Object one : all.collect(Collectors.toList())) {
+            lines.append(program.getMethod("info").invoke(one)).append('\n');
+        }
+        return lines.toString();
     }
 
     /// Answers as the launcher at each address that nobody has, and says which those were.
@@ -233,7 +255,8 @@ async fn start_named(
             sandbox_env,
             sandboxed,
             command,
-            None,
+            // A player's own command around Java
+            (cfg!(unix) && !sandboxed).then(|| vec!["env".to_owned()]),
             None,
             Vec::new(),
             false,
@@ -321,6 +344,38 @@ fn say(dir: &Path, text: &str) {
     std::fs::write(instance(dir).join("say"), text).unwrap();
 }
 
+/// How a command line with the folder of that instance has it.
+fn in_command_line(dir: &Path, name: &str) -> String {
+    let folder = instance_named(Path::new(dir.file_name().unwrap()), name);
+    folder.to_str().unwrap().to_owned()
+}
+
+/// Of every program of this person.
+fn command_lines() -> String {
+    use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, UpdateKind};
+
+    let mut system = sysinfo::System::new();
+    system.refresh_processes_specifics(
+        ProcessesToUpdate::All,
+        true,
+        ProcessRefreshKind::nothing().with_cmd(UpdateKind::Always),
+    );
+    let lines = system.processes().values().map(|process| {
+        process
+            .cmd()
+            .join(OsStr::new(" "))
+            .to_string_lossy()
+            .into_owned()
+    });
+    lines.collect::<Vec<_>>().join("\n")
+}
+
+/// Where the token of a game without a sandbox is until it has read that.
+fn secrets_dir(dir: &Path) -> PathBuf {
+    dir.join(crate::state::dirs::METADATA_FOLDER_NAME)
+        .join("launcher-files/secrets")
+}
+
 /// What a game answers to `text`, also while no App has its output.
 #[cfg(unix)]
 async fn answer_of(dir: &Path, name: &str, text: &str) -> String {
@@ -359,22 +414,22 @@ async fn games(
 }
 
 async fn printed(engine: &Engine, text: &str) {
+    printed_by(engine, "local:a", text).await;
+}
+
+async fn printed_by(engine: &Engine, id: &str, text: &str) {
     // Before the first look, so that no line is missed in between.
     let mut lines = std::pin::pin!(engine.feeds.logs().subscribe());
     let found = tokio::time::timeout(Duration::from_secs(60), async {
-        while !log(engine).contains(text) {
+        while !log(engine, id).contains(text) {
             lines.next().await.unwrap();
         }
     });
-    assert!(found.await.is_ok(), "no {text:?} in {}", log(engine));
+    assert!(found.await.is_ok(), "no {text:?} in {}", log(engine, id));
 }
 
-fn log(engine: &Engine) -> String {
-    engine
-        .process_manager
-        .get_log_buffer("local:a")
-        .0
-        .join("\n")
+fn log(engine: &Engine, id: &str) -> String {
+    engine.process_manager.get_log_buffer(id).0.join("\n")
 }
 
 async fn seconds_played(engine: &Engine) -> i64 {
@@ -454,8 +509,11 @@ async fn a_game_that_kept_running_is_a_normal_one_again() {
     leave_a_game(dir, false).await;
     say(dir, "printed while nobody looked");
     move_back(dir, 3600).await;
+    let forgotten = secrets_dir(dir).join("of a game that never started");
+    std::fs::write(&forgotten, REAL_TOKEN).unwrap();
 
     let engine = engine(dir.to_owned()).await;
+    assert!(!forgotten.exists());
     let game = games(&engine, |games| games.len() == 1).await.remove(0);
     assert_eq!(game.instance_id, "local:a");
     assert_eq!(game.instance_path, "a");
@@ -587,10 +645,14 @@ async fn a_java_that_never_got_to_start_the_game_is_ended() {
 async fn one_program_at_a_time_has_the_games() {
     let dir = tempfile::tempdir().unwrap();
     let first = engine(dir.path().to_owned()).await;
+    let of_first = secrets_dir(dir.path()).join("of a game that starts");
+    std::fs::create_dir_all(of_first.parent().unwrap()).unwrap();
+    std::fs::write(&of_first, REAL_TOKEN).unwrap();
     let second = Engine::new(config(dir.path().to_owned()).await).await;
     assert!(second.is_err_and(|error| {
         error.to_string().contains("another Amberite process")
     }));
+    assert!(of_first.exists());
     drop(first);
 }
 
@@ -788,10 +850,9 @@ async fn a_sandboxed_game_that_ended_meanwhile_is_cleaned_up() {
     let kept = run_folder.with_added_extension("sandbox.json");
     let saved: serde_json::Value =
         serde_json::from_slice(&std::fs::read(&kept).unwrap()).unwrap();
-    // Windows leaves no files behind, and elsewhere a game always does.
     let leftovers: Vec<PathBuf> =
         serde_json::from_value(saved["leftovers"].clone()).unwrap();
-    assert_eq!(leftovers.is_empty(), cfg!(windows));
+    assert!(!leftovers.is_empty());
     say(dir, "quit");
     ended(server.pid()).await;
 
@@ -876,23 +937,11 @@ async fn a_sandboxed_game_cannot_take_the_place_of_the_launcher() {
     let token = secret("dummy_access_token");
     let given = answer_of(dir, "a", "what were you given").await;
     assert_eq!(given, format!("--accessToken {token}"));
-    // Every sandbox can read these there.
-    #[cfg(target_os = "macos")]
-    {
-        let listed = Command::new("ps").args(["-axww", "-o", "args="]).output();
-        let listed =
-            String::from_utf8_lossy(&listed.unwrap().stdout).into_owned();
-        assert!(listed.contains("modrinth.sandboxagent.relay.folder"));
-        for hidden in [token, secret("secret"), "ipc.token"] {
-            assert!(!listed.contains(hidden), "{hidden} is in {listed}");
-        }
-        let folder = saved["relay"]["folder"].as_str().unwrap();
-        let read = format!("read {folder}/command-line");
-        assert_eq!(answer_of(dir, "a", &read).await, "could read it");
-        assert_eq!(answer_of(dir, "b", &read).await, format!("failed: {read}"));
-    }
 
     let folder = saved["relay"]["folder"].as_str().unwrap();
+    let read = format!("read {folder}/command-line");
+    assert_eq!(answer_of(dir, "a", &read).await, "could read it");
+    assert_eq!(answer_of(dir, "b", &read).await, format!("failed: {read}"));
     let open = format!("open {folder}/ask");
     assert_eq!(answer_of(dir, "a", &open).await, "could open it");
     assert_eq!(answer_of(dir, "b", &open).await, format!("failed: {open}"));
@@ -907,6 +956,96 @@ async fn a_sandboxed_game_cannot_take_the_place_of_the_launcher() {
     for id in ["local:a", "local:b"] {
         engine.process_manager.stop(id, true).await.unwrap();
     }
+    games(&engine, <[_]>::is_empty).await;
+}
+
+/// `a` runs in the sandbox, and `b` without one.
+#[tokio::test(flavor = "multi_thread")]
+#[cfg_attr(target_os = "linux", ignore = "needs Bubblewrap")]
+async fn a_sandboxed_game_cannot_find_the_token_of_another_one() {
+    let dir = sandbox_dir();
+    let dir = dir.path();
+    let engine = engine(dir.to_owned()).await;
+    for (name, sandboxed) in [("a", true), ("b", false)] {
+        add_instance(&engine, &format!("local:{name}"), name).await;
+        start_named(&engine, name, sandboxed, |_| {}, async |_, _| Ok(()))
+            .await
+            .unwrap();
+    }
+    printed(&engine, "game started").await;
+    printed_by(&engine, "local:b", "game started").await;
+
+    // macOS shows a sandbox what other programs started with.
+    let of_b = in_command_line(dir, "b");
+    say(dir, &format!("look for {of_b}"));
+    let sees = if cfg!(target_os = "macos") {
+        "saw"
+    } else {
+        "no sign of"
+    };
+    printed(&engine, &format!("{sees} {of_b}")).await;
+    say(dir, &format!("look for {REAL_TOKEN}"));
+    printed(&engine, &format!("no sign of {REAL_TOKEN}")).await;
+
+    // Where the token of `b` was until it had read that.
+    let secrets = secrets_dir(dir);
+    assert_eq!(std::fs::read_dir(&secrets).unwrap().count(), 0);
+    let of_another = secrets.join("another");
+    std::fs::write(&of_another, REAL_TOKEN).unwrap();
+    let read = format!("read {}", of_another.display());
+    say(dir, &read);
+    printed(&engine, &format!("failed: {read}")).await;
+
+    for id in ["local:a", "local:b"] {
+        engine.process_manager.stop(id, true).await.unwrap();
+    }
+    games(&engine, <[_]>::is_empty).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[cfg_attr(target_os = "linux", ignore = "needs Bubblewrap")]
+async fn a_sandboxed_game_has_no_secret_on_its_command_line() {
+    let dir = sandbox_dir();
+    let dir = dir.path();
+    let engine = engine(dir.to_owned()).await;
+    add_instance(&engine, "local:a", "a").await;
+    start(&engine, true, async |_, _| Ok(())).await.unwrap();
+    printed(&engine, "game started").await;
+
+    let kept = engine.directories.sandbox_file("local:a");
+    let saved: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&kept).unwrap()).unwrap();
+    let listed = command_lines();
+    assert!(listed.contains(&in_command_line(dir, "a")), "{listed}");
+    for name in ["dummy_access_token", "account_key", "secret"] {
+        let hidden = saved["api"][name].as_str().unwrap();
+        assert!(!listed.contains(hidden), "{name} is in {listed}");
+    }
+    assert!(!listed.contains("token="), "{listed}");
+
+    engine.process_manager.stop("local:a", true).await.unwrap();
+    games(&engine, <[_]>::is_empty).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_game_without_a_sandbox_has_no_secret_on_its_command_line() {
+    let dir = tempfile::tempdir().unwrap();
+    let dir = dir.path();
+    let engine = engine(dir.to_owned()).await;
+    add_instance(&engine, "local:a", "a").await;
+    start(&engine, false, async |_, _| Ok(())).await.unwrap();
+    printed(&engine, "game started").await;
+    say(dir, &format!("were you given {REAL_TOKEN}"));
+    printed(&engine, "yes, I was").await;
+
+    let listed = command_lines();
+    assert!(listed.contains(&in_command_line(dir, "a")), "{listed}");
+    for hidden in [REAL_TOKEN, "ipc.token"] {
+        assert!(!listed.contains(hidden), "{hidden} is in {listed}");
+    }
+    assert_eq!(std::fs::read_dir(secrets_dir(dir)).unwrap().count(), 0);
+
+    engine.process_manager.stop("local:a", true).await.unwrap();
     games(&engine, <[_]>::is_empty).await;
 }
 

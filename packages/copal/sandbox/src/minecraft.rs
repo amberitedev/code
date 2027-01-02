@@ -78,6 +78,8 @@ pub struct MinecraftCommand {
     /// Classpath, Java agent, native-library, and logging arguments are generated
     /// by [`setup_minecraft_command`].
     pub jvm_args: Vec<SandboxArg>,
+    /// JVM arguments that no other program may see. See [`SandboxCommand::secret_options`].
+    pub secret_jvm_args: Vec<SandboxArg>,
     /// Java main class to invoke.
     pub main_class: SandboxArg,
     /// Arguments passed to [`MinecraftCommand::main_class`].
@@ -116,6 +118,7 @@ impl Default for MinecraftCommand {
             rules: SandboxRules::game(),
             local_programs: LocalPrograms::default(),
             jvm_args: Vec::new(),
+            secret_jvm_args: Vec::new(),
             main_class: SandboxArg::default(),
             main_class_args: Vec::new(),
             extra_environment: BTreeMap::new(),
@@ -285,20 +288,22 @@ pub async fn setup_minecraft_command(
     }
 
     let mut local_programs = minecraft.local_programs;
-    // Setup sandbox java agent
-    if let Some(child) = &minecraft.sandbox_api_child {
-        let launcher_files_dir = minecraft
-            .launcher_files_dir
-            .clone()
-            .context("launcher_files_dir must be set to use the sandbox API")?;
-        let sandbox_agent_path = tokio::task::spawn_blocking(move || {
+    let mut secret_options = minecraft.secret_jvm_args;
+    // Without a sandbox it has what reads the secrets too
+    let mut sandbox_agent = None;
+    if let Some(launcher_files_dir) = minecraft.launcher_files_dir.clone() {
+        let path = tokio::task::spawn_blocking(move || {
             create_sandbox_agent(&launcher_files_dir)
         })
         .await??;
-
-        classpath.push(sandbox_agent_path.clone());
-        shared_read_only_paths.push(sandbox_agent_path.clone());
-
+        classpath.push(path.clone());
+        shared_read_only_paths.push(path.clone());
+        sandbox_agent = Some(path);
+    }
+    // Setup sandbox java agent
+    if let Some(child) = &minecraft.sandbox_api_child {
+        let sandbox_agent_path = sandbox_agent
+            .context("launcher_files_dir must be set to use the sandbox API")?;
         args.push(
             jvm_path_argument(
                 JAVA_AGENT_JVM_ARGUMENT,
@@ -313,6 +318,8 @@ pub async fn setup_minecraft_command(
         args.extend(
             child.get_jvm_arguments(address).into_iter().map(Into::into),
         );
+        let secrets = child.get_secret_jvm_arguments(address);
+        secret_options.extend(secrets.into_iter().map(Into::into));
     }
 
     args.push(CLASSPATH_JVM_ARGUMENT.into());
@@ -351,8 +358,14 @@ pub async fn setup_minecraft_command(
         .as_ref()
         .map(|dir| dir.join("sandbox-helper"))
         .unwrap_or_default();
+    let secrets_dir = minecraft
+        .launcher_files_dir
+        .as_deref()
+        .map(secrets_dir)
+        .unwrap_or_default();
     let mut rules = minecraft.rules;
     if let Some(launcher_files_dir) = minecraft.launcher_files_dir {
+        rules.never.push(PathRule::HardBlock(secrets_dir.clone()));
         let rule = PathRule::HardBlockWrite(launcher_files_dir);
         // Check built-in read_write_paths (not minecraft.read_write_paths).
         // Downgrading these to read-only would break the game, so we
@@ -435,6 +448,8 @@ pub async fn setup_minecraft_command(
         local_programs,
         is_jvm: true,
         java_main_args,
+        secret_options,
+        secrets_dir,
         die_with_parent: minecraft.die_with_parent,
         memory_limit: None,
         stdin: minecraft.stdin,
@@ -450,6 +465,20 @@ pub async fn setup_minecraft_command(
         on_start,
         on_finish,
     })
+}
+
+/// See [`SandboxCommand::secrets_dir`].
+fn secrets_dir(launcher_files_dir: &Path) -> PathBuf {
+    launcher_files_dir.join("secrets")
+}
+
+/// Deletes the secrets of games that never got to read them, because this program or the computer ended
+/// while they started. For when it starts again, before it starts a game.
+pub fn forget_secrets(launcher_files_dir: &Path) -> std::io::Result<()> {
+    match fs::remove_dir_all(secrets_dir(launcher_files_dir)) {
+        Err(err) if err.kind() == ErrorKind::NotFound => Ok(()),
+        removed => removed,
+    }
 }
 
 /// Writes the Java agent that lets Java and Minecraft work inside a sandbox.
