@@ -1,0 +1,30 @@
+name: Modrinth UI
+
+# Opens every page of the App on Modrinth's main with packages/modrinth-ui-dev. It takes a minute and can
+# fail because Modrinth changed something, so it is no part of CI and only runs when that package changes.
+
+on:
+  pull_request:
+    paths:
+      - packages/modrinth-ui-dev/**
+      - .github/workflows/modrinth-ui.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: modrinth-ui-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: Modrinth UI
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          submodules: true
+          persist-credentials: false
+      - run: corepack enable && pnpm install --frozen-lockfile
+      - run: pnpm test:modrinth-ui

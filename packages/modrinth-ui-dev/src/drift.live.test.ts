@@ -9,7 +9,7 @@ import { prepareCheckout, sharedFolder } from './checkout.ts'
 import { apiVariables, startServer } from './server.ts'
 
 // Starts the real server on Modrinth's latest source and asks it what the app asks. It runs as
-// `vp run test:live`, not with the unit tests: it needs the network, and it fails when Modrinth
+// `vp run test:modrinth-ui`, not with the unit tests: it needs the network, and it fails when Modrinth
 // changes something we depend on, not when we do.
 
 /** Asked for by Tauri's own packages, so no `invoke` in Modrinth's source names them. */

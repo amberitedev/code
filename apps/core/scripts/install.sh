@@ -23,8 +23,7 @@ done
 case "$(uname -s)-$(uname -m)" in
 	Linux-x86_64) asset="core-cli-linux-x64" ;;
 	Linux-aarch64 | Linux-arm64) asset="core-cli-linux-arm64" ;;
-	Darwin-arm64) asset="core-cli-macos-arm64" ;;
-	*) printf '%s\n' "The Amberite Core is released for Linux x64, Linux arm64, macOS arm64, and Windows x64." >&2; exit 1 ;;
+	*) printf '%s\n' "The Amberite Core is released for Linux x64, Linux arm64, and Windows x64." >&2; exit 1 ;;
 esac
 
 command -v curl >/dev/null 2>&1 || { printf '%s\n' "curl is required." >&2; exit 1; }
@@ -32,7 +31,6 @@ command -v python3 >/dev/null 2>&1 || { printf '%s\n' "python3 is required." >&2
 command -v minisign >/dev/null 2>&1 || {
 	printf '%s\n' "minisign is required to check the release's signature. Install it first:" >&2
 	printf '%s\n' "  Debian or Ubuntu: sudo apt install minisign" >&2
-	printf '%s\n' "  macOS: brew install minisign" >&2
 	exit 1
 }
 

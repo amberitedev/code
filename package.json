@@ -34,6 +34,7 @@
 		"lint": "vp lint --deny-warnings",
 		"test": "vp run -r test",
 		"test:live": "vp test run --project live",
+		"test:modrinth-ui": "vp test run --project modrinth-ui",
 		"test:unit": "vp test run --project unit",
 		"typecheck": "vp run -r typecheck",
 		"fix": "vp check --fix",

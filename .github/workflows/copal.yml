@@ -1,0 +1,154 @@
+name: Copal
+
+# The slow tests of packages/copal: real sandboxes, real Minecraft servers. No pull request waits for
+# them. They run before a release, and by hand while somebody works on Copal:
+#   gh workflow run copal.yml -f ref=<branch>
+# A run by hand belongs to main, so it never shows on the branch's pull request.
+
+on:
+  workflow_call:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: Branch to test
+        type: string
+        required: true
+        default: main
+      servers:
+        description: Servers to start, by the names in packages/copal/run/tests/get.sh
+        type: string
+        default: vanilla-26.4.1 paper-26.4.1 fabric-1.21.1 neoforge-21.1
+
+permissions:
+  contents: read
+
+concurrency:
+  group: copal-${{ inputs.ref || github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  SQLX_OFFLINE: true
+
+jobs:
+  linux:
+    name: Copal on Linux
+    # Where CI's Rust job runs, so that it starts from the same build.
+    runs-on: ${{ vars.RUST_RUNNER || 'blacksmith-4vcpu-ubuntu-2604' }}
+    timeout-minutes: 60
+    env:
+      CARGO_INCREMENTAL: 1
+      AMBERITE_ENV: staging
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          submodules: true
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+      - uses: ./.github/actions/rust
+      - uses: actions/setup-java@b843ebf9b913146b38da2eaa7aeddf76074ae1ad # v6.1.0
+        with:
+          distribution: zulu
+          java-version: |
+            8
+            17
+            21
+            25
+      # Ubuntu keeps programs without a profile from making the namespaces that Bubblewrap needs. From
+      # 26.04 its own Bubblewrap has one. First the test that we say so, with a copy that has none, then
+      # it is allowed for the other ones.
+      - name: The check says what is wrong
+        env:
+          COPAL_SANDBOX_TEST_FORBIDDEN_BY: AppArmor
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y bubblewrap xdg-dbus-proxy libseccomp-dev
+          sudo sysctl kernel.apparmor_restrict_unprivileged_userns=1
+          mkdir "$RUNNER_TEMP/copy" && cp "$(command -v bwrap)" "$RUNNER_TEMP/copy"
+          PATH="$RUNNER_TEMP/copy:$PATH" cargo test -p copal-sandbox --all-features --locked a_check_says_what_is_wrong -- --include-ignored
+      - name: Allow sandboxes and start a desktop's message bus
+        if: ${{ !cancelled() }}
+        run: |
+          sudo sysctl kernel.apparmor_restrict_unprivileged_userns=0
+          mkdir -m 700 "$RUNNER_TEMP/runtime"
+          echo "XDG_RUNTIME_DIR=$RUNNER_TEMP/runtime" >> "$GITHUB_ENV"
+          bus="unix:path=$RUNNER_TEMP/runtime/bus"
+          dbus-daemon --session --fork --address="$bus"
+          echo "DBUS_SESSION_BUS_ADDRESS=$bus" >> "$GITHUB_ENV"
+      - name: Sandboxes
+        if: ${{ !cancelled() }}
+        run: cargo test -p copal-sandbox --all-features --locked --no-fail-fast -- --include-ignored
+      # The second time on the oldest Java that Minecraft runs on. What sandboxes use to reach the
+      # launcher has to work there.
+      - name: Games in a sandbox
+        if: ${{ !cancelled() }}
+        run: |
+          cargo test -p engine --features copal-sandbox/os-sandbox --lib --locked a_sandboxed_game -- --include-ignored
+          PATH="$JAVA_HOME_8_X64/bin:$PATH" cargo test -p engine --features copal-sandbox/os-sandbox --lib --locked a_sandboxed_game -- --include-ignored
+      - name: Minecraft servers
+        if: ${{ !cancelled() }}
+        env:
+          SERVERS: ${{ inputs.servers || 'vanilla-26.4.1 paper-26.4.1 fabric-1.21.1 neoforge-21.1' }}
+        run: |
+          export COPAL_RUN_SERVERS="$RUNNER_TEMP/servers"
+          read -ra servers <<< "$SERVERS"
+          packages/copal/run/tests/get.sh "$COPAL_RUN_SERVERS" "${servers[@]}"
+          filters=()
+          for server in "${servers[@]}"; do filters+=("${server//[-.]/_}::"); done
+          cargo test -p copal-run --locked --test servers -- --test-threads=2 "${filters[@]}"
+      - name: Java downloads
+        if: ${{ !cancelled() }}
+        run: cargo test -p copal-run --locked --test java
+      - name: The committed agent is what its source builds
+        if: ${{ !cancelled() }}
+        run: |
+          cp -r packages/copal/run/agent "$RUNNER_TEMP/agent"
+          rm "$RUNNER_TEMP/agent/copal-run-agent.jar"
+          export JAVA_HOME="$JAVA_HOME_21_X64"
+          (cd "$RUNNER_TEMP/agent" && sh ./gradlew shadowJar)
+          cmp "$RUNNER_TEMP/agent/copal-run-agent.jar" packages/copal/run/agent/copal-run-agent.jar
+      # After the tests, so that a lint never hides their result. CI's Rust job covers the rest.
+      - name: Clippy on the slow tests
+        if: ${{ !cancelled() }}
+        run: |
+          cargo clippy -p copal-sandbox --all-features --all-targets --locked -- -D warnings
+          cargo clippy -p copal-run --test '*' --locked -- -D warnings
+
+  windows:
+    name: Copal on Windows
+    runs-on: windows-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          submodules: true
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+      # The oldest Minecraft and Java that we run, and the newest way to start mods.
+      - uses: actions/setup-java@b843ebf9b913146b38da2eaa7aeddf76074ae1ad # v6.1.0
+        with:
+          distribution: zulu
+          java-version: |
+            8
+            21
+      - run: |
+          packages/copal/run/tests/get.sh "$RUNNER_TEMP/servers" vanilla-1.8.9 neoforge-21.1
+          echo "COPAL_RUN_SERVERS=$RUNNER_TEMP\\servers" >> "$GITHUB_ENV"
+      - name: Sandboxes
+        run: cargo test -p copal-sandbox --all-features --locked --no-fail-fast -- --include-ignored
+      - name: Games in a sandbox
+        if: ${{ !cancelled() }}
+        run: |
+          corepack enable && pnpm install --frozen-lockfile
+          cargo test -p engine --features copal-sandbox/os-sandbox --lib --locked a_sandboxed_game -- --include-ignored
+      - name: copal-run
+        if: ${{ !cancelled() }}
+        run: cargo test -p copal-run --locked
+      - name: Clippy
+        if: ${{ !cancelled() }}
+        run: |
+          cargo clippy -p copal-sandbox --all-features --all-targets --locked -- -D warnings
+          cargo clippy -p copal-run --all-targets --locked -- -D warnings

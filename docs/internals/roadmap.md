@@ -48,7 +48,7 @@ milestones: the **alpha** is the first build other people install, and it goes t
 - **Look.** Page layout and the orange follow Modrinth. Buttons, switches, tabs, inputs and corners
   are ours, and work that matches Modrinth must not replace them. None of Modrinth's branding
   stays: the word appears only where it names where content comes from.
-- **Platforms.** Windows and Linux for the alpha, and macOS by the release. Unsigned, so Windows
+- **Platforms.** Windows and Linux. macOS waits until we have a Mac to test it on. Unsigned, so Windows
   shows a warning on install.
 - **Cost.** The backend stays at $0. Shared files and game traffic never pass through it.
 - **Code.** Built on upstream. A screen that exists for both an instance and a server has one
@@ -94,7 +94,6 @@ Each group is about one chat.
 
 **Release**
 
-- macOS support, for the App and the Core.
 - Playing without port forwarding: the backend introduces a friend's App to the Core, as it
   already does the owner's, and Minecraft travels over that direct connection. There is no
   relay, so game traffic never reaches the backend. The plan is `.plans/connect.md`.

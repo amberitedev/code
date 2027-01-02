@@ -81,6 +81,18 @@ export default defineConfig({
 					name: 'live',
 					environment: 'node',
 					include: ['packages/*/src/**/*.live.test.ts', 'apps/backend/src/**/*.live.test.ts'],
+					exclude: [...configDefaults.exclude, 'packages/modrinth-ui-dev/**'],
+					testTimeout: 60_000,
+					// CI requires these, and a service can miss one request.
+					retry: 2,
+				},
+			},
+			{
+				// The App on Modrinth's main, in a browser.
+				test: {
+					name: 'modrinth-ui',
+					environment: 'node',
+					include: ['packages/modrinth-ui-dev/src/**/*.live.test.ts'],
 					// Modrinth's source is downloaded and installed the first time.
 					hookTimeout: 600_000,
 					testTimeout: 120_000,

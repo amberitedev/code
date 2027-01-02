@@ -129,12 +129,12 @@ settings. `scripts/prewarm.ts` names the version we use and installs it in the p
   is, and whether to keep its window hidden, in `--amberite-dev-config` when it starts.
 
 When no checkout here built the key, prewarm downloads it. The
-[Dev Build](../../.github/workflows/dev-programs.yml) workflow builds `main` for Windows, and a
-branch once its pull request has the `ready` label or when somebody asks with
-`gh workflow run dev-programs.yml --ref <branch>`. It keeps both programs in an artifact named after the
-key: `main`'s for 90 days, a branch's for 14. So a checkout whose Rust is `main`'s or its built
-branch's compiles nothing. Branches do not build on every push because GitHub runs 20 machines at once,
-and nearly none of those builds was used.
+[Dev Build](../../.github/workflows/dev-programs.yml) workflow builds `main` for Windows after each
+merge, one build at a time and each on top of the last. To compile a branch there instead of on your
+computer, push it and run `gh workflow run dev-programs.yml -f ref=<branch>`. It keeps both programs in an
+artifact named after the key: `main`'s for 90 days, a branch's for 14. So a checkout whose Rust is
+`main`'s or its built branch's compiles nothing. Branches do not build on every push because GitHub runs
+20 machines at once, and nearly none of those builds was used.
 A downloaded program's backtraces name functions but not lines, which keeps the download small. The
 key only matches CI's when `AMBERITE_ENV` is unset and no `.env.local` or environment variable
 overrides a setting.

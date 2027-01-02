@@ -15,11 +15,6 @@ on:
       - 'packages/shared/**'
   workflow_dispatch:
     inputs:
-      sign-macos-binaries:
-        description: Sign macOS binaries
-        type: boolean
-        default: true
-        required: false
       sign-windows-binaries:
         description: Sign Windows binaries
         type: boolean
@@ -47,8 +42,16 @@ env:
   pnpm_config_color: always
 
 jobs:
+  copal:
+    name: Copal
+    if: github.ref_type == 'tag'
+    uses: ./.github/workflows/copal.yml
+
   build:
     name: Build
+    needs: copal
+    # Also by hand, when Copal is skipped.
+    if: ${{ !failure() && !cancelled() }}
     env:
       # SCCACHE_DIR: '/mnt/sccache'
       # SCCACHE_CACHE_SIZE: '10G'
@@ -63,10 +66,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        platform: [macos-latest, windows-latest, ubuntu-latest]
+        platform: [windows-latest, ubuntu-latest]
         include:
-          - platform: macos-latest
-            artifact-target-name: universal-apple-darwin
           - platform: windows-latest
             artifact-target-name: x86_64-pc-windows-msvc
           - platform: ubuntu-latest
@@ -85,7 +86,6 @@ jobs:
         uses: actions-rust-lang/setup-rust-toolchain@2b1f5e9b395427c92ee4e3331786ca3c37afe2d7 # v1.16.0
         with:
           rustflags: ''
-          target: ${{ contains(matrix.platform, 'macos') && 'x86_64-apple-darwin' || '' }}
 
       - name: Setup mold
         if: contains(matrix.platform, 'ubuntu')
@@ -165,25 +165,6 @@ jobs:
             dasel delete -f apps/desktop/tauri-release.conf.json 'bundle.windows.signCommand'
           fi
 
-      - name: Build signed macOS app
-        run: ${{ (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v') || inputs.app-version-override != '') && 'pnpm --filter=@amberite/desktop run tauri build --target universal-apple-darwin --config tauri-release.conf.json' || 'pnpm --filter=@amberite/desktop run tauri build --target universal-apple-darwin --config tauri-dev.conf.json' }}
-        if: contains(matrix.artifact-target-name, 'darwin') && (github.event_name != 'workflow_dispatch' || inputs.sign-macos-binaries)
-        env:
-          TAURI_BUNDLER_DMG_IGNORE_CI: 'true'
-          ENABLE_CODE_SIGNING: ${{ secrets.APPLE_CERTIFICATE }}
-          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
-          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
-          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
-          APPLE_ID: ${{ secrets.APPLE_ID }}
-          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
-
-      - name: Build unsigned macOS app
-        run: ${{ (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v') || inputs.app-version-override != '') && 'pnpm --filter=@amberite/desktop run tauri build --target universal-apple-darwin --config tauri-release.conf.json' || 'pnpm --filter=@amberite/desktop run tauri build --target universal-apple-darwin --config tauri-dev.conf.json' }}
-        if: contains(matrix.artifact-target-name, 'darwin') && github.event_name == 'workflow_dispatch' && !inputs.sign-macos-binaries
-        env:
-          TAURI_BUNDLER_DMG_IGNORE_CI: 'true'
-
       - name: Build Linux app
         run: ${{ (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v') || inputs.app-version-override != '') && 'pnpm --filter=@amberite/desktop run tauri build --config tauri-release.conf.json' || 'pnpm --filter=@amberite/desktop run tauri build --config tauri-dev.conf.json' }}
         if: contains(matrix.platform, 'ubuntu')
@@ -209,5 +190,4 @@ jobs:
             target/release/bundle/appimage/Amberite*.AppImage
             target/release/bundle/deb/Amberite*.deb
             target/release/bundle/rpm/Amberite*.rpm
-            target/universal-apple-darwin/release/bundle/dmg/Amberite*.dmg
             target/release/bundle/nsis/Amberite*-setup.exe

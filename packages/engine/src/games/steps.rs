@@ -272,17 +272,29 @@ mod tests {
         .unwrap();
         let folder = directories.loader_installs_dir().join("step");
         std::fs::create_dir_all(&folder).unwrap();
+        // Everything beside it is read, so not `/bin/sh` itself.
+        let java = root.join("java/bin/java");
+        std::fs::create_dir_all(java.parent().unwrap()).unwrap();
+        std::os::unix::fs::symlink("/bin/sh", &java).unwrap();
         let runner = StepRunner {
             env: SandboxEnv::noop(),
-            java: "/bin/sh".into(),
+            java,
             directories,
         };
-        // What it leaves running keeps its errors open.
+        // `cat` keeps the step's errors open until the test drops its end of the pipe.
+        let pipe = root.join("pipe");
+        let made = std::process::Command::new("mkfifo").arg(&pipe).status();
+        assert!(made.unwrap().success());
+        let _held = File::options().read(true).write(true).open(&pipe).unwrap();
         let script =
-            "sleep 20 & head -c 100000 /dev/zero >&2; echo why >&2; exit 1";
+            r#"cat "$0" & head -c 100000 /dev/zero >&2; echo why >&2; exit 1"#;
         let ended = runner
             .start(StepProgram {
-                args: vec!["-c".to_owned(), script.to_owned()],
+                args: vec![
+                    "-c".to_owned(),
+                    script.to_owned(),
+                    pipe.to_str().unwrap().to_owned(),
+                ],
                 reads: Vec::new(),
                 folder,
             })
