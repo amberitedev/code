@@ -568,6 +568,8 @@ fn network(
 /// receiving there, and `network-outbound` from connecting a UDP socket first, which receives without a
 /// check. `connectx` gives a socket its port after every check, and Java does not use it.
 fn closed_ports(ports: &BTreeSet<u16>) -> String {
+    /// From `sys/syscall.h`.
+    const SYS_CONNECTX: libc::c_int = 447;
     let mut profile = String::new();
     for port in ports {
         _ = writeln!(
@@ -578,8 +580,7 @@ fn closed_ports(ports: &BTreeSet<u16>) -> String {
     if !ports.is_empty() {
         _ = writeln!(
             profile,
-            "(deny syscall-unix (syscall-number {}))",
-            libc::SYS_connectx
+            "(deny syscall-unix (syscall-number {SYS_CONNECTX}))"
         );
     }
     profile
