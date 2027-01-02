@@ -161,6 +161,37 @@ async fn the_folders_stay_until_the_removing_hook_lets_go() {
 }
 
 #[tokio::test]
+async fn a_delete_that_waited_leaves_a_new_instance_in_the_same_folder() {
+    let dir = tempfile::tempdir().unwrap();
+    let gate = Arc::new(Gate::default());
+    let engine = Engine::new(EngineConfig {
+        hooks: Some(gate.clone()),
+        ..config(dir.path().to_path_buf()).await
+    })
+    .await
+    .unwrap();
+    add_instance(&engine, "old", "Survival").await;
+    let second = tokio::spawn({
+        let engine = Arc::clone(&engine);
+        async move { engine.instances.remove("old").await }
+    });
+    gate.entered.notified().await;
+
+    // What the first delete does, before the person makes the new one.
+    instance_rows::delete_instance_by_id("old", &engine.pool)
+        .await
+        .unwrap();
+    add_instance(&engine, "new", "Survival").await;
+    let instances = engine.directories.instances_dir();
+    let world = instances.join("Survival/saves/World/level.dat");
+    write(&world);
+
+    gate.released.notify_one();
+    second.await.unwrap().unwrap();
+    assert!(world.exists());
+}
+
+#[tokio::test]
 async fn an_instance_is_listed_until_all_its_files_are_gone() {
     let dir = tempfile::tempdir().unwrap();
     let engine = engine(dir.path().to_path_buf()).await;

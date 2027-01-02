@@ -585,7 +585,10 @@ fn file_error<'a>(
         return Some(io);
     }
     let file = match (error.downcast_ref(), error.downcast_ref()) {
-        (Some(InstanceError::Files(file)), _)
+        (
+            Some(InstanceError::Files(file) | InstanceError::FilesLeft(file)),
+            _,
+        )
         | (_, Some(ContentError::Files(file))) => file,
         _ => error.downcast_ref()?,
     };

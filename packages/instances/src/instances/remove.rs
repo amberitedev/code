@@ -3,17 +3,14 @@ use std::io::ErrorKind;
 use super::{InstanceError, Instances};
 use crate::adapters::sqlite::instance_rows;
 use crate::links::Links;
-use crate::{Instance, RecordError, io};
+use crate::paths::validate_instance_path;
+use crate::{Instance, io};
 
 impl Instances {
     /// Deletes the instance with its files. The engine's `instance::remove` first ends what works on it.
     /// When a file cannot go, or the program ends halfway, the instance stays in the list, so that
-    /// deleting it again finishes it.
+    /// deleting it again finishes it. One that is gone already is fine.
     pub async fn remove(&self, instance_id: &str) -> Result<(), InstanceError> {
-        let instance =
-            instance_rows::get_instance_by_id(instance_id, &self.pool)
-                .await?
-                .ok_or(RecordError::NoInstance)?;
         // A host pass in flight, such as the App's synced options, writes into the folder this deletes.
         let _host_guard = self.host.removing().await;
         self.locks
@@ -21,6 +18,17 @@ impl Instances {
                 self.store
                     .with_files(async {
                         let _store_lease = self.store.lease().await;
+                        // Not before the wait: another delete can finish in it, and a new instance
+                        // can then have the same folder.
+                        let Some(instance) = instance_rows::get_instance_by_id(
+                            instance_id,
+                            &self.pool,
+                        )
+                        .await?
+                        else {
+                            return Ok(());
+                        };
+                        validate_instance_path(&instance.path)?;
                         if self.running.is_running(instance_id) {
                             return Err(InstanceError::Running);
                         }

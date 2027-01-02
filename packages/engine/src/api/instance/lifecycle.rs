@@ -95,12 +95,7 @@ pub async fn remove(state: &Engine, instance_id: &str) -> crate::Result<()> {
     state.links.ensure_no_servers(instance_id).await?;
     state.workflows.cancel_for_instance(instance_id).await;
     let removed = async {
-        if instance_rows::get_instance_by_id(instance_id, &state.pool)
-            .await?
-            .is_some()
-        {
-            state.instances.remove(instance_id).await?;
-        }
+        state.instances.remove(instance_id).await?;
         crate::api::pack::sandboxed_install::forget_server_pack(
             state,
             instance_id,
@@ -113,6 +108,8 @@ pub async fn remove(state: &Engine, instance_id: &str) -> crate::Result<()> {
     if let Some(instance) = instance {
         ::instances::changes::instance(&state.pool, &instance.id);
         ::instances::changes::content_groups(&state.pool, &instance.id);
+        ::instances::changes::files(&state.pool, &instance.id);
+        ::instances::changes::worlds(&state.pool, &instance.id);
     }
 
     removed
