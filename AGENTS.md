@@ -59,6 +59,7 @@ The most common defect in this repo is a change that works on the path you teste
 - Stop your stack when you finish by stopping its task, or with `vp run down`. Never kill a process by name or path: other worktrees run stacks too.
 - Do not leave a stack you started for your own work running for the developer. Tell them which fixture shows the change, as `vp run dev <fixture>`.
 - When the developer asks you to start the App for them, run `vp run dev [fixture]` as your own background task, without `--hide-windows` so its windows show, then `vp run status --wait`. Leave it running until they say they are done.
+- Without `--hide-windows` the App is the developer's real account, so always pass it unless the task needs a real Minecraft launch. Then never join other people's servers or change the skin with it.
 
 Every command, the log, and ports: [scripts](docs/internals/scripts.md).
 

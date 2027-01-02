@@ -5,6 +5,7 @@ import * as Schema from 'effect/Schema'
 export interface Runtime {
 	readonly programs: Readonly<Record<string, string>>
 	readonly stackId?: string
+	readonly hideWindows: boolean
 	readonly apps: ReadonlyArray<{
 		readonly dataDir: string
 		readonly index: number

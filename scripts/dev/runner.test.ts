@@ -33,6 +33,7 @@ const status: Status = {
 	pid: 1,
 	branch: 'test',
 	dataDir: '.data',
+	hideWindows: true,
 	starting: true,
 	ready: false,
 	ports: { app: 1420, backend: 8787, core: 16662 },

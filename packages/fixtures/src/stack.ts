@@ -32,6 +32,7 @@ import {
 } from './context.ts'
 import { fillGameFiles, forgetMergedProfiles } from './downloads.ts'
 import { desktop } from './engine.ts'
+import { patch, sql } from './rows.ts'
 
 /** A first Rust build of the App and the Core fits in this. */
 const START_MS = 9 * 60_000
@@ -71,9 +72,16 @@ export async function stack<const A extends string = never, const U extends stri
 
 	const appDir = (index: number) => NodePath.join(runner.data, 'apps', String(index))
 	const coreDir = (index: number) => NodePath.join(runner.data, 'cores', String(index))
+	const loginDir = NodePath.join(runner.primary, '.data', 'my-login')
+	let login: Login | undefined
 	await step('stop the stack and clear its data', async () => {
 		await runner.halt()
+		keepLogin(appDir(1), loginDir)
 		clearData(runner.data)
+		if (apps.length > 0 && !runtime().hideWindows && NodeFS.existsSync(loginDir)) {
+			login = JSON.parse(NodeFS.readFileSync(NodePath.join(loginDir, 'account.json'), 'utf8'))
+			NodeFS.cpSync(NodePath.join(loginDir, KEY_FILE), NodePath.join(appDir(1), KEY_FILE))
+		}
 		const storage = NodePath.join(runner.data, 'backend', 'v3')
 		NodeFS.cpSync(emptyBackend(runner.worktree, runner.primary), storage, { recursive: true })
 		// The next start then knows it has every migration.
@@ -83,10 +91,12 @@ export async function stack<const A extends string = never, const U extends stri
 		)
 	})
 
+	// The developer keeps the fixture's name for them in code, and has their own everywhere else.
+	const username = (name: string) => (login && name === apps[0] ? login.username : name)
 	const id = NodeCrypto.randomUUID()
 	NodeFS.writeFileSync(
 		NodePath.join(runner.data, 'stack.json'),
-		`${JSON.stringify({ apps: apps.map((name) => ({ name })), cores: cores.length, id }, null, '\t')}\n`,
+		`${JSON.stringify({ apps: apps.map((name) => ({ name: username(name) })), cores: cores.length, id }, null, '\t')}\n`,
 	)
 	await step('start the backend and copy the game files', async () => {
 		await runner.startStack()
@@ -110,7 +120,8 @@ export async function stack<const A extends string = never, const U extends stri
 	}
 	const accounts = new Map<string, Account>()
 	for (const name of names) {
-		accounts.set(name, { kind: 'account', name, id: (await backendSession(name)).userId })
+		const { userId } = await backendSession(username(name))
+		accounts.set(name, { kind: 'account', name: username(name), id: userId })
 	}
 	const made: Record<string, App | Account | ReadonlyArray<Core>> = {}
 	const madeApps = apps.map((name, index): App => {
@@ -123,6 +134,7 @@ export async function stack<const A extends string = never, const U extends stri
 		}
 	})
 	for (const app of madeApps) made[app.name] = app
+	if (login) await useLogin(madeApps[0]!, login)
 	for (const name of users) made[name] = accounts.get(name)!
 	const madeCores =
 		cores.length === 0
@@ -139,6 +151,42 @@ export async function stack<const A extends string = never, const U extends stri
 	made.cores = madeCores
 	state.stack = { apps: madeApps, cores: madeCores }
 	return made as Stack<A, U>
+}
+
+/** The developer's row of `minecraft_users`, its tokens encrypted with the App's key beside it. */
+interface Login {
+	readonly uuid: string
+	readonly username: string
+	readonly access_token: string
+	readonly refresh_token: string
+	readonly expires: number
+}
+const KEY_FILE = 'sign-in.key'
+
+/** Saves the real Minecraft account an App is signed in to, for the stacks of every checkout. */
+function keepLogin(appDir: string, loginDir: string): void {
+	const row = firstValue(
+		NodePath.join(appDir, 'app.db'),
+		`SELECT json_object('uuid', uuid, 'username', username, 'access_token', access_token,
+			'refresh_token', refresh_token, 'expires', expires)
+		FROM minecraft_users WHERE active = 1 AND access_token NOT LIKE 'dev:%'`,
+	)
+	if (!row) return
+	NodeFS.cpSync(NodePath.join(appDir, KEY_FILE), NodePath.join(loginDir, KEY_FILE))
+	NodeFS.writeFileSync(NodePath.join(loginDir, 'account.json'), row)
+}
+
+/** Makes the account's made-up Minecraft account the real one, on the backend and in its App. */
+async function useLogin(app: App, login: Login): Promise<void> {
+	const { uuid, username, access_token, refresh_token, expires } = login
+	await patch('backend', 'users', { id: app.account.id }, { main_minecraft: uuid })
+	await patch('backend', 'minecraft_accounts', { user_id: app.account.id }, { id: uuid })
+	await sql(
+		app,
+		`INSERT INTO minecraft_users (uuid, active, username, access_token, refresh_token, expires)
+		VALUES (?, 1, ?, ?, ?, ?)`,
+		[uuid, username, access_token, refresh_token, expires],
+	)
 }
 
 /** Empties the backend's storage and every App's and Core's folder, down to what is kept. */
@@ -283,7 +331,10 @@ async function appSignedIn(name: string, index: number): Promise<void> {
 
 /** One value from a Core's own database, or `undefined` while the Core has not made it yet. */
 export function coreValue(dir: string, statement: string): string | undefined {
-	const file = NodePath.join(dir, 'db', 'core.db')
+	return firstValue(NodePath.join(dir, 'db', 'core.db'), statement)
+}
+
+function firstValue(file: string, statement: string): string | undefined {
 	if (!NodeFS.existsSync(file)) return undefined
 	try {
 		const db = new NodeSqlite.DatabaseSync(file, { readOnly: true })
@@ -294,7 +345,7 @@ export function coreValue(dir: string, statement: string): string | undefined {
 			db.close()
 		}
 	} catch {
-		// The Core is still creating its tables.
+		// The program is still creating its tables.
 		return undefined
 	}
 }

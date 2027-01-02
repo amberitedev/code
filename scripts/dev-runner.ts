@@ -388,6 +388,7 @@ async function dev(paths: WorktreePaths, input: RunnerInput): Promise<void> {
 				pid: process.pid,
 				branch,
 				dataDir: paths.data,
+				hideWindows: input.hideWindows,
 				starting: true,
 				ready: false,
 				ports,

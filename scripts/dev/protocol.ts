@@ -29,6 +29,7 @@ export const Status = Schema.Struct({
 	pid: Schema.Number,
 	branch: Schema.String,
 	dataDir: Schema.String,
+	hideWindows: Schema.Boolean,
 	/** A program whose Rust build failed. Whoever waits for the stack stops when it sees one. */
 	buildFailed: Schema.optional(Schema.String),
 	/**

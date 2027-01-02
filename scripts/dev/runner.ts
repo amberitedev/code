@@ -337,7 +337,9 @@ export const makeRunner = Effect.fnUntraced(function* (options: RunnerOptions) {
 		if (specs.has(name)) return name
 		if (name === 'core') return 'core:1'
 		if (name === 'frontend') return 'app-frontend'
-		const app = status.apps.find((app) => String(app.index) === name || app.name === name)
+		const app = status.apps.find(
+			(app) => String(app.index) === name || app.name.toLowerCase() === name.toLowerCase(),
+		)
 		return app ? `app:${app.index}` : name
 	}
 
