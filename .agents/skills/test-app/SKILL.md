@@ -32,6 +32,17 @@ Each tab is one account, signed in. A tab keeps its URL across fixtures; reload 
 Snapshots and clicks need the T3 Code window on screen. If they time out, ask for the window and
 continue through `preview_evaluate`.
 
+## Effect UI devtools
+
+The `effect-ui-devtools` MCP server reads the running App's Effect UI state for this checkout. Its
+tools show which component drew an element and its state (`find_instances`, `get_state`), what
+happened and what caused it (`list_entries`, `get_chain`), what one step changed (`diff_state`),
+and when running work is done (`wait`).
+
+It reads the page that loaded last. Each App's hidden window is a page too, so reload your tab to
+make it the last, or pass its `session` from `list_sessions`. It does not replace looking at the
+page.
+
 ## Verify and stop
 
 Exercise the affected flow in every account it reaches and capture the state that proves it works.

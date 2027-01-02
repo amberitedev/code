@@ -22,6 +22,8 @@ const Ports = Schema.Struct({
 	backend: Schema.Number,
 	/** The first Core's port. Any further Core takes a free one when it starts. */
 	core: Schema.Number,
+	/** The Effect UI devtools, which the frontend serves. */
+	devtools: Schema.Number,
 })
 
 /** What the runner has started and where to reach it. `.data/runtime.json` holds the same. */

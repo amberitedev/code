@@ -37,6 +37,8 @@ export function devLogPath(data: string): string {
 	return NodePath.join(data, 'dev.log')
 }
 
+export const devtoolsUrl = (status: Status) => `http://127.0.0.1:${status.ports.devtools}`
+
 /** The runner of one checkout, reached through its socket. */
 export class Runner extends Context.Service<
 	Runner,

@@ -35,7 +35,7 @@ const status: Status = {
 	dataDir: '.data',
 	starting: true,
 	ready: false,
-	ports: { app: 1420, backend: 8787, core: 16662 },
+	ports: { app: 1420, backend: 8787, core: 16662, devtools: 4774 },
 	programs: {},
 	apps: [],
 	cores: [],

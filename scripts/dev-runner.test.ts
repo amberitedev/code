@@ -29,6 +29,7 @@ describe('dev runner ports', () => {
 			app: 1420,
 			backend: 8787,
 			core: 16662,
+			devtools: 4774,
 		})
 	})
 
@@ -90,10 +91,11 @@ describe('dev runner ports', () => {
 			app: 1421,
 			backend: 8788,
 			core: 16663,
+			devtools: 4775,
 		})
 	})
 
-	it('checks the ports of the frontend, the backend and the first Core', async () => {
+	it('checks the ports of the frontend, the backend, the first Core and the devtools', async () => {
 		const checked: number[] = []
 		await findFirstAvailableOffset({
 			checkPort: async (port) => {
@@ -102,7 +104,7 @@ describe('dev runner ports', () => {
 			},
 			startOffset: 0,
 		})
-		expect(checked).toEqual([1420, 8787, 16662])
+		expect(checked).toEqual([1420, 8787, 16662, 4774])
 	})
 
 	it('skips ports blocked by browsers', () => {
@@ -126,6 +128,7 @@ describe('dev runner environment', () => {
 		expect(env.PORT).toBeUndefined()
 		expect(env.SHARED).toBe('kept')
 		expect(env.ACCOUNT_API_URL).toBe('http://127.0.0.1:8790')
+		expect(env.DEVTOOLS_PORT).toBe('4777')
 	})
 })
 
