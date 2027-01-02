@@ -695,6 +695,37 @@ async fn nobody_takes_ipv6_from_a_server_without_it() {
         let who = server.act(&format!("ask {protocol} 127.0.0.2 {port}"));
         assert_eq!(who, "server", "{protocol}");
     }
+    // Throwaway: what IPv6 only at every address gets, as a mod with native code could have it.
+    {
+        let everywhere = (std::net::Ipv6Addr::UNSPECIFIED, port);
+        match TcpListener::bind(everywhere) {
+            Ok(listener) => {
+                listener.set_nonblocking(true).unwrap();
+                for to in ["::1", "127.0.0.2"] {
+                    let address: std::net::IpAddr = to.parse().unwrap();
+                    let reached = std::net::TcpStream::connect_timeout(
+                        &(address, port).into(),
+                        Duration::from_secs(3),
+                    );
+                    let came = listener.accept().map(|(_, from)| from);
+                    println!("MEASURED tcp [::] listens; to {to}: {reached:?}, it got {came:?}");
+                }
+            }
+            Err(error) => println!("MEASURED tcp [::] refused: {error}"),
+        }
+        match UdpSocket::bind(everywhere) {
+            Ok(socket) => {
+                socket
+                    .set_read_timeout(Some(Duration::from_secs(3)))
+                    .unwrap();
+                let from = UdpSocket::bind((std::net::Ipv6Addr::LOCALHOST, 0)).unwrap();
+                let sent = from.send_to(b"hello", ("::1", port));
+                let got = socket.recv_from(&mut [0; 16]);
+                println!("MEASURED udp [::] listens; to ::1: {sent:?}, it got {got:?}");
+            }
+            Err(error) => println!("MEASURED udp [::] refused: {error}"),
+        }
+    }
     server.child.take().unwrap().kill().await.unwrap();
     timeout(Duration::from_secs(5), handed)
         .await
