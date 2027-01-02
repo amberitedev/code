@@ -4,8 +4,8 @@ use super::{Files, FilesError};
 use ::instances::{
     RecordError,
     adapters::sqlite::{content_rows, instance_rows},
-    content_store, io,
-    paths::{PathError, content_file_path, validate_relative},
+    content_store,
+    paths::{content_file_path, validate_relative},
 };
 use rsfx::sql_sqlite::SqliteClient;
 use std::collections::HashSet;

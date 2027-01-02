@@ -20,8 +20,6 @@ pub enum FilesError {
     ManagedContent,
     #[error("Files cannot access a symbolic link or its target")]
     Link,
-    #[error("{0} has an unexpected size")]
-    WrongSize(String),
     #[error("invalid save destination")]
     NoSaveFolder,
     #[error("save a copy outside the store and instance directories")]
