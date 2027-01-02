@@ -47,10 +47,10 @@ import { InstanceIcon } from '../../components/InstanceIcon.ts'
 import { JavaVersions, RecommendedJava, windowless } from '../../java/java.ts'
 import { JavaSelector } from '../../java/JavaSelector.ts'
 import { MemorySlider } from '../../java/memory-slider.ts'
-import { held, unreadReason } from '../../unread.ts'
 import { SettingsTab } from '../../settings/message.ts'
 import { InstanceTroubleshooting } from '../../troubleshooting/InstanceTroubleshooting.ts'
 import { troubleshootingMessages } from '../../troubleshooting/messages.ts'
+import { held, unreadReason } from '../../unread.ts'
 import { ChangeInstanceIcon, EditInstance } from '../commands.ts'
 import { RandomizeInstanceIcon, RecentIcons, SaveEditedIcon } from '../icons.ts'
 import {
@@ -696,6 +696,9 @@ export const InstanceSettingsModalNoDeps = Html.component({
 					.children(heading(title), h.div.class('pt-3').children(control))
 			const memory = model.memory ?? instance.memory?.maximum ?? shared?.memory.maximum ?? 512
 			const recommended = held(h.queries.recommendedJava)
+			const javaUnread =
+				instance.javaPath === null &&
+				unreadReason(h, h.queries.recommendedJava, h.queries.javaVersions)
 			return sourced(
 				'java',
 				t(messages.javaHeading),
@@ -720,7 +723,7 @@ export const InstanceSettingsModalNoDeps = Html.component({
 									.class('m-0 text-secondary')
 									.children(t(messages.recommendedJava, { version: recommended })),
 						),
-					h.div.class('flex flex-col gap-2 pt-3').children(
+					h.div.class('pt-3').children(
 						JavaSelector(h, {
 							key: 'java-path',
 							props: {
@@ -733,9 +736,8 @@ export const InstanceSettingsModalNoDeps = Html.component({
 								Cleared: () => Message.Changed({ update: { javaPath: null } }),
 							},
 						}),
-						instance.javaPath === null &&
-							unreadReason(h, h.queries.recommendedJava, h.queries.javaVersions),
 					),
+					javaUnread !== false && h.div.class('pt-2').children(javaUnread),
 				),
 				javaSection(
 					t(messages.javaArgs),
