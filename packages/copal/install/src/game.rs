@@ -360,7 +360,10 @@ async fn finish(
         }
         Target::Guess(path) => {
             match download(downloads, source, path, existing, progress).await {
-                Err(DownloadError::NoAnswer { url, .. }) => {
+                Err(
+                    DownloadError::NoAnswer { url, .. }
+                    | DownloadError::NotFound { url },
+                ) => {
                     tracing::debug!("No library at {url}");
                 }
                 downloaded => downloaded?,

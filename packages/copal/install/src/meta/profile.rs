@@ -60,7 +60,7 @@ pub const CURRENT_NEOFORGE_FORMAT_VERSION: usize = 0;
 pub const DUMMY_REPLACE_STRING: &str = "${modrinth.gameVersion}";
 
 /// What a Forge or NeoForge server needs beyond its launcher-meta profile, which only describes a
-/// client. Amberite's `server-meta` generator publishes one beside each loader version, at the same path.
+/// client. [`Installer::server_profile`](crate::installer::Installer::server_profile) makes one.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ServerProfile {

@@ -1,6 +1,6 @@
 //! The version info a game or a server starts from: Mojang's, with its loader's on top.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
@@ -8,7 +8,8 @@ use url::Url;
 
 use crate::download::{DownloadError, Downloads, Existing, json, save};
 use crate::folders::Folders;
-use crate::loaders::PickedLoader;
+use crate::installer::installers;
+use crate::loaders::{Loader, PickedLoader};
 use crate::meta::minecraft::{
     Download, DownloadType, Version, VersionManifest,
 };
@@ -98,9 +99,19 @@ pub struct VersionInfo<'a> {
     pub game: &'a Version,
     pub loader: Option<&'a PickedLoader>,
     pub side: Side,
-    /// Where the [`ServerProfile`]s of Forge and NeoForge are: a link or a folder that ends in a
-    /// slash, with the paths of launcher-meta below it.
-    pub server_profiles: &'a str,
+    pub server_profiles: ServerProfileSource<'a>,
+}
+
+/// Where the [`ServerProfile`]s of Forge and NeoForge come from. A link ends in a slash, and has the
+/// profiles below it at launcher-meta's paths.
+#[derive(Clone, Copy, Debug)]
+pub enum ServerProfileSource<'a> {
+    /// The profiles that `server-meta` made, at this link.
+    MetaUrl(&'a str),
+    /// The loader's own installer. It needs no one to publish profiles, and downloads more.
+    DirectInstaller,
+    /// The link, or the installer when the link does not have the profile or does not answer.
+    MetaWithFallback(&'a str),
 }
 
 /// The name of `game` with `loader` on this computer, which its files have too.
@@ -155,16 +166,30 @@ impl VersionInfo<'_> {
         let mut info: ResolvedVersion =
             json(downloads, self.game.url.to_string(), folder).await?;
         if let Some((loader, Some(url))) = loader {
-            let partial = json(downloads, url.to_string(), folder).await?;
+            let partial: ProfileMetadata =
+                json(downloads, url.to_string(), folder).await?;
+            let server = match forgelike(url) {
+                Some((kind, path)) if self.side == Side::Server => {
+                    let build = Build {
+                        loader: kind,
+                        id: loader,
+                        path,
+                        profile: &partial,
+                        vanilla: &info.minecraft,
+                    };
+                    let server =
+                        self.server_profiles.get(downloads, &build, folder);
+                    Some(server.await.map_err(|error| {
+                        InstallError::ServerProfile {
+                            loader: loader.clone(),
+                            source: Box::new(error),
+                        }
+                    })?)
+                }
+                _ => None,
+            };
             info = merge_partial_version(partial, info);
-            if let Some(profile) = self.server_profile(url) {
-                let server = self.read_server_profile(downloads, &profile);
-                let server = server.await.map_err(|error| {
-                    InstallError::ServerProfile {
-                        loader: loader.clone(),
-                        source: Box::new(error),
-                    }
-                })?;
+            if let Some(server) = server {
                 info = merge_server_profile(server, info);
             }
         }
@@ -177,30 +202,71 @@ impl VersionInfo<'_> {
         save(bytes, &path).await?;
         Ok(info)
     }
+}
 
-    /// Where the server profile of the loader version at `url` is, for a loader that has them.
-    fn server_profile(&self, url: &Url) -> Option<String> {
-        let path = url.path().trim_start_matches('/');
-        (self.side == Side::Server
-            && (path.starts_with("forge/") || path.starts_with("neo/")))
-        .then(|| format!("{}{path}", self.server_profiles))
-    }
+/// The loader version at the launcher-meta link `url`, when it has server profiles, and its path.
+fn forgelike(url: &Url) -> Option<(Loader, &str)> {
+    let path = url.path().trim_start_matches('/');
+    let loader = match path.split_once('/')?.0 {
+        "forge" => Loader::Forge,
+        "neo" => Loader::NeoForge,
+        _ => return None,
+    };
+    Some((loader, path))
+}
 
-    async fn read_server_profile(
-        &self,
+/// A build of Forge or NeoForge to get the server profile of.
+struct Build<'a> {
+    loader: Loader,
+    id: &'a str,
+    /// launcher-meta's path of it.
+    path: &'a str,
+    profile: &'a ProfileMetadata,
+    vanilla: &'a VersionManifest,
+}
+
+impl ServerProfileSource<'_> {
+    async fn get(
+        self,
         downloads: &impl Downloads,
-        place: &str,
+        build: &Build<'_>,
+        folder: &Path,
     ) -> Result<ServerProfile, InstallError> {
-        if place.starts_with("https://") || place.starts_with("http://") {
-            return json(downloads, place.to_owned(), self.folders.root())
-                .await;
+        let (Self::MetaUrl(base) | Self::MetaWithFallback(base)) = self else {
+            return read_installer(downloads, build, folder).await;
+        };
+        let published =
+            json(downloads, format!("{base}{}", build.path), folder).await;
+        match (self, published) {
+            (
+                Self::MetaWithFallback(_),
+                Err(InstallError::Download(
+                    error @ (DownloadError::NoAnswer { .. }
+                    | DownloadError::NotFound { .. }),
+                )),
+            ) => {
+                tracing::warn!(
+                    "Reading the installer of loader version {}, because its server profile is not available: {error}",
+                    build.id
+                );
+                read_installer(downloads, build, folder).await
+            }
+            (_, published) => published,
         }
-        let path = PathBuf::from(place);
-        let read = tokio::fs::read(&path).await;
-        let bytes = read.map_err(|error| DownloadError::disk(&path, error))?;
-        serde_json::from_slice(&bytes)
-            .map_err(|source| InstallError::Json { path, source })
     }
+}
+
+async fn read_installer(
+    downloads: &impl Downloads,
+    build: &Build<'_>,
+    folder: &Path,
+) -> Result<ServerProfile, InstallError> {
+    installers(downloads, build.loader, folder)
+        .await?
+        .get(build.id)
+        .ok_or_else(|| InstallError::NoInstaller(build.id.to_owned()))?
+        .server_profile(downloads, build.profile, build.vanilla, folder)
+        .await
 }
 
 /// `version`, if it is plainly one: letters, digits, dots and dashes, starting with a letter or

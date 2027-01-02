@@ -7722,11 +7722,12 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "copal-install",
+ "futures",
  "reqwest 0.13.5",
  "rustls",
- "serde",
  "serde_json",
- "zip",
+ "tempfile",
+ "tokio",
 ]
 
 [[package]]

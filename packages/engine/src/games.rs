@@ -12,7 +12,9 @@ use anyhow::{Context, bail};
 use copal_install::download::Existing;
 use copal_install::loaders::{self, Loader, PickedLoader};
 use copal_install::meta::minecraft::{Catalog, Version};
-use copal_install::version::{ResolvedVersion, VersionInfo, installed_id};
+use copal_install::version::{
+    ResolvedVersion, ServerProfileSource, VersionInfo, installed_id,
+};
 use copal_sandbox::SandboxEnv;
 use rsfx::sql_sqlite::SqliteClient;
 use shared::Side;
@@ -40,10 +42,10 @@ pub(crate) fn on_launcher_meta(loader: ModLoader) -> Option<Loader> {
 }
 
 /// Amberite's metadata, which adds what a server needs to launcher-meta's, at the same paths.
-/// Served from the repository until it has a CDN. `AMBERITE_SERVER_META_URL` points a Core
-/// elsewhere, such as a local folder in development.
-const SERVER_META_URL: &str =
-    "https://raw.githubusercontent.com/amberitedev/code/main/meta/";
+/// <https://github.com/amberitedev/meta> makes and publishes it. A loader version newer than its
+/// last run is read from the loader's installer.
+const SERVER_PROFILES: ServerProfileSource =
+    ServerProfileSource::MetaWithFallback("https://amberite-meta.pages.dev/");
 
 /// Finds and installs what instances run on. Making the instances is
 /// [`Instances`](instances::Instances)' work, and starting them the host's.
@@ -189,15 +191,12 @@ impl Games {
         existing: Existing,
     ) -> crate::Result<ResolvedVersion> {
         let _installing = self.store.runtime_cache_lock.read().await;
-        let server_profiles = std::env::var("AMBERITE_SERVER_META_URL");
         let info = VersionInfo {
             folders: &self.directories.game_folders(),
             game: game.version(),
             loader: game.loader.as_ref(),
             side: install_side(game.side),
-            server_profiles: server_profiles
-                .as_deref()
-                .unwrap_or(SERVER_META_URL),
+            server_profiles: SERVER_PROFILES,
         };
         info.load(&self.downloads, existing)
             .await

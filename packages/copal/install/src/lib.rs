@@ -11,11 +11,13 @@ use std::io;
 use std::path::PathBuf;
 
 use download::{BoxError, DownloadError};
+use installer::BadInstaller;
 use meta::util::BadArtifact;
 
 pub mod download;
 pub mod folders;
 pub mod game;
+pub mod installer;
 pub mod library;
 pub mod loaders;
 pub mod meta;
@@ -74,6 +76,15 @@ pub enum InstallError {
     ServerProfile {
         loader: String,
         source: Box<InstallError>,
+    },
+    #[error("loader version {0} has no installer")]
+    NoInstaller(String),
+    #[error(
+        "could not read how a server starts from the installer of {version}"
+    )]
+    Installer {
+        version: String,
+        source: BadInstaller,
     },
     #[error(
         "loader version {loader} for Minecraft {game_version} is no longer available"
