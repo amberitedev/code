@@ -225,7 +225,7 @@ it.effect('explains a Minecraft sign-in failure it knows', () =>
 	),
 )
 
-it.effect('the checklist shows the steps left, and dismisses', () =>
+it.effect('the checklist shows the steps left, and dismissing it shows who plays', () =>
 	Effect.map(HtmlScene.make(OnboardingSidebarNoDeps, { onLibrary: true }), (scene) =>
 		scene
 			.shared(I18n, englishIntl)
@@ -239,8 +239,13 @@ it.effect('the checklist shows the steps left, and dismisses', () =>
 			.toBeDisabled()
 			.expect(HtmlLocator.role('button', { name: 'Sign in to Minecraft' }))
 			.toBeDisabled(false)
+			.expect(HtmlLocator.role('heading', { name: 'Playing as' }))
+			.toBeAbsent()
 			.click(HtmlLocator.role('button', { name: 'Dismiss' }))
 			.expectExact(SetChecklistDismissed)
-			.resolve(SetChecklistDismissed, Component.noop),
+			.resolve(SetChecklistDismissed, Component.noop)
+			.loaded('dismissed', true)
+			.expect(HtmlLocator.role('heading', { name: 'Playing as' }))
+			.toExist(),
 	),
 )

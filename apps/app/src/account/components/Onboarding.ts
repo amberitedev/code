@@ -110,8 +110,8 @@ const steps = (onboarding: Onboarding) =>
 
 /**
  * The sidebar's top: the Getting started checklist while a new user has steps left, and "Playing
- * as" with the Minecraft accounts once they signed in to Minecraft, which a page's own sidebar
- * content replaces.
+ * as" with the Minecraft accounts once they signed in to Minecraft or the checklist is gone, which
+ * a page's own sidebar content replaces.
  */
 export const OnboardingSidebarNoDeps = Html.component({
 	name: 'OnboardingSidebar',
@@ -143,13 +143,13 @@ export const OnboardingSidebarNoDeps = Html.component({
 		HidFailure: ($) => $.evolve({ failure: null }),
 	},
 	view: (h, model) => {
-		if (!AsyncResult.isSuccess(h.queries.onboarding)) return h.div.class('contents')
+		if (!AsyncResult.isSuccess(h.queries.onboarding) || !AsyncResult.isSuccess(h.queries.dismissed))
+			return h.div.class('contents')
 		const onboarding = h.queries.onboarding.value
+		const checklistShown = onboarding.showChecklist && !h.queries.dismissed.value
 		const intl = h.reads.intl
-		const dismissed = !AsyncResult.isSuccess(h.queries.dismissed) || h.queries.dismissed.value
 		return h.div.class('contents').children(
-			onboarding.showChecklist &&
-				!dismissed &&
+			checklistShown &&
 				h.div
 					.key('checklist')
 					.class(
@@ -214,7 +214,7 @@ export const OnboardingSidebarNoDeps = Html.component({
 								.children(XIcon(h).class('size-4')),
 						}),
 					),
-			onboarding.signedIntoMinecraft &&
+			(onboarding.signedIntoMinecraft || !checklistShown) &&
 				h.div
 					.key('playing-as')
 					.class('sidebar-default-content pt-1')
