@@ -22,7 +22,7 @@ use std::pin::Pin;
 use std::sync::Arc;
 
 use super::install_from::{CreatePack, CreatePackFile, PackFormat};
-use std::io::{BufReader, Cursor, ErrorKind, Read, Seek, Write};
+use std::io::{BufReader, Cursor, Read, Seek, Write};
 use std::path::Path;
 
 rsfx::import!({ SideSupport } from "@amberite/contracts/modrinth");

@@ -68,11 +68,10 @@ impl ManagedPaths {
     }
 }
 
-/// Writes many files into one instance, checking each against managed content
+/// Where many files of one instance are, checking each against managed content
 /// loaded once rather than per file.
 pub(crate) struct InstanceFileWriter {
     files: Files,
-    instance_id: String,
     instance_path: String,
     managed: ManagedPaths,
 }
@@ -85,7 +84,6 @@ impl InstanceFileWriter {
                 .ok_or(RecordError::NoInstance)?;
         Ok(Self {
             files: files.clone(),
-            instance_id: instance_id.to_string(),
             instance_path: instance.path,
             managed: ManagedPaths::load(instance_id, &files.pool).await?,
         })
@@ -108,51 +106,6 @@ impl InstanceFileWriter {
             return Err(FilesError::Link);
         }
         Ok(destination)
-    }
-
-    /// Streams `reader` into an instance file, replacing any file already
-    /// there. The contents are only kept when exactly `expected_size` bytes
-    /// are read, and the instance is only locked to move the finished file
-    /// into place.
-    pub(crate) async fn write_from_reader(
-        &self,
-        path: &str,
-        reader: impl tokio::io::AsyncRead + Unpin,
-        expected_size: u64,
-    ) -> Result<(), FilesError> {
-        use tokio::io::AsyncReadExt;
-
-        let destination = self.destination(path).await?;
-        let parent = destination
-            .parent()
-            .ok_or_else(|| PathError::Relative(path.to_owned()))?;
-        fs::create_dir_all(parent).await?;
-        let parent = parent.to_path_buf();
-        let temporary = tokio::task::spawn_blocking(move || {
-            tempfile::NamedTempFile::new_in(parent)
-                .map(|file| file.into_temp_path())
-        })
-        .await
-        .map_err(std::io::Error::from)??;
-        let mut file = fs::File::options().write(true).open(&temporary).await?;
-        let written = tokio::io::copy(
-            &mut reader.take(expected_size.saturating_add(1)),
-            &mut file,
-        )
-        .await?;
-        if written != expected_size {
-            return Err(FilesError::WrongSize(path.to_owned()));
-        }
-        file.sync_all().await?;
-        drop(file);
-
-        let place = self.files.store_files.with_permit(Box::pin(async {
-            self.destination(path).await?;
-            // On this task: another thread would still do it after a cancel, while the undo runs.
-            io::place(temporary, &destination).await?;
-            Ok(())
-        }));
-        self.files.locks.content(&self.instance_id, place).await
     }
 }
 

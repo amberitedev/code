@@ -292,8 +292,6 @@ async fn apply(
     let mut wanted = share::wanted(state, &metadata, data, modpack).await?;
     if !changes_pack {
         // Such an update is not refused for a folder of the modpack that someone linked away.
-        let is_shares =
-            |file: &WantedFile| file.by == ContentSourceKind::SharedInstance;
         let of_pack = wanted.files.iter().filter(|(_, file)| !is_shares(file));
         let of_pack = of_pack.map(|(path, _)| path.clone()).collect();
         let folder = instance_dir(state, &metadata);
@@ -342,6 +340,10 @@ async fn apply(
         state.games.install_for(instance_id, &reporter).await?;
     }
     worlds.move_in(state).await
+}
+
+fn is_shares(file: &WantedFile) -> bool {
+    file.by == ContentSourceKind::SharedInstance
 }
 
 async fn get_pack(
