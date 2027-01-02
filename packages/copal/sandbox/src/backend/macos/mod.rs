@@ -566,10 +566,11 @@ fn network(
 /// Comes after [`network`], as the last rule that matches counts. `network-bind` alone is not enough: a
 /// bind to port 0 gets a port without that check. `network-inbound` then keeps it from listening or
 /// receiving there, and `network-outbound` from connecting a UDP socket first, which receives without a
-/// check. `connectx` gives a socket its port after every check, and Java does not use it.
+/// check.
+///
+/// `connectx` gives a socket that receives already any port without a check, and macOS has no rule for
+/// that call. So no UDP socket may share a port. Java only asks for that to receive multicasts.
 fn closed_ports(ports: &BTreeSet<u16>) -> String {
-    /// From `sys/syscall.h`.
-    const SYS_CONNECTX: libc::c_int = 447;
     let mut profile = String::new();
     for port in ports {
         _ = writeln!(
@@ -578,9 +579,10 @@ fn closed_ports(ports: &BTreeSet<u16>) -> String {
         );
     }
     if !ports.is_empty() {
-        _ = writeln!(
-            profile,
-            "(deny syscall-unix (syscall-number {SYS_CONNECTX}))"
+        profile.push_str(
+            "(deny socket-option-set (require-all
+                (socket-type SOCK_DGRAM)
+                (socket-option-name SO_REUSEADDR SO_REUSEPORT)))\n",
         );
     }
     profile

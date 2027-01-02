@@ -221,7 +221,7 @@ fn act(action: &str) -> std::io::Result<String> {
         #[cfg(target_os = "macos")]
         "listen-udp" => _ = UdpSocket::bind(argument)?,
         #[cfg(target_os = "macos")]
-        "connectx" => connectx(argument.parse().unwrap())?,
+        "share-udp" => share_udp(argument.parse().unwrap())?,
         #[cfg(target_os = "macos")]
         "remove-folder" => std::fs::remove_dir(argument)?,
         #[cfg(target_os = "macos")]
@@ -262,53 +262,25 @@ fn act(action: &str) -> std::io::Result<String> {
     Ok(OK.into())
 }
 
-/// Gives a UDP socket its own port with the call that looks at no rule for it. It can't connect to port 0,
-/// but keeps the port.
+/// Asks for a UDP socket that takes a port which another one has.
 #[cfg(target_os = "macos")]
-fn connectx(port: u16) -> std::io::Result<()> {
-    use std::{
-        io::Error,
-        os::fd::{AsRawFd, FromRawFd, OwnedFd},
-        ptr::{from_ref, null, null_mut},
-    };
+fn share_udp(option: libc::c_int) -> std::io::Result<()> {
+    use std::os::fd::AsRawFd;
 
-    let address = |port: u16| libc::sockaddr_in {
-        sin_len: size_of::<libc::sockaddr_in>() as u8,
-        sin_family: libc::AF_INET as libc::sa_family_t,
-        sin_port: port.to_be(),
-        sin_addr: libc::in_addr {
-            s_addr: u32::from(Ipv4Addr::LOCALHOST).to_be(),
-        },
-        sin_zero: [0; 8],
-    };
-    let length = size_of::<libc::sockaddr_in>() as libc::socklen_t;
-    let (own, target) = (address(port), address(0));
-    let ends = libc::sa_endpoints_t {
-        sae_srcif: 0,
-        sae_srcaddr: from_ref(&own).cast(),
-        sae_srcaddrlen: length,
-        sae_dstaddr: from_ref(&target).cast(),
-        sae_dstaddrlen: length,
-    };
-    unsafe {
-        let socket = libc::socket(libc::AF_INET, libc::SOCK_DGRAM, 0);
-        if socket < 0 {
-            return Err(Error::last_os_error());
-        }
-        let socket = OwnedFd::from_raw_fd(socket);
-        let result = libc::connectx(
+    let socket = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0))?;
+    let on: libc::c_int = 1;
+    // SAFETY: `on` has the size that is said.
+    let result = unsafe {
+        libc::setsockopt(
             socket.as_raw_fd(),
-            from_ref(&ends),
-            0,
-            0,
-            null(),
-            0,
-            null_mut(),
-            null_mut(),
-        );
-        if result != 0 {
-            return Err(Error::last_os_error());
-        }
+            libc::SOL_SOCKET,
+            option,
+            std::ptr::from_ref(&on).cast(),
+            size_of_val(&on) as libc::socklen_t,
+        )
+    };
+    if result != 0 {
+        return Err(std::io::Error::last_os_error());
     }
     Ok(())
 }
@@ -845,7 +817,9 @@ async fn a_sandbox_cannot_listen_on_the_port_of_another_program() {
     if udp.connect("192.0.2.1:9").is_ok() {
         addresses.push(udp.local_addr().unwrap().ip().to_string());
     }
-    let mut closed = vec![action("connectx", taken)];
+    let mut closed = [libc::SO_REUSEADDR, libc::SO_REUSEPORT]
+        .map(|option| action("share-udp", option))
+        .to_vec();
     for address in addresses {
         for name in ["listen", "listen-udp"] {
             closed.push(action(name, format!("{address}:{taken}")));
