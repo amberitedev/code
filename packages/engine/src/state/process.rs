@@ -1469,12 +1469,13 @@ impl ProcessManager {
         Ok(server.kill().await.map_err(IOError::from)?)
     }
 
-    /// Asks every game to save its world and close, and returns once all of them have ended. For where no
-    /// game can go on without this program.
-    pub async fn close_all(&self) {
+    /// Asks every game to save its world and close, and returns once all of them have ended. That can be
+    /// never, so a person has to be able to end one by force meanwhile. For where no game can go on
+    /// without this program.
+    pub async fn close_all(self: &Arc<Self>) {
         let mut asked = HashSet::new();
         let mut running = pin!(self.watch());
-        loop {
+        while running.next().await.is_some() {
             let games: Vec<_> = self
                 .processes
                 .iter()
@@ -1484,21 +1485,36 @@ impl ProcessManager {
                 return;
             }
             for (id, server) in games {
-                if asked.contains(&id) {
-                    continue;
-                }
-                match server.stop().await {
-                    Ok(()) => _ = asked.insert(id),
-                    // One that is still loading may not answer yet.
-                    Err(error) => {
-                        tracing::warn!(
-                            "Failed to ask a game to close: {error}"
-                        );
-                    }
+                if asked.insert(id) {
+                    tokio::spawn(Arc::clone(self).close(id, server));
                 }
             }
-            let _ = tokio::time::timeout(ASK_AGAIN_EVERY, running.next()).await;
         }
+    }
+
+    /// Asks one game to close until it answers, as it may still be loading.
+    async fn close(self: Arc<Self>, id: Uuid, server: Arc<Server>) {
+        let force_from = tokio::time::Instant::now() + FORCE_STOP_AFTER;
+        let can_ask = self
+            .processes
+            .get(&id)
+            .is_some_and(|game| game.metadata.stop == Stop::Ask);
+        if can_ask {
+            self.set_stop(id, Stop::Asked);
+        }
+        let ask = async {
+            while self.processes.contains_key(&id)
+                && let Err(error) = server.stop().await
+            {
+                tracing::warn!("Failed to ask a game to close: {error}");
+                tokio::time::sleep(ASK_AGAIN_EVERY).await;
+            }
+        };
+        let allow_force = async {
+            tokio::time::sleep_until(force_from).await;
+            self.set_stop(id, Stop::Force);
+        };
+        tokio::join!(ask, allow_force);
     }
 
     fn set_stop(&self, id: Uuid, stop: Stop) {

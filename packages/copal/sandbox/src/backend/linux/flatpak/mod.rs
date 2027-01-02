@@ -6,6 +6,7 @@ use std::{
         unix::{ffi::OsStringExt, fs::OpenOptionsExt},
     },
     sync::Arc,
+    time::Duration,
 };
 
 use anyhow::{Context, Result, anyhow, bail, ensure};
@@ -35,6 +36,9 @@ use crate::{
 };
 
 mod dbus;
+
+/// Flatpak looks for the first process a few times a second. One that has ended by then is never told of.
+const STARTS_WITHIN: Duration = Duration::from_secs(10);
 
 #[derive(Debug)]
 pub struct Flatpak;
@@ -217,7 +221,10 @@ async fn spawn(
     let mut flags = SpawnFlags::CLEAR_ENV
         | SpawnFlags::SANDBOX
         | SpawnFlags::WATCH_BUS
-        | SpawnFlags::EMPTY_APP;
+        | SpawnFlags::EMPTY_APP
+        // We see its processes, and it does not see ours
+        | SpawnFlags::EXPOSE_PIDS
+        | SpawnFlags::NOTIFY_START;
     if !internet {
         flags |= SpawnFlags::NO_NETWORK;
     }
@@ -320,6 +327,11 @@ async fn spawn(
         .receive_spawn_exited()
         .await
         .context("creating SpawnExited stream")?;
+    let mut spawn_started = env
+        .flatpak_portal
+        .receive_spawn_started()
+        .await
+        .context("creating SpawnStarted stream")?;
 
     let flatpak_pid = env
         .flatpak_portal
@@ -335,7 +347,7 @@ async fn spawn(
     // messages which were made after we spawned but before the forwarder task
     // first ran.
 
-    let (tx_exited, rx_exited) = oneshot::channel();
+    let (tx_exited, mut rx_exited) = oneshot::channel();
     // this is the forwarder task.
     //
     // why do we make a new task on every spawn(), instead of having a single
@@ -374,6 +386,25 @@ async fn spawn(
         }
     });
 
+    let started = async {
+        while let Some(started) = spawn_started.next().await {
+            if let Ok(started) = started.args()
+                && started.pid == flatpak_pid
+            {
+                // 0 when Flatpak could not tell
+                return (started.relpid != 0).then_some(started.relpid);
+            }
+        }
+        None
+    };
+    let (inside, rx_exited, exit_status) = tokio::select! {
+        status = &mut rx_exited => (None, None, status.ok()),
+        inside = started => (inside, Some(rx_exited), None),
+        () = tokio::time::sleep(STARTS_WITHIN) => (None, Some(rx_exited), None),
+    };
+    // Nobody reads it from here on, and what waits in it would hold up the others
+    drop(spawn_started);
+
     let mut child = crate::SandboxChild {
         stdin,
         stdout,
@@ -387,9 +418,10 @@ async fn spawn(
         }),
         imp: SandboxChild::Flatpak(FlatpakChild {
             flatpak_pid,
+            inside,
             flatpak_portal: env.flatpak_portal.clone(),
-            rx_exited: Some(rx_exited),
-            exit_status: None,
+            rx_exited,
+            exit_status,
             _dbus_proxy: dbus_proxy,
         }),
     };
@@ -506,6 +538,8 @@ impl SandboxHandleOp for FlatpakSandboxHandle {
 pub struct FlatpakChild {
     /// Flatpak's opaque process ID for this child - *not* a Unix process ID.
     flatpak_pid: u32,
+    /// The first process of the sandbox, as we see it. `None` when it ended before Flatpak could tell.
+    inside: Option<u32>,
     flatpak_portal: dbus::FlatpakPortalProxy<'static>,
     rx_exited: Option<oneshot::Receiver<SandboxExitStatus>>,
     exit_status: Option<SandboxExitStatus>,
@@ -515,8 +549,8 @@ pub struct FlatpakChild {
 #[async_trait]
 impl SandboxChildOp for FlatpakChild {
     fn id(&self) -> Option<u32> {
-        // TODO: can we get some kind of persistent id here? not sure
-        None
+        // From its end on, it can belong to another process
+        self.inside.filter(|_| self.exit_status.is_none())
     }
 
     fn try_wait(&mut self) -> Result<Option<SandboxExitStatus>> {

@@ -48,12 +48,14 @@ public class Game {
     /// What another game said to an address of ours.
     static final StringBuffer heard = new StringBuffer();
     static String given;
+    static volatile boolean closes = true;
 
     public static void main(String[] args) throws Exception {
         given = String.join(" ", args);
         Path say = Paths.get("say");
         Runtime.getRuntime().addShutdownHook(new Thread(() -> {
             try {
+                while (!closes) Thread.sleep(1000);
                 Thread.sleep(500);
                 Files.createFile(Paths.get("saved"));
             } catch (Exception error) {
@@ -96,6 +98,10 @@ public class Game {
                 return "told";
             }
             if (text.startsWith("take ")) return "took" + take(text.substring(5).split(" "));
+            if (text.equals("never close")) {
+                closes = false;
+                return "never";
+            }
             if (text.equals("what did you hear")) return heard.toString();
             if (text.equals("what were you given")) return given;
             if (text.startsWith("were you given ")) {
@@ -737,6 +743,30 @@ async fn closing_every_game_waits_until_they_have_saved() {
         .expect("the game never closed");
     assert!(instance(dir).join("saved").exists());
     assert!(!engine.process_manager.is_running("local:a"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_game_that_does_not_close_can_be_ended_by_force_meanwhile() {
+    let dir = tempfile::tempdir().unwrap();
+    let dir = dir.path();
+    let engine = engine(dir.to_owned()).await;
+    add_instance(&engine, "local:a", "a").await;
+    start(&engine, false, async |_, _| Ok(())).await.unwrap();
+    printed(&engine, "game started").await;
+    say(dir, "never close");
+    printed(&engine, "never").await;
+
+    let manager = Arc::clone(&engine.process_manager);
+    let closed = tokio::spawn(async move { manager.close_all().await });
+    games(&engine, |games| games[0].stop == Stop::Asked).await;
+    games(&engine, |games| games[0].stop == Stop::Force).await;
+    assert!(!closed.is_finished());
+    engine.process_manager.stop("local:a", true).await.unwrap();
+    tokio::time::timeout(Duration::from_secs(60), closed)
+        .await
+        .expect("it still waits for the game")
+        .unwrap();
+    assert!(!instance(dir).join("saved").exists());
 }
 
 /// Bubblewrap cannot give a sandbox something in `/tmp`.

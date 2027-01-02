@@ -437,6 +437,7 @@ fn main() {
 
     match app {
         Ok(app) => {
+            let mut closes_games = false;
             app.run(move |app, event| {
                 if let tauri::RunEvent::WindowEvent {
                     event: tauri::WindowEvent::Focused(true),
@@ -448,8 +449,28 @@ fn main() {
                         presence.main_socket.refresh().await;
                     });
                 }
-                #[cfg(not(any(feature = "updater", target_os = "macos")))]
-                let _ = app;
+                // A game in a Flatpak ends with the App, or the next one cannot find it. The window stays
+                // until they have closed, as only a person ends one that hangs.
+                if let tauri::RunEvent::WindowEvent {
+                    label,
+                    event: tauri::WindowEvent::CloseRequested { api, .. },
+                    ..
+                } = &event
+                    && label == "main"
+                    && std::env::var_os("FLATPAK_ID").is_some()
+                    && let Some(state) =
+                        app.state::<engine_handle::EngineHandle>().try_get()
+                    && !state.process_manager.get_all().is_empty()
+                {
+                    api.prevent_close();
+                    if !std::mem::replace(&mut closes_games, true) {
+                        let app = app.clone();
+                        tauri::async_runtime::spawn(async move {
+                            state.process_manager.close_all().await;
+                            app.exit(0);
+                        });
+                    }
+                }
 
                 if matches!(&event, tauri::RunEvent::ExitRequested { .. })
                     && let Some(state) =
@@ -465,7 +486,7 @@ fn main() {
                     );
                 }
 
-                // A game in a Flatpak ends with the App, or the next one cannot find it.
+                // Without the window, such as when the system ends the App.
                 if matches!(&event, tauri::RunEvent::ExitRequested { .. })
                     && std::env::var_os("FLATPAK_ID").is_some()
                     && let Some(state) =

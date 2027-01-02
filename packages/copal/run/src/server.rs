@@ -240,7 +240,8 @@ impl Start {
     /// and one that may read our lock can hold it. In the server's own folder it needs to be allowed to
     /// lock a file.
     ///
-    /// On Unix it also needs a process group of its own for [`Server::kill`]. To end it
+    /// On Unix it also needs a process group of its own for [`Server::kill`], or to be in a Linux
+    /// sandbox whose first process you return, which ends with it. To end it
     /// you need to be allowed to, which takes more than a normal user when it runs as another one.
     /// `exit_code` stays `None`, as only you can know.
     pub async fn start_with(

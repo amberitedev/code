@@ -480,8 +480,9 @@ pub struct SandboxChild {
 }
 
 impl SandboxChild {
-    /// The process id, until it has ended. In Bubblewrap it is that of the first process inside, whose
-    /// end is the end of the whole sandbox. In a Flatpak only the portal that started it knows it.
+    /// The process id, until it has ended. In Bubblewrap and in a Flatpak it is that of the first process
+    /// inside, whose end is the end of the whole sandbox. In a Flatpak that is not the program itself, and
+    /// `None` when it ended at once.
     ///
     /// On Unix, except in a Flatpak, it leads a process group, in Bubblewrap from a few milliseconds
     /// after the start.

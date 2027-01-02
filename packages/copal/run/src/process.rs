@@ -78,6 +78,21 @@ mod platform {
         Ok(boot.trim().to_owned())
     }
 
+    /// Whether it is process 1 of a namespace inside of ours. Linux ends everything in there with it.
+    pub fn is_first_of_sandbox(pid: u32) -> bool {
+        std::fs::read_to_string(format!("/proc/{pid}/status"))
+            .is_ok_and(|status| is_first_inside(&status))
+    }
+
+    /// `NSpid` has its id in each namespace, from ours to its own.
+    pub fn is_first_inside(status: &str) -> bool {
+        let ids = status.lines().find_map(|it| it.strip_prefix("NSpid:"));
+        ids.is_some_and(|ids| {
+            let mut ids = ids.split_whitespace();
+            ids.next().is_some() && ids.next_back() == Some("1")
+        })
+    }
+
     /// The boot, and field 22 of `/proc/<pid>/stat`: clock ticks from that boot to the start. Field
     /// 20 is the number of threads.
     pub fn started(pid: u32) -> io::Result<Option<String>> {
@@ -182,10 +197,19 @@ mod unix {
     pub fn kill_tree(pid: u32) -> io::Result<()> {
         // SAFETY: kill takes no pointers.
         if unsafe { libc::kill(-(pid as i32), libc::SIGKILL) } == 0 {
-            Ok(())
-        } else {
-            Err(io::Error::last_os_error())
+            return Ok(());
         }
+        let error = io::Error::last_os_error();
+        // The group of a sandbox in a Flatpak is outside of what we see, but it ends with this one.
+        #[cfg(target_os = "linux")]
+        if error.raw_os_error() == Some(libc::ESRCH)
+            && super::platform::is_first_of_sandbox(pid)
+            // SAFETY: kill takes no pointers.
+            && unsafe { libc::kill(pid as i32, libc::SIGKILL) } == 0
+        {
+            return Ok(());
+        }
+        Err(error)
     }
 }
 
@@ -339,6 +363,20 @@ mod platform {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn only_the_first_of_a_sandbox_ends_everything_in_it() {
+        for (ids, is_first) in [
+            ("77\t1", true),
+            ("77\t5\t1", true),
+            ("77\t12", false),
+            ("1", false),
+        ] {
+            let status = format!("Name:\tbwrap\nPid:\t77\nNSpid:\t{ids}\n");
+            assert_eq!(platform::is_first_inside(&status), is_first, "{ids}");
+        }
+    }
 
     #[test]
     fn a_reused_pid_is_another_process() {
