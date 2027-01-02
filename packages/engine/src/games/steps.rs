@@ -79,18 +79,21 @@ fn allow_without_sandbox(
     loader: ModLoader,
     reason: &str,
 ) -> crate::Result<()> {
-    let loader = loader.display_name();
-    let allowed = match host {
-        // A Core runs its servers without a sandbox too. Once it gives them one, this is as in the App.
-        Host::Core => true,
-        Host::App => mode == SandboxMode::Never,
+    let (computer, what_to_do) = match host {
+        Host::App if mode == SandboxMode::Never => return Ok(()),
+        Host::App => (
+            "this computer",
+            "You can turn off sandboxing to install it without.",
+        ),
+        Host::Core => (
+            "the computer of the Core",
+            "Run \"core-cli doctor\" there to see what to do.",
+        ),
     };
-    if !allowed {
-        bail!(ErrorKind::LauncherError(format!(
-            "{loader} can't be installed, because its installer has to run in the sandbox and that does not work on this computer. You can turn off sandboxing to install it without. What went wrong: {reason}"
-        )));
-    }
-    Ok(())
+    let loader = loader.display_name();
+    bail!(ErrorKind::LauncherError(format!(
+        "{loader} can't be installed, because its installer has to run in the sandbox and that does not work on {computer}. {what_to_do} What went wrong: {reason}"
+    )))
 }
 
 impl StepRunner {
@@ -200,14 +203,18 @@ mod tests {
     use super::*;
 
     #[test]
-    fn only_a_core_or_a_person_who_wants_no_sandbox_installs_without_one() {
+    fn only_a_person_who_wants_no_sandbox_installs_without_one() {
         let allowed = |host, mode| {
             allow_without_sandbox(host, mode, ModLoader::Forge, "no bwrap")
         };
         allowed(Host::App, SandboxMode::Never).unwrap();
-        allowed(Host::Core, SandboxMode::Always).unwrap();
-        for mode in [SandboxMode::Always, SandboxMode::Unrecognized] {
-            let error = allowed(Host::App, mode).unwrap_err().to_string();
+        for (host, mode) in [
+            (Host::App, SandboxMode::Always),
+            (Host::App, SandboxMode::Unrecognized),
+            (Host::Core, SandboxMode::Always),
+            (Host::Core, SandboxMode::Never),
+        ] {
+            let error = allowed(host, mode).unwrap_err().to_string();
             assert!(error.contains("Forge can't be installed"), "{error}");
             assert!(error.contains("no bwrap"), "{error}");
         }
