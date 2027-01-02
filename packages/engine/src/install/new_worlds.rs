@@ -1,4 +1,4 @@
-//! The worlds a modpack, a share, a copy or an import brings. One is placed only where the instance
+//! The worlds a modpack or a share brings. One is placed only where the instance
 //! has none by that name, and whole: its files gather in a folder beside the worlds and move in
 //! together, last. A world that is there is someone's: no install writes to it, removes it or puts
 //! back a copy of it.

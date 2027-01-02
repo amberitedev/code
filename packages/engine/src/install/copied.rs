@@ -113,7 +113,8 @@ impl Source {
         let (worlds, _) = self.list(Part::Worlds).await?;
         self.check_room(state, to, [&listed, &worlds]).await?;
 
-        let known = Known::of(state, self.instance.as_ref()).await?;
+        let known = Known::of(state, self.instance.as_ref());
+        let known = Box::pin(known).await?;
         let mut files = self.hash(&listed, reporter, details).await?;
         // While these are held, the library deletes none of them.
         let mut held = Vec::new();
@@ -565,4 +566,260 @@ fn changes(
         }
     };
     files.iter().filter_map(change).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+    use std::sync::Arc;
+
+    use ::instances::adapters::sqlite::content_rows::{
+        set_entry_sides, upsert_tracked_file,
+    };
+    use ::instances::apply::set_placed_file;
+
+    use super::*;
+    use crate::state::tests::{add_instance, engine, link_dir};
+
+    const FROM: &str = "local:from";
+    const TO: &str = "local:to";
+    const LEVEL: &str = "saves/Mine/level.dat";
+
+    struct Copying {
+        engine: Arc<Engine>,
+        _dir: tempfile::TempDir,
+    }
+
+    impl Copying {
+        /// An instance with `files`, and an empty one to copy it into.
+        async fn of(files: &[(&str, &str)]) -> Self {
+            let dir = tempfile::tempdir().unwrap();
+            let engine = engine(dir.path().to_owned()).await;
+            let copying = Self { engine, _dir: dir };
+            for (id, folder) in [(FROM, "From"), (TO, "To")] {
+                add_instance(&copying.engine, id, folder).await;
+                fs::create_dir_all(copying.folder(folder)).unwrap();
+            }
+            for (path, text) in files {
+                copying.write("From", path, text);
+            }
+            copying
+        }
+
+        fn folder(&self, name: &str) -> PathBuf {
+            self.engine.directories.instances_dir().join(name)
+        }
+
+        fn write(&self, folder: &str, path: &str, text: &str) {
+            let path = self.folder(folder).join(path);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, text).unwrap();
+        }
+
+        fn files(&self, folder: &str) -> BTreeMap<String, String> {
+            let root = open_instance_folder(&self.folder(folder)).unwrap();
+            let mut all = BTreeMap::new();
+            for part in [Part::Files, Part::Worlds] {
+                for (path, _) in list(&root, part).unwrap().0 {
+                    let text =
+                        fs::read_to_string(self.folder(folder).join(&path));
+                    all.insert(path, text.unwrap());
+                }
+            }
+            all
+        }
+
+        fn reporter(&self) -> InstallProgressReporter {
+            let runs = &self.engine.workflows.runs;
+            InstallProgressReporter::run(runs.progress("copy"))
+        }
+
+        async fn copy_files(&self, source: &Source) -> crate::Result<()> {
+            let details = InstallPhaseDetails::Empty;
+            source
+                .copy_files(&self.engine, TO, &self.reporter(), &details)
+                .await
+        }
+
+        async fn copy_worlds(&self, source: &Source) -> crate::Result<()> {
+            let details = InstallPhaseDetails::Empty;
+            source
+                .copy_worlds(&self.engine, TO, &self.reporter(), &details)
+                .await
+        }
+
+        async fn copy(&self, source: &Source) -> crate::Result<()> {
+            self.copy_files(source).await?;
+            self.copy_worlds(source).await
+        }
+
+        async fn source(&self) -> Source {
+            Source::instance(&self.engine, FROM).await.unwrap()
+        }
+    }
+
+    #[tokio::test]
+    async fn a_copy_has_every_file_and_what_is_known_of_it() {
+        let files = [
+            ("config/a.toml", "edited"),
+            ("mods/off.jar.disabled", "off"),
+            ("mods/own.jar", "own"),
+            (LEVEL, "level"),
+            ("saves/Mine/region/r.0.0.mca", "region"),
+            ("saves/notes.txt", "notes"),
+        ];
+        let copying = Copying::of(&files).await;
+        let pool = &copying.engine.pool;
+        let by = ContentSourceKind::ModrinthModpack;
+        let row = TrackedFile {
+            relative_path: "mods/off.jar".into(),
+            source_kind: by,
+            sha1: sha1_smol::Sha1::from("off").hexdigest(),
+            size: 3,
+            project_id: Some("project".into()),
+            version_id: Some("version".into()),
+        };
+        let set = format!("content-set:{FROM}");
+        upsert_tracked_file(pool, FROM, &set, &row).await.unwrap();
+        let off = EntrySides::default().as_on_disk(false);
+        set_entry_sides(pool, FROM, "mods/off.jar", &off)
+            .await
+            .unwrap();
+        let placed = Placed {
+            sha1: sha1_smol::Sha1::from("of the pack").hexdigest(),
+            by,
+            project_id: None,
+            on: true,
+        };
+        pool.with_transaction(async |tx| {
+            set_placed_file(&mut *tx, FROM, "config/a.toml", Some(&placed))
+                .await
+        })
+        .await
+        .unwrap();
+        let content = &copying.engine.content_files;
+        content
+            .set_project_locked(FROM, "mods/off.jar", true)
+            .await
+            .unwrap();
+        // What a change that runs or stopped has there is not the instance's.
+        copying.write("From", "saves/.amberite-installing/New/a", "half");
+
+        let source = copying.source().await;
+        copying.copy(&source).await.unwrap();
+        // Nothing is left to do when it runs again after a stop.
+        copying.copy(&source).await.unwrap();
+
+        let all = files.map(|(path, text)| (path.to_owned(), text.to_owned()));
+        let all = BTreeMap::from(all);
+        assert_eq!(copying.files("To"), all);
+        assert_eq!(copying.files("From"), all);
+        assert!(!copying.folder("To").join("saves").join(GATHERING).exists());
+        content.sync_content_files(TO).await.unwrap();
+        let rows = content_rows::tracked_files(pool, TO).await.unwrap();
+        let paths: Vec<_> =
+            rows.iter().map(|(row, _)| &*row.relative_path).collect();
+        assert_eq!(paths, ["mods/off.jar", "mods/own.jar"]);
+        assert_eq!(rows[0], (row, off));
+        assert!(content.is_project_locked(TO, "mods/off.jar").await.unwrap());
+        assert!(!content.is_project_locked(TO, "mods/own.jar").await.unwrap());
+        let of_pack = placed_files(pool, TO).await.unwrap();
+        assert_eq!(
+            of_pack,
+            BTreeMap::from([("config/a.toml".to_owned(), placed)])
+        );
+    }
+
+    #[tokio::test]
+    async fn a_world_that_goes_through_a_link_is_an_error_and_nothing_is_copied()
+     {
+        let copying =
+            Copying::of(&[("config/a.toml", "a"), (LEVEL, "level")]).await;
+        let elsewhere = tempfile::tempdir().unwrap();
+        let link = copying.folder("From").join("saves/Mine/region");
+        link_dir(elsewhere.path(), &link);
+
+        let source = copying.source().await;
+        let error = copying.copy(&source).await.unwrap_err().to_string();
+        assert!(error.contains("saves/Mine/region"), "{error}");
+        assert_eq!(copying.files("To"), BTreeMap::new());
+    }
+
+    #[tokio::test]
+    async fn a_world_that_changes_while_it_is_copied_is_an_error() {
+        const REGION: &str = "saves/Mine/region/r.0.0.mca";
+        for (path, text) in [
+            (REGION, "longer than before"),
+            ("saves/Mine/region/r.0.1.mca", "new"),
+        ] {
+            let copying =
+                Copying::of(&[(LEVEL, "level"), (REGION, "region")]).await;
+            let root = copying.folder("From");
+            let source = Source::folder(&root).await.unwrap();
+            let (listed, _) = source.list(Part::Worlds).await.unwrap();
+            let details = InstallPhaseDetails::Empty;
+            let files = source
+                .hash(&listed, &copying.reporter(), &details)
+                .await
+                .unwrap();
+            copying.write("From", path, text);
+
+            let placed =
+                source.place_worlds(&copying.engine, TO, listed, files);
+            let error = placed.await.unwrap_err().to_string();
+            assert!(error.contains(path), "{error}");
+            assert_eq!(copying.files("To"), BTreeMap::new());
+        }
+    }
+
+    /// A program can keep a file's size and time as they were, so the list alone does not show this.
+    #[tokio::test]
+    async fn a_world_file_with_other_bytes_than_were_read_is_an_error() {
+        let copying = Copying::of(&[(LEVEL, "level")]).await;
+        let root = copying.folder("From");
+        let source = Source::folder(&root).await.unwrap();
+        let (listed, _) = source.list(Part::Worlds).await.unwrap();
+        let details = InstallPhaseDetails::Empty;
+        let mut files = source
+            .hash(&listed, &copying.reporter(), &details)
+            .await
+            .unwrap();
+        files.get_mut(LEVEL).unwrap().sha1 =
+            sha1_smol::Sha1::from("other").hexdigest();
+
+        let placed = source.place_worlds(&copying.engine, TO, listed, files);
+        let error = placed.await.unwrap_err();
+        let error = format!("{error:#}");
+        assert!(error.contains(LEVEL), "{error}");
+        assert_eq!(copying.files("To"), BTreeMap::new());
+    }
+
+    #[tokio::test]
+    async fn a_world_that_is_there_stays_and_is_never_taken_for_the_copy() {
+        let copying = Copying::of(&[(LEVEL, "level")]).await;
+        copying.write("To", LEVEL, "someone's");
+        let source = copying.source().await;
+        let error = copying.copy(&source).await.unwrap_err().to_string();
+        assert!(error.contains("saves/Mine"), "{error}");
+        assert_eq!(copying.files("To")[LEVEL], "someone's");
+    }
+
+    #[tokio::test]
+    async fn another_launchers_mods_are_the_persons_own() {
+        let copying = Copying::of(&[]).await;
+        let launcher = tempfile::tempdir().unwrap();
+        for path in ["mods/a.jar", "options.txt", LEVEL] {
+            crate::state::tests::write(&launcher.path().join(path));
+        }
+        let source = Source::folder(launcher.path()).await.unwrap();
+        copying.copy(&source).await.unwrap();
+
+        let files = copying.files("To");
+        let paths: Vec<_> = files.keys().map(String::as_str).collect();
+        assert_eq!(paths, ["mods/a.jar", "options.txt", LEVEL]);
+        let pool = &copying.engine.pool;
+        let rows = content_rows::tracked_files(pool, TO).await.unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].0.source_kind, ContentSourceKind::Local);
+    }
 }

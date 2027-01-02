@@ -419,3 +419,28 @@ fn a_change_stopped_anywhere_leaves_everything_old_or_everything_new() {
     let ends = ends.map(AtomicUsize::into_inner);
     assert!(ends[0] > 0 && ends[1] > 0, "{ends:?}");
 }
+
+/// Or a cancel waits until gigabytes of worlds are written, only to delete them.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_change_nobody_waits_for_stops_before_the_first_file_moves() {
+    let dir = tempfile::tempdir().unwrap();
+    let engine = instance(dir.path()).await;
+    let before = look(&engine).await;
+    let (planning, planned) = tokio::sync::oneshot::channel();
+    let (go_on, wait) = std::sync::mpsc::channel::<()>();
+    let steps = std::sync::Mutex::new((Some(planning), wait));
+
+    let change = apply(&engine, move |_| {
+        let mut steps = steps.lock().unwrap();
+        steps.0.take().unwrap().send(()).unwrap();
+        steps.1.recv().unwrap();
+        change()
+    });
+    tokio::select! {
+        done = change => panic!("it waits in its plan: {done:?}"),
+        planned = planned => planned.unwrap(),
+    }
+    go_on.send(()).unwrap();
+    engine.instance_locks.content(ID, async {}).await;
+    assert_eq!(look(&engine).await, before);
+}

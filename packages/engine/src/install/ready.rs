@@ -840,6 +840,7 @@ mod tests {
                     io::read_to_string(entry).unwrap()
                 }
                 Bytes::Text(text) => String::from_utf8(text.clone()).unwrap(),
+                Bytes::File { .. } => unreachable!("no install has these"),
             }
         }
 

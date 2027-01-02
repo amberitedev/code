@@ -2535,7 +2535,6 @@ dependencies = [
  "rsfx",
  "rustix",
  "rustls",
- "same-file",
  "sentry",
  "serde",
  "serde_ini",

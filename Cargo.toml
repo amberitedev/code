@@ -108,7 +108,6 @@ rsfx = { path = "packages/effect-rs/packages/effect", version = "0.1.0", default
 rsfx-platform-tauri = { path = "packages/effect-rs/packages/platform/tauri" }
 rustix = "1.1.5"
 rustls = { version = "0.23.46", default-features = false }
-same-file = "1.0.6"
 scopeguard = "1.2.0"
 sentry = { version = "0.49.6", default-features = false }
 serde = { version = "1.0.229", features = ["alloc", "derive", "rc"] }

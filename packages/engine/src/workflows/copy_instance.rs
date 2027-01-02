@@ -123,13 +123,13 @@ async fn copy(
             let reporter = InstallProgressReporter::run(progress);
             let source =
                 Source::instance(engine, &payload.source_instance_id).await?;
-            source
-                .copy_files(engine, id, &reporter, &Details::Empty)
-                .await?;
+            let files =
+                source.copy_files(engine, id, &reporter, &Details::Empty);
+            Box::pin(files).await?;
             engine.games.install_for(id, &reporter).await?;
-            source
-                .copy_worlds(engine, id, &reporter, &Details::Empty)
-                .await
+            let worlds =
+                source.copy_worlds(engine, id, &reporter, &Details::Empty);
+            Box::pin(worlds).await
         })
         .await
 }
