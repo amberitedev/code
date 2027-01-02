@@ -51,14 +51,47 @@ pub(crate) fn serve_every_test() {
 #[derive(Default)]
 struct SimpleLoginHandler {
     sessions: Mutex<HashMap<Uuid, Arc<str>>>,
+    /// Who knows the accounts of games that an earlier start of this program left running. One that
+    /// could not sign in, such as without internet, is tried again when its game asks.
+    resumed: Mutex<HashMap<Uuid, Weak<Engine>>>,
 }
 
 impl SandboxApiLauncher for SimpleLoginHandler {
     fn login(&self, uuid: Uuid, token: oneshot::Sender<Arc<str>>) {
         if let Some(access_token) = self.sessions.lock().get(&uuid) {
             token.send(access_token.clone()).ok();
+            return;
+        }
+        let engine = self.resumed.lock().get(&uuid).and_then(Weak::upgrade);
+        if let Some(engine) = engine {
+            tokio::spawn(async move {
+                if let Some(access_token) = sign_in(&engine, uuid).await {
+                    token.send(access_token).ok();
+                }
+            });
         }
     }
+}
+
+/// Signs in the account of a game that an earlier start of this program left running.
+async fn sign_in(engine: &Engine, account: Uuid) -> Option<Arc<str>> {
+    match engine.hooks().minecraft_token(account).await {
+        Ok(Some(token)) => {
+            let token = Arc::<str>::from(token);
+            LOGIN_HANDLER
+                .sessions
+                .lock()
+                .insert(account, Arc::clone(&token));
+            return Some(token);
+        }
+        Ok(None) => tracing::warn!(
+            "The account of a running game is no longer signed in"
+        ),
+        Err(error) => tracing::warn!(
+            "Failed to sign in the account of a running game: {error:#}"
+        ),
+    }
+    None
 }
 
 pub(super) struct Session {
@@ -110,21 +143,15 @@ pub(crate) async fn resume(
     let Some(saved) = saved else {
         return Ok(None);
     };
+    let account = saved.account();
+    if let Some(account) = account {
+        LOGIN_HANDLER.resumed.lock().insert(account, engine.clone());
+    }
     let resumed = saved.resume(SERVICE.clone())?;
-    if let Some(account) = saved.account()
+    if let Some(account) = account
         && let Some(engine) = engine.upgrade()
     {
-        match engine.hooks().minecraft_token(account).await {
-            Ok(Some(token)) => {
-                LOGIN_HANDLER.sessions.lock().insert(account, token.into());
-            }
-            Ok(None) => tracing::warn!(
-                "The account of a running game is no longer signed in"
-            ),
-            Err(error) => tracing::warn!(
-                "Failed to sign in the account of a running game: {error:#}"
-            ),
-        }
+        sign_in(&engine, account).await;
     }
     Ok(Some(resumed))
 }
@@ -394,9 +421,52 @@ fn path_rules(directories: &DirectoryInfo, instance_id: &str) -> [PathRule; 7] {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+    use crate::access::BoxFuture;
+    use crate::state::InstanceHooks;
     use crate::util::rpc::RpcServer;
+    use std::sync::atomic::{AtomicBool, Ordering};
 
     pub(crate) const REAL_TOKEN: &str = "TheRealToken";
+
+    /// Without internet the first time.
+    #[derive(Default)]
+    struct OfflineAtFirst(AtomicBool);
+
+    impl InstanceHooks for OfflineAtFirst {
+        fn minecraft_token<'a>(
+            &'a self,
+            _account: Uuid,
+        ) -> BoxFuture<'a, crate::Result<Option<String>>> {
+            let online = self.0.swap(true, Ordering::Relaxed);
+            Box::pin(async move {
+                anyhow::ensure!(online, "no internet");
+                Ok(Some(REAL_TOKEN.to_owned()))
+            })
+        }
+    }
+
+    #[tokio::test]
+    async fn a_game_picked_up_offline_signs_in_once_it_asks() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut config =
+            crate::state::tests::config(dir.path().to_owned()).await;
+        config.hooks = Some(Arc::new(OfflineAtFirst::default()));
+        let engine = Engine::new(config).await.unwrap();
+        let account = Uuid::new_v4();
+        LOGIN_HANDLER
+            .resumed
+            .lock()
+            .insert(account, Arc::downgrade(&engine));
+        assert_eq!(sign_in(&engine, account).await, None);
+
+        let (token, answer) = oneshot::channel();
+        LOGIN_HANDLER.login(account, token);
+        assert_eq!(&*answer.await.unwrap(), REAL_TOKEN);
+
+        let (token, answer) = oneshot::channel();
+        LOGIN_HANDLER.login(Uuid::new_v4(), token);
+        assert!(answer.await.is_err(), "nobody picked that one up");
+    }
 
     /// What a launch of the instance runs, with `main_class` in its folder as Minecraft.
     pub(crate) fn command_for(
