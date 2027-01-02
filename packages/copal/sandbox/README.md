@@ -142,7 +142,7 @@ No sandbox is let into the top of a drive or `C:\Users`, and nobody is asked for
 
 - A link inside a folder that a sandbox was given can't be resolved, so give it real paths. An administrator's permission does not help.
 - Java can't look at the top of a drive itself. Our agent gives `File.getUsableSpace` and `Files.getFileStore` the right space, but the drive has no name and is always called NTFS and writable, and a disk in a folder of another drive counts as that drive.
-- Windows refuses WMI and performance counters. Minecraft's crash reports ask both through OSHI, which then works out the processor ID itself and knows no use of the page file. Our agent keeps it from warning about that.
+- Windows refuses WMI and performance counters. Minecraft's crash reports ask both through OSHI, which then works out the processor ID itself and knows nothing about the page file's use or about processes. Our agent keeps it from warning about that, and from asking where OSHI has a setting.
 - `File.getCanonicalPath` keeps upper and lower case as they were typed. So does `Path.toRealPath` for the name directly in a closed folder, also when it is a short one such as `RUNNER~1`.
 
 # Ending a sandbox after the launcher restarted

@@ -361,6 +361,7 @@ async fn java_finds_its_files_below_a_folder_of_an_administrator() {
     command.args = vec![program.into(), folder.clone().into()];
     command.shared_read_only_paths.push(java);
     command.read_write_paths.push(folder.clone());
+    command.working_directory = Some(folder.clone());
     let mut sandbox = fixture.start(command).await;
 
     let real = folder.join("file.txt");
