@@ -1,7 +1,6 @@
-import type { Where } from '@amberite/client-runtime/instances'
-import { InstanceInfo } from '@amberite/client-runtime/queries/content/InstanceContent'
 import { AccountCores } from '@amberite/client-runtime/queries/cores'
 import { GetProject, GetUser, GetVersion } from '@amberite/client-runtime/queries/modrinth'
+import { LocalInstances } from '@amberite/client-runtime/queries/playing/LocalInstances'
 import { CoreServers } from '@amberite/client-runtime/servers'
 import { Avatar } from '@amberite/ui/components/base/Avatar'
 import { defineMessages } from '@amberite/ui/composables/i18n'
@@ -57,8 +56,8 @@ type Crumb = {
 		| { readonly server: Parameters<typeof ServerIcon>[1]['props'] }
 }
 
-/** The instance of this computer a route is in, or installs to with `?i=`. */
-const instanceOf = (route: Page): { where: Where; instanceId: string } | undefined => {
+/** The id of the instance of this computer a route is in, or installs to with `?i=`. */
+const instanceOf = (route: Page): string | undefined => {
 	switch (route._tag) {
 		case 'InstanceContent':
 		case 'InstanceWorlds':
@@ -68,16 +67,14 @@ const instanceOf = (route: Page): { where: Where; instanceId: string } | undefin
 		case 'InstanceFiles':
 		case 'InstanceScreenshots':
 		case 'InstanceLogs':
-			return { where: { _tag: 'Local' }, instanceId: route.params.id }
+			return route.params.id
 		case 'Browse':
 		case 'Description':
 		case 'Versions':
 		case 'Version':
 		case 'Gallery': {
 			const { i, core } = route.search
-			return i === undefined || core !== undefined
-				? undefined
-				: { where: { _tag: 'Local' }, instanceId: i }
+			return core === undefined ? i : undefined
 		}
 		default:
 			return undefined
@@ -126,17 +123,16 @@ const placeOf = (route: Page) => {
 
 /** The page of the instance or server a project installs to. */
 const targetOf = (route: Page): Page | undefined => {
-	const instance = instanceOf(route)
+	const instanceId = instanceOf(route)
 	const serverId = serverOf(route)
-	return instance !== undefined
-		? { _tag: 'InstanceContent', params: { id: instance.instanceId }, search: {} }
+	return instanceId !== undefined
+		? { _tag: 'InstanceContent', params: { id: instanceId }, search: {} }
 		: serverId !== undefined
 			? { _tag: 'ServerManageOverview', params: { id: serverId }, search: {} }
 			: undefined
 }
 
-const targetId = (route: Page | undefined) =>
-	route && (instanceOf(route)?.instanceId ?? serverOf(route))
+const targetId = (route: Page | undefined) => route && (instanceOf(route) ?? serverOf(route))
 
 /**
  * The pages of the trail once `route` shows: it takes its place, and what was under the page that
@@ -217,12 +213,12 @@ export const BreadcrumbsNoDeps = Html.component({
 	message: Message,
 	reads: { intl: I18n },
 	queries: {
-		instance: {
-			queryMany: InstanceInfo,
+		instances: {
+			query: LocalInstances,
 			args: ({ props, model }) =>
-				follow(model.trail, props.route)
-					.flatMap((page) => instanceOf(page) ?? [])
-					.slice(0, 1),
+				follow(model.trail, props.route).some((page) => instanceOf(page) !== undefined)
+					? {}
+					: undefined,
 		},
 		cores: {
 			query: AccountCores,
@@ -272,13 +268,13 @@ export const BreadcrumbsNoDeps = Html.component({
 			result !== undefined && AsyncResult.isSuccess(result) ? result.value : undefined
 
 		const instanceCrumbs = (page: Page): ReadonlyArray<Crumb> => {
-			const where = instanceOf(page)
-			if (where === undefined) return []
-			const instance = loaded(h.queries.instance[0]?.result)
-			const params = { id: where.instanceId }
+			const instanceId = instanceOf(page)
+			if (instanceId === undefined) return []
+			const instance = loaded(h.queries.instances)?.find(({ id }) => id === instanceId)
+			const params = { id: instanceId }
 			return [
 				{
-					key: `instance:${where.instanceId}`,
+					key: `instance:${instanceId}`,
 					label: instance?.name ?? loading,
 					href:
 						page._tag === 'Browse' && page.params.projectType === 'server'
@@ -286,7 +282,7 @@ export const BreadcrumbsNoDeps = Html.component({
 							: AppRoute.InstanceContent.href({ params }),
 					visual: {
 						instance: {
-							instanceId: where.instanceId,
+							instanceId,
 							name: '',
 							iconPath: instance?.iconPath ?? null,
 						},
@@ -492,7 +488,7 @@ export const BreadcrumbsNoDeps = Html.component({
 export const Breadcrumbs = BreadcrumbsNoDeps.pipe(
 	Component.provide(
 		Layer.mergeAll(
-			InstanceInfo.layer,
+			LocalInstances.layer,
 			AccountCores.layer,
 			CoreServers.layer,
 			GetProject.layer,
