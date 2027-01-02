@@ -1783,24 +1783,8 @@ pub(crate) async fn write_entry_sides(
     Ok(())
 }
 
-/// Record the client-only files of the pack the server follows, whose files are `by`, in place of
+/// Record the client-only files of the pack the server follows, each with who brings it, in place of
 /// those recorded before. A path the engine already tracks keeps its row.
-pub async fn set_skipped_files(
-    pool: &SqliteClient,
-    instance_id: &str,
-    content_set_id: &str,
-    by: ContentSourceKind,
-    skipped: &[SkippedFile],
-) -> Result<(), RecordError> {
-    pool.with_transaction(async |tx| {
-        let skipped = skipped.iter().map(|file| (by, file));
-        write_skipped_files(&mut *tx, instance_id, content_set_id, skipped)
-            .await
-    })
-    .await
-}
-
-/// [`set_skipped_files`] in an open transaction, where each file says who brings it.
 pub(crate) async fn write_skipped_files<'a>(
     tx: &mut Transaction<Sqlite>,
     instance_id: &str,
@@ -1915,27 +1899,6 @@ pub async fn server_overrides(
         on.projects.extend(project_id);
     }
     Ok(on)
-}
-
-/// Mark the pack files at `paths` as turned on for the server by hand
-/// ([`EntrySides::server_override`]): a pack update placed them only because they were.
-pub async fn set_server_overrides(
-    pool: &SqliteClient,
-    instance_id: &str,
-    paths: &HashSet<String>,
-) -> Result<(), RecordError> {
-    for path in paths {
-        sqlx::query(
-            "UPDATE instance_content_entries SET server_override = 1, sides_unlocked = 1 \
-             WHERE file_id = (SELECT id FROM instance_files \
-             WHERE instance_id = ? AND relative_path = ? AND missing = 0)",
-        )
-        .bind(instance_id)
-        .bind(path)
-        .execute(pool)
-        .await?;
-    }
-    Ok(())
 }
 
 /// The client-only files of the pack the server follows, by path.

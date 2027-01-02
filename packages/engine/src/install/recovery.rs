@@ -3,6 +3,8 @@ use crate::api::instance::{
     AppliedFiles, all_applied_files, restore_applied_files,
 };
 use crate::api::pack::sandboxed_install::{kept_pack, open_folder};
+use crate::install::plan::is_properties;
+use crate::install::ready::OWNER_KIND;
 use crate::state::{DirectoryInfo, Engine};
 use crate::workflows::Runs;
 use ::instances::{
@@ -14,6 +16,7 @@ use ::instances::{
         instance_rows,
     },
     addon_files::server_addon_type,
+    apply,
     content::ContentError,
     content_store::ContentStore,
     io::{IoSemaphore, sync_files},
@@ -59,6 +62,8 @@ struct SharedInstanceUpdateRollback {
     /// The files the player locked, by id.
     #[serde(default)]
     locked: std::collections::HashSet<String>,
+    /// What a pack or a share had placed.
+    placed: std::collections::BTreeMap<String, apply::Placed>,
 }
 
 /// Waits until everything at `paths`, and their names up to `root`, are on disk.
@@ -110,6 +115,15 @@ pub(crate) async fn prepare_instance_update_backup(
                     ::instances::io::create_dir_all(&staging_dir).await?;
 
                     let result = async {
+                        state
+                            .content_files
+                            .settle(&metadata.instance.id)
+                            .await?;
+                        let placed = apply::placed_files(
+                            &state.pool,
+                            &metadata.instance.id,
+                        )
+                        .await?;
                         state
                             .content_files
                             .reconcile_instance_renames(&metadata.instance)
@@ -202,8 +216,10 @@ pub(crate) async fn prepare_instance_update_backup(
                                     outside_links(&instance_path, paths)
                                         .await?;
                                 if metadata.instance.kind.is_server() {
-                                    for file in &files {
-                                        let path = &file.relative_path;
+                                    let recorded = files
+                                        .iter()
+                                        .map(|file| &file.relative_path);
+                                    for path in recorded.chain(placed.keys()) {
                                         if !matches!(
                                             in_the_way(&instance_path, path)
                                                 .await?,
@@ -310,6 +326,7 @@ pub(crate) async fn prepare_instance_update_backup(
                             copied_files,
                             scoped_paths,
                             addon_folders,
+                            placed,
                             applied_share: all_applied_files(
                                 &metadata.instance.id,
                                 &state.pool,
@@ -403,6 +420,8 @@ pub(crate) async fn discard_instance_update_backup(
     {
         state.content_store.release("rollback", owner).await?;
     }
+    // What the install got, also when it was cancelled.
+    state.content_store.release(OWNER_KIND, instance_id).await?;
     Ok(())
 }
 
@@ -837,6 +856,12 @@ pub(crate) async fn restore_instance_update(
                     .await?;
             for path in paths.iter().filter(|path| !hidden.contains(path)) {
                 let target = instance_path.join(path);
+                if metadata.instance.kind.is_server()
+                    && is_properties(path)
+                    && is_edited_since(&target, &backup_path.join(path)).await?
+                {
+                    continue;
+                }
                 restored.push(target.clone());
                 remove_in(&instance, path).await?;
                 copy_path(
@@ -923,6 +948,13 @@ pub(crate) async fn restore_instance_update(
             &snapshot.missing_file_ids,
             &snapshot.copied_files,
         )
+        .await?;
+    state
+        .pool
+        .with_transaction(async |tx| {
+            apply::set_placed_files(&mut *tx, instance_id, &snapshot.placed)
+                .await
+        })
         .await?;
     let applied = snapshot.applied_share.as_ref();
     restore_applied_files(instance_id, applied, &state.pool).await?;
@@ -1190,6 +1222,18 @@ fn is_folder(metadata: &std::fs::Metadata) -> bool {
     #[cfg(not(windows))]
     let link = false;
     metadata.is_dir() || link
+}
+
+/// Whether someone changed the settings at `path` after an install, which only adds some at the end of
+/// the file it made the `backup` of.
+async fn is_edited_since(path: &Path, backup: &Path) -> crate::Result<bool> {
+    if symlink_metadata(path).await?.is_none()
+        || symlink_metadata(backup).await?.is_none()
+    {
+        return Ok(false);
+    }
+    let now = ::instances::io::read(path).await?;
+    Ok(!now.starts_with(&::instances::io::read(backup).await?))
 }
 
 /// Removes a file, folder or symlink without following symlinks.

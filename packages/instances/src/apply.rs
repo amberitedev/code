@@ -115,7 +115,7 @@ impl<F> FileChange<F> {
 impl<F> Plan<F> {
     /// Every file it takes away. A list, as an iterator of these cannot cross an `await` in a spawned
     /// task.
-    fn taken(&self) -> Vec<(&str, Old)> {
+    pub fn taken(&self) -> Vec<(&str, Old)> {
         self.files.iter().filter_map(FileChange::takes).collect()
     }
 
