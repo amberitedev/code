@@ -15,12 +15,15 @@ import java.util.Arrays;
 import java.util.concurrent.Semaphore;
 
 /**
- * Windows lets nothing in a sandbox connect to a program outside of it on the same computer. So this
- * listens inside of the sandbox at an address for each program that it may reach, and passes every
- * connection on over a pipe. {@code relay.rs} is the other end.
+ * Brings the game to the programs outside of its sandbox that it may reach. Windows lets nothing in a
+ * sandbox connect to those, nor does Linux without a network, and anywhere else another game can take the
+ * port of a program that has ended. So this listens inside of the sandbox at an address for each program,
+ * and passes every connection on in a way that only this sandbox has: a pipe on Windows, and a
+ * {@link LauncherFolder} everywhere else. Both {@code relay.rs} are the other end.
  */
 final class Relay {
     static final String PIPE = "modrinth.sandboxagent.relay.pipe";
+    static final String FOLDER = "modrinth.sandboxagent.relay.folder";
     private static final String TOKEN = "modrinth.sandboxagent.relay.token";
     private static final String ADDRESSES = "modrinth.sandboxagent.relay.addresses";
 
@@ -29,18 +32,41 @@ final class Relay {
 
     /** As many as the launcher takes. Another sandbox can connect too, and make a thread for each. */
     private final Semaphore connections = new Semaphore(16);
-    private final LauncherPipes pipes =
-            new LauncherPipes(System.getProperty(PIPE), System.getProperty(TOKEN));
+    private final Way way;
+
+    private interface Way {
+        Pipe open() throws IOException, GeneralSecurityException;
+    }
+
+    private Relay(Way way) {
+        this.way = way;
+    }
 
     /** Listens when it returns. */
     static void start() throws IOException {
-        Relay relay = new Relay();
+        String folder = System.getProperty(FOLDER);
+        if (folder != null) {
+            // A game that starts itself again passes these options on. Then the first one still listens
+            if (LauncherFolder.isFirstJava()) {
+                new Relay(new LauncherFolder(folder)::open).listenAtAll(true);
+            }
+        } else if (System.getProperty(PIPE) != null) {
+            LauncherPipes pipes = new LauncherPipes(System.getProperty(PIPE), System.getProperty(TOKEN));
+            new Relay(() -> pipes.open(ATTEMPTS)).listenAtAll(false);
+        }
+    }
+
+    /** @param isFirst Whoever has an address already is another program then, and may not hear the game. */
+    private void listenAtAll(boolean isFirst) throws IOException {
         for (String address : System.getProperty(ADDRESSES).split(",")) {
             String[] parts = address.split(":");
             try {
                 ServerSocket listener = new ServerSocket(Integer.parseInt(parts[1]), 0, InetAddress.getByName(parts[0]));
-                thread(() -> relay.listen(listener));
+                thread(() -> listen(listener));
             } catch (BindException e) {
+                if (isFirst) {
+                    throw e;
+                }
                 // A game that starts itself again passes these options on. Then the first one still listens.
                 // Another program of this user can't be in the way while the one we pass on to listens
                 System.err.println("Something listens at " + address + " already, probably the first Java of this game");
@@ -74,7 +100,7 @@ final class Relay {
     }
 
     private void connect(Socket socket) {
-        try (Socket program = socket; Pipe pipe = pipes.open(ATTEMPTS)) {
+        try (Socket program = socket; Pipe pipe = way.open()) {
             int port = program.getLocalPort();
             pipe.out.write(new byte[] {(byte) (port >> 8), (byte) port});
             passOn(program, pipe);

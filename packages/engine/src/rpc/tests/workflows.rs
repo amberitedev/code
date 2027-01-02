@@ -29,7 +29,10 @@ use crate::self_hosted::accounts::AccountEndpoints;
 use crate::state::tests::{add_instance, add_server, engine};
 use crate::state::{BackendSession, BackendSessionKind, EngineConfig};
 use crate::workflows::stub::{self, Install};
-use ::instances::{ContentSourceKind, adapters::sqlite::instance_rows};
+use ::instances::{
+    ContentSourceKind,
+    adapters::sqlite::{content_rows, instance_rows},
+};
 use sharing::backend::fake::FakeBackend;
 
 rsfx::import!({
@@ -1297,15 +1300,30 @@ async fn a_paused_pack_install_blocks_launching_and_a_cancel_restores_its_backup
 
 /// A modpack whose only files are `overrides`, for a Minecraft version that never downloads.
 fn pack_with(overrides: &[(&str, &str)]) -> Vec<u8> {
+    let overrides = overrides
+        .iter()
+        .map(|(path, text)| (format!("overrides/{path}"), *text));
+    pack_of(serde_json::json!([]), overrides)
+}
+
+/// As [`pack_with`], with the `files` its index lists and the `entries` of its archive.
+fn pack_of<'a>(
+    files: serde_json::Value,
+    entries: impl IntoIterator<Item = (String, &'a str)>,
+) -> Vec<u8> {
     use std::io::Write;
 
     let mut pack = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
     let options = zip::write::SimpleFileOptions::default();
+    let index = serde_json::json!({
+        "formatVersion": 1, "game": "minecraft", "versionId": "1",
+        "name": "Pack", "dependencies": { "minecraft": "1.21.1" },
+        "files": files,
+    });
     pack.start_file("modrinth.index.json", options).unwrap();
-    pack.write_all(br#"{"formatVersion":1,"game":"minecraft","versionId":"1","name":"Pack","dependencies":{"minecraft":"1.21.1"},"files":[]}"#).unwrap();
-    for (path, text) in overrides {
-        pack.start_file(format!("overrides/{path}"), options)
-            .unwrap();
+    pack.write_all(index.to_string().as_bytes()).unwrap();
+    for (path, text) in entries {
+        pack.start_file(path, options).unwrap();
         pack.write_all(text.as_bytes()).unwrap();
     }
     pack.finish().unwrap().into_inner()
@@ -1616,6 +1634,30 @@ async fn an_update_changes_nothing_behind_a_link() {
     assert_eq!(read(&since.join("pack.txt")), "theirs");
 }
 
+/// Keeps a version of `share` in its owner's history for each of these packs, from version 1 on.
+async fn has_pushed(
+    engine: &Engine,
+    packs: impl IntoIterator<Item = &'static str>,
+) {
+    for (version, pack) in (1..).zip(packs) {
+        let mut content = modrinth_content(&[]);
+        content["modpackId"] = pack.into();
+        let entry = serde_json::json!({
+            "version": version, "created": 0, "content": content,
+            "files": [], "diffs": [],
+        });
+        sqlx::query(
+            "INSERT INTO share_history (share_id, version, entry)
+             VALUES ('share', ?, ?)",
+        )
+        .bind(version)
+        .bind(entry.to_string())
+        .execute(&engine.pool)
+        .await
+        .unwrap();
+    }
+}
+
 /// An owner's instance with a mod of their own and a pack file they edited, and the start of its
 /// update to a version of the share with the same pack and Minecraft. Installs of Minecraft fail.
 async fn same_pack_update(
@@ -1648,23 +1690,7 @@ async fn same_pack_update(
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(path, "mine").unwrap();
     }
-    let mut content = modrinth_content(&[]);
-    content["modpackId"] = "pack".into();
-    for version in [1, 2] {
-        let entry = serde_json::json!({
-            "version": version, "created": 0, "content": content,
-            "files": [], "diffs": [],
-        });
-        sqlx::query(
-            "INSERT INTO share_history (share_id, version, entry)
-             VALUES ('share', ?, ?)",
-        )
-        .bind(version)
-        .bind(entry.to_string())
-        .execute(&engine.pool)
-        .await
-        .unwrap();
-    }
+    has_pushed(&engine, ["pack", "pack"]).await;
     let update = ApplyShare {
         run_id: "same".into(),
         instance_id: id.into(),
@@ -1784,6 +1810,270 @@ async fn a_small_share_update_that_becomes_a_reinstall_is_refused_over_a_link()
     assert_eq!(read("options.txt").as_deref(), Some("mine"));
     let script = std::fs::read_to_string(scripts.join("own.js")).unwrap();
     assert_eq!(script, "mine");
+}
+
+/// A server with version `one` of a share that is built on a modpack, and a mod the share adds.
+/// Installs of Minecraft fail, so an update that installs the pack stops right after it placed it.
+struct PackFollower {
+    dir: tempfile::TempDir,
+    engine: Arc<Engine>,
+    instance: std::path::PathBuf,
+    id: &'static str,
+}
+
+impl PackFollower {
+    /// The server was played on, and its owner edited two configs.
+    async fn new(id: &'static str) -> Self {
+        crate::install_crypto_provider();
+        let dir = tempfile::tempdir().unwrap();
+        let modrinth = FakeModrinth::default();
+        let api = modrinth.serve().await;
+        let mut config = config(dir.path().join("core")).await;
+        config.modrinth_api = Some(api.clone());
+        minecraft_never_downloads(&config, &api).await;
+        let engine = Engine::new(config).await.unwrap();
+        let pack = |files: &[(&str, &'static str)]| {
+            let players_only = serde_json::json!([{
+                "path": "mods/players.jar", "fileSize": 1,
+                "hashes": { "sha1": "0".repeat(40), "sha512": "0".repeat(128) },
+                "env": { "client": "required", "server": "unsupported" },
+                "downloads": ["https://cdn.modrinth.com/players.jar"],
+            }]);
+            let both = [
+                ("overrides/mods/helper.jar", "helper"),
+                ("server-overrides/mods/helper.jar", "server helper"),
+                ("client-overrides/mods/looks.jar", "looks"),
+                ("overrides/datapacks/tweaks.zip", "tweaks"),
+            ];
+            let entries = both.iter().chain(files);
+            pack_of(
+                players_only,
+                entries.map(|(path, text)| ((*path).to_owned(), *text)),
+            )
+        };
+        let one = pack(&[
+            ("overrides/config/both.txt", "one"),
+            ("overrides/config/edited.txt", "one"),
+            ("overrides/config/left.txt", "one"),
+            ("overrides/kubejs/old.js", "one"),
+        ]);
+        let two = pack(&[
+            ("overrides/config/both.txt", "two"),
+            ("overrides/kubejs/new.js", "two"),
+        ]);
+        has_packs(&modrinth, &api, [("one", one), ("two", two)]);
+        add_server(&engine, id, "follower", 25565).await;
+        let instance = engine.directories.instances_dir().join("follower");
+        let server = Self {
+            dir,
+            engine,
+            instance,
+            id,
+        };
+        server.write("world/level.dat", "played");
+        server.take(Some("one")).await.unwrap_err();
+        assert_eq!(server.read("config/both.txt").as_deref(), Some("one"));
+        server.write("config/both.txt", "mine");
+        server.write("config/edited.txt", "mine");
+        server
+    }
+
+    /// Takes a version of the share that is built on `pack`. One without a pack still shares
+    /// `config/left.txt`, as the pack had it.
+    async fn take(&self, pack: Option<&str>) -> crate::Result<()> {
+        use sha1::Digest;
+
+        let added = self.dir.path().join("added.jar");
+        std::fs::write(&added, "added").unwrap();
+        let still_shared = pack.is_none().then(|| {
+            serde_json::json!({
+                "fileName": "config/left.txt", "fileType": "config", "fileSize": 3,
+                "sha1": "0".repeat(40), "sha256": "0".repeat(64),
+                "object": "0".repeat(64), "objectSize": 1,
+            })
+        });
+        let data = serde_json::from_value(serde_json::json!({
+            "shared_instance_id": "share", "manager_id": null,
+            "name": "Friends", "version": 2, "modrinth_ids": [],
+            "applied_files": Vec::from_iter(still_shared),
+            "external_files": [{
+                "file_name": "added.jar", "file_type": "mod", "url": "",
+                "file_size": 5, "local": added,
+                "sha1": hex::encode(sha1::Sha1::digest("added")),
+            }],
+            "modpack": pack.map(|version| serde_json::json!({
+                "project_id": "p", "version_id": version, "title": "Pack",
+                "icon_url": null,
+            })),
+            "game_version": "1.21.1", "loader": "vanilla",
+            "loader_version": null,
+        }))
+        .unwrap();
+        let (engine, id) = (&self.engine, self.id);
+        let progress = engine.workflows.runs.progress(id);
+        let taken = engine
+            .installs
+            .run(
+                crate::install::shared_instance::apply_shared_instance_update(
+                    &progress, engine, id, &data,
+                ),
+            )
+            .await;
+        ::instances::commands::set_instance_install_stage(
+            id,
+            ::instances::InstanceInstallStage::Installed,
+            &engine.pool,
+        )
+        .await
+        .unwrap();
+        taken
+    }
+
+    fn read(&self, path: &str) -> Option<String> {
+        std::fs::read_to_string(self.instance.join(path)).ok()
+    }
+
+    fn write(&self, path: &str, text: &str) {
+        let path = self.instance.join(path);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    }
+
+    /// The server has these files with these texts, and no others.
+    fn has(&self, files: &[(&str, &str)]) {
+        let mut found = BTreeMap::new();
+        let mut folders = vec![self.instance.clone()];
+        while let Some(folder) = folders.pop() {
+            for entry in std::fs::read_dir(folder).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    folders.push(path);
+                    continue;
+                }
+                let name = path.strip_prefix(&self.instance).unwrap();
+                found.insert(
+                    name.to_string_lossy().replace('\\', "/"),
+                    std::fs::read_to_string(&path).unwrap(),
+                );
+            }
+        }
+        let files = files
+            .iter()
+            .map(|(path, text)| ((*path).to_owned(), (*text).to_owned()));
+        assert_eq!(found, files.collect());
+    }
+
+    /// The client-only files of the pack, which the server shows as not installed.
+    async fn left_out(&self) -> Vec<String> {
+        content_rows::skipped_files(&self.engine.pool, self.id)
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|file| file.relative_path)
+            .collect()
+    }
+}
+
+/// It took every file of the pack for missing, and installed the whole pack again each time.
+#[tokio::test]
+async fn a_server_on_a_pack_share_takes_an_update_without_the_pack_again() {
+    let server = PackFollower::new("pack-share-small").await;
+    for _ in 0..2 {
+        server.take(Some("one")).await.unwrap();
+        server.has(&[
+            ("config/both.txt", "mine"),
+            ("config/edited.txt", "mine"),
+            ("config/left.txt", "one"),
+            ("datapacks/tweaks.zip", "tweaks"),
+            ("kubejs/old.js", "one"),
+            ("mods/added.jar", "added"),
+            ("mods/helper.jar", "server helper"),
+            ("world/level.dat", "played"),
+        ]);
+        assert_eq!(server.left_out().await, ["mods/players.jar"]);
+    }
+}
+
+#[tokio::test]
+async fn a_server_on_a_pack_share_that_drops_its_pack_keeps_what_was_edited() {
+    let server = PackFollower::new("pack-share-dropped").await;
+    server.take(Some("one")).await.unwrap();
+    let error = server.take(None).await.unwrap_err();
+    // The mod the share adds comes after Minecraft.
+    server.has(&[
+        ("config/both.txt", "mine"),
+        ("config/edited.txt", "mine"),
+        ("config/left.txt", "one"),
+        ("world/level.dat", "played"),
+    ]);
+    assert!(server.left_out().await.is_empty(), "{error:#}");
+}
+
+#[tokio::test]
+async fn a_server_on_a_pack_share_is_whole_after_a_failed_update_and_its_cancel()
+ {
+    let server = PackFollower::new("pack-share-cancel").await;
+    server.take(Some("one")).await.unwrap();
+    let (engine, id) = (&server.engine, server.id);
+    let link = ::instances::InstanceLink::SharedInstance {
+        modpack_project_id: Some("p".into()),
+        modpack_version_id: Some("one".into()),
+    };
+    own(engine, id, &link, 2).await;
+    has_pushed(engine, ["two", "one"]).await;
+    let rows = async || content_rows::tracked_files(&engine.pool, id).await;
+    let before = rows().await.unwrap();
+    let client = serve(Arc::clone(engine), Arc::new(Host));
+    let update = ApplyShare {
+        run_id: id.into(),
+        instance_id: id.into(),
+        share: ShareVersion::Kept { version: 1 },
+    };
+    let execution_id = client.call(ApplyShareDiscard(update)).await.unwrap();
+    let failed = |rows: &BTreeMap<String, WorkflowRun>| {
+        failed_with(rows, &execution_id).is_some()
+            && server.read("config/both.txt").as_deref() == Some("two")
+    };
+    let updated = [
+        ("config/both.txt", "two"),
+        ("config/edited.txt", "mine"),
+        ("datapacks/tweaks.zip", "tweaks"),
+        ("kubejs/new.js", "two"),
+        ("mods/helper.jar", "server helper"),
+        ("world/level.dat", "played"),
+    ];
+    watch_until(&client, failed).await;
+    server.has(&updated);
+
+    server.write("config/both.txt", "before the retry");
+    client
+        .call(ApplyShareResume {
+            execution_id: execution_id.clone(),
+        })
+        .await
+        .unwrap();
+    watch_until(&client, failed).await;
+    server.has(&updated);
+
+    client
+        .call(CancelWorkflow {
+            execution_id: execution_id.clone(),
+        })
+        .await
+        .unwrap();
+    watch_until(&client, gone(&execution_id)).await;
+    server.has(&[
+        ("config/both.txt", "mine"),
+        ("config/edited.txt", "mine"),
+        ("config/left.txt", "one"),
+        ("datapacks/tweaks.zip", "tweaks"),
+        ("kubejs/old.js", "one"),
+        ("mods/added.jar", "added"),
+        ("mods/helper.jar", "server helper"),
+        ("world/level.dat", "played"),
+    ]);
+    assert_eq!(rows().await.unwrap(), before);
+    assert_eq!(server.left_out().await, ["mods/players.jar"]);
 }
 
 /// The pack has a folder where the player has a file.

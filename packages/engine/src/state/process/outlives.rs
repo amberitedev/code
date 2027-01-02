@@ -7,8 +7,11 @@ use std::process::Command;
 use std::sync::Arc;
 use std::time::Duration;
 
+use copal_sandbox::minecraft::MinecraftCommand;
 use futures::StreamExt;
 use rsfx::Fiber;
+#[cfg(unix)]
+use tokio::io::AsyncReadExt;
 use tokio::sync::{mpsc, oneshot};
 use uuid::Uuid;
 
@@ -25,15 +28,24 @@ const OWNER: &str = "AMBERITE_TEST_GAME_OWNER";
 const EARLY: &str = "AMBERITE_TEST_ENDS_EARLY";
 /// Has the game run in the sandbox.
 const SANDBOXED: &str = "AMBERITE_TEST_SANDBOXED";
+/// Has it start a second game too, both in the sandbox.
+const TWO_SANDBOXED: &str = "AMBERITE_TEST_TWO_SANDBOXED";
 
 /// Does what a test puts in `say`, or prints it, and takes a moment to save when it is asked to close.
 const GAME: &str = r#"
 import java.io.*;
+import java.lang.management.ManagementFactory;
 import java.net.*;
 import java.nio.file.*;
+import java.util.stream.Collectors;
 
 public class Game {
+    /// What another game said to an address of ours.
+    static final StringBuffer heard = new StringBuffer();
+    static String given;
+
     public static void main(String[] args) throws Exception {
+        given = String.join(" ", args);
         Path say = Paths.get("say");
         Runtime.getRuntime().addShutdownHook(new Thread(() -> {
             try {
@@ -64,18 +76,68 @@ public class Game {
                 Files.readAllBytes(Paths.get(text.substring(5)));
                 return "could read it";
             }
+            if (text.startsWith("open ")) {
+                new RandomAccessFile(text.substring(5), "rw").close();
+                return "could open it";
+            }
+            if (text.startsWith("tell ")) {
+                String[] parts = text.split(" ", 3);
+                try (Socket test = new Socket("127.0.0.1", Integer.parseInt(parts[1]))) {
+                    test.getOutputStream().write(answer(parts[2]).getBytes());
+                }
+                return "told";
+            }
+            if (text.startsWith("take ")) return "took" + take(text.substring(5).split(" "));
+            if (text.equals("what did you hear")) return heard.toString();
+            if (text.equals("what were you given")) return given;
+            if (text.equals("where is the launcher")) {
+                return System.getProperty("modrinth.sandboxagent.address");
+            }
             if (text.startsWith("close with ")) {
                 ProcessBuilder program = new ProcessBuilder(text.substring(11), "--exact",
                     "state::process::outlives::close_the_game", "--nocapture");
-                program.environment().put("AMBERITE_TEST_GAME_TO_CLOSE", "" + ProcessHandle.current().pid());
+                String me = ManagementFactory.getRuntimeMXBean().getName().split("@")[0];
+                program.environment().put("AMBERITE_TEST_GAME_TO_CLOSE", me);
                 Process running = program.redirectErrorStream(true).start();
-                String output = new String(running.getInputStream().readAllBytes());
+                String output = new BufferedReader(new InputStreamReader(running.getInputStream()))
+                    .lines().collect(Collectors.joining("\n"));
                 return "closed: " + running.waitFor() + " " + output;
             }
             return text.equals("ask the launcher") ? "launcher: " + ask() : text;
         } catch (IOException | InterruptedException error) {
             return "failed: " + text;
         }
+    }
+
+    /// Answers as the launcher at each address that nobody has, and says which those were.
+    static String take(String[] addresses) throws IOException {
+        StringBuilder taken = new StringBuilder();
+        for (String address : addresses) {
+            String[] parts = address.split(":");
+            ServerSocket server = new ServerSocket();
+            try {
+                server.bind(new InetSocketAddress(parts[0], Integer.parseInt(parts[1])));
+            } catch (BindException error) {
+                continue;
+            }
+            taken.append(" ").append(address);
+            Thread thread = new Thread(() -> {
+                while (true) {
+                    try (Socket socket = server.accept()) {
+                        BufferedReader lines = new BufferedReader(new InputStreamReader(socket.getInputStream()));
+                        for (String line = lines.readLine(); line != null && !line.isEmpty(); line = lines.readLine()) {
+                            heard.append(line);
+                        }
+                        socket.getOutputStream().write("HTTP/1.1 200 OK\r\n\r\n".getBytes());
+                    } catch (IOException error) {
+                        error.printStackTrace();
+                    }
+                }
+            });
+            thread.setDaemon(true);
+            thread.start();
+        }
+        return taken.toString();
     }
 
     /// A request without content, which only who knows this game finds wrong.
@@ -91,18 +153,23 @@ public class Game {
 }
 "#;
 
-/// The folder of the Java that `java` on this computer is.
-fn java_home() -> PathBuf {
+/// The folder and version of the Java that `java` on this computer is.
+fn java_home() -> (PathBuf, u32) {
     let about = Command::new("java")
         .args(["-XshowSettings:properties", "-version"])
         .output()
         .expect("the engine is built with a JDK");
     let about = String::from_utf8_lossy(&about.stderr).into_owned();
-    let home = about
-        .lines()
-        .find_map(|line| line.trim().strip_prefix("java.home = "))
-        .unwrap_or_else(|| panic!("no java.home in {about}"));
-    PathBuf::from(home)
+    let property = |name: &str| {
+        about
+            .lines()
+            .find_map(|line| line.trim().strip_prefix(name))
+            .unwrap_or_else(|| panic!("no {name:?} in {about}"))
+    };
+    let version = property("java.specification.version = ");
+    // Java 8 says 1.8.
+    let version = version.strip_prefix("1.").unwrap_or(version);
+    (property("java.home = ").into(), version.parse().unwrap())
 }
 
 async fn start(
@@ -110,11 +177,31 @@ async fn start(
     sandboxed: bool,
     prepare: impl AsyncFnOnce(&ProcessMetadata, &RpcServer) -> crate::Result<()>,
 ) -> crate::Result<ProcessMetadata> {
-    let folder = instance(&engine.directories.config_dir);
+    start_named(engine, "a", sandboxed, |_| {}, prepare).await
+}
+
+async fn start_named(
+    engine: &Arc<Engine>,
+    name: &str,
+    sandboxed: bool,
+    change: impl FnOnce(&mut MinecraftCommand),
+    prepare: impl AsyncFnOnce(&ProcessMetadata, &RpcServer) -> crate::Result<()>,
+) -> crate::Result<ProcessMetadata> {
+    let id = format!("local:{name}");
+    let folder = instance_named(&engine.directories.config_dir, name);
     std::fs::create_dir_all(&folder).unwrap();
-    let home = java_home();
+    let (home, java_version) = java_home();
     std::fs::write(folder.join("Game.java"), GAME).unwrap();
-    let compiled = Command::new(home.join("bin/javac"))
+    // The `java` of a JDK 8 is in a folder of its own.
+    let javac = [home.join("bin/javac"), home.join("../bin/javac")]
+        .into_iter()
+        .find(|javac| {
+            javac
+                .with_extension(std::env::consts::EXE_EXTENSION)
+                .exists()
+        })
+        .expect("the engine is built with a JDK");
+    let compiled = Command::new(javac)
         .arg("Game.java")
         .current_dir(&folder)
         .output()
@@ -122,14 +209,15 @@ async fn start(
     assert!(compiled.status.success(), "{compiled:?}");
 
     let rpc_server = RpcServerBuilder::new().launch().await?;
-    let command = command_for(
+    let mut command = command_for(
         &engine.directories,
-        ("local:a", folder),
-        home.join("bin").join("java"),
+        (&id, folder),
+        (home.join("bin").join("java"), java_version),
         "Game",
         &rpc_server,
         sandboxed,
     );
+    change(&mut command);
     let sandbox_env = if sandboxed {
         engine.sandbox_env.as_ref().unwrap()
     } else {
@@ -139,9 +227,9 @@ async fn start(
         .process_manager
         .insert_new_process(
             Arc::downgrade(engine),
-            "local:a",
-            "a",
-            "A",
+            &id,
+            name,
+            name,
             sandbox_env,
             sandboxed,
             command,
@@ -164,7 +252,8 @@ async fn owner() {
     let engine = engine(PathBuf::from(dir)).await;
     add_instance(&engine, "local:a", "a").await;
     let early = std::env::var_os(EARLY).is_some();
-    let sandboxed = std::env::var_os(SANDBOXED).is_some();
+    let two = std::env::var_os(TWO_SANDBOXED).is_some();
+    let sandboxed = two || std::env::var_os(SANDBOXED).is_some();
     start(&engine, sandboxed, async |_, rpc_server| {
         if early {
             // Java has connected once it answers, and waits for us from then on.
@@ -177,6 +266,12 @@ async fn owner() {
     })
     .await
     .unwrap();
+    if two {
+        add_instance(&engine, "local:b", "b").await;
+        start_named(&engine, "b", true, |_| {}, async |_, _| Ok(()))
+            .await
+            .unwrap();
+    }
     std::process::exit(0);
 }
 
@@ -214,12 +309,35 @@ async fn leave(dir: &Path, how: Option<&str>) {
 }
 
 fn instance(dir: &Path) -> PathBuf {
+    instance_named(dir, "a")
+}
+
+fn instance_named(dir: &Path, name: &str) -> PathBuf {
     dir.join(crate::state::dirs::INSTANCES_FOLDER_NAME)
-        .join("a")
+        .join(name)
 }
 
 fn say(dir: &Path, text: &str) {
     std::fs::write(instance(dir).join("say"), text).unwrap();
+}
+
+/// What a game answers to `text`, also while no App has its output.
+#[cfg(unix)]
+async fn answer_of(dir: &Path, name: &str, text: &str) -> String {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    std::fs::write(
+        instance_named(dir, name).join("say"),
+        format!("tell {port} {text}"),
+    )
+    .unwrap();
+    let answer = tokio::time::timeout(Duration::from_secs(60), async {
+        let mut answer = String::new();
+        let (mut game, _) = listener.accept().await.unwrap();
+        game.read_to_string(&mut answer).await.unwrap();
+        answer
+    });
+    answer.await.expect("the game never answered")
 }
 
 /// The running games, once `is_so`.
@@ -705,6 +823,91 @@ async fn a_sandboxed_game_goes_on_when_its_file_is_broken() {
     games(&engine, <[_]>::is_empty).await;
     assert!(instance(dir).join("saved").exists());
     assert!(!kept.exists());
+}
+
+/// Windows runs the other tests without one.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+#[cfg_attr(target_os = "linux", ignore = "needs Bubblewrap")]
+async fn a_sandboxed_game_without_a_network_has_the_launcher() {
+    let dir = sandbox_dir();
+    let dir = dir.path();
+    let engine = engine(dir.to_owned()).await;
+    add_instance(&engine, "local:a", "a").await;
+    let offline = |command: &mut MinecraftCommand| {
+        command.rules.internet = false;
+        command.rules.this_computer = false;
+    };
+    start_named(&engine, "a", true, offline, async |_, _| Ok(()))
+        .await
+        .unwrap();
+    printed(&engine, "game started").await;
+    say(dir, "ask the launcher");
+    printed(&engine, "launcher: HTTP/1.1 400").await;
+
+    engine.process_manager.stop("local:a", true).await.unwrap();
+    games(&engine, <[_]>::is_empty).await;
+}
+
+/// Windows lets no game listen where another one connects to.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+#[cfg_attr(target_os = "linux", ignore = "needs Bubblewrap")]
+async fn a_sandboxed_game_cannot_take_the_place_of_the_launcher() {
+    let dir = sandbox_dir();
+    let dir = dir.path();
+    leave(dir, Some(TWO_SANDBOXED)).await;
+    let kept = crate::state::dirs::run_folder(dir, "local:a")
+        .with_added_extension("sandbox.json");
+    let saved: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&kept).unwrap()).unwrap();
+
+    let of_launcher = format!("127.0.0.1:{}", saved["api"]["port"]);
+    let of_a = answer_of(dir, "a", "where is the launcher").await;
+    let (_, port_of_a) = of_a.split_once(':').unwrap();
+    let take = format!("take {of_launcher} {of_a} 0.0.0.0:{port_of_a}");
+    let taken = answer_of(dir, "b", &take).await;
+    assert!(taken.contains(&of_launcher), "nobody has it now: {taken}");
+    let answer = answer_of(dir, "a", "ask the launcher").await;
+    assert!(!answer.contains("200"), "{answer} from the other game");
+    assert_eq!(answer_of(dir, "b", "what did you hear").await, "");
+
+    let secret = |name: &str| saved["api"][name].as_str().unwrap();
+    let token = secret("dummy_access_token");
+    let given = answer_of(dir, "a", "what were you given").await;
+    assert_eq!(given, format!("--accessToken {token}"));
+    // Every sandbox can read these there.
+    #[cfg(target_os = "macos")]
+    {
+        let listed = Command::new("ps").args(["-axww", "-o", "args="]).output();
+        let listed =
+            String::from_utf8_lossy(&listed.unwrap().stdout).into_owned();
+        assert!(listed.contains("modrinth.sandboxagent.relay.folder"));
+        for hidden in [token, secret("secret"), "ipc.token"] {
+            assert!(!listed.contains(hidden), "{hidden} is in {listed}");
+        }
+        let folder = saved["relay"]["folder"].as_str().unwrap();
+        let read = format!("read {folder}/command-line");
+        assert_eq!(answer_of(dir, "a", &read).await, "could read it");
+        assert_eq!(answer_of(dir, "b", &read).await, format!("failed: {read}"));
+    }
+
+    let folder = saved["relay"]["folder"].as_str().unwrap();
+    let open = format!("open {folder}/ask");
+    assert_eq!(answer_of(dir, "a", &open).await, "could open it");
+    assert_eq!(answer_of(dir, "b", &open).await, format!("failed: {open}"));
+
+    let engine = engine(dir.to_owned()).await;
+    games(&engine, |games| games.len() == 2).await;
+    for name in ["a", "b"] {
+        let answer = answer_of(dir, name, "ask the launcher").await;
+        assert!(answer.contains("HTTP/1.1 400"), "{name} got {answer}");
+    }
+    assert_eq!(answer_of(dir, "b", "what did you hear").await, "");
+    for id in ["local:a", "local:b"] {
+        engine.process_manager.stop(id, true).await.unwrap();
+    }
+    games(&engine, <[_]>::is_empty).await;
 }
 
 /// What a hostile mod can do in a sandbox: nobody can open the game anymore, nor change that.

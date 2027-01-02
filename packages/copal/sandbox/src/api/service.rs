@@ -95,6 +95,7 @@ pub struct SandboxApiChild(Arc<SandboxApiChildInner>);
 pub(crate) struct SavedApiChild {
     dummy_access_token: Arc<str>,
     secret: Arc<str>,
+    /// Of the service then. The sandbox still knows the launcher by it.
     pub(crate) port: u16,
     pub(crate) account: Uuid,
     requests: Requests,
@@ -239,8 +240,6 @@ pub struct SandboxApiService {
 
 #[derive(Default, Clone, Debug)]
 struct ServiceChildState {
-    /// The one it knows.
-    port: u16,
     handle: Option<SandboxHandle>,
     requests: Arc<Requests>,
     disallow_request_access: Arc<AtomicBool>,
@@ -252,8 +251,8 @@ struct SandboxApiServiceInner {
     discovered_endpoints: DiscoveredEndpoints,
     children_by_secret: HashMap<Arc<str>, ServiceChildState>,
     dummy_access_tokens: HashMap<Arc<str>, Uuid>,
-    /// Where a server listens. More than one when a game knows the port of an earlier run.
-    ports: Vec<u16>,
+    /// Where the server listens, while there are children.
+    port: Option<u16>,
 }
 
 impl SandboxApiService {
@@ -301,36 +300,28 @@ impl SandboxApiService {
             .collect::<String>();
         let secret: Arc<str> = secret.into();
 
-        self.register(
-            SavedApiChild {
-                dummy_access_token,
-                secret,
-                port: 0,
-                account: account_uuid,
-                requests: Requests::default(),
-            },
-            None,
-        )
+        self.register(SavedApiChild {
+            dummy_access_token,
+            secret,
+            port: 0,
+            account: account_uuid,
+            requests: Requests::default(),
+        })
     }
 
-    /// Serves a child that an earlier run of the launcher started.
-    ///
-    /// Fails when another program has its port by now.
+    /// Serves a child that an earlier run of the launcher started. The sandbox has to be brought to the
+    /// address it has now.
     pub(crate) fn resume(
         self,
         child: SavedApiChild,
     ) -> std::io::Result<SandboxApiChild> {
         self.inner.lock().discovered_endpoints.ask_again = true;
-        // On Windows the relay brings it to any port. Elsewhere it only knows this one.
-        let port = (!cfg!(windows)).then_some(child.port);
-        self.register(child, port)
+        self.register(child)
     }
 
-    /// Listens on `port`, or on any if that doesn't matter.
     fn register(
         self,
         child: SavedApiChild,
-        port: Option<u16>,
     ) -> std::io::Result<SandboxApiChild> {
         let SavedApiChild {
             dummy_access_token,
@@ -341,34 +332,25 @@ impl SandboxApiService {
         } = child;
         let port = {
             let mut inner = self.inner.lock();
-            let listening =
-                inner.ports.iter().copied().find(|listening| {
-                    port.is_none_or(|port| port == *listening)
-                });
-            let port = match listening {
+            let port = match inner.port {
                 Some(port) => port,
                 None => {
-                    let listener = std::net::TcpListener::bind((
-                        Ipv4Addr::LOCALHOST,
-                        port.unwrap_or(0),
-                    ))?;
+                    let listener =
+                        std::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
                     listener.set_nonblocking(true)?;
                     let listener = TcpListener::from_std(listener)?;
                     let address = listener.local_addr()?;
                     info!("starting sandboxapi service on {address}");
                     tokio::task::spawn(
-                        self.clone()
-                            .run_localhost_server(listener, address.port()),
+                        self.clone().run_localhost_server(listener),
                     );
-                    inner.ports.push(address.port());
-                    address.port()
+                    *inner.port.insert(address.port())
                 }
             };
-            // The servers look at these under the same lock before they stop
+            // The server looks at these under the same lock before it stops
             inner.children_by_secret.insert(
                 secret.clone(),
                 ServiceChildState {
-                    port,
                     requests: Arc::new(requests),
                     ..Default::default()
                 },
@@ -388,20 +370,14 @@ impl SandboxApiService {
         })))
     }
 
-    async fn run_localhost_server(self, listener: TcpListener, port: u16) {
+    async fn run_localhost_server(self, listener: TcpListener) {
         loop {
             // Before looking, so that no change after it is missed
             let notify = self.notify.clone().notified_owned();
             {
                 let mut inner = self.inner.lock();
-                if inner
-                    .children_by_secret
-                    .values()
-                    .all(|child| child.port != port)
-                {
-                    // Whoever asks for this port next has to find it free
-                    drop(listener);
-                    inner.ports.retain(|listening| *listening != port);
+                if inner.children_by_secret.is_empty() {
+                    inner.port = None;
                     return;
                 }
             }
@@ -1682,7 +1658,7 @@ pub(crate) mod tests {
     #[test]
     fn another_run_serves_a_child_again() {
         let saved = child_of_an_earlier_run();
-        // One thread, so that a server that has to stop does so when we yield.
+        // One thread, so that the server stops when we yield.
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()
@@ -1693,21 +1669,16 @@ pub(crate) mod tests {
             let other = service.clone().start(Uuid::nil()).unwrap();
             assert!(!knows(other.get_address(), &saved).await);
 
-            let resumed = service.resume(saved.clone()).unwrap();
-            if cfg!(unix) {
-                assert_eq!(resumed.get_address().port(), saved.port);
-            }
+            let resumed = service.clone().resume(saved.clone()).unwrap();
             assert!(knows(resumed.get_address(), &saved).await);
             assert!(knows(other.get_address(), &other.save().unwrap()).await);
 
-            let port = resumed.get_address().port();
             drop(resumed);
             assert!(!knows(other.get_address(), &saved).await);
-            if cfg!(unix) {
-                tokio::task::yield_now().await;
-                std::net::TcpListener::bind((Ipv4Addr::LOCALHOST, port))
-                    .expect("nobody needs its port any more");
-            }
+            drop(other);
+            tokio::task::yield_now().await;
+            // Not by taking its port: a program that another test starts has that too for a moment.
+            assert_eq!(service.inner.lock().port, None, "nobody needs it");
         });
     }
 }

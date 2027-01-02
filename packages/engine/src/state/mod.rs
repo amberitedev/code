@@ -10,7 +10,7 @@ use crate::instances::worlds::{LocalServerLists, ServerLists, Worlds};
 use crate::modrinth_content::{Installed, ModrinthContent};
 use crate::util::fetch::FetchSemaphore;
 use ::instances::{
-    InstanceLocks, Instances,
+    InstanceLocks, Instances, SandboxMode,
     content::{ContentFiles, FileHashes},
     content_groups::ContentGroups,
     content_store,
@@ -131,6 +131,11 @@ pub trait InstanceHooks: Send + Sync {
         _account: Uuid,
     ) -> BoxFuture<'a, crate::Result<Option<String>>> {
         Box::pin(async { Ok(None) })
+    }
+
+    /// The sandbox of an instance that chooses none itself.
+    fn sandbox_mode(&self) -> BoxFuture<'_, crate::Result<SandboxMode>> {
+        Box::pin(async { Ok(SandboxMode::Always) })
     }
 
     /// `copy` was made as a duplicate of `source`, whose files it gets next. A copy that stopped
@@ -431,7 +436,17 @@ impl Engine {
                 api_semaphore.clone(),
                 sessions.clone(),
             ),
+            host,
+            hooks: Arc::clone(&hooks),
+            sandbox_env: sandbox_env.clone(),
         };
+        // No install runs yet, so these are of one that a crash cut off.
+        let left = directories.loader_installs_dir();
+        if let Err(error) = tokio::fs::remove_dir_all(&left).await
+            && error.kind() != std::io::ErrorKind::NotFound
+        {
+            tracing::warn!("Could not delete {}: {error}", left.display());
+        }
         let installs = Arc::new(Installs::default());
         let workflows = crate::workflows::Workflows::new(&pool).await?;
         let uploads = Uploads::new(folders.staging.clone());

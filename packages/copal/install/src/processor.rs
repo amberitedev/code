@@ -1,33 +1,78 @@
 //! The steps Forge and NeoForge install themselves with.
 
-use std::io::{BufRead, BufReader};
+use std::collections::{BTreeMap, HashSet};
+use std::future::Future;
+use std::io::{self, BufRead, BufReader};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
+use copal_files::Folder;
 use indexmap::IndexMap;
+use tempfile::TempDir;
 use zip::ZipArchive;
 
+use crate::download::{
+    BoxError, DownloadError, Downloads, Existing, Hash, Source, blocking,
+    download, write,
+};
 use crate::folders::Folders;
-use crate::library::{class_path_of, path_of};
+use crate::library::{canonical, class_path_of, path_of};
+use crate::meta::minecraft::DownloadType;
 use crate::meta::profile::{Processor, SidedDataEntry};
+use crate::meta::util::get_path_from_artifact;
 use crate::version::ResolvedVersion;
 use crate::{InstallError, Side};
 
+/// How the program runs Java for a step. A step is code from the internet, so it belongs in a
+/// sandbox.
+pub trait RunsSteps: Send + Sync + 'static {
+    /// Runs `step` and waits for its end.
+    fn run(
+        &self,
+        step: StepProgram,
+    ) -> impl Future<Output = Result<Ended, BoxError>> + Send;
+}
+
+/// What a step needs. It uses no internet.
+#[derive(Clone, Debug)]
+pub struct StepProgram {
+    /// What Java gets.
+    pub args: Vec<String>,
+    /// What it reads besides Java. Every instance shares these, so it must not write to them.
+    pub reads: Vec<PathBuf>,
+    /// Where it runs, and the only folder it writes to. What else the program puts in there is
+    /// deleted with it.
+    pub folder: PathBuf,
+}
+
+/// How a step ended.
+#[derive(Clone, Debug)]
+pub struct Ended {
+    pub success: bool,
+    /// What it wrote to its error output.
+    pub errors: String,
+}
+
 /// The steps that finish installing `version`, once its files are downloaded.
-pub struct Steps<'a> {
+pub struct Steps<'a, D, R> {
     pub folders: &'a Folders,
     pub version: &'a ResolvedVersion,
     pub game_version: &'a str,
     pub side: Side,
-    /// The folder the game or the server runs in.
-    pub instance: &'a Path,
-    pub java: &'a Path,
     pub java_arch: &'a str,
+    /// Holds a new folder for the steps while they run. What is left in it after a crash can go.
+    pub work: &'a Path,
+    /// What happens to a library that the steps made before, such as for another instance.
+    pub existing: Existing,
+    pub downloads: &'a D,
+    pub runner: Arc<R>,
 }
 
-impl Steps<'_> {
-    /// Runs them one after the other. `progress` gets how many are done and how many there are; a
-    /// version without steps never calls it. The step that runs when the future is dropped goes on:
-    /// stopped halfway, it could leave half a library that other instances start with.
+impl<D: Downloads, R: RunsSteps> Steps<'_, D, R> {
+    /// Runs them one after the other, without those whose files are there already, and then puts
+    /// the files they are there to make with the libraries. `progress` gets how many are done and
+    /// how many there are; a version without steps never calls it. The step that runs when the
+    /// future is dropped goes on to its end, and nothing it made is kept.
     pub async fn run(
         &self,
         progress: &(dyn Fn(usize, usize) + Send + Sync),
@@ -40,77 +85,303 @@ impl Steps<'_> {
         if steps.is_empty() {
             return Ok(());
         }
-        let data = self.with_places(data.clone());
+        let folder = Arc::new(self.new_folder().await?);
+        let mut files = self.files(folder.path())?;
+        let data = self.data(data, &files);
         progress(0, steps.len());
         for (index, step) in steps.iter().enumerate() {
             if runs_on(step, self.side) {
-                self.run_step(step, &data).await?;
+                self.run_step(step, &data, &mut files, &folder).await?;
             }
             progress(index + 1, steps.len());
         }
-        Ok(())
+        self.keep(files).await
     }
 
-    /// Adds the values the installer itself would know.
-    fn with_places(
-        &self,
-        mut data: IndexMap<String, SidedDataEntry>,
-    ) -> IndexMap<String, SidedDataEntry> {
-        let (side, jar) = match self.side {
-            Side::Client => {
-                ("client", self.folders.client_jar(&self.version.id))
-            }
-            Side::Server => {
-                ("server", self.folders.server_jar(self.game_version))
-            }
+    async fn new_folder(&self) -> Result<TempDir, DownloadError> {
+        let work = self.work.to_owned();
+        blocking(self.work, move || {
+            std::fs::create_dir_all(&work)?;
+            tempfile::tempdir_in(work)
+        })
+        .await
+    }
+
+    fn files(&self, folder: &Path) -> Result<Files, InstallError> {
+        let jar = match self.side {
+            Side::Client => self.folders.client_jar(&self.version.id),
+            Side::Server => self.folders.server_jar(self.game_version),
         };
-        for (key, value) in [
-            ("SIDE", side.into()),
-            ("MINECRAFT_JAR", jar.to_string_lossy()),
-            ("MINECRAFT_VERSION", self.game_version.into()),
-            ("ROOT", self.instance.to_string_lossy()),
-            ("LIBRARY_DIR", self.folders.libraries().to_string_lossy()),
-        ] {
-            let entry = SidedDataEntry {
-                client: value.to_string(),
-                server: value.to_string(),
-            };
-            data.insert(key.to_owned(), entry);
-        }
-        data
+        Ok(Files {
+            libraries: canonical(&self.folders.libraries())?.into(),
+            jar: canonical(&jar)?,
+            ready: self
+                .version
+                .libraries
+                .iter()
+                .filter(|library| library.downloadable && !library.is_native())
+                .map(|library| get_path_from_artifact(&library.name))
+                .collect::<Result<_, _>>()?,
+            folder: canonical(folder)?.into(),
+            made: BTreeMap::new(),
+        })
+    }
+
+    /// The values of this side, with those the installer itself would know. What a step unpacks
+    /// in the folders of the game and the libraries is not kept: all of it is downloaded too.
+    fn data(
+        &self,
+        data: &IndexMap<String, SidedDataEntry>,
+        files: &Files,
+    ) -> IndexMap<String, String> {
+        let text = |path: &Path| path.to_string_lossy().into_owned();
+        let side = match self.side {
+            Side::Client => "client",
+            Side::Server => "server",
+        };
+        data.iter()
+            .map(|(key, entry)| {
+                let value = match self.side {
+                    Side::Client => &entry.client,
+                    Side::Server => &entry.server,
+                };
+                (key.clone(), value.clone())
+            })
+            .chain(
+                [
+                    ("SIDE", side.to_owned()),
+                    ("MINECRAFT_JAR", files.jar.clone()),
+                    ("MINECRAFT_VERSION", self.game_version.to_owned()),
+                    ("ROOT", text(&files.folder)),
+                    ("LIBRARY_DIR", text(&files.folder.join("libraries"))),
+                ]
+                .map(|(key, value)| (key.to_owned(), value)),
+            )
+            .collect()
     }
 
     async fn run_step(
         &self,
         step: &Processor,
-        data: &IndexMap<String, SidedDataEntry>,
+        data: &IndexMap<String, String>,
+        files: &mut Files,
+        folder: &Arc<TempDir>,
     ) -> Result<(), InstallError> {
-        let libraries = self.folders.libraries();
+        match value_of(&step.args, "--task") {
+            Some("DOWNLOAD_MOJMAPS") => {
+                return self.mappings(step, data, files).await;
+            }
+            // Only Forge for 1.14.3 has it. The game looks for what it makes under another name,
+            // because `MCP_VERSION` has quotes, and starts without.
+            Some("DEOBF_REALMS") => return Ok(()),
+            _ => {}
+        }
+        if files.are_right(outputs(step, data)).await? {
+            return Ok(());
+        }
         let mut class_path = step.classpath.clone();
         class_path.push(step.jar.clone());
-        let jar = path_of(&libraries, &step.jar, false)?;
+        let jar = path_of(&files.libraries, &step.jar)?;
         let main = main_class(jar.into())
             .await?
             .ok_or_else(|| InstallError::NoMainClass(step.jar.clone()))?;
-        let ended = tokio::process::Command::new(self.java)
-            .arg("-cp")
-            .arg(class_path_of(&libraries, &class_path, self.java_arch)?)
-            .arg(main)
-            .args(arguments(&libraries, &step.args, data, self.side)?)
-            .output()
-            .await
-            .map_err(|source| InstallError::Java {
-                java: self.java.to_owned(),
-                source,
-            })?;
-        if !ended.status.success() {
+        let mut args = vec![
+            "-cp".to_owned(),
+            class_path_of(&files.libraries, &class_path, self.java_arch)?,
+            main,
+        ];
+        args.extend(arguments(&step.args, data, files)?);
+        let program = StepProgram {
+            args,
+            reads: vec![files.libraries.clone(), files.jar.clone().into()],
+            folder: files.folder.clone(),
+        };
+        let (runner, folder) = (Arc::clone(&self.runner), Arc::clone(folder));
+        let ended = tokio::spawn(async move {
+            let ended = runner.run(program).await;
+            drop(folder);
+            ended
+        })
+        .await?
+        .map_err(|source| InstallError::StepNotRun {
+            jar: step.jar.clone(),
+            source,
+        })?;
+        if !ended.success {
             return Err(InstallError::StepFailed {
                 jar: step.jar.clone(),
-                output: String::from_utf8_lossy(&ended.stderr).into_owned(),
+                output: ended.errors,
             });
         }
         Ok(())
     }
+
+    /// Does a step that only downloads Mojang's mappings, so that no step needs the internet. The
+    /// hash that the step names is of a copy that its tool cleaned up.
+    async fn mappings(
+        &self,
+        step: &Processor,
+        data: &IndexMap<String, String>,
+        files: &mut Files,
+    ) -> Result<(), InstallError> {
+        let library = value_of(&step.args, "--output")
+            .and_then(|output| library_in(output, data))
+            .ok_or_else(|| InstallError::StepFailed {
+                jar: step.jar.clone(),
+                output: "it does not say where the mappings go".to_owned(),
+            })?;
+        let mappings = self.version.file(match self.side {
+            Side::Client => DownloadType::ClientMappings,
+            Side::Server => DownloadType::ServerMappings,
+        })?;
+        let hash = vec![(library, mappings.sha1.to_string())];
+        if files.are_right(hash).await? {
+            return Ok(());
+        }
+        let source = Source {
+            url: mappings.url.to_string(),
+            hash: Hash::Sha1(mappings.sha1),
+            max_bytes: None,
+        };
+        let output = files.library(library)?;
+        let output = Path::new(&output);
+        download(self.downloads, &source, output, Existing::Keep, &|_| ())
+            .await?;
+        Ok(())
+    }
+
+    /// Copies what the steps made to the libraries. All of it is opened first, and a link that a
+    /// step left in place of a file is an error.
+    async fn keep(&self, files: Files) -> Result<(), InstallError> {
+        let Files { folder, made, .. } = files;
+        let opened = blocking(&folder.clone(), move || {
+            let folder = Folder::open(&folder)?;
+            made.into_iter()
+                .map(|(path, name)| Ok((path, folder.open_file(&name)?)))
+                .collect::<io::Result<Vec<_>>>()
+        })
+        .await?;
+        for (path, file) in opened {
+            let Some(file) = file else {
+                tracing::warn!("No install step made {path}");
+                continue;
+            };
+            let path = self.folders.libraries().join(path);
+            write(file, &path, self.existing).await?;
+        }
+        Ok(())
+    }
+}
+
+/// The files that steps work with.
+struct Files {
+    libraries: PathBuf,
+    jar: String,
+    /// The libraries that steps only read, by their path: those that were downloaded, and those
+    /// that are there from before.
+    ready: HashSet<String>,
+    /// The one folder that steps write to.
+    folder: PathBuf,
+    /// The name in `folder` of each library that steps make, by its path in the libraries.
+    made: BTreeMap<String, String>,
+}
+
+impl Files {
+    fn library(&mut self, name: &str) -> Result<String, InstallError> {
+        let path = get_path_from_artifact(name)?;
+        if self.ready.contains(&path) {
+            return path_of(&self.libraries, name);
+        }
+        let file = path.replace('/', "-");
+        let in_folder = self.folder.join(&file);
+        self.made.insert(path, file);
+        Ok(in_folder.to_string_lossy().into_owned())
+    }
+
+    /// `value`, or the path of the library that it names.
+    fn resolve(&mut self, value: &str) -> Result<String, InstallError> {
+        match library_named(value) {
+            Some(name) => self.library(name),
+            None => Ok(value.to_owned()),
+        }
+    }
+
+    /// Whether `outputs`, names of libraries with their SHA-1, are all in the libraries already.
+    /// Later steps then read them from there. None at all means that the step does not say.
+    async fn are_right(
+        &mut self,
+        outputs: Vec<(&str, String)>,
+    ) -> Result<bool, InstallError> {
+        if outputs.is_empty() {
+            return Ok(false);
+        }
+        let outputs: Vec<_> = outputs
+            .into_iter()
+            .map(|(name, sha1)| Ok((get_path_from_artifact(name)?, sha1)))
+            .collect::<Result<_, InstallError>>()?;
+        let libraries = self.libraries.clone();
+        let right = blocking(&self.libraries, move || {
+            let libraries = Folder::open(&libraries)?;
+            for (path, sha1) in &outputs {
+                if libraries.sha1(path)?.as_ref() != Some(sha1) {
+                    return Ok(None);
+                }
+            }
+            Ok(Some(outputs))
+        })
+        .await?;
+        let Some(outputs) = right else {
+            return Ok(false);
+        };
+        for (path, _) in outputs {
+            self.made.remove(&path);
+            self.ready.insert(path);
+        }
+        Ok(true)
+    }
+}
+
+/// The library that `value` names, such as
+/// `net.neoforged:neoform:1.21.10-20251010.172816:mappings@tsrg.lzma` in `[]`.
+fn library_named(value: &str) -> Option<&str> {
+    value.strip_prefix('[')?.strip_suffix(']')
+}
+
+/// What `text` stands for, when it is a `{KEY}` from `data` and nothing else.
+fn value_in<'a>(text: &'a str, data: &'a IndexMap<String, String>) -> &'a str {
+    text.strip_prefix('{')
+        .and_then(|text| text.strip_suffix('}'))
+        .and_then(|key| data.get(key))
+        .map_or(text, String::as_str)
+}
+
+fn library_in<'a>(
+    text: &'a str,
+    data: &'a IndexMap<String, String>,
+) -> Option<&'a str> {
+    library_named(value_in(text, data))
+}
+
+/// The libraries that `step` says it makes, with their SHA-1. Empty when it does not say.
+fn outputs<'a>(
+    step: &'a Processor,
+    data: &'a IndexMap<String, String>,
+) -> Vec<(&'a str, String)> {
+    step.outputs
+        .iter()
+        .flatten()
+        .map(|(file, sha1)| {
+            let sha1 = value_in(sha1, data).trim_matches('\'');
+            Some((library_in(file, data)?, sha1.to_owned()))
+        })
+        .collect::<Option<_>>()
+        .unwrap_or_default()
+}
+
+/// What follows `name` in `args`.
+fn value_of<'a>(args: &'a [String], name: &str) -> Option<&'a str> {
+    let at = args.iter().position(|arg| arg == name)?;
+    args.get(at + 1).map(String::as_str)
 }
 
 /// Whether `step` runs on `side`. A step that names no side runs on both.
@@ -124,68 +395,26 @@ fn runs_on(step: &Processor, side: Side) -> bool {
         .is_none_or(|sides| sides.iter().any(|side| side == name))
 }
 
+/// Each argument as the step gets it. One can hold a `{KEY}` from `data` with more around it, such as
+/// `{ROOT}/libraries/`.
 fn arguments(
-    libraries_path: &Path,
-    arguments: &[impl AsRef<str>],
-    data: &IndexMap<String, SidedDataEntry>,
-    side: Side,
+    arguments: &[String],
+    data: &IndexMap<String, String>,
+    files: &mut Files,
 ) -> Result<Vec<String>, InstallError> {
-    // We use iterator combinators to make sure that 1 input argument maps
-    // to exactly 1 output argument. Otherwise you might get issues that take
-    // days to debug *sigh*
-    //
-    // Arguments can be enclosed in square brackets [] if they are not taken
-    // literally, but are actually resolved to the path of a library we
-    // previously downloaded.
-    // For example, `[net.neoforged:neoform:1.21.10-20251010.172816:mappings@tsrg.lzma]`.
-    //
-    // Otherwise, arguments may contain `{KEY}` variable placeholders, which
-    // must be replaced with the corresponding value from `data`.
-    // Importantly, variables might not *just* be `{KEY}`, but may also be
-    // e.g. `{KEY}/some more values`. For example, `{ROOT}/libraries/`.
-    // Therefore, it is important that we don't just check if the variable is
-    // enclosed in `{}`s, but actually do a find-and-replace with all variables.
-    //
-    // Currently, we do it in a naive way where we iterate over every `data`
-    // entry and just `.replace()`, which is not efficient, but we shouldn't
-    // have a lot of entries in `data`, and this code is not run often anyway.
-
     arguments
         .iter()
-        .map(|arg| {
-            let arg = arg.as_ref();
-            if let Some(arg) = arg.strip_prefix('[')
-                && let Some(lib_key) = arg.strip_suffix(']')
-            {
-                // this should resolve to the path of a library
-                path_of(libraries_path, lib_key, true)
-            } else {
-                let mut arg = arg.to_string();
-
-                // replace variables like `{PATH}` to their real values
-                for (key, entry) in data {
-                    let value = match side {
-                        Side::Client => &entry.client,
-                        Side::Server => &entry.server,
-                    };
-                    let replacement = if let Some(arg) = value.strip_prefix('[')
-                        && let Some(lib_key) = arg.strip_suffix(']')
-                    {
-                        // if the value of `PATH` in `data` is also a library key,
-                        // it'll be enclosed in `[]`s, and we resolve it to a real lib path
-                        path_of(libraries_path, lib_key, true)?
-                    } else {
-                        // otherwise we just take the value in `data` literally
-                        value.clone()
-                    };
-
-                    arg = arg.replace(&format!("{{{key}}}"), &replacement);
+        .map(|argument| {
+            let mut argument = files.resolve(argument)?;
+            for (key, value) in data {
+                let key = format!("{{{key}}}");
+                if argument.contains(&key) {
+                    argument = argument.replace(&key, &files.resolve(value)?);
                 }
-
-                Ok(arg)
             }
+            Ok(argument)
         })
-        .collect::<Result<Vec<_>, InstallError>>()
+        .collect()
 }
 
 /// The class that runs the step in the jar at `path`, if its manifest names one.

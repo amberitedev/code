@@ -2,13 +2,15 @@
 
 use std::{
     io::{BufRead, BufReader, PipeReader, PipeWriter, Read},
-    net::{Ipv4Addr, TcpListener, TcpStream},
+    net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream},
     path::{Path, PathBuf},
     sync::{Mutex, MutexGuard, PoisonError},
 };
 
 #[cfg(target_os = "macos")]
 use std::net::UdpSocket;
+
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 use crate::{
     PathRule, SandboxChild, SandboxCommand, SandboxEnv, SandboxError,
@@ -767,23 +769,76 @@ async fn it_reaches_the_desktop_when_its_starter_is_gone() {
     saved.clean_up().unwrap();
 }
 
-#[cfg(target_os = "macos")]
-#[tokio::test]
-async fn a_local_program_can_be_reached_without_the_rest_of_this_computer() {
+/// Makes an answer several times longer than what a pipe holds.
+pub(super) const LONG: usize = 20_000;
+
+/// A program on this computer that answers with its name and what it was told until the end.
+pub(super) async fn local_program(name: &'static str) -> SocketAddr {
+    let listener = tokio::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
+        .await
+        .unwrap();
+    let address = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        while let Ok((mut stream, _)) = listener.accept().await {
+            tokio::spawn(async move {
+                stream.write_all(name.as_bytes()).await.unwrap();
+                let mut heard = String::new();
+                stream.read_to_string(&mut heard).await.unwrap();
+                let answer = format!(" heard {heard}").repeat(LONG);
+                stream.write_all(answer.as_bytes()).await.unwrap();
+            });
+        }
+    });
+    address
+}
+
+/// With the internet as a game has it, and without. Linux then has no network at all.
+#[cfg(unix)]
+#[cfg_attr(target_os = "linux", ignore = "needs `bwrap` and `xdg-dbus-proxy`")]
+#[tokio::test(flavor = "multi_thread")]
+async fn java_reaches_only_the_local_programs_it_is_given() {
     let fixture = Fixture::new();
-    let [given, other] =
-        [(); 2].map(|()| TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap());
-    let [given, other] = [&given, &other].map(|it| it.local_addr().unwrap());
-    let actions = [given, other].map(|it| action("connect", it.port()));
+    let java = PathBuf::from(std::env::var_os("JAVA_HOME").unwrap());
+    let folder = fixture.folder("Game");
+    let program = folder.join("Connect.java");
+    std::fs::write(&program, include_str!("windows/tests/Connect.java"))
+        .unwrap();
+    let programs =
+        [local_program("first").await, local_program("second").await];
+    let other = local_program("other").await;
     for internet in [true, false] {
-        let mut command = fixture.command("a", &actions);
+        let mut local_programs = crate::LocalPrograms::default();
+        let [first, second] =
+            programs.map(|program| local_programs.allow(program).to_string());
+        let again = format!("again/{first}");
+        let mut command = fixture.command("a", &[]);
+        command.is_jvm = true;
+        command.executable = java.join("bin").join("java");
+        command.args = [first, second, again, other.to_string()]
+            .map(Into::into)
+            .into();
+        command.args.insert(0, program.clone().into());
+        command.shared_read_only_paths.push(java.clone());
+        command.read_write_paths.push(folder.clone());
+        command.local_programs = local_programs;
+        command.extra_environment = [
+            ("SAY".into(), "hello".into()),
+            ("PROGRAM".into(), program.clone().into()),
+        ]
+        .into();
         command.rules.internet = internet;
-        // As a game has it.
         command.rules.desktop = internet;
-        command.local_programs.allow(given);
+        // As a game has it. No system but Windows really keeps them apart for Java.
+        command.rules.this_computer = internet;
         let mut sandbox = fixture.start(command).await;
-        assert_eq!(sandbox.next(), OK, "with the internet: {internet}");
-        assert_ne!(sandbox.next(), OK);
+        _ = sandbox.next();
+        std::io::Write::write_all(sandbox.stdin.as_mut().unwrap(), b"\n")
+            .unwrap();
+        for name in ["first", "second", "first"] {
+            let answer = format!("{name}{}", " heard hello".repeat(LONG));
+            assert!(sandbox.next() == answer, "all of what {name} says");
+        }
+        assert_eq!(sandbox.next().starts_with("other"), internet);
         sandbox.finish().await;
     }
 }

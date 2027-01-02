@@ -151,7 +151,7 @@ public class Connect {
 
     private static String askAgain(String address) {
         List<String> command = new ArrayList<>();
-        command.add(System.getProperty("java.home") + "/bin/java.exe");
+        command.add(System.getProperty("java.home") + "/bin/java");
         command.addAll(ManagementFactory.getRuntimeMXBean().getInputArguments());
         command.add(System.getenv("PROGRAM"));
         try {

@@ -599,17 +599,18 @@ async fn a_cut_write_leaves_the_old_data(name: &'static str) {
 
     add(300, 301).await;
     assert!(fs::metadata(&file).unwrap().len() > 512, "{name}");
-    let folder = fs::read_dir(file.parent().unwrap()).unwrap();
-    for left in folder.map(|entry| entry.unwrap().path()) {
-        let left = left.to_string_lossy().into_owned();
-        assert!(!left.ends_with(".copal-run"), "{name} left {left}");
-    }
     server.stop().await.unwrap();
     test.wait(&server, "stop", async |server| {
         !server.is_running().unwrap()
     })
     .await;
     assert_eq!(test.ended().await, End::Stopped);
+    // Only now, as it also saves by itself while it runs.
+    let folder = fs::read_dir(file.parent().unwrap()).unwrap();
+    for left in folder.map(|entry| entry.unwrap().path()) {
+        let left = left.to_string_lossy().into_owned();
+        assert!(!left.ends_with(".copal-run"), "{name} left {left}");
+    }
 }
 
 /// Every longer write of that process fails halfway.
