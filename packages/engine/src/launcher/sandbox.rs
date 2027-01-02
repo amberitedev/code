@@ -296,7 +296,6 @@ pub(super) fn prepare_command(
     jvm_args.extend([
         format!("-Dmodrinth.internal.ipc.host={}", rpc_address.ip()),
         format!("-Dmodrinth.internal.ipc.port={}", rpc_address.port()),
-        format!("-Dmodrinth.internal.ipc.token={}", input.rpc_token),
     ]);
 
     // Theseus needs reflective access to the game's main class across modules.
@@ -358,6 +357,9 @@ pub(super) fn prepare_command(
         .paths
         .extend(path_rules(input.directories, input.instance_id));
     command.jvm_args = jvm_args.into_iter().map(Into::into).collect();
+    command.secret_jvm_args = vec![
+        format!("-Dmodrinth.internal.ipc.token={}", input.rpc_token).into(),
+    ];
     command.main_class = THESEUS_MINECRAFT_LAUNCHER_MAIN_CLASS.into();
     command.main_class_args = launcher_args;
     command.extra_environment = env_args
@@ -393,6 +395,8 @@ fn path_rules(directories: &DirectoryInfo, instance_id: &str) -> [PathRule; 7] {
 pub(crate) mod tests {
     use super::*;
     use crate::util::rpc::RpcServer;
+
+    pub(crate) const REAL_TOKEN: &str = "TheRealToken";
 
     /// What a launch of the instance runs, with `main_class` in its folder as Minecraft.
     pub(crate) fn command_for(
@@ -438,7 +442,7 @@ pub(crate) mod tests {
         )
         .unwrap();
         let session =
-            prepare_session(Uuid::nil(), "token".to_owned(), sandboxed)
+            prepare_session(Uuid::nil(), REAL_TOKEN.to_owned(), sandboxed)
                 .unwrap();
         let game_args =
             vec!["--accessToken".to_owned(), session.access_token.clone()];

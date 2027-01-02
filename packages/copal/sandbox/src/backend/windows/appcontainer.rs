@@ -82,6 +82,7 @@ use crate::{
         SandboxHandle, SandboxHandleOp,
         pathset::{PathSet, ReadWritePathSet},
     },
+    command_line::{self, SecretsFile},
     default_rules::get_known_folder,
     helper::MakeHelper,
     minecraft::{JAVA_AGENT_JVM_ARGUMENT, create_sandbox_agent},
@@ -619,6 +620,7 @@ fn spawn(
 
     let mut relay = None;
     let mut localhost = None;
+    let mut secrets = None;
     ensure!(
         command.is_jvm || command.local_programs.programs.is_empty(),
         "only our Java agent can bring a sandbox to a local program"
@@ -628,6 +630,9 @@ fn spawn(
         if !command.local_programs.programs.is_empty() {
             let (task, saved, options) =
                 super::relay::start(&run_text, &command.local_programs)?;
+            command
+                .secret_options
+                .push(saved.token_option("relay").into());
             relay = Some((task, saved));
             relay_options = options;
         }
@@ -645,9 +650,10 @@ fn spawn(
                 )
             });
             match started {
-                Ok((helper, options)) => {
+                Ok((helper, pipe, token)) => {
                     localhost = Some(helper);
-                    relay_options.extend(options);
+                    relay_options.push(pipe);
+                    command.secret_options.push(token.into());
                 }
                 // It only misses these connections.
                 Err(err) => tracing::error!(
@@ -682,6 +688,12 @@ fn spawn(
                 .chain(relay_options)
                 .map(Into::into),
         );
+        // Everything in this folder is open to this sandbox, and to no other one
+        secrets = command
+            .hide_secrets(&private_dir.join(command_line::FILE), |file| {
+                Ok(std::fs::File::create_new(file)?)
+            })
+            .context("writing what Java starts with")?;
     }
 
     if let Some(grant) = to_elevate.apply.first() {
@@ -751,10 +763,12 @@ fn spawn(
 
     let (relay, saved_relay) = relay.unzip();
     let name = command.app_container_name.as_os_str().to_string_lossy();
+    let leftovers: Vec<_> =
+        secrets.map(SecretsFile::keep).into_iter().collect();
     let saved = SavedSandbox {
         path_set,
         path_rules,
-        leftovers: Vec::new(),
+        leftovers: leftovers.clone(),
         api: None,
         windows: SavedAppContainer {
             process,
@@ -783,7 +797,7 @@ fn spawn(
         stdout: pipes.stdout,
         stderr: pipes.stderr,
         on_finish: command.on_finish,
-        leftovers: Vec::new(),
+        leftovers,
         saved: (!command.die_with_parent).then_some(saved),
         handle: SandboxHandle::AppContainer(handle),
         imp: SandboxChild::AppContainer(AppContainerChild {

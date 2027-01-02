@@ -36,7 +36,7 @@ use uuid::Uuid;
 
 use super::unix::cvt;
 use crate::{
-    SandboxCommand,
+    SandboxCommand, command_line,
     local_programs::LocalProgram,
     minecraft::{JAVA_AGENT_JVM_ARGUMENT, create_sandbox_agent},
 };
@@ -49,12 +49,6 @@ const OPENS_WITHIN: Duration = Duration::from_secs(5);
 /// The pipe that the agent asks for a connection with, by the name that the connection gets.
 const ASK: &str = "ask";
 const LONGEST_NAME: u64 = uuid::fmt::Hyphenated::LENGTH as u64 + 1;
-
-/// The start of every option that is only for our agents.
-const OURS: &[u8] = b"-Dmodrinth.";
-/// What `CommandLine.java` reads, and its name.
-const COMMAND_LINE: &str = "command-line";
-const COMMAND_LINE_CLASS: &str = "com.modrinth.sandboxagent.CommandLine";
 
 /// What a sandbox knows of its relay from the start, so that another run can be it.
 #[derive(Clone, Deserialize, Serialize)]
@@ -81,6 +75,10 @@ pub(super) fn start(
 ) -> Result<Option<Started>> {
     let programs = std::mem::take(&mut command.local_programs).programs;
     if programs.is_empty() {
+        ensure!(
+            command.secret_options.is_empty(),
+            "only with a local program does our Java agent read secrets"
+        );
         return Ok(None);
     }
     ensure!(
@@ -98,9 +96,13 @@ pub(super) fn start(
     let agent = create_sandbox_agent(folder.path())
         .context("writing the Java agent")?;
 
-    if cfg!(target_os = "macos") {
-        hide_secrets(command, folder.path())
-            .context("writing what Java starts with")?;
+    // The whole folder goes when the sandbox ends
+    let file = folder.path().join(command_line::FILE);
+    if let Some(secrets) = command
+        .hide_secrets(&file, super::create_private)
+        .context("writing what Java starts with")?
+    {
+        secrets.keep();
     }
 
     let addresses = programs
@@ -138,32 +140,6 @@ pub(super) fn start(
         saved,
         task,
     }))
-}
-
-/// Every program on macOS can read the command line of each other one, and no rule of a sandbox changes
-/// that. So our own options, the main class and what that gets go into the folder instead: the secrets
-/// of a game are among them.
-#[expect(
-    clippy::disallowed_methods,
-    reason = "nobody reads it if this program ends before it starts the sandbox"
-)]
-fn hide_secrets(command: &mut SandboxCommand, folder: &Path) -> io::Result<()> {
-    let main = command
-        .args
-        .split_off(command.args.len() - command.java_main_args);
-    let (ours, options): (Vec<_>, Vec<_>) = std::mem::take(&mut command.args)
-        .into_iter()
-        .partition(|option| option.as_os_str().as_bytes().starts_with(OURS));
-    command.args = options;
-    if !main.is_empty() {
-        command.args.push(COMMAND_LINE_CLASS.into());
-    }
-    let ours = ours
-        .iter()
-        .map(|option| &option.as_os_str().as_bytes()[2..]);
-    let main = main.iter().map(|arg| arg.as_os_str().as_bytes());
-    let all: Vec<_> = ours.chain([&b""[..]]).chain(main).collect();
-    fs::write(folder.join(COMMAND_LINE), all.join(&0))
 }
 
 /// Brings a sandbox that an earlier run started to one program, which had the port `known` in that run.

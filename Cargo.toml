@@ -4,6 +4,7 @@ members = [
   "apps/core",
   "apps/desktop",
   "apps/server-meta",
+  "packages/config-merge",
   "packages/connect",
   "packages/copal/*",
   "packages/engine",

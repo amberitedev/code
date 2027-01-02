@@ -6,10 +6,10 @@
 
 use std::collections::BTreeSet;
 use std::fs;
-use std::io::ErrorKind;
+use std::io::{ErrorKind, Write as _};
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+use std::sync::{Mutex, mpsc};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -27,6 +27,11 @@ const PLAYED: &str = "local:played";
 const MADE: &str = "local:made";
 /// How many cases run at once.
 const AT_ONCE: usize = 4;
+/// How long each wait for a run may take. Up to 24 engines share the disk here, so a slow one is
+/// no hang.
+const LIMIT: Duration = Duration::from_secs(180);
+/// A child is named each time it took this much longer, also one that hangs outside such a wait.
+const SLOW: Duration = Duration::from_secs(15);
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 enum Job {
@@ -244,16 +249,35 @@ fn each_change(stop: impl Fn(usize) -> bool + Sync) -> usize {
 
 /// What the child saw, or nothing when it was stopped.
 fn run(child: &Child) -> Option<Seen> {
-    let output = Command::new(std::env::current_exe().unwrap())
+    let mut program = Command::new(std::env::current_exe().unwrap());
+    program
         .args([
             "rpc::tests::workflows::stopped::stopped_workflow",
             "--exact",
             "--nocapture",
             "--test-threads=1",
         ])
-        .env(CHILD, serde_json::to_string(child).unwrap())
-        .output()
-        .unwrap();
+        .env(CHILD, serde_json::to_string(child).unwrap());
+    let output = std::thread::scope(|scope| {
+        let (running, ended) = mpsc::channel::<()>();
+        scope.spawn(move || {
+            let Child { act, job, at, .. } = child;
+            let mut waited = Duration::ZERO;
+            while ended.recv_timeout(SLOW)
+                == Err(mpsc::RecvTimeoutError::Timeout)
+            {
+                waited += SLOW;
+                // Past the test's own output, which only shows once the test failed.
+                let _ = writeln!(
+                    std::io::stderr(),
+                    "{job:?} {act:?} {at} still runs after {waited:?}"
+                );
+            }
+        });
+        let output = program.output();
+        drop(running);
+        output.unwrap()
+    });
     if output.status.code() == Some(copal_files::crash_test::DIED) {
         return None;
     }
@@ -323,7 +347,7 @@ async fn act(child: &Child) -> Seen {
                 .await
                 .unwrap();
         }
-        watch_until(&client, BTreeMap::is_empty).await;
+        watch_within(LIMIT, &client, BTreeMap::is_empty).await;
     }
     copal_files::crash_test::die_at(usize::MAX);
     Seen {
@@ -337,7 +361,7 @@ async fn act(child: &Child) -> Seen {
 async fn settle(
     client: &RpcClient<crate::EngineRpcs>,
 ) -> BTreeMap<String, String> {
-    let rows = watch_until(client, |rows| {
+    let rows = watch_within(LIMIT, client, |rows| {
         rows.keys().all(|id| failed_with(rows, id).is_some())
     })
     .await;
