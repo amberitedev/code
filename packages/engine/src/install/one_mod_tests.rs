@@ -221,3 +221,23 @@ async fn a_servers_mod_whose_file_is_gone_stays_its_own_when_turned_off() {
     assert_eq!(file.relative_path, path);
     assert!(!sides.enabled);
 }
+
+#[tokio::test]
+async fn a_switched_mod_comes_back_as_it_was_on_disk() {
+    let dir = tempfile::tempdir().unwrap();
+    let (engine, mods) = with_mod(dir.path()).await;
+    fs::write(mods.join("mine.jar"), "mine").unwrap();
+    scan(&engine).await;
+    fs::write(mods.join("a-1.jar"), "edited").unwrap();
+
+    let content = &engine.content_files;
+    for (name, text) in [("mine.jar", "mine"), ("a-1.jar", "edited")] {
+        let path = format!("mods/{name}");
+        let switch = |on| content.toggle_disable_project(ID, &path, Some(on));
+        switch(false).await.unwrap();
+        assert!(is_kept(&engine, text).await, "{name}");
+        fs::remove_file(mods.join(format!("{name}.disabled"))).unwrap();
+        switch(true).await.unwrap();
+        assert_eq!(fs::read_to_string(mods.join(name)).unwrap(), text);
+    }
+}

@@ -118,13 +118,18 @@ impl ContentFiles {
         )
         .await?
         .ok_or(ContentProblem::NotFound)?;
+        let found = self.adopt(instance_id, &path).await?;
+        let is_edited = found
+            .as_ref()
+            .is_some_and(|found| found.adopted.as_ref() != Some(&row.sha1));
         let copy = match self.content_store.file_content(&row).await? {
-            FileContent::Stored { stored_file, .. } => Some(LibraryCopy {
-                stored: stored_file,
-                adopted: None,
-            }),
-            FileContent::Damaged(_) => None,
-            FileContent::Unmanaged => self.adopt(instance_id, &path).await?,
+            FileContent::Stored { stored_file, .. } if !is_edited => {
+                Some(LibraryCopy {
+                    stored: stored_file,
+                    adopted: None,
+                })
+            }
+            _ => found,
         };
         let asked = BTreeSet::from([path.clone()]);
         let at = path.clone();
@@ -138,7 +143,7 @@ impl ContentFiles {
         Ok(path)
     }
 
-    /// Puts the file someone added at `path` in the library, on or off. `None` when there is none.
+    /// Puts the file that is at `path` in the library, on or off. `None` when there is none.
     async fn adopt(
         &self,
         instance_id: &str,
@@ -379,7 +384,7 @@ fn plan_install(
 /// The library's copy of a mod or pack that is switched.
 struct LibraryCopy {
     stored: StoredFileHandle,
-    /// The SHA-1 of a file the library did not know yet.
+    /// The SHA-1 of a file that its row does not name in the library yet.
     adopted: Option<String>,
 }
 
