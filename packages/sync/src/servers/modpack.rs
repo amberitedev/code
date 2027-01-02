@@ -17,18 +17,16 @@ use uuid::Uuid;
 pub async fn capture_modpack_server_override(
     state: &SyncedOptions,
     instance_id: &str,
-    source_path: Option<&str>,
+    list: Option<Vec<u8>>,
 ) -> engine::Result<()> {
     let _guard = state.lock().await;
     let metadata = crate::state::get_instance(state, instance_id)
         .await?
         .ok_or(ErrorKind::InputError("unknown instance".to_string()))?;
-    let servers = if let Some(source_path) = source_path {
-        let path = instance_dir(&metadata, state).join(source_path);
-        read_servers(&path).await?
-    } else {
-        Vec::new()
-    };
+    let servers = list
+        .map(servers_from_bytes)
+        .transpose()?
+        .unwrap_or_default();
     replace_modpack_servers(&metadata, servers, state).await?;
     // Installation owns these files until the new projection has been written.
     if participating(&metadata, state).await?

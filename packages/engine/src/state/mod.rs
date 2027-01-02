@@ -119,7 +119,7 @@ pub trait InstanceHooks: Send + Sync {
         &'a self,
         _engine: &'a Engine,
         _instance_id: &'a str,
-        _overrides: PackOverrides<'a>,
+        _overrides: PackOverrides,
     ) -> BoxFuture<'a, crate::Result<()>> {
         Box::pin(async { Ok(()) })
     }
@@ -195,10 +195,19 @@ struct NoHooks;
 
 impl InstanceHooks for NoHooks {}
 
-/// What a pack update wrote over the instance.
-pub struct PackOverrides<'a> {
-    pub servers: PackServers<'a>,
-    pub game_options: Option<GameOptionsPackSource>,
+/// What a pack brings for settings sync, as the pack has it. The instance can have files of its own
+/// in those places.
+pub struct PackOverrides {
+    pub servers: PackServers,
+    pub game_options: Option<PackGameOptions>,
+}
+
+pub struct PackGameOptions {
+    pub source: GameOptionsPackSource,
+    /// The `options.txt` at `source`. Default Options can have only the key bindings.
+    pub document: Option<Vec<u8>>,
+    /// The `keybindings.txt` of Default Options.
+    pub keybindings: Option<Vec<u8>>,
 }
 
 /// Where a modpack keeps the `options.txt` it ships.
@@ -215,6 +224,8 @@ pub enum GameOptionsPackSource {
 impl GameOptionsPackSource {
     pub const YOSBR_OPTIONS_PATH: &str = "config/yosbr/options.txt";
     pub const DEFAULT_OPTIONS_PATH: &str = "config/defaultoptions/options.txt";
+    pub const DEFAULT_KEYBINDINGS_PATH: &str =
+        "config/defaultoptions/keybindings.txt";
 
     pub fn as_str(self) -> &'static str {
         match self {
@@ -239,13 +250,13 @@ impl GameOptionsPackSource {
     }
 }
 
-pub enum PackServers<'a> {
+pub enum PackServers {
     /// The update left the server list alone.
     Untouched,
     /// The instance ignores the pack's servers.
     Ignored,
-    /// The pack's server list file, if it has one.
-    Pack(Option<&'a str>),
+    /// The pack's `servers.dat`, if it has one.
+    Pack(Option<Vec<u8>>),
 }
 
 pub struct Engine {
@@ -651,7 +662,7 @@ impl Engine {
     pub(crate) async fn after_pack_update(
         &self,
         instance_id: &str,
-        overrides: PackOverrides<'_>,
+        overrides: PackOverrides,
     ) -> crate::Result<()> {
         self.hooks
             .after_pack_update(self, instance_id, overrides)

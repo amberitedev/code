@@ -10,14 +10,15 @@ use crate::state::SyncedInstance;
 use crate::state::SyncedOptions;
 use anyhow::bail;
 use encoding_rs::{UTF_8, UTF_16BE, UTF_16LE};
-use engine::GameOptionsPackSource;
+use engine::{GameOptionsPackSource, PackGameOptions};
 use instances::{InstanceLink, InstanceMetadata, SyncedOption, io};
 use std::io::ErrorKind;
 use std::path::Path;
 
 const YOSBR_OPTIONS_PATH: &str = GameOptionsPackSource::YOSBR_OPTIONS_PATH;
 const DEFAULT_OPTIONS_PATH: &str = GameOptionsPackSource::DEFAULT_OPTIONS_PATH;
-const DEFAULT_KEYBINDINGS_PATH: &str = "config/defaultoptions/keybindings.txt";
+const DEFAULT_KEYBINDINGS_PATH: &str =
+    GameOptionsPackSource::DEFAULT_KEYBINDINGS_PATH;
 
 fn detected_encoding_name(bytes: &[u8]) -> String {
     if bytes.starts_with(&[0xFF, 0xFE]) {
@@ -137,12 +138,27 @@ async fn read_pack_options_template(
         "Default Options keybindings.txt",
     )
     .await?;
-    let Some((keybindings, _, _)) = keybindings else {
+    let keybindings = keybindings.map(|(bytes, _, _)| bytes);
+    let is_default = relative_path == DEFAULT_OPTIONS_PATH;
+    with_default_keybindings(metadata, state, captured, keybindings, is_default)
+        .await
+}
+
+/// `captured` with the `keybindings` of Default Options that it does not set. `is_default` when it is
+/// the `options.txt` of Default Options, which can be missing.
+async fn with_default_keybindings(
+    metadata: &InstanceMetadata,
+    state: &SyncedOptions,
+    captured: Option<(Vec<u8>, String, String)>,
+    keybindings: Option<Vec<u8>>,
+    is_default: bool,
+) -> engine::Result<Option<(Vec<u8>, String, String)>> {
+    let Some(keybindings) = keybindings else {
         return Ok(captured);
     };
     let mut document = if let Some((bytes, _, _)) = &captured {
         GameOptionsDocument::parse(bytes)?
-    } else if relative_path == DEFAULT_OPTIONS_PATH {
+    } else if is_default {
         let Some(document) =
             GameOptionsDocument::for_instance(metadata, state).await?
         else {
@@ -258,13 +274,14 @@ pub(crate) async fn prepare_instance_update_with_state(
     Ok(())
 }
 
-/// Keeps the new modpack's `options.txt` as its default, then reapplies the user's
-/// shared settings.
+/// Keeps `options`, those of the new modpack, as its default, then reapplies the user's shared
+/// settings. The instance gets them as its own only when it has none.
 pub async fn capture_pack_base(
     state: &SyncedOptions,
     instance_id: &str,
-    source: Option<GameOptionsPackSource>,
+    options: Option<PackGameOptions>,
 ) -> engine::Result<()> {
+    let source = options.as_ref().map(|options| options.source);
     let _guard = state.lock().await;
     let metadata = crate::state::get_instance(state, instance_id)
         .await?
@@ -306,16 +323,29 @@ pub async fn capture_pack_base(
         }
     }
 
-    let template_path = source.and_then(GameOptionsPackSource::template_path);
-    let captured = if let Some(template_path) = template_path {
-        let template = read_pack_options_template(
+    let captured = if let Some(options) = options {
+        let name = options.source.template_path().unwrap_or("options.txt");
+        let sizes = options.document.iter().chain(&options.keybindings);
+        if sizes.map(Vec::len).any(|size| size > MAX_OPTIONS_BYTES) {
+            bail!(engine::ErrorKind::InputError(format!(
+                "the modpack {name} is too large to capture for syncing"
+            )));
+        }
+        let document = options.document.map(|bytes| {
+            let sha1 = sha1_bytes(&bytes);
+            let encoding = detected_encoding_name(&bytes);
+            (bytes, sha1, encoding)
+        });
+        let template = with_default_keybindings(
             &metadata,
             state,
-            template_path,
+            document,
+            options.keybindings,
+            name == DEFAULT_OPTIONS_PATH,
         )
         .await?
         .ok_or(engine::ErrorKind::InputError(format!(
-            "the modpack {template_path} defaults could not be materialized"
+            "the modpack {name} defaults could not be materialized"
         )))?;
         if !options_target_exists(&path).await? {
             io::write(&path, template.0.clone()).await?;

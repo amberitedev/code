@@ -58,8 +58,8 @@ pub use self_hosted::accounts::AccountEndpoints;
 pub use state::INSTANCES_FOLDER_NAME;
 pub use state::{
     BackendSession, BackendSessionKind, Engine, EngineConfig,
-    GameOptionsPackSource, Host, InstanceHooks, ModrinthSession, PackOverrides,
-    PackServers, ProcessManager, Sessions,
+    GameOptionsPackSource, Host, InstanceHooks, ModrinthSession,
+    PackGameOptions, PackOverrides, PackServers, ProcessManager, Sessions,
 };
 pub use util::fetch::{
     DownloadReason, FetchSemaphore, INSECURE_REQWEST_CLIENT, fetch_advanced,

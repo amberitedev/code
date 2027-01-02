@@ -93,7 +93,7 @@ impl InstanceHooks for DesktopHooks {
         &'a self,
         _: &'a Engine,
         instance_id: &'a str,
-        overrides: PackOverrides<'a>,
+        overrides: PackOverrides,
     ) -> BoxFuture<'a, engine::Result<()>> {
         Box::pin(async move {
             let synced = self.synced();
@@ -105,11 +105,11 @@ impl InstanceHooks for DesktopHooks {
                 PackServers::Ignored => {
                     sync::discard_modpack_servers(instance_id, &synced).await?;
                 }
-                PackServers::Pack(path) => {
+                PackServers::Pack(list) => {
                     sync::capture_modpack_server_override(
                         &synced,
                         instance_id,
-                        path,
+                        list,
                     )
                     .await?;
                 }

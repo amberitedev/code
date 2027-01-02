@@ -12,8 +12,7 @@ use crate::api::pack::install_from::CreatePackLocation;
 use crate::install::new_worlds::NewWorlds;
 use crate::install::runner::{
     apply_post_install_edit, install_pack, instance_icon_is_replaceable,
-    lock_instance, pack_backup_scope, remove_existing_pack_content,
-    restore_disabled_projects,
+    lock_instance, pack_backup_scope,
 };
 use crate::install::{
     InstallPhaseDetails as Details, InstallPhaseId as Phase,
@@ -110,7 +109,7 @@ async fn take_backup(
         .await
 }
 
-/// Removes the pack the instance follows and installs the new one.
+/// Installs the new pack over the one the instance follows.
 async fn install(
     engine: &Arc<Engine>,
     owner: &str,
@@ -131,8 +130,6 @@ async fn install(
             engine.before_pack_update(id).await?;
             let preserve_icon =
                 !instance_icon_is_replaceable(id, engine).await?;
-            let disabled =
-                remove_existing_pack_content(&progress, engine, id).await?;
             let worlds = NewWorlds::of(engine, id).await?;
             install_pack(
                 &progress,
@@ -146,7 +143,6 @@ async fn install(
                 &worlds,
             )
             .await?;
-            restore_disabled_projects(id, disabled, engine).await?;
             apply_post_install_edit(id, edit, engine).await?;
             worlds.move_in(engine).await
         })

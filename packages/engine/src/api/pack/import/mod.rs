@@ -6,6 +6,7 @@ use std::{
 
 use crate::ErrorKind;
 use ::instances::{
+    apply::{placed_files, set_placed_files},
     content::{ContentOrigin, InstallContent},
     content_store::FileContent,
     io::{self, IOError, IoSemaphore},
@@ -627,6 +628,16 @@ async fn copy_dotminecraft_with_reporter_inner(
     let instances = state.directories.instances_dir();
     tokio::task::spawn_blocking(move || io::sync_files(&instances, &copied))
         .await??;
+    if let Some(source) = &source_instance {
+        // Or an update of its pack would take the old version's files for someone's own.
+        let placed = placed_files(&state.pool, &source.id).await?;
+        state
+            .pool
+            .with_transaction(async |tx| {
+                set_placed_files(&mut *tx, instance_id, &placed).await
+            })
+            .await?;
+    }
     reporter
         .update(
             InstallPhaseId::PreparingInstance,

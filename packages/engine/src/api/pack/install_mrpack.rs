@@ -1,44 +1,28 @@
 use crate::Engine;
 use crate::api::instance::CONFIG_FILE_EXTENSIONS;
-use crate::api::server_list::MODPACK_SERVER_PATHS;
-use crate::feeds::loading_try_for_each_concurrent;
-use crate::install::new_worlds::{Goes, NewWorlds, saved_world};
+use crate::install::new_worlds::NewWorlds;
 use crate::install::{
-    InstallPhaseDetails, InstallPhaseId, InstallProgress,
-    InstallProgressReporter, InstallProgressSecondary,
+    InstallPhaseDetails, InstallPhaseId, InstallProgressReporter,
 };
-use crate::modrinth::ModrinthFile;
 use crate::pack::install_from::{
-    EnvType, PackFile, PackFileHash, set_instance_information,
+    EnvType, PackFileHash, set_instance_information,
 };
 use crate::saved::Freshness;
-use crate::state::GameOptionsPackSource;
-use crate::util::fetch::{
-    DownloadMeta, DownloadReason, FetchProgressFn, fetch_content_file,
-};
 use ::instances::{
-    ContentSourceKind, EditInstance, InstanceInstallStage, ProjectType,
+    ProjectType,
     adapters::sqlite::modpack_rows::{ModpackFiles, save_modpack_files},
-    content::{ContentOrigin, FileStamp, InstallContent},
     io,
 };
-use anyhow::{Context, anyhow, bail};
-use futures::StreamExt;
+use anyhow::{anyhow, bail};
 use rsfx::sql_sqlite::SqliteClient;
 use shared::safe_path::SafeRelativeUtf8UnixPathBuf;
 use std::collections::{HashMap, HashSet};
 use std::future::Future;
 use std::pin::Pin;
-use std::sync::{
-    Arc,
-    atomic::{AtomicU64, Ordering},
-};
 
 use super::install_from::{CreatePack, CreatePackFile, PackFormat};
 use std::io::{BufReader, Cursor, ErrorKind, Read, Seek, Write};
 use std::path::Path;
-
-use tokio::sync::Mutex;
 
 rsfx::import!({ SideSupport } from "@amberite/contracts/modrinth");
 
@@ -46,7 +30,6 @@ type ExtractProgressFn<'a> = dyn FnMut(u64) -> Pin<Box<dyn Future<Output = crate
     + Send
     + 'a;
 type HashProgressFn<'a> = dyn FnMut(u64) -> crate::Result<()> + Send + 'a;
-const MODPACK_CONTENT_DOWNLOAD_CONCURRENCY: usize = 4;
 const MRPACK_WARNING_IGNORED_EXTENSIONS: &[&str] = &["rpo"];
 
 fn is_ignored_mrpack_warning_file(path: &str) -> bool {
@@ -59,65 +42,6 @@ fn is_ignored_mrpack_warning_file(path: &str) -> bool {
                 .chain(MRPACK_WARNING_IGNORED_EXTENSIONS)
                 .any(|candidate| extension.eq_ignore_ascii_case(candidate))
         })
-}
-
-#[derive(Clone)]
-struct ModpackContentInstallContext {
-    instance_id: String,
-    instance_path: String,
-    download_meta: DownloadMeta,
-    pack_version_id: Option<String>,
-    reporter: InstallProgressReporter,
-    modpack_details: InstallPhaseDetails,
-    content_progress: Arc<AtomicU64>,
-    content_bytes_progress: Arc<AtomicU64>,
-    active_download_bytes: Arc<Mutex<HashMap<String, u64>>>,
-    file_infos_by_hash: Arc<HashMap<String, ModrinthFile>>,
-    num_files: usize,
-    content_total_bytes: u64,
-}
-
-impl ModpackContentInstallContext {
-    async fn mark_downloaded(&self, file_size: u64) -> crate::Result<()> {
-        let current = self.content_progress.fetch_add(1, Ordering::Relaxed) + 1;
-        let current_bytes = self
-            .content_bytes_progress
-            .fetch_add(file_size, Ordering::Relaxed)
-            + file_size;
-
-        self.reporter
-            .update(
-                InstallPhaseId::DownloadingContent,
-                Some(InstallProgress {
-                    current,
-                    total: self.num_files as u64,
-                    secondary: (self.content_total_bytes > 0).then_some(
-                        InstallProgressSecondary {
-                            current: current_bytes
-                                .min(self.content_total_bytes),
-                            total: self.content_total_bytes,
-                        },
-                    ),
-                }),
-                self.modpack_details.clone(),
-            )
-            .await
-    }
-
-    async fn remove_active_download(&self, path: &str) {
-        let mut active_download_bytes = self.active_download_bytes.lock().await;
-        active_download_bytes.remove(path);
-    }
-
-    async fn update_active_download(
-        &self,
-        path: String,
-        downloaded: u64,
-    ) -> u64 {
-        let mut active_download_bytes = self.active_download_bytes.lock().await;
-        active_download_bytes.insert(path, downloaded);
-        active_download_bytes.values().sum::<u64>()
-    }
 }
 
 trait ZipReadSeek: Read + Seek + Send {}
@@ -444,16 +368,6 @@ fn external_override_relative_path(path: &str) -> Option<&str> {
     .then_some(relative_path)
 }
 
-fn is_supported_override_path(path: &str) -> bool {
-    SafeRelativeUtf8UnixPathBuf::try_from(path.to_string()).is_ok()
-        && path
-            .strip_prefix("overrides/")
-            .or_else(|| path.strip_prefix("client-overrides/"))
-            .is_some_and(|relative_path| {
-                ::instances::paths::validate_relative(relative_path).is_ok()
-            })
-}
-
 fn extract_zip_entry(
     mut reader: impl Read,
     path: &Path,
@@ -495,46 +409,21 @@ fn extract_zip_entry(
     ))
 }
 
-/// Gathers the pack's new worlds in `worlds`, for the caller to move in.
-pub(crate) fn install_zipped_mrpack_files_with_reporter<'a>(
-    state: &'a Engine,
-    create_pack: CreatePack,
-    ignore_lock: bool,
-    reason: DownloadReason,
-    reporter: InstallProgressReporter,
-    ignore_modpack_servers: bool,
-    preserve_icon: bool,
-    worlds: &'a NewWorlds,
-) -> impl Future<Output = crate::Result<String>> + Send + 'a {
-    Box::pin(install_zipped_mrpack_files_with_reporter_inner(
-        state,
-        create_pack,
-        ignore_lock,
-        reason,
-        reporter,
-        ignore_modpack_servers,
-        preserve_icon,
-        worlds,
-    ))
-}
-
-async fn install_zipped_mrpack_files_with_reporter_inner(
+/// Installs a pack on a server. Gathers its new worlds in `worlds`, for the caller to move in.
+pub(crate) async fn install_on_server(
     state: &Engine,
     create_pack: CreatePack,
-    ignore_lock: bool,
-    reason: DownloadReason,
     reporter: InstallProgressReporter,
-    ignore_modpack_servers: bool,
     preserve_icon: bool,
     worlds: &NewWorlds,
-) -> crate::Result<String> {
+) -> crate::Result<()> {
     let file = create_pack.file;
     let description = create_pack.description.clone();
     let icon = create_pack.description.icon;
     let project_id = create_pack.description.project_id;
     let version_id = create_pack.description.version_id;
     let instance_id = create_pack.description.instance_id;
-    let mut icon_exists = preserve_icon || icon.is_some();
+    let icon_exists = preserve_icon || icon.is_some();
 
     let mut zip_reader = MrpackZipReader::new(&file).await?;
     let instance_full_path =
@@ -615,7 +504,6 @@ async fn install_zipped_mrpack_files_with_reporter_inner(
                 Some(&icon_path),
             )
             .await?;
-            icon_exists = true;
         }
     }
 
@@ -626,525 +514,20 @@ async fn install_zipped_mrpack_files_with_reporter_inner(
         &pack.name,
         Some(&pack.version_id),
         &pack.dependencies,
-        ignore_lock,
+        false,
     )
     .await?;
 
-    let metadata = crate::api::instance::get(state, &instance_id)
-        .await?
-        .ok_or(crate::ErrorKind::InputError(format!(
-            "unknown instance {instance_id}"
-        )))?;
-    if metadata.instance.kind.is_server() {
-        return super::sandboxed_install::install_pack(
-            state,
-            instance_id,
-            &file,
-            &reporter,
-            modpack_details,
-            worlds,
-        )
-        .await;
-    }
-    let instance_path = metadata.instance.path.clone();
-    let download_meta = DownloadMeta {
-        reason,
-        game_version: metadata.applied_content_set.game_version.clone(),
-        loader: metadata.applied_content_set.loader.as_str().to_string(),
-        dependent_on: version_id.clone(),
-    };
-
-    let num_files = pack.files.len();
-    let content_total_bytes = pack
-        .files
-        .iter()
-        .map(|file| file.file_size as u64)
-        .sum::<u64>();
-    reporter
-        .update(
-            InstallPhaseId::DownloadingContent,
-            Some(InstallProgress {
-                current: 0,
-                total: num_files as u64,
-                secondary: (content_total_bytes > 0).then_some(
-                    InstallProgressSecondary {
-                        current: 0,
-                        total: content_total_bytes,
-                    },
-                ),
-            }),
-            modpack_details.clone(),
-        )
-        .await?;
-    let content_progress = Arc::new(AtomicU64::new(0));
-    let content_bytes_progress = Arc::new(AtomicU64::new(0));
-    let active_download_bytes =
-        Arc::new(Mutex::new(HashMap::<String, u64>::new()));
-    let file_info_hashes = pack
-        .files
-        .iter()
-        .filter_map(|file| {
-            file.hashes.get(&PackFileHash::Sha1).map(String::as_str)
-        })
-        .collect::<Vec<_>>();
-    let file_infos_by_hash = Arc::new(
-        state
-            .modrinth
-            .files(&file_info_hashes, Freshness::Any)
-            .await?,
-    );
-    let content_context = ModpackContentInstallContext {
-        instance_id: instance_id.clone(),
-        instance_path: instance_path.clone(),
-        download_meta,
-        pack_version_id: version_id.clone(),
-        reporter: reporter.clone(),
-        modpack_details: modpack_details.clone(),
-        content_progress,
-        content_bytes_progress,
-        active_download_bytes,
-        file_infos_by_hash,
-        num_files,
-        content_total_bytes,
-    };
-    loading_try_for_each_concurrent(
-        futures::stream::iter(pack.files).map(Ok::<PackFile, crate::Error>),
-        Some(MODPACK_CONTENT_DOWNLOAD_CONCURRENCY),
-        None,
-        70.0,
-        num_files,
-        None,
-        |project| {
-            let content_context = content_context.clone();
-            async move {
-                let project_size = project.file_size as u64;
-                let project_path = project.path.as_str().to_string();
-
-                //TODO: Future update: prompt user for optional files in a modpack
-                if let Some(env) = project.env.as_ref()
-                    && env
-                        .get(&EnvType::Client)
-                        .is_some_and(|x| x == &SideSupport::Unsupported)
-                {
-                    content_context.mark_downloaded(project_size).await?;
-                    return Ok(());
-                }
-                let Some(target) = worlds.target(&project_path)? else {
-                    content_context.mark_downloaded(project_size).await?;
-                    return Ok(());
-                };
-
-                let progress_key = project_path.clone();
-                let progress_context = content_context.clone();
-                let min_download_progress_delta =
-                    (project_size / 200).max(256 * 1024);
-                let mut last_reported_downloaded = 0_u64;
-                let mut report_download_progress = move |downloaded: u64,
-                                                         _total_size: u64|
-                      -> Pin<
-                    Box<dyn Future<Output = crate::Result<()>> + Send>,
-                > {
-                    if downloaded < project_size
-                        && downloaded.saturating_sub(last_reported_downloaded)
-                            < min_download_progress_delta
-                    {
-                        return Box::pin(async { Ok(()) });
-                    }
-
-                    last_reported_downloaded = downloaded;
-                    let progress_context = progress_context.clone();
-                    let progress_key = progress_key.clone();
-                    Box::pin(async move {
-                        let active_bytes = progress_context
-                            .update_active_download(progress_key, downloaded)
-                            .await;
-                        let current_bytes = progress_context
-                            .content_bytes_progress
-                            .load(Ordering::Relaxed)
-                            .saturating_add(active_bytes)
-                            .min(progress_context.content_total_bytes);
-                        progress_context
-                            .reporter
-                            .update(
-                                InstallPhaseId::DownloadingContent,
-                                Some(InstallProgress {
-                                    current: progress_context
-                                        .content_progress
-                                        .load(Ordering::Relaxed),
-                                    total: progress_context.num_files as u64,
-                                    secondary: (progress_context
-                                        .content_total_bytes
-                                        > 0)
-                                    .then_some(InstallProgressSecondary {
-                                        current: current_bytes,
-                                        total: progress_context
-                                            .content_total_bytes,
-                                    }),
-                                }),
-                                progress_context.modpack_details.clone(),
-                            )
-                            .await?;
-                        Ok(())
-                    })
-                };
-                let progress =
-                    &mut report_download_progress as &mut FetchProgressFn<'_>;
-                let file = match fetch_content_file(
-                    state,
-                    &project
-                        .downloads
-                        .iter()
-                        .map(|x| &**x)
-                        .collect::<Vec<&str>>(),
-                    project
-                        .hashes
-                        .get(&PackFileHash::Sha512)
-                        .map(String::as_str),
-                    Some(project_size),
-                    Some(&content_context.download_meta),
-                    Some(progress),
-                )
-                .await
-                {
-                    Ok(file) => {
-                        content_context
-                            .remove_active_download(&project_path)
-                            .await;
-                        file
-                    }
-                    Err(error) => {
-                        content_context
-                            .remove_active_download(&project_path)
-                            .await;
-                        return Err(error);
-                    }
-                };
-
-                if ::instances::paths::is_managed_content_path(&project_path) {
-                    let project_type =
-                        ProjectType::get_from_parent_folder(&project_path)
-                            .ok_or(crate::ErrorKind::InputError(
-                                "unsupported content path".to_string(),
-                            ))?;
-                    let file_info =
-                        project.hashes.get(&PackFileHash::Sha1).and_then(
-                            |hash| content_context.file_infos_by_hash.get(hash),
-                        );
-                    let stored_file =
-                        file.store_file(&state.content_store).await?;
-                    state
-                        .content_files
-                        .install_stored_file(
-                            &content_context.instance_id,
-                            InstallContent {
-                                requested_path: &project_path,
-                                stored_file: &stored_file,
-                                project_type,
-                                source_kind: modpack_source_kind(
-                                    content_context.pack_version_id.as_deref(),
-                                ),
-                                origin: file_info.map(|file| ContentOrigin {
-                                    project_id: &file.project_id,
-                                    version_id: &file.version_id,
-                                }),
-                                enabled_override: None,
-                                previous_path: None,
-                            },
-                        )
-                        .await?;
-                } else {
-                    let destination = state
-                        .content_store
-                        .instance_path(&content_context.instance_path, &target)
-                        .await?;
-                    file.copy_to(&destination, &state.io_semaphore).await?;
-                }
-
-                content_context.mark_downloaded(project_size).await?;
-                Ok(())
-            }
-        },
+    super::sandboxed_install::install_pack(
+        state,
+        instance_id,
+        &file,
+        &reporter,
+        modpack_details,
+        worlds,
     )
     .await?;
-
-    let has_override = |path: &str| {
-        zip_reader
-            .entries()
-            .iter()
-            .any(|file| file.name.as_str() == path)
-    };
-    let has_client_options_override =
-        has_override("client-overrides/options.txt");
-    let has_options_override = has_override("overrides/options.txt");
-    let has_client_yosbr_options_override =
-        has_override("client-overrides/config/yosbr/options.txt");
-    let has_yosbr_options_override =
-        has_override("overrides/config/yosbr/options.txt");
-    let has_client_default_options_override =
-        has_override("client-overrides/config/defaultoptions/options.txt")
-            || has_override(
-                "client-overrides/config/defaultoptions/keybindings.txt",
-            );
-    let has_default_options_override =
-        has_override("overrides/config/defaultoptions/options.txt")
-            || has_override("overrides/config/defaultoptions/keybindings.txt");
-    let override_file_entries = zip_reader
-        .entries()
-        .iter()
-        .enumerate()
-        .filter_map(|(index, file)| {
-            let filename = file.name.as_str();
-            let is_override = (filename.starts_with("overrides/")
-                || filename.starts_with("client-overrides/"))
-                && !filename.ends_with('/');
-            let shadowed_sync_override =
-                filename.strip_prefix("overrides/").is_some_and(|path| {
-                    (MODPACK_SERVER_PATHS.contains(&path)
-                        || matches!(
-                            path,
-                            "options.txt"
-                                | "config/yosbr/options.txt"
-                                | "config/defaultoptions/options.txt"
-                                | "config/defaultoptions/keybindings.txt"
-                        ))
-                        && has_override(&format!("client-overrides/{path}"))
-                });
-            let ignored_servers = ignore_modpack_servers
-                && filename
-                    .strip_prefix("overrides/")
-                    .or_else(|| filename.strip_prefix("client-overrides/"))
-                    .is_some_and(|path| MODPACK_SERVER_PATHS.contains(&path));
-            let unsupported_path =
-                is_override && !is_supported_override_path(filename);
-            if unsupported_path {
-                tracing::warn!(
-                    "Skipping modpack override with an unsupported path: {filename}"
-                );
-            }
-            let goes_nowhere = filename
-                .strip_prefix("overrides/")
-                .or_else(|| filename.strip_prefix("client-overrides/"))
-                .is_some_and(|path| worlds.goes(path) == Goes::Nowhere);
-            (is_override
-                && !shadowed_sync_override
-                && !ignored_servers
-                && !unsupported_path
-                && !goes_nowhere)
-                .then(|| (index, file.clone()))
-        })
-        .collect::<Vec<_>>();
-    let override_total_bytes = override_file_entries
-        .iter()
-        .map(|(_, file)| file.size)
-        .sum::<u64>();
-    let servers_override_path = MODPACK_SERVER_PATHS.into_iter().find(|path| {
-        has_override(&format!("client-overrides/{path}"))
-            || has_override(&format!("overrides/{path}"))
-    });
-    let game_options_override_source = if has_client_options_override {
-        Some(GameOptionsPackSource::ClientOverrides)
-    } else if has_options_override {
-        Some(GameOptionsPackSource::Overrides)
-    } else if has_client_yosbr_options_override {
-        Some(GameOptionsPackSource::ClientOverridesYosbr)
-    } else if has_yosbr_options_override {
-        Some(GameOptionsPackSource::OverridesYosbr)
-    } else if has_client_default_options_override {
-        Some(GameOptionsPackSource::ClientOverridesDefaultOptions)
-    } else if has_default_options_override {
-        Some(GameOptionsPackSource::OverridesDefaultOptions)
-    } else {
-        None
-    };
-    let progress = (override_total_bytes > 0).then_some(InstallProgress {
-        current: 0,
-        total: override_total_bytes,
-        secondary: None,
-    });
-    reporter
-        .update(
-            InstallPhaseId::ExtractingOverrides,
-            progress,
-            modpack_details.clone(),
-        )
-        .await?;
-
-    let extracted_override_bytes = Arc::new(AtomicU64::new(0));
-    let mut last_reported_override_bytes = 0_u64;
-    let reporter_for_overrides = reporter.clone();
-    let details_for_overrides = modpack_details.clone();
-    let mut report_override_progress = |bytes_read: u64| -> Pin<
-        Box<dyn Future<Output = crate::Result<()>> + Send>,
-    > {
-        let current = extracted_override_bytes
-            .fetch_add(bytes_read, Ordering::Relaxed)
-            + bytes_read;
-        let min_delta = (override_total_bytes / 200).max(256 * 1024);
-        if current < override_total_bytes
-            && current.saturating_sub(last_reported_override_bytes) < min_delta
-        {
-            return Box::pin(async { Ok(()) });
-        }
-
-        last_reported_override_bytes = current;
-        let reporter = reporter_for_overrides.clone();
-        let details = details_for_overrides.clone();
-        Box::pin(async move {
-            reporter
-                .update(
-                    InstallPhaseId::ExtractingOverrides,
-                    Some(InstallProgress {
-                        current: current.min(override_total_bytes),
-                        total: override_total_bytes,
-                        secondary: None,
-                    }),
-                    details,
-                )
-                .await?;
-            Ok(())
-        })
-    };
-
-    let mut placed = Vec::new();
-    for (index, file) in override_file_entries {
-        let relative_override_file_path =
-            SafeRelativeUtf8UnixPathBuf::try_from(file.name.to_string())?;
-        let relative_override_file_path = relative_override_file_path
-			.strip_prefix("overrides")
-			.or_else(|_| relative_override_file_path.strip_prefix("client-overrides"))
-            .context(format!("failed to strip override prefix from override file path {relative_override_file_path}"))?;
-
-        let Some(target) =
-            worlds.target(relative_override_file_path.as_str())?
-        else {
-            continue;
-        };
-
-        let managed = ::instances::paths::is_managed_content_path(
-            relative_override_file_path.as_str(),
-        );
-        let temporary = if managed {
-            let (file, path) = state.content_store.temporary().await?;
-            drop(file);
-            Some(path)
-        } else {
-            None
-        };
-        let path = match &temporary {
-            Some(path) => path.to_path_buf(),
-            None => {
-                state
-                    .content_store
-                    .instance_path(&instance_path, &target)
-                    .await?
-            }
-        };
-        let extract_result = if override_total_bytes > 0 {
-            let progress =
-                &mut report_override_progress as &mut ExtractProgressFn<'_>;
-            zip_reader
-                .extract_entry(
-                    index,
-                    &path,
-                    &state.io_semaphore,
-                    Some(progress),
-                )
-                .await
-        } else {
-            zip_reader
-                .extract_entry(index, &path, &state.io_semaphore, None)
-                .await
-        };
-        let (_, hash) = extract_result?;
-        let stamp = FileStamp::new(
-            format!("{instance_path}/{}", relative_override_file_path.as_str()),
-            &io::metadata(&path).await?,
-        )?;
-
-        {
-            state
-                .installs
-                .write_db(async {
-                    state
-                        .content_files
-                        .hashes
-                        .set(&stamp, hash.clone())
-                        .await?;
-
-                    if managed
-                        && let Some(project_type) =
-                            ProjectType::get_from_parent_folder(
-                                relative_override_file_path.as_str(),
-                            )
-                    {
-                        let stored_file =
-                            state.content_store.store_file(&path).await?;
-                        state
-                            .content_files
-                            .install_stored_file(
-                                &instance_id,
-                                InstallContent {
-                                    requested_path: relative_override_file_path
-                                        .as_str(),
-                                    stored_file: &stored_file,
-                                    project_type,
-                                    source_kind: modpack_source_kind(
-                                        version_id.as_deref(),
-                                    ),
-                                    origin: None,
-                                    enabled_override: None,
-                                    previous_path: None,
-                                },
-                            )
-                            .await?;
-                    }
-                    Ok::<_, crate::Error>(())
-                })
-                .await?;
-        }
-        // A new world's files are waited for when it moves in.
-        if !managed && target == relative_override_file_path.as_str() {
-            placed.push(path);
-        }
-    }
-    // The undo is deleted after the install, and a power cut could then leave these files empty.
-    let instances = state.directories.instances_dir();
-    tokio::task::spawn_blocking(move || io::sync_files(&instances, &placed))
-        .await??;
-
-    let overrides = crate::state::PackOverrides {
-        servers: if ignore_modpack_servers {
-            crate::state::PackServers::Ignored
-        } else {
-            crate::state::PackServers::Pack(servers_override_path)
-        },
-        game_options: game_options_override_source,
-    };
-    state.after_pack_update(&instance_id, overrides).await?;
-
-    // If the icon doesn't exist, we expect icon.png to be a potential icon.
-    // If it doesn't exist, and an override to icon.png exists, cache and use that
-    let potential_icon = instance_full_path.join("icon.png");
-    if !icon_exists && potential_icon.exists() {
-        crate::api::instance::edit_icon(
-            state,
-            &instance_id,
-            Some(&potential_icon),
-        )
-        .await?;
-    }
-
-    state.games.install_for(&instance_id, &reporter).await?;
-
-    Ok::<String, crate::Error>(instance_id.clone())
-}
-
-fn modpack_source_kind(version_id: Option<&str>) -> ContentSourceKind {
-    if version_id.is_some() {
-        ContentSourceKind::ModrinthModpack
-    } else {
-        ContentSourceKind::ImportedModpack
-    }
+    Ok(())
 }
 
 /// Records what the pack holds under its version, and returns it.
@@ -1255,152 +638,6 @@ pub(crate) async fn mrpack_instance_paths(
     Ok(paths)
 }
 
-#[tracing::instrument(skip(state, mrpack_file))]
-
-pub async fn remove_all_related_files(
-    state: &Engine,
-    instance_id: String,
-    mrpack_file: CreatePackFile,
-) -> crate::Result<()> {
-    // Updates can remove files from a locally imported or downloaded pack, so share the same reader path.
-    let mut zip_reader = MrpackZipReader::new(&mrpack_file).await?;
-
-    // Extract index of modrinth.index.json
-    let Some(manifest_idx) = zip_reader
-        .entries()
-        .iter()
-        .position(|f| matches!(f.name.as_str(), "modrinth.index.json"))
-    else {
-        bail!(crate::ErrorKind::InputError(
-            "no pack manifest found in mrpack".to_string(),
-        ));
-    };
-
-    let manifest = zip_reader.read_entry_to_string(manifest_idx).await?;
-
-    let pack: PackFormat = serde_json::from_str(&manifest)?;
-
-    if &*pack.game != "minecraft" {
-        bail!(crate::ErrorKind::InputError(
-            "pack does not support Minecraft".to_string(),
-        ));
-    }
-
-    state
-        .instances
-        .edit(
-            &instance_id,
-            EditInstance {
-                install_stage: Some(InstanceInstallStage::PackInstalling),
-                ..EditInstance::default()
-            },
-        )
-        .await?;
-
-    // First, remove all modrinth projects by their version hashes
-    // Remove all modrinth projects by their version hashes
-    // We need to do a fetch to get the project ids from Modrinth
-    let metadata = crate::api::instance::get(state, &instance_id)
-        .await?
-        .ok_or(crate::ErrorKind::InputError(format!(
-            "unknown instance {instance_id}"
-        )))?;
-    let instance_full_path =
-        crate::api::instance::get_full_path(state, &instance_id).await?;
-    let all_hashes = pack
-        .files
-        .iter()
-        .filter_map(|f| Some(f.hashes.get(&PackFileHash::Sha1)?.clone()))
-        .collect::<Vec<_>>();
-
-    // First, get project info by hash
-    let file_infos = state
-        .modrinth
-        .files(
-            &all_hashes.iter().map(|x| &**x).collect::<Vec<_>>(),
-            Freshness::Any,
-        )
-        .await?;
-
-    let to_remove = file_infos
-        .into_values()
-        .map(|p| p.project_id)
-        .collect::<Vec<_>>();
-
-    for file in state
-        .content_files
-        .list_project_files(&metadata.instance.id)
-        .await?
-    {
-        if let Some(project_id) = &file.project_id
-            && to_remove.contains(project_id)
-        {
-            state
-                .content_files
-                .remove_project(&metadata.instance.id, &file.relative_path)
-                .await?;
-        }
-    }
-
-    // Iterate over all Modrinth project file paths in the json, and remove them
-    // (There should be few, but this removes any files the .mrpack intended as Modrinth projects but were unrecognized)
-    for file in pack.files {
-        if ::instances::paths::is_managed_content_path(file.path.as_str()) {
-            state
-                .content_files
-                .remove_project(&instance_id, file.path.as_str())
-                .await?;
-            continue;
-        }
-        if saved_world(file.path.as_str()).is_some() {
-            continue;
-        }
-        remove_file(&instance_full_path.join(file.path.as_str()))?;
-    }
-
-    // Iterate over each 'overrides' file and remove it
-    let override_file_entries = zip_reader.entries().iter().filter(|file| {
-        let filename = file.name.as_str();
-        (filename.starts_with("overrides/")
-            || filename.starts_with("client-overrides/"))
-            && !filename.ends_with('/')
-            && is_supported_override_path(filename)
-    });
-
-    for file in override_file_entries {
-        let relative_override_file_path =
-            SafeRelativeUtf8UnixPathBuf::try_from(file.name.to_string())?;
-        let relative_override_file_path = relative_override_file_path
-            .strip_prefix("overrides")
-            .or_else(|_| relative_override_file_path.strip_prefix("client-overrides"))
-            .context(format!("failed to strip override prefix from override file path {relative_override_file_path}"))?;
-        if relative_override_file_path.as_str() == "options.txt"
-            || saved_world(relative_override_file_path.as_str()).is_some()
-        {
-            continue;
-        }
-        if ::instances::paths::is_managed_content_path(
-            relative_override_file_path.as_str(),
-        ) {
-            state
-                .content_files
-                .remove_project(
-                    &instance_id,
-                    relative_override_file_path.as_str(),
-                )
-                .await?;
-            continue;
-        }
-
-        // Remove this file if a corresponding one exists in the filesystem
-        remove_file(
-            &instance_full_path.join(relative_override_file_path.as_str()),
-        )?;
-    }
-
-    Ok(())
-}
-
 /// On this task: another thread would still delete it after a cancel, while the undo puts it back.
 pub(crate) fn remove_file(path: &Path) -> crate::Result<()> {
     io::before_change();
@@ -1410,29 +647,6 @@ pub(crate) fn remove_file(path: &Path) -> crate::Result<()> {
         }
         _ => Ok(()),
     }
-}
-
-pub(crate) async fn remove_recorded_pack_files(
-    state: &Engine,
-    instance_id: &str,
-    paths: Vec<String>,
-) -> crate::Result<()> {
-    let instance_full_path =
-        crate::api::instance::get_full_path(state, instance_id).await?;
-    for path in paths {
-        let Ok(path) = SafeRelativeUtf8UnixPathBuf::try_from(path) else {
-            continue;
-        };
-        if matches!(path.as_str(), "icon.png" | "options.txt")
-            || saved_world(path.as_str()).is_some()
-            || ::instances::paths::is_managed_content_path(path.as_str())
-        {
-            continue;
-        }
-        remove_file(&instance_full_path.join(path.as_str()))?;
-    }
-
-    Ok(())
 }
 
 #[cfg(test)]
@@ -1561,27 +775,5 @@ mod zip_reader_tests {
                 .is_err()
         );
         assert_eq!(std::fs::read(&destination).unwrap(), b"previous contents");
-    }
-
-    #[test]
-    fn rejects_override_paths_that_cannot_be_installed() {
-        for path in [
-            "overrides/config/example.toml",
-            "client-overrides/options.txt",
-            "overrides/.cache/resourcefullib/README.txt",
-        ] {
-            assert!(is_supported_override_path(path), "{path}");
-        }
-        for path in [
-            "overrides/CON.txt",
-            "client-overrides/config/aux.json",
-            "overrides/config/trailing.",
-            "overrides/config/trailing ",
-            "overrides/config/a:b.txt",
-            "overrides/config\\example.toml",
-            "overrides/../escape.txt",
-        ] {
-            assert!(!is_supported_override_path(path), "{path}");
-        }
     }
 }

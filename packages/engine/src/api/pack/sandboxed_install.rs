@@ -19,12 +19,14 @@ use crate::install::plan::{is_properties, plan};
 use crate::install::ready::{NotReady, OWNER_KIND, get_ready};
 use crate::install::wanted::{FileState, Replaces, Source, Wanted, WantedFile};
 use crate::install::{
-    InstallPhaseDetails, InstallPhaseId, InstallProgressReporter,
+    InstallPhaseDetails, InstallPhaseId, InstallProgress,
+    InstallProgressReporter,
 };
 use crate::modrinth::environment;
 use crate::pack::install_from::{EnvType, PackFileHash};
 use crate::saved::Freshness;
 use crate::util::disk_room::{self, LIMITS, NoRoom};
+use crate::util::fetch::DownloadMeta;
 use crate::util::pack_hosts;
 use ::instances::{
     ContentSourceKind, EditInstance, InstanceLink, InstanceMetadata, ModLoader,
@@ -44,6 +46,10 @@ use copal_files::{
 };
 
 rsfx::import!({ Environment, SideSupport } from "@amberite/contracts/modrinth");
+
+/// Shows the phase an install is in, and how far that is.
+pub(crate) type Show<'a> =
+    &'a (dyn Fn(InstallPhaseId, Option<InstallProgress>) + Send + Sync);
 
 /// The index is small; a pack claiming a larger one is refused.
 const MAX_INDEX: u64 = 32 * 1024 * 1024;
@@ -506,17 +512,7 @@ async fn install_new_pack(
     } else {
         None
     };
-    let store = &state.content_store;
-    let new = match file {
-        CreatePackFile::Bytes(bytes) => {
-            store.store_bytes(bytes.clone()).await?
-        }
-        CreatePackFile::Downloaded(file) => {
-            store.store_file(file.path()).await?
-        }
-        CreatePackFile::Path(path) => store.store_file(path).await?,
-    };
-    let new = hold_pack(state, instance_id, new).await?;
+    let new = hold_pack_file(state, instance_id, file).await?;
     let metadata = instance_metadata(state, instance_id).await?;
     let install = Install::Over(before);
     install_server_pack(state, &metadata, new, Some(worlds), install).await?;
@@ -610,7 +606,8 @@ async fn install_server_pack(
             Install::Over(before) => before.as_ref().map(|pack| pack.sha512),
         };
         let aside = aside(&index.version_id);
-        change(state, metadata, worlds, wanted, aside, before).await
+        let show: Show<'_> = &|_, _| {};
+        change(state, metadata, worlds, wanted, aside, before, None, show).await
     }
     .await;
     // After an install that failed, a retry finds what it got. Its cancel lets go of that.
@@ -636,7 +633,8 @@ pub(crate) async fn remove_server_pack(
         details: EditInstance::default(),
         repair: false,
     };
-    change(state, metadata, Some(worlds), wanted, aside(""), None).await
+    let (worlds, show): (_, Show<'_>) = (Some(worlds), &|_, _| {});
+    change(state, metadata, worlds, wanted, aside(""), None, None, show).await
 }
 
 /// Places a client-only file of the pack the server follows, which someone turned on for the server.
@@ -685,7 +683,8 @@ async fn place_client_only(
             repair: false,
         };
         let aside = aside(&index.version_id);
-        change(state, metadata, None, wanted, aside, None).await
+        let show: Show<'_> = &|_, _| {};
+        change(state, metadata, None, wanted, aside, None, None, show).await
     }
     .await;
     let released = state.content_store.release(OWNER_KIND, id).await;
@@ -695,9 +694,9 @@ async fn place_client_only(
 
 /// A `.mrpack`, in the library unless it is only read.
 #[derive(PartialEq, Eq)]
-struct PackFile {
-    sha512: Sha512,
-    path: PathBuf,
+pub(crate) struct PackFile {
+    pub sha512: Sha512,
+    pub path: PathBuf,
 }
 
 /// Puts the pack the server follows in the library, which its files are read from until they are
@@ -711,6 +710,25 @@ async fn pack_in_library(
         return Err(::instances::ContentProblem::NoPack.into());
     }
     let stored = state.content_store.store_file(&kept).await?;
+    hold_pack(state, instance_id, stored).await
+}
+
+/// Puts `file` in the library, held for the instance. The caller lets go of it.
+pub(crate) async fn hold_pack_file(
+    state: &Engine,
+    instance_id: &str,
+    file: &CreatePackFile,
+) -> crate::Result<PackFile> {
+    let store = &state.content_store;
+    let stored = match file {
+        CreatePackFile::Bytes(bytes) => {
+            store.store_bytes(bytes.clone()).await?
+        }
+        CreatePackFile::Downloaded(file) => {
+            store.store_file(file.path()).await?
+        }
+        CreatePackFile::Path(path) => store.store_file(path).await?,
+    };
     hold_pack(state, instance_id, stored).await
 }
 
@@ -730,7 +748,7 @@ async fn hold_pack(
 
 /// Where the files go that someone edited and the pack has a new version of: a folder of its own for
 /// each install, outside of `config/`, where a mod could read them.
-fn aside(version: &str) -> String {
+pub(crate) fn aside(version: &str) -> String {
     let now = chrono::Local::now().format("%Y-%m-%d %H.%M.%S");
     let version: String = version
         .chars()
@@ -749,17 +767,19 @@ fn follows_share(metadata: &InstanceMetadata) -> bool {
     matches!(metadata.link, InstanceLink::SharedInstance { .. })
 }
 
-/// Makes the files and rows of the server what `wanted` says, all at once. Given `worlds`, its new
+/// Makes the files and rows of the instance what `wanted` says, all at once. Given `worlds`, its new
 /// worlds are only gathered there: an install moves them in once the game is installed too. `before`
-/// is the pack it had, when the settings someone changed in its configs are to be kept. Do not hold
-/// the instance's content lock.
-async fn change(
+/// is the pack it had, when the settings someone changed in its configs are to be kept. `show` gets
+/// how far it is. Do not hold the instance's content lock.
+pub(crate) async fn change(
     state: &Engine,
     metadata: &InstanceMetadata,
     worlds: Option<&NewWorlds>,
     wanted: Wanted,
     aside: String,
     before: Option<Sha512>,
+    meta: Option<&DownloadMeta>,
+    show: Show<'_>,
 ) -> crate::Result<()> {
     let id = metadata.instance.id.as_str();
     let folder = open_folder(&instance_dir(state, metadata)).await?;
@@ -798,7 +818,10 @@ async fn change(
         let current = content.current(id, &asked).await?;
         let mut plan = make_plan(&current);
         let ready =
-            get_ready(state, &metadata.instance, &plan, None, &|_| {}).await?;
+            get_ready(state, &metadata.instance, &plan, meta, &|progress| {
+                show(InstallPhaseId::DownloadingContent, Some(progress));
+            })
+            .await?;
         let ready = Arc::new(ready);
         let merged = match before {
             Some(before) => {
@@ -827,6 +850,7 @@ async fn change(
             let new = ready.fill(plan)?.worlds;
             gather(state, id, worlds, &folder, new).await?;
         }
+        show(InstallPhaseId::ExtractingOverrides, None);
         let (again, got) = (Arc::clone(&make_plan), Arc::clone(&ready));
         let changed = content
             .apply_plan(id, asked.clone(), move |current| {
@@ -1586,14 +1610,14 @@ mod server_pack_tests {
         server.write(A, "x = 5\ny = 1\n");
         let update: [(&str, &[u8]); 2] = [
             ("overrides/config/a.toml", b"x = 1\ny = 2\n"),
-            ("overrides/config/b.toml", b"new"),
+            ("overrides/kubejs/a.js", b"new"),
         ];
-        // A folder where a file of the pack goes, which stops the install.
-        server.write("config/b.toml/mine.txt", "mine");
+        // A file where the pack has a folder, which stops the install.
+        server.write("kubejs", "mine");
         assert!(server.try_install("", &update).await.is_err());
         assert_eq!(server.read(A).as_deref(), Some("x = 5\ny = 1\n"));
 
-        std::fs::remove_dir_all(server.dir.join("config/b.toml")).unwrap();
+        std::fs::remove_file(server.dir.join("kubejs")).unwrap();
         server.install("", &update).await;
         assert_eq!(server.read(A).as_deref(), Some("x = 5\ny = 2\n"));
     }

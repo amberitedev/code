@@ -19,8 +19,9 @@ use crate::api::pack::install_from::{
     get_local_pack_instance,
 };
 use crate::api::pack::install_mrpack::{
-    install_zipped_mrpack_files_with_reporter, mrpack_instance_paths,
+    install_on_server, mrpack_instance_paths,
 };
+use crate::api::pack::player_install::{self, Over};
 use crate::api::pack::sandboxed_install::{instance_dir, open_folder};
 use crate::install::new_worlds::{GATHERING, NewWorlds};
 use crate::install::plan::is_properties;
@@ -29,9 +30,9 @@ use crate::state::Engine;
 use crate::util::fetch::DownloadReason;
 use crate::workflows::RunProgress;
 use ::instances::{
-    ClientConfig, ContentSourceKind, InstanceInstallStage, InstanceKind,
-    InstanceLink, ModLoader, ProjectType,
-    adapters::sqlite::{content_rows, instance_rows, modpack_rows},
+    ClientConfig, InstanceInstallStage, InstanceKind, InstanceLink, ModLoader,
+    ProjectType,
+    adapters::sqlite::{instance_rows, modpack_rows},
     paths::validate_relative,
     server_files,
 };
@@ -233,94 +234,6 @@ pub(crate) async fn disabled_project_ids(
         .collect())
 }
 
-pub(crate) async fn remove_existing_pack_content(
-    report: &RunProgress,
-    state: &Engine,
-    instance_id: &str,
-) -> crate::Result<HashSet<String>> {
-    let metadata =
-        ::instances::commands::get_instance_metadata(instance_id, &state.pool)
-            .await?
-            .ok_or(ErrorKind::InputError("unknown instance".to_string()))?;
-    // A server's pack install plans the update over the files it tracks.
-    if metadata.instance.kind.is_server() {
-        return Ok(HashSet::new());
-    }
-    match &metadata.link {
-        InstanceLink::ModrinthModpack { .. }
-        | InstanceLink::ServerProjectModpack { .. } => {}
-        InstanceLink::ImportedModpack { .. } => {
-            remove_pack_content_entries(instance_id, &metadata, state).await?;
-            return Ok(HashSet::new());
-        }
-        _ => return Ok(HashSet::new()),
-    }
-
-    let disabled_project_ids = state
-        .content_files
-        .list_project_files(instance_id)
-        .await?
-        .into_iter()
-        .filter_map(|file| (!file.enabled).then_some(file.project_id?))
-        .collect::<HashSet<_>>();
-    match linked_pack(report, state, &metadata).await? {
-        Some(old_pack) => {
-            crate::api::pack::install_mrpack::remove_all_related_files(
-                state,
-                instance_id.to_string(),
-                old_pack.file,
-            )
-            .await?;
-        }
-        None => {
-            remove_pack_content_entries(instance_id, &metadata, state).await?;
-            crate::api::pack::install_mrpack::remove_recorded_pack_files(
-                state,
-                instance_id,
-                recorded_pack_paths(&metadata, state).await?,
-            )
-            .await?;
-        }
-    }
-
-    Ok(disabled_project_ids)
-}
-
-async fn remove_pack_content_entries(
-    instance_id: &str,
-    metadata: &::instances::InstanceMetadata,
-    state: &Engine,
-) -> crate::Result<()> {
-    let entries = content_rows::get_content_entries(
-        &metadata.applied_content_set.id,
-        &state.pool,
-    )
-    .await?;
-    let pack_file_ids = entries
-        .into_iter()
-        .filter(|entry| {
-            matches!(
-                entry.source_kind,
-                ContentSourceKind::ImportedModpack
-                    | ContentSourceKind::ModrinthModpack
-            )
-        })
-        .filter_map(|entry| entry.file_id)
-        .collect::<HashSet<_>>();
-    for file in
-        content_rows::get_instance_files(instance_id, &state.pool).await?
-    {
-        if pack_file_ids.contains(&file.id) {
-            state
-                .content_files
-                .remove_project(instance_id, &file.relative_path)
-                .await?;
-        }
-    }
-
-    Ok(())
-}
-
 pub(crate) async fn restore_disabled_projects(
     instance_id: &str,
     disabled_project_ids: HashSet<String>,
@@ -473,11 +386,9 @@ async fn install_pack_inner(
         )
         .await?;
 
+    let metadata = instance_metadata(&instance_id, state).await?;
     let preserve_icon = preserve_icon
-        || keep_instance_icon
-            && ::instances::get_instance(&instance_id, &state.pool)
-                .await?
-                .is_some_and(|instance| instance.instance.icon_path.is_some());
+        || keep_instance_icon && metadata.instance.icon_path.is_some();
 
     let create_pack = match location {
         CreatePackLocation::FromVersionId {
@@ -506,22 +417,43 @@ async fn install_pack_inner(
     diagnostics::install_step(
         report.execution_id(),
         "install_mrpack_files",
-        || {
-            install_zipped_mrpack_files_with_reporter(
+        || async {
+            if metadata.instance.kind.is_server() {
+                return install_on_server(
+                    state,
+                    create_pack,
+                    reporter,
+                    preserve_icon,
+                    worlds,
+                )
+                .await;
+            }
+            let new = create_pack.description.version_id.as_deref();
+            let now = linked_version(&metadata).map(|(_, version)| version);
+            let repair = now.is_some() && now == new;
+            let old = if repair {
+                None
+            } else {
+                linked_pack(report, state, &metadata).await?
+            };
+            let over = Over {
+                reason,
+                ignore_servers: ignore_modpack_servers,
+                keep_icon: preserve_icon,
+                old,
+                repair,
+            };
+            player_install::install_pack(
                 state,
                 create_pack,
-                false,
-                reason,
-                reporter,
-                ignore_modpack_servers,
-                preserve_icon,
+                over,
+                &reporter,
                 worlds,
             )
+            .await
         },
     )
-    .await?;
-
-    Ok(())
+    .await
 }
 
 pub(crate) fn content_folders() -> Vec<String> {
