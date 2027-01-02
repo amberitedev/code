@@ -1,10 +1,14 @@
+use std::io::ErrorKind;
+
 use super::{InstanceError, Instances};
-use crate::RecordError;
 use crate::adapters::sqlite::instance_rows;
-use crate::io;
+use crate::links::Links;
+use crate::{Instance, RecordError, io};
 
 impl Instances {
     /// Deletes the instance with its files. The engine's `instance::remove` first ends what works on it.
+    /// When a file cannot go, or the program ends halfway, the instance stays in the list, so that
+    /// deleting it again finishes it.
     pub async fn remove(&self, instance_id: &str) -> Result<(), InstanceError> {
         let instance =
             instance_rows::get_instance_by_id(instance_id, &self.pool)
@@ -22,39 +26,44 @@ impl Instances {
                         }
                         self.store.recover(Some(instance_id)).await?;
 
-                        let row = instance_rows::delete_instance_by_id(
+                        // The row would refuse to leave, but only after the files are gone.
+                        Links::new(self.pool.clone())
+                            .ensure_no_servers(instance_id)
+                            .await?;
+
+                        self.host.unwatch(&instance).await;
+                        if let Err(error) = self.remove_files(&instance).await {
+                            self.host.watch(&instance).await;
+                            return Err(InstanceError::FilesLeft(error));
+                        }
+                        instance_rows::delete_instance_by_id(
                             &instance.id,
                             &self.pool,
-                        );
-                        let files = async {
-                            self.host.unwatch(&instance).await;
-                            let path =
-                                self.folders.instances.join(&instance.path);
-                            let private = self.folders.private(&instance.id);
-                            let run = self.folders.run(&instance.id);
-                            let mut removed = Ok(());
-                            for path in [path, private, run] {
-                                if path.exists() {
-                                    removed = removed
-                                        .and(io::remove_dir_all(&path).await);
-                                }
-                            }
-                            removed
-                        };
-                        // A player's instance can have servers, which its row then refuses to leave.
-                        // A server's row stays until its files are gone, so the Core can try again.
-                        if instance.kind.is_server() {
-                            files.await?;
-                            row.await?;
-                        } else {
-                            row.await?;
-                            files.await?;
-                        }
-
+                        )
+                        .await?;
                         Ok(())
                     })
                     .await
             })
             .await
+    }
+
+    /// Deletes what it can of the instance's folders, and fails when something of them is left.
+    async fn remove_files(
+        &self,
+        instance: &Instance,
+    ) -> Result<(), io::IOError> {
+        let mut removed = Ok(());
+        for folder in [
+            self.folders.instances.join(&instance.path),
+            self.folders.private(&instance.id),
+            self.folders.run(&instance.id),
+        ] {
+            match io::remove_dir_all(&folder).await {
+                Err(error) if error.kind() == ErrorKind::NotFound => {}
+                result => removed = removed.and(result),
+            }
+        }
+        removed
     }
 }

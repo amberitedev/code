@@ -2,12 +2,14 @@
 
 use crate::Engine;
 use crate::access::BoxFuture;
-use crate::state::tests::{add_instance, add_server, config, engine, link_dir};
+use crate::state::tests::{
+    add_instance, add_server, config, engine, link_dir, write,
+};
 use crate::state::{EngineConfig, InstanceHooks};
 use ::instances::{
-    ClientConfig, CreateInstance, EditInstance, InstanceInstallStage,
-    InstanceKind, InstanceLink, InstanceMetadata, Lookups, ModLoader,
-    ServerConfigPatch, adapters::sqlite::instance_rows,
+    ClientConfig, CreateInstance, EditInstance, InstanceError,
+    InstanceInstallStage, InstanceKind, InstanceLink, InstanceMetadata,
+    Lookups, ModLoader, ServerConfigPatch, adapters::sqlite::instance_rows,
 };
 use std::sync::Arc;
 use tokio::sync::Notify;
@@ -159,24 +161,66 @@ async fn the_folders_stay_until_the_removing_hook_lets_go() {
 }
 
 #[tokio::test]
-async fn a_server_is_listed_until_its_files_are_gone() {
+async fn an_instance_is_listed_until_all_its_files_are_gone() {
     let dir = tempfile::tempdir().unwrap();
     let engine = engine(dir.path().to_path_buf()).await;
-    add_server(&engine, "a", "A", 25565).await;
-    let folder = engine.directories.instances_dir().join("A");
-    // A file in the folder's place cannot be removed as one.
-    std::fs::write(&folder, "").unwrap();
-    let listed = async || {
-        instance_rows::get_instance_by_id("a", &engine.pool)
+    add_server(&engine, "server", "Server", 25565).await;
+    add_instance(&engine, "player", "Player").await;
+    add_instance(&engine, "other", "Other").await;
+    let instances = engine.directories.instances_dir();
+    let others = instances.join("Other/saves/World/level.dat");
+    write(&others);
+    let listed = async |id| {
+        instance_rows::get_instance_by_id(id, &engine.pool)
             .await
             .unwrap()
             .is_some()
     };
 
-    engine.instances.remove("a").await.unwrap_err();
-    assert!(listed().await);
+    for (id, folder) in [("server", "Server"), ("player", "Player")] {
+        let world = instances.join(folder).join("saves/World/level.dat");
+        write(&world);
+        // A file in a folder's place cannot be removed as one.
+        let run = engine.directories.run_folder(id);
+        write(&run);
 
-    std::fs::remove_file(&folder).unwrap();
-    engine.instances.remove("a").await.unwrap();
-    assert!(!listed().await);
+        let left = engine.instances.remove(id).await.unwrap_err();
+        assert!(matches!(left, InstanceError::FilesLeft(_)), "{left}");
+        assert!(listed(id).await);
+        assert!(run.exists());
+
+        std::fs::remove_file(&run).unwrap();
+        engine.instances.remove(id).await.unwrap();
+        assert!(!listed(id).await);
+        assert!(!world.exists());
+    }
+    assert!(listed("other").await);
+    assert!(others.exists());
+}
+
+/// Another program has a file of the world open.
+#[cfg(windows)]
+#[tokio::test]
+async fn a_file_that_is_open_elsewhere_can_be_deleted_later() {
+    use std::os::windows::fs::OpenOptionsExt;
+
+    let dir = tempfile::tempdir().unwrap();
+    let engine = engine(dir.path().to_path_buf()).await;
+    add_instance(&engine, "player", "Player").await;
+    let folder = engine.directories.instances_dir().join("Player");
+    let world = folder.join("saves/World/level.dat");
+    write(&world);
+    let open = std::fs::File::options()
+        .read(true)
+        .share_mode(0)
+        .open(&world)
+        .unwrap();
+
+    let left = engine.instances.remove("player").await.unwrap_err();
+    assert!(matches!(left, InstanceError::FilesLeft(_)), "{left}");
+    assert!(world.exists());
+
+    drop(open);
+    engine.instances.remove("player").await.unwrap();
+    assert!(!folder.exists());
 }

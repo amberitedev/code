@@ -344,7 +344,7 @@ async fn access_decides_what_a_caller_sees() {
 }
 
 #[tokio::test]
-async fn an_instance_whose_files_stay_leaves_the_list() {
+async fn an_instance_whose_files_stay_keeps_its_page_until_they_are_gone() {
     let dir = tempfile::tempdir().unwrap();
     let (engine, client) = host(dir.path(), Side::Client).await;
     let mut instances = client.stream(WatchInstances);
@@ -357,6 +357,11 @@ async fn an_instance_whose_files_stay_leaves_the_list() {
     crate::api::instance::remove(&engine, "mine")
         .await
         .unwrap_err();
+    let rows = client.stream(WatchInstances).next().await.unwrap().unwrap();
+    assert_eq!(rows[0].id, "mine");
+
+    std::fs::remove_file(&folder).unwrap();
+    crate::api::instance::remove(&engine, "mine").await.unwrap();
     list_until(&mut instances, |rows| rows.is_empty()).await;
 }
 

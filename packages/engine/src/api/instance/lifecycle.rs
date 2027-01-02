@@ -109,7 +109,7 @@ pub async fn remove(state: &Engine, instance_id: &str) -> crate::Result<()> {
     }
     .await;
 
-    // Also when a file could not be deleted: the instance can be gone from the list by then.
+    // Also when a file could not be deleted: the instance stays in the list, with less in it.
     if let Some(instance) = instance {
         ::instances::changes::instance(&state.pool, &instance.id);
         ::instances::changes::content_groups(&state.pool, &instance.id);
@@ -176,8 +176,11 @@ mod tests {
                     .await;
             assert!(linked.is_err(), "{child} was linked to {parent}");
         }
-        // A removal that skips the check is stopped by the database, before any file goes.
-        assert!(engine.instances.remove("player").await.is_err());
+        // A removal that skips the check above is refused too, before any file goes.
+        assert!(matches!(
+            engine.instances.remove("player").await,
+            Err(InstanceError::Link(LinkError::HasServers))
+        ));
         assert!(world.exists());
 
         engine.links.unlink("server").await.unwrap();
