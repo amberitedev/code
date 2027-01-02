@@ -54,22 +54,26 @@ jobs:
             17
             21
             25
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y bubblewrap xdg-dbus-proxy libseccomp-dev
       # Ubuntu keeps programs without a profile from making the namespaces that Bubblewrap needs. From
       # 26.04 its own Bubblewrap has one. First the test that we say so, with a copy that has none, then
-      # it is allowed for the other ones.
+      # it is allowed for the other ones. Blacksmith's machines have no AppArmor to forbid it.
       - name: The check says what is wrong
         env:
           COPAL_SANDBOX_TEST_FORBIDDEN_BY: AppArmor
         run: |
-          sudo apt-get update
-          sudo apt-get install -y bubblewrap xdg-dbus-proxy libseccomp-dev
-          sudo sysctl kernel.apparmor_restrict_unprivileged_userns=1
+          if ! sudo sysctl kernel.apparmor_restrict_unprivileged_userns=1; then
+            echo "::notice::Skipped: this machine has no AppArmor. Run copal.yml with RUST_RUNNER=ubuntu-latest to test it."
+            exit 0
+          fi
           mkdir "$RUNNER_TEMP/copy" && cp "$(command -v bwrap)" "$RUNNER_TEMP/copy"
           PATH="$RUNNER_TEMP/copy:$PATH" cargo test -p copal-sandbox --all-features --locked a_check_says_what_is_wrong -- --include-ignored
       - name: Allow sandboxes and start a desktop's message bus
         if: ${{ !cancelled() }}
         run: |
-          sudo sysctl kernel.apparmor_restrict_unprivileged_userns=0
+          sudo sysctl kernel.apparmor_restrict_unprivileged_userns=0 || true
           mkdir -m 700 "$RUNNER_TEMP/runtime"
           echo "XDG_RUNTIME_DIR=$RUNNER_TEMP/runtime" >> "$GITHUB_ENV"
           bus="unix:path=$RUNNER_TEMP/runtime/bus"
@@ -118,9 +122,8 @@ jobs:
     name: Copal on Windows
     runs-on: windows-latest
     timeout-minutes: 60
-    defaults:
-      run:
-        shell: bash
+    # The tests run in PowerShell. Git Bash gives what it starts the right to open any file, so a file
+    # that should refuse a sandbox doesn't.
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
@@ -134,21 +137,18 @@ jobs:
           java-version: |
             8
             21
-      - run: |
+      - shell: bash
+        run: |
           packages/copal/run/tests/get.sh "$RUNNER_TEMP/servers" vanilla-1.8.9 neoforge-21.1
           echo "COPAL_RUN_SERVERS=$RUNNER_TEMP\\servers" >> "$GITHUB_ENV"
       - name: Sandboxes
         run: cargo test -p copal-sandbox --all-features --locked --no-fail-fast -- --include-ignored
       - name: Games in a sandbox
         if: ${{ !cancelled() }}
-        run: |
-          corepack enable && pnpm install --frozen-lockfile
-          cargo test -p engine --features copal-sandbox/os-sandbox --lib --locked a_sandboxed_game -- --include-ignored
+        run: corepack enable && pnpm install --frozen-lockfile && cargo test -p engine --features copal-sandbox/os-sandbox --lib --locked a_sandboxed_game -- --include-ignored
       - name: copal-run
         if: ${{ !cancelled() }}
         run: cargo test -p copal-run --locked
       - name: Clippy
         if: ${{ !cancelled() }}
-        run: |
-          cargo clippy -p copal-sandbox --all-features --all-targets --locked -- -D warnings
-          cargo clippy -p copal-run --all-targets --locked -- -D warnings
+        run: cargo clippy -p copal-sandbox --all-features --all-targets --locked -- -D warnings && cargo clippy -p copal-run --all-targets --locked -- -D warnings
