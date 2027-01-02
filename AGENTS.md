@@ -88,13 +88,14 @@ Most code changes do not need an internal documentation change. Agents can read 
 
 ## How it works
 
-The App and a Core do the same things to an instance with one engine and one protocol. Rust imports go one way: `shared`, `connect` <- `sharing-storage` <- `sharing` <- `engine` <- `apps/desktop`, `apps/core`, and `engine` <- `sync` <- `apps/desktop`. [Effect port](docs/internals/effect-port.md) has the TypeScript side. Merging upstream: `node scripts/upstream-sync.ts`.
+The App and a Core do the same things to an instance with one engine and one protocol. Rust imports go one way: `shared`, `connect` <- `sharing-storage` <- `sharing` <- `engine` <- `apps/desktop`, `apps/core`, and `shared` <- `instances` <- `engine`, and `engine` <- `sync` <- `apps/desktop`. [Effect port](docs/internals/effect-port.md) has the TypeScript side. Merging upstream: `node scripts/upstream-sync.ts`.
 
 `.repos/modrinth` is a plain checkout of Modrinth's latest `main`, gitignored, for reading and grepping upstream. `SYNCED.json` names its commit. Never edit or import from `.repos/`. If it is missing or stale, run `vp run sync:repos`. Merges and ports use the `modrinth/main` ref, not this copy. Its `AGENTS.md` files are Modrinth's rules, not ours.
 
 ## Where code lives
 
 - `packages/sharing` - Rust. What a share is, and moving one to and from friends. Never touches an instance.
+- `packages/instances` - Rust. What an instance or a server is on disk and in the database, and the small tools for both. The engine decides what goes in one. Its tables are made by the engine's migrations.
 - `packages/engine` - Rust. What the App and a Core both do to an instance. Never imports a host.
 - `packages/sync` - Rust. Keeps a player's game settings, packs, server list and hotbars the same in every instance.
 - `apps/desktop` - Rust and Tauri. Desktop-only features, in `apps/desktop/src/<domain>`.
@@ -107,7 +108,7 @@ The App and a Core do the same things to an instance with one engine and one pro
 - `packages/config-merge` - Rust. Puts the settings a person changed into the new version of a modpack's config file, one setting at a time. Text in, text out: no files and no database.
 - `packages/connect` - Rust. Direct connections between two programs with no port forwarded, and opening ports on the router and firewall for a program that has some. It stands alone, like the copal crates: of our crates it imports only rsfx, and nothing in it is about Amberite.
 - `packages/copal/files` - Rust. The crate `copal-files`. Works in a folder that other programs can change, without following their links, unpacks archives into it, and makes several changes to it all happen or none (`TxFileSystem`), also through a crash. Stands alone like `copal-run`: what is about servers or the Core stays in the engine, and callers pass it in.
-- `packages/copal/install` - Rust. The crate `copal-install`. Reads what Mojang, launcher-meta and PaperMC publish, and gets a version of Minecraft with its loader ready to start. The program does the downloading, behind its `Downloads` trait. Stands alone like `copal-run`.
+- `packages/copal/install` - Rust. The crate `copal-install`. Reads what Mojang, launcher-meta and PaperMC publish, and gets a version of Minecraft with its loader ready to start. The program does the downloading, behind its `Downloads` trait, and runs the programs that Forge and NeoForge install themselves with, behind `RunsSteps`. Stands alone like `copal-run`.
 - `packages/copal/library` - Rust. The crate `copal-library`. Keeps each file once, with its own database of who uses it, and never cleans up a file that its caller cannot download again. Stands alone like `copal-run`: which files those are, and what an owner is, the caller decides.
 - `packages/copal/run` - Rust. The crate `copal-run`. Runs Minecraft servers and games, and installs Java, for any program. It becomes its own tool later, so it stands alone: of our crates it imports only rsfx, reads no file outside its folder, and nothing in it is about Amberite. CI checks the first two.
 - `packages/effect-rs` - rsfx, the bridge between Rust and TypeScript Effect, as a git submodule. To use rsfx, read `packages/effect-rs/LLMS.md`. Fix an rsfx bug in rsfx, never around it: the submodule checks out with no branch, so switch to one, commit, push it to effect-rs and open a pull request there, then commit the moved submodule in Amberite. Push rsfx first, or Amberite points at a commit nobody else can fetch.

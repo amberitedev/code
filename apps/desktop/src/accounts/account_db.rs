@@ -172,8 +172,9 @@ fn file_key(dir: &Path) -> std::io::Result<Key> {
     let mut file = tempfile::NamedTempFile::new_in(dir)?;
     file.write_all(&key)?;
     file.as_file().sync_all()?;
+    #[expect(clippy::disallowed_methods, reason = "synced just above")]
     file.persist(path)?;
-    engine::util::io::sync_dir(dir)?;
+    instances::io::sync_dir(dir)?;
     Ok(key)
 }
 

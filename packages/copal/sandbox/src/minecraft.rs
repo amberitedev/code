@@ -175,8 +175,8 @@ const PERSISTENT_ENVIRONMENT: &[(&str, &str)] = &[
     ("XDG_STATE_HOME", "state"),
 ];
 
-/// Games can keep running after the launcher is closed when unsandboxed or on macOS,
-/// so this has to be longer than someone is likely to play for.
+/// Games can keep running after the launcher is closed, so this has to be longer than someone is likely
+/// to play for.
 const MAX_LAUNCHER_JAR_AGE: Duration = Duration::from_secs(7 * 24 * 60 * 60);
 
 pub async fn setup_minecraft_command(
@@ -317,6 +317,7 @@ pub async fn setup_minecraft_command(
 
     args.push(CLASSPATH_JVM_ARGUMENT.into());
     args.push(std::env::join_paths(&classpath)?.into());
+    let java_main_args = 1 + minecraft.main_class_args.len();
     args.push(minecraft.main_class);
     args.extend(minecraft.main_class_args);
 
@@ -344,6 +345,12 @@ pub async fn setup_minecraft_command(
         minecraft.private_dir.clone(),
     ];
 
+    // The sandbox can't write there, see below.
+    let helper_dir = minecraft
+        .launcher_files_dir
+        .as_ref()
+        .map(|dir| dir.join("sandbox-helper"))
+        .unwrap_or_default();
     let mut rules = minecraft.rules;
     if let Some(launcher_files_dir) = minecraft.launcher_files_dir {
         let rule = PathRule::HardBlockWrite(launcher_files_dir);
@@ -419,18 +426,24 @@ pub async fn setup_minecraft_command(
         shared_read_only_paths,
         read_write_paths,
         private_dir: minecraft.private_dir,
+        helper_dir,
+        // Its services trust programs on this computer more than a mod
+        closed_programs: vec![std::env::current_exe()?],
         rules,
         working_directory: Some(instance_path),
         extra_environment,
         local_programs,
         is_jvm: true,
+        java_main_args,
         die_with_parent: minecraft.die_with_parent,
+        memory_limit: None,
         stdin: minecraft.stdin,
         stdout: minecraft.stdout,
         stderr: minecraft.stderr,
         label: minecraft.label,
         may_elevate: true,
         must_reach: Vec::new(),
+        keep_access: Vec::new(),
         repair: None,
         app_container_name: minecraft.app_container_name,
         app_container_description: "Sandbox for Minecraft".into(),

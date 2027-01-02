@@ -113,6 +113,16 @@ impl Sid {
         PSID(self.0.as_ptr().cast_mut().cast())
     }
 
+    pub fn as_bytes(&self) -> &[u8] {
+        // SAFETY: the same memory, and every byte of a number is a byte.
+        unsafe {
+            std::slice::from_raw_parts(
+                self.0.as_ptr().cast(),
+                size_of_val(self.0.as_slice()),
+            )
+        }
+    }
+
     pub fn to_text(&self) -> Result<String> {
         let mut text = PWSTR::default();
         unsafe { ConvertSidToStringSidW(self.as_psid(), &mut text)? };

@@ -1,16 +1,13 @@
 use super::ModrinthContent;
 use crate::ErrorKind;
-use crate::instances::content::{
-    ContentOrigin, InstallContent, resolve_content_scope,
-};
 use crate::modrinth::{Modrinth, published, release_channel};
 use crate::saved::Freshness;
-use crate::state::instances::{
-    ContentSourceKind,
-    adapters::sqlite::{content_rows, instance_rows},
-};
-use crate::state::{ModLoader, ProjectType, ReleaseChannel};
 use crate::util::fetch::{self, DownloadMeta, DownloadReason};
+use ::instances::{
+    ContentSourceKind, ModLoader, ProjectType, ReleaseChannel,
+    adapters::sqlite::{content_rows, instance_rows},
+    content::{ContentOrigin, InstallContent, resolve_content_scope},
+};
 use anyhow::bail;
 use shared::Side;
 use shared::content::install::{
@@ -235,7 +232,7 @@ impl ModrinthContent {
             .modrinth
             .version(version_id)
             .await?
-            .ok_or(crate::state::ContentProblem::VersionMissing)?;
+            .ok_or(::instances::ContentProblem::VersionMissing)?;
         let primary_file_name = version
             .files
             .iter()
@@ -381,7 +378,7 @@ impl ModrinthContent {
             .modrinth
             .version(version_id)
             .await?
-            .ok_or(crate::state::ContentProblem::VersionMissing)?;
+            .ok_or(::instances::ContentProblem::VersionMissing)?;
         let file = version
             .files
             .iter()

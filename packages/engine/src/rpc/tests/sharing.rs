@@ -21,9 +21,9 @@ use super::{Ended, client, config, failed, failure, serve};
 use crate::Engine;
 use crate::self_hosted::accounts::AccountEndpoints;
 use crate::state::tests::{add_instance, engine};
-use crate::state::{
-    BackendSession, BackendSessionKind, ContentSetSyncStatus,
-    SharedInstanceAttachmentInput, SharedInstanceRole,
+use crate::state::{BackendSession, BackendSessionKind};
+use ::instances::{
+    ContentSetSyncStatus, SharedInstanceAttachmentInput, SharedInstanceRole,
 };
 
 rsfx::import!({
@@ -38,7 +38,7 @@ rsfx::rpc::rpc_group!(struct Reads { GetShare, GetInvite });
 
 /// The instance `mine`, attached to the share `share` as `role`.
 async fn attach(engine: &Engine, role: SharedInstanceRole) {
-    crate::state::attach_shared_instance(
+    ::instances::commands::attach_shared_instance(
         "mine",
         SharedInstanceAttachmentInput {
             id: "share".into(),
@@ -292,7 +292,7 @@ async fn a_share_is_read_once_until_it_changes() {
     let url = reads(&fake).await;
     let (engine, client) = host(dir.path(), Some(&url), true).await;
     attach(&engine, SharedInstanceRole::Owner).await;
-    crate::changes::shares(&engine);
+    crate::share_changes::shares(&engine);
 
     let mut users = client.stream(users());
     users.next().await.unwrap().unwrap();
@@ -300,12 +300,12 @@ async fn a_share_is_read_once_until_it_changes() {
         instance_id: "mine".into(),
     });
     invites.next().await.unwrap().unwrap();
-    crate::changes::share(&engine, "mine");
+    crate::share_changes::share(&engine, "mine");
     users.next().await.unwrap().unwrap();
     assert_eq!(fake.tags(), ["GetShare"]);
 
-    let joined = crate::changes::ShareChange::Other;
-    crate::changes::shared(&engine, "share", joined)
+    let joined = crate::share_changes::ShareChange::Other;
+    crate::share_changes::shared(&engine, "share", joined)
         .await
         .unwrap();
     users.next().await.unwrap().unwrap();
@@ -369,8 +369,8 @@ async fn an_instance_that_is_shared_already_cannot_be_linked_again() {
 async fn an_imported_modpack_cannot_be_shared() {
     let dir = tempfile::tempdir().unwrap();
     let (engine, client) = host(dir.path(), None, false).await;
-    let link = crate::state::EditInstance {
-        link: Some(crate::state::InstanceLink::ImportedModpack {
+    let link = ::instances::EditInstance {
+        link: Some(::instances::InstanceLink::ImportedModpack {
             project_id: None,
             version_id: None,
             name: Some("Pack".into()),
@@ -442,7 +442,7 @@ async fn a_preview_during_a_publish_never_finds_the_owner_behind() {
                 .shared("mine", async {
                     entered.send(()).unwrap();
                     backend_asked.await.unwrap();
-                    crate::state::set_shared_instance_sync_status(
+                    ::instances::commands::set_shared_instance_sync_status(
                         "mine",
                         ContentSetSyncStatus::UpToDate,
                         Some(2),
@@ -467,7 +467,7 @@ async fn a_preview_during_a_publish_never_finds_the_owner_behind() {
     publish.await.unwrap();
 
     assert_eq!(preview.latest_version, 2);
-    let attachment = crate::state::get_instance("mine", &engine.pool)
+    let attachment = ::instances::get_instance("mine", &engine.pool)
         .await
         .unwrap()
         .unwrap()
@@ -529,8 +529,8 @@ async fn a_member_plays_and_leaves_a_share_that_is_gone() {
 /// What `mine` is attached to.
 async fn shared(
     engine: &Engine,
-) -> Option<crate::state::SharedInstanceAttachment> {
-    crate::state::get_instance("mine", &engine.pool)
+) -> Option<::instances::SharedInstanceAttachment> {
+    ::instances::get_instance("mine", &engine.pool)
         .await
         .unwrap()
         .unwrap()
@@ -605,7 +605,7 @@ async fn inviting_after_a_first_upload_whose_answer_was_lost_records_it() {
     let (engine, _) = host(dir.path(), Some(&url), true).await;
     std::fs::create_dir_all(super::mine(dir.path())).unwrap();
     attach(&engine, SharedInstanceRole::Owner).await;
-    crate::state::set_shared_instance_sync_status(
+    ::instances::commands::set_shared_instance_sync_status(
         "mine",
         ContentSetSyncStatus::Unknown,
         None,
@@ -767,8 +767,8 @@ async fn a_version_confirmed_after_its_push_failed_is_the_owners() {
     assert!(resumed.contains("a newer version"), "{resumed}");
 
     let play_on = async |game_version: &str| {
-        let changed = crate::state::EditInstance {
-            content_set_patch: Some(crate::state::AppliedContentSetPatch {
+        let changed = ::instances::EditInstance {
+            content_set_patch: Some(::instances::AppliedContentSetPatch {
                 game_version: Some(game_version.into()),
                 ..Default::default()
             }),

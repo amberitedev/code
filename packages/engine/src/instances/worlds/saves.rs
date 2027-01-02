@@ -17,7 +17,7 @@ use tokio_util::sync::CancellationToken;
 
 use super::WorldsError;
 use crate::failure::{cause, defect, fail};
-use crate::util::io::{self, IOError};
+use ::instances::io::{self, IOError};
 
 rsfx::import!({
     DisplayStatus, GameMode, InvalidWorld, InvalidWorldName, SingleplayerWorld, WorldInUse,
@@ -143,7 +143,7 @@ impl SavedWorld {
         // on Windows, the write would fail as an I/O error, not as a lock held.
         async {
             lock.write_all("☃".as_bytes()).await?;
-            crate::util::io::finish(&mut lock).await
+            ::instances::io::finish(&mut lock).await
         }
         .await
         .map_err(defect)?;
@@ -243,6 +243,7 @@ impl SavedWorld {
                 )
                 .into());
             }
+            #[expect(clippy::disallowed_methods, reason = "synced just above")]
             temporary
                 .persist_noclobber(&output_path)
                 .map_err(|error| error.error)?;

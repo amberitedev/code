@@ -4,24 +4,25 @@ use crate::api::metadata::GameVersions;
 use crate::feeds::Feeds;
 use crate::games::{Games, LimitedDownloads};
 use crate::install::recovery::UpdateBackups;
-use crate::instances::content::{ContentFiles, FileHashes};
-use crate::instances::content_groups::ContentGroups;
 use crate::instances::diagnostics::{Diagnostics, NoSecrets, Secrets};
 use crate::instances::files::{Files, Uploads};
-use crate::instances::links::Links;
 use crate::instances::worlds::{LocalServerLists, ServerLists, Worlds};
-pub use crate::instances::{
-    AppliedContentSetPatch, CreateInstance, EditInstance,
-    InstanceLaunchOverridesPatch, ServerConfigPatch,
-};
-use crate::instances::{Icons, Instances};
-use crate::modrinth_content::ModrinthContent;
+use crate::modrinth_content::{Installed, ModrinthContent};
 use crate::util::fetch::FetchSemaphore;
-use crate::util::io::IoSemaphore;
+use ::instances::{
+    InstanceLocks, Instances, SandboxMode,
+    content::{ContentFiles, FileHashes},
+    content_groups::ContentGroups,
+    content_store,
+    icons::Icons,
+    io::IoSemaphore,
+    links::Links,
+};
 use copal_sandbox::SandboxEnv;
 use std::path::PathBuf;
 use std::sync::Arc;
 use tokio::sync::{Mutex, Semaphore};
+use uuid::Uuid;
 
 use crate::self_hosted::accounts::AccountEndpoints;
 use crate::state::instances::watcher::FileWatcher;
@@ -34,14 +35,8 @@ rsfx::import!({ ContentRow } from "@amberite/contracts/engine");
 mod dirs;
 pub use self::dirs::*;
 
-mod instance_types;
-pub use self::instance_types::*;
-
-pub mod instances;
-pub use self::instances::*;
-
-mod settings;
-pub use self::settings::*;
+pub(crate) mod instances;
+use self::instances::refresh_all_instances;
 
 mod process;
 pub use self::process::*;
@@ -49,13 +44,9 @@ pub use self::process::*;
 mod java_globals;
 pub use self::java_globals::*;
 
-mod content_problem;
-pub use self::content_problem::*;
-
 mod sharing_problem;
 pub use self::sharing_problem::*;
 
-pub mod content_store;
 pub(crate) mod runtime_cache;
 
 mod installs;
@@ -67,9 +58,6 @@ pub use self::storage::{Storage, StoreUsage};
 mod instance_host;
 use self::instance_host::EngineHost;
 
-mod instance_locks;
-pub(crate) use self::instance_locks::InstanceLocks;
-
 mod sessions;
 pub use self::sessions::*;
 
@@ -77,7 +65,7 @@ pub mod db;
 pub mod db_backup;
 
 /// The program an engine runs in. What an instance is comes from its own
-/// [`InstanceKind`](instances::InstanceKind).
+/// [`InstanceKind`](::instances::InstanceKind).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Host {
     App,
@@ -136,13 +124,18 @@ pub trait InstanceHooks: Send + Sync {
         Box::pin(async { Ok(()) })
     }
 
-    /// Runs before a game that may use the network starts in the sandbox, so the host can ask for
-    /// what a sandbox needs an administrator for. The game starts either way.
-    fn before_sandboxed_launch<'a>(
+    /// The access token of a Minecraft account, for a game in the sandbox that an earlier start of this
+    /// program left running.
+    fn minecraft_token<'a>(
         &'a self,
-        _engine: &'a Engine,
-    ) -> BoxFuture<'a, ()> {
-        Box::pin(async {})
+        _account: Uuid,
+    ) -> BoxFuture<'a, crate::Result<Option<String>>> {
+        Box::pin(async { Ok(None) })
+    }
+
+    /// The sandbox of an instance that chooses none itself.
+    fn sandbox_mode(&self) -> BoxFuture<'_, crate::Result<SandboxMode>> {
+        Box::pin(async { Ok(SandboxMode::Always) })
     }
 
     /// `copy` was made as a duplicate of `source`, whose files it gets next. A copy that stopped
@@ -320,6 +313,10 @@ impl Engine {
     /// dropped.
     pub async fn new(config: EngineConfig) -> crate::Result<Arc<Self>> {
         let (state, watcher_events) = Self::open(config).await?;
+        state
+            .process_manager
+            .pick_up(&Arc::downgrade(&state))
+            .await?;
         crate::workflows::Workflows::start(&state).await;
         state.spawn_background(watcher_events);
         Ok(state)
@@ -396,10 +393,20 @@ impl Engine {
         // The sandbox helper re-runs the current binary; only the App's
         // main handles that.
         let sandbox_env = match host {
-            Host::App => SandboxEnv::new().await.map_err(|error| {
-                tracing::error!("Failed to set up sandboxing: {error:?}");
-                format!("{error:#}")
-            }),
+            Host::App => {
+                #[expect(
+                    clippy::cfg_not_test,
+                    reason = "a test program is its own helper in another way"
+                )]
+                #[cfg(not(test))]
+                let env = SandboxEnv::new();
+                #[cfg(test)]
+                let env = SandboxEnv::with_helper(tests::sandbox_helper);
+                env.await.map_err(|error| {
+                    tracing::error!("Failed to set up sandboxing: {error:?}");
+                    format!("{error:#}")
+                })
+            }
             Host::Core => {
                 Err("Sandboxing is only available in the App".to_owned())
             }
@@ -429,7 +436,17 @@ impl Engine {
                 api_semaphore.clone(),
                 sessions.clone(),
             ),
+            host,
+            hooks: Arc::clone(&hooks),
+            sandbox_env: sandbox_env.clone(),
         };
+        // No install runs yet, so these are of one that a crash cut off.
+        let left = directories.loader_installs_dir();
+        if let Err(error) = tokio::fs::remove_dir_all(&left).await
+            && error.kind() != std::io::ErrorKind::NotFound
+        {
+            tracing::warn!("Could not delete {}: {error}", left.display());
+        }
         let installs = Arc::new(Installs::default());
         let workflows = crate::workflows::Workflows::new(&pool).await?;
         let uploads = Uploads::new(folders.staging.clone());
@@ -507,6 +524,7 @@ impl Engine {
             pool: pool.clone(),
             content_store: Arc::clone(&content_store),
             hooks: Arc::clone(&hooks),
+            installed: Installed::new(&saved, &modrinth, pool.clone()),
             modrinth: modrinth.clone(),
             sessions: sessions.clone(),
             fetch_semaphore: fetch_semaphore.clone(),
@@ -643,8 +661,12 @@ impl Engine {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use crate::state::instances::adapters::sqlite::{
-        content_rows, instance_rows,
+    use ::instances::{
+        ClientConfig, ContentSet, ContentSetStatus, ContentSourceKind,
+        Instance, InstanceInstallStage, InstanceKind, InstanceLaunchOverrides,
+        InstanceLink, LauncherFeatureVersion, ModLoader, ReleaseChannel,
+        ServerConfig,
+        adapters::sqlite::{content_rows, instance_rows},
     };
     use std::path::Path;
 
@@ -758,6 +780,27 @@ pub(crate) mod tests {
 
     pub(crate) async fn engine(dir: PathBuf) -> Arc<Engine> {
         Engine::new(config(dir).await).await.unwrap()
+    }
+
+    /// This test program, in which the test below is what the App does first.
+    pub(super) fn sandbox_helper() -> std::process::Command {
+        let program = std::env::current_exe().unwrap();
+        let mut command = std::process::Command::new(program);
+        command.args(["--exact", SANDBOX_HELPER]);
+        command
+    }
+
+    const SANDBOX_HELPER: &str = "state::tests::is_a_sandbox_helper";
+
+    #[test]
+    fn is_a_sandbox_helper() {
+        let ours: Vec<_> = std::env::args_os()
+            .skip_while(|argument| argument != SANDBOX_HELPER)
+            .skip(1)
+            .collect();
+        if !ours.is_empty() {
+            assert!(copal_sandbox::helper::run_with_args(ours).unwrap());
+        }
     }
 
     /// Make `link` a link to the folder `target`: a symlink on Unix, a junction on Windows, which

@@ -3,7 +3,7 @@
 use futures::future::BoxFuture;
 
 use super::{BadPath, FileGuard, Kind, Refusal};
-use crate::server_files;
+use ::instances::server_files;
 use copal_files::Folder;
 use rsfx::sql_sqlite::SqliteClient;
 

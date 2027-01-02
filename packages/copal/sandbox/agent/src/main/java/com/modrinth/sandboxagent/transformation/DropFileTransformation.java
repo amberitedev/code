@@ -27,6 +27,8 @@ public class DropFileTransformation {
             transformerMap.registerMethod("net/minecraft/class_312", "method_29616", desc, DropFileTransformation::transform);
             // SRG
             transformerMap.registerMethod("net/minecraft/src/C_3397_", "m_91539_", desc, DropFileTransformation::transform);
+            // SRG, with the class names of Mojang (Forge 1.17 to 1.20.4)
+            transformerMap.registerMethod("net/minecraft/client/MouseHandler", "m_91539_", desc, DropFileTransformation::transform);
             // Old MCP (Intermediary)
             transformerMap.registerMethod("net/minecraft/client/MouseHelper", "func_238228_a_", desc, DropFileTransformation::transform);
             // Old MCP (Unobfuscated)

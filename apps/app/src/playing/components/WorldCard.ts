@@ -39,6 +39,7 @@ import { AppRoute } from '../../routes.ts'
 import { canQuickPlay, isIncompatible, type JumpServerState } from '../jumpIn.ts'
 import { Motd, motdRuns } from '../motd.ts'
 import { type WorldWithIcon, worldName } from '../worlds.ts'
+import type { Stop } from '../stop.ts'
 
 const messages = defineMessages({
 	moreOptions: { id: 'instance.worlds.more-options', defaultMessage: 'More options' },
@@ -200,7 +201,7 @@ export const playButton = <M>(
 	intl: VIntl,
 	options: {
 		readonly key: string
-		readonly stop: M | undefined
+		readonly stop: Stop<M> | undefined
 		readonly play: M
 		readonly disabled: boolean
 		readonly waiting: boolean
@@ -209,10 +210,11 @@ export const playButton = <M>(
 	},
 ) => {
 	const t = intl.formatMessage
-	if (options.stop !== undefined)
-		return Button(h, { type: 'colored', color: 'red', size: 'lg' })
-			.on('click', options.stop)
-			.children(StopCircleIcon(h).attr('aria-hidden', 'true'), t(commonMessages.stopButton))
+	const { stop } = options
+	if (stop !== undefined)
+		return Button(h, { type: 'colored', color: 'red', size: 'lg', disabled: stop.disabled })
+			.on('click', stop.onPick)
+			.children(StopCircleIcon(h).attr('aria-hidden', 'true'), stop.label)
 	const button = Button(h, {
 		type: 'colored',
 		color: 'brand',
@@ -251,12 +253,12 @@ export interface WorldPlay<M> {
 	readonly instance: Instance
 	/** Modrinth's Minecraft versions, newest first; empty until they are known. */
 	readonly gameVersions: ReadonlyArray<string>
-	readonly running: boolean
 	readonly starting: boolean
 	/** Whether the game was started into this world. */
 	readonly started: boolean
 	readonly play: M
-	readonly stop: M
+	/** Undefined while no game of the instance runs. */
+	readonly stop: Stop<M> | undefined
 }
 
 /** A server on the account's Core that follows the instance. */
@@ -293,10 +295,11 @@ export const worldCard = <M>(
 	const t = intl.formatMessage
 	const { key, world, server, link } = options
 	const { kind } = world
-	const { instance, running, starting, started, gameVersions, play } = options.play
+	const { instance, starting, started, gameVersions, play } = options.play
+	const running = options.play.stop !== undefined
 	const locked = kind._tag === 'Singleplayer' && kind.locked
 	const supported = canQuickPlay(gameVersions, instance.gameVersion, kind._tag)
-	const stop = running && (started || locked) && !starting ? options.play.stop : undefined
+	const stop = (started || locked) && !starting ? options.play.stop : undefined
 	const playingOther = running && !started
 	const disabled =
 		instance.launchBlocked ||
@@ -341,11 +344,10 @@ export const worldCard = <M>(
 						onPick: play,
 					}
 				: {
+						...stop,
 						id: 'stop',
-						label: t(commonMessages.stopButton),
 						icon: StopCircleIcon,
 						danger: true,
-						onPick: stop,
 					},
 			...options.options.map((option, index) =>
 				index === 0 ? { ...option, divided: true } : option,

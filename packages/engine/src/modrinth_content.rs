@@ -1,8 +1,9 @@
 //! What Modrinth knows about an instance's content: what to install, what has an update, and what
-//! each file is. [`crate::instances::content`] changes the files.
+//! each file is. [`instances::content`] changes the files.
 
 mod apply_updates;
 mod install;
+mod installed;
 mod list;
 mod live;
 mod updates;
@@ -15,18 +16,20 @@ pub(crate) use self::apply_updates::BulkUpdatePlan;
 pub use self::install::{
     DownloadedProjectVersion, InstanceInstallProjectRequest, no_preferences,
 };
+pub(crate) use self::installed::Installed;
 pub(crate) use self::list::{
     get_instance_install_candidates, list_content_sets,
 };
 use crate::Host;
-use crate::instances::content::ContentFiles;
 use crate::modrinth::Modrinth;
-use crate::state::content_store::ContentStore;
 use crate::state::{InstanceHooks, Sessions};
 use crate::util::fetch::{
     DownloadMeta, DownloadedFile, FetchProgressFn, FetchSemaphore,
     download_to_store,
 };
+use ::instances::{content::ContentFiles, content_store::ContentStore};
+
+rsfx::import!({ Version } from "@amberite/contracts/modrinth");
 
 pub struct ModrinthContent {
     pub(crate) files: Arc<ContentFiles>,
@@ -35,11 +38,20 @@ pub struct ModrinthContent {
     pub(crate) content_store: Arc<ContentStore>,
     pub(crate) hooks: Arc<dyn InstanceHooks>,
     pub(crate) modrinth: Modrinth,
+    pub(crate) installed: Arc<Installed>,
     pub(crate) sessions: Sessions,
     pub(crate) fetch_semaphore: FetchSemaphore,
 }
 
 impl ModrinthContent {
+    /// The versions among `ids` that installed content is, also offline.
+    pub async fn installed_versions(
+        &self,
+        ids: &[&str],
+    ) -> crate::Result<Vec<Version>> {
+        self.installed.versions(ids.iter().copied()).await
+    }
+
     async fn download(
         &self,
         mirrors: &[&str],

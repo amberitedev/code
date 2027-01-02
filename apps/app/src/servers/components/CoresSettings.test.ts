@@ -87,13 +87,13 @@ it.effect("changes the storage it lends the pool, on that Core's settings", () =
 			.loaded('shared', { used: 0, allowance: 0, shares: [] })
 			.change(HtmlLocator.role('slider', { name: 'Storage limit in GiB' }), '30')
 			.expectExact(SaveCoreStorage.make({ core: home, change: { storageCap: 30 * GiB } }))
-			.resolve(SaveCoreStorage, { _tag: 'SaveFailed', core: home })
+			.resolve(SaveCoreStorage, { _tag: 'SaveFailed', core: home, reason: 'The disk is full.' })
 			.sent(
 				Notifications,
 				NotificationChange.Added({
 					notification: {
 						title: 'Could not change Home',
-						text: 'Check that the Core is online, then try again.',
+						text: 'The disk is full.',
 						type: 'error',
 					},
 				}),

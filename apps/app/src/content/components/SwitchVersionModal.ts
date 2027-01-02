@@ -1,4 +1,5 @@
 import { Where } from '@amberite/client-runtime/instances'
+import { LinkedModpackContent } from '@amberite/client-runtime/queries/content/InstanceContent'
 import { GetProjectVersions, GetVersion } from '@amberite/client-runtime/queries/modrinth'
 import type { Version } from '@amberite/contracts/modrinth'
 import { Avatar } from '@amberite/ui/components/base/Avatar'
@@ -152,7 +153,7 @@ export const SwitchVersionModalEvents = UiSchema.TaggedEnum({
 	Settled: { paths: Schema.Array(Schema.String) },
 })
 
-/** Replaces the file with another version of its project; the list's watch shows the new file. */
+/** Replaces the file with another version of its project. */
 export class SwitchVersion extends Command.Service<SwitchVersion>()('content/SwitchVersion', {
 	args: {
 		where: Where,
@@ -163,6 +164,8 @@ export class SwitchVersion extends Command.Service<SwitchVersion>()('content/Swi
 		title: Schema.String,
 	},
 	success: Message,
+	// The list watches its files. A modpack's are read once.
+	invalidates: ({ where, instanceId }) => [LinkedModpackContent.entry({ where, instanceId })],
 }) {
 	static readonly layer = this.toLayer(
 		Effect.map(
@@ -173,7 +176,7 @@ export class SwitchVersion extends Command.Service<SwitchVersion>()('content/Swi
 						outlivePage,
 						Effect.as(Message.Switched()),
 						Effect.catchTags({
-							FileBusy: () => Effect.succeed(Message.Failed({ reason: heldFile(title) })),
+							FileBusy: () => Effect.succeed(Message.Failed({ reason: heldFile(where, title) })),
 						}),
 						Effect.catchCause((cause) =>
 							Effect.succeed(Message.Failed({ reason: causeMessage(cause) })),

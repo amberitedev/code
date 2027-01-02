@@ -5,5 +5,53 @@ edition.workspace = true
 rust-version.workspace = true
 description = "Instances and servers: their records, content, worlds and files."
 
+# Below the engine, which decides what an instance gets. It reads the engine's tables, so its
+# queries are checked against the engine's migrations: `.sqlx` comes from `vp run sqlx:prepare`.
+[dependencies]
+bytes = { workspace = true }
+cap-std = "3.4"
+chardetng = { workspace = true }
+chrono = { workspace = true, features = ["serde"] }
+copal-files = { workspace = true }
+copal-library = { workspace = true }
+dunce = { workspace = true }
+encoding_rs = { workspace = true }
+fs4 = { workspace = true, features = ["tokio"] }
+futures = { workspace = true, features = ["alloc"] }
+image = { workspace = true, features = ["gif", "jpeg", "png", "webp"] }
+itertools = { workspace = true }
+json5 = { workspace = true }
+parking_lot = { workspace = true }
+pathdiff = { workspace = true }
+rsfx = { workspace = true, features = ["import", "sql-sqlite"] }
+serde = { workspace = true, features = ["derive"] }
+serde_json = { workspace = true }
+serde_with = { workspace = true }
+sha1_smol = { workspace = true }
+sha2 = { workspace = true }
+shared = { workspace = true }
+sqlx = { workspace = true, features = ["json", "macros", "runtime-tokio", "sqlite", "uuid"] }
+tempfile = { workspace = true }
+thiserror = { workspace = true }
+tokio = { workspace = true, features = ["fs", "io-util", "macros", "rt", "sync"] }
+tokio-util = { workspace = true, features = ["io", "io-util"] }
+toml = { workspace = true }
+tracing = { workspace = true }
+uuid = { workspace = true, features = ["v4"] }
+zip = { workspace = true }
+
+[dev-dependencies]
+futures = { workspace = true, features = ["async-await"] }
+
+[target."cfg(unix)".dependencies]
+rustix = { workspace = true, features = ["fs"] }
+
+[target."cfg(windows)".dependencies]
+windows = { workspace = true, features = ["Win32_Foundation", "Win32_Storage_FileSystem"] }
+
+[features]
+# For the tests of the engine: its changes to the disk count in `copal_files::crash_test` too.
+crash-test = ["copal-files/crash-test"]
+
 [lints]
 workspace = true

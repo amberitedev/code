@@ -11,12 +11,10 @@ use crate::{
         import::{self, finish_import},
         install_from::CreatePackDescription,
     },
-    prelude::ModLoader,
-    state::{
-        AppliedContentSetPatch, EditInstance, InstanceInstallStage,
-        InstanceLink,
-    },
-    util::io,
+};
+use ::instances::{
+    AppliedContentSetPatch, EditInstance, InstanceInstallStage, InstanceLink,
+    ModLoader, io,
 };
 
 #[derive(Serialize, Deserialize)]

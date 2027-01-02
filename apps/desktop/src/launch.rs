@@ -4,7 +4,7 @@ use engine::data::ProcessMetadata;
 use engine::instance::{
     LaunchCredentials, LaunchDefaults, LaunchRequest, QuickPlayType,
 };
-use engine::state::{
+use instances::{
     Hooks, MemorySettings, SandboxMode, SandboxSettings, WindowSize,
 };
 
@@ -80,7 +80,7 @@ pub async fn launch(
 rsfx::import!({ SandboxSettings as SandboxSection } from "@amberite/contracts/settings");
 rsfx::import!({ SandboxMode as Mode } from "@amberite/contracts/engine");
 
-fn sandbox(settings: SandboxSection) -> SandboxSettings {
+pub(crate) fn sandbox(settings: SandboxSection) -> SandboxSettings {
     SandboxSettings {
         mode: match settings.mode {
             Mode::Never => SandboxMode::Never,

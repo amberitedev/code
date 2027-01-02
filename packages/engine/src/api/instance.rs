@@ -48,8 +48,8 @@ pub use self::projects::{
     update_project,
 };
 pub use self::run::{
-    LaunchCredentials, LaunchDefaults, LaunchRequest, QuickPlayType, kill,
-    launch, try_update_playtime_by_instance_id,
+    LaunchCredentials, LaunchDefaults, LaunchRequest, QuickPlayType, launch,
+    try_update_playtime_by_instance_id,
 };
 pub(crate) use self::shared::{
     AppliedFiles, CONFIG_DIRECTORY, CONFIG_FILE_EXTENSIONS, CONFIG_FILE_TYPE,

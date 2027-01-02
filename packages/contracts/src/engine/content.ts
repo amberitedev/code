@@ -96,12 +96,40 @@ export const ContentFile = Schema.Struct({
 })
 export type ContentFile = typeof ContentFile.Type
 
+export const ContentOwnerType = Schema.Literals(['user', 'organization'])
+
 export const ContentItemOwner = Schema.Struct({
 	id: Schema.String,
 	name: Schema.String,
 	avatar_url: Schema.NullOr(Schema.String),
-	type: Schema.Literals(['user', 'organization']),
+	type: ContentOwnerType,
 })
+
+export const ContentItemProject = Schema.Struct({
+	id: Schema.String,
+	slug: Schema.NullOr(Schema.String),
+	title: Schema.String,
+	icon_url: Schema.NullOr(Schema.String),
+	license: Modrinth.License,
+	categories: Schema.Array(Schema.String),
+	additional_categories: Schema.Array(Schema.String),
+})
+
+export const ContentItemVersion = Schema.Struct({
+	id: Schema.String,
+	version_number: Schema.String,
+	file_name: Schema.String,
+	date_published: Schema.NullOr(Schema.String),
+})
+
+/** What Modrinth says about a content file. Null for what is not known. */
+export const ContentNames = Schema.Struct({
+	project: Schema.NullOr(ContentItemProject),
+	version: Schema.NullOr(ContentItemVersion),
+	environment: Schema.NullOr(Modrinth.Environment),
+	owner: Schema.NullOr(ContentItemOwner),
+})
+export type ContentNames = typeof ContentNames.Type
 
 /** Where an addon of a server runs. */
 export const ServerSides = Schema.Struct({
@@ -131,10 +159,7 @@ export const SyncedPack = Schema.Struct({
 	update_pending: Schema.Boolean,
 })
 
-/**
- * A content file of an instance, as its live list sends it: what the instance knows of the file,
- * by Modrinth ids. The screen names it from its own Modrinth cache.
- */
+/** A content file of an instance, as its live list sends it. */
 export const ContentRow = Schema.Struct({
 	/** From the instance's folder, the same whether the file is on or off. The row's id. */
 	path: Schema.String,
@@ -152,6 +177,11 @@ export const ContentRow = Schema.Struct({
 	modified: Schema.NullOr(Schema.String),
 	source_kind: Schema.NullOr(ContentSourceKind),
 	embedded_metadata: Schema.NullOr(EmbeddedMetadata),
+	/**
+	 * Its names as the engine last saved them, so it also has them offline. The list is sent again
+	 * when it saves new ones.
+	 */
+	saved: Schema.optionalKey(ContentNames),
 	synced_pack: Schema.optionalKey(SyncedPack),
 	/** Where the addon runs, on a Core. */
 	server: Schema.optionalKey(ServerSides),
@@ -166,27 +196,7 @@ export const ContentItem = Schema.Struct({
 	enabled: Schema.Boolean,
 	locked: Schema.Boolean,
 	project_type: ProjectType,
-	project: Schema.NullOr(
-		Schema.Struct({
-			id: Schema.String,
-			slug: Schema.NullOr(Schema.String),
-			title: Schema.String,
-			icon_url: Schema.NullOr(Schema.String),
-			license: Modrinth.License,
-			categories: Schema.Array(Schema.String),
-			additional_categories: Schema.Array(Schema.String),
-		}),
-	),
-	version: Schema.NullOr(
-		Schema.Struct({
-			id: Schema.String,
-			version_number: Schema.String,
-			file_name: Schema.String,
-			date_published: Schema.NullOr(Schema.String),
-		}),
-	),
-	environment: Schema.NullOr(Modrinth.Environment),
-	owner: Schema.NullOr(ContentItemOwner),
+	...ContentNames.fields,
 	has_update: Schema.Boolean,
 	update_version_id: Schema.NullOr(Schema.String),
 	date_added: Schema.NullOr(Schema.String),

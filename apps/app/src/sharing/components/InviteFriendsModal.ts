@@ -248,6 +248,7 @@ export const InviteFriendsModalNoDeps = Html.component({
 				header: t(messages.header, { name }),
 				friends: candidates,
 				found,
+				searchFailed: AsyncResult.isFailure(people) && !people.waiting,
 				canInvite: left > 0 && !settling && !h.isRunning(CreateInviteLink),
 				inviteDisabledMessage:
 					left > 0 ? undefined : t(messages.userLimitReached, { limit: SHARE_MEMBER_LIMIT }),

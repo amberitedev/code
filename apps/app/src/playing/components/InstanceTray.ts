@@ -25,6 +25,7 @@ import { Popover } from 'effect/ui/kit'
 import { AppRoute } from '../../routes.ts'
 import { DismissCrash, StopInstance } from '../commands.ts'
 import { latestStart, primaryKey, type TrayKey, trayKeys } from '../tray.ts'
+import { stopOf } from '../stop.ts'
 
 const messages = defineMessages({
 	viewInstance: { id: 'app.action-bar.view-instance', defaultMessage: 'View instance' },
@@ -41,7 +42,6 @@ const messages = defineMessages({
 		id: 'app.action-bar.make-primary-instance',
 		defaultMessage: 'Make primary instance',
 	},
-	stopInstance: { id: 'app.action-bar.stop-instance', defaultMessage: 'Stop instance' },
 	viewLogs: { id: 'app.action-bar.view-logs', defaultMessage: 'View logs' },
 	noneRunning: {
 		id: 'app.action-bar.no-instances-running',
@@ -57,7 +57,7 @@ const Message = UiSchema.TaggedEnum({
 	RequestedOpen: {},
 	RequestedClose: {},
 	Chose: Chosen.fields,
-	ClickedStop: { instanceId: Schema.String },
+	ClickedStop: { instanceId: Schema.String, force: Schema.Boolean },
 	ClickedDismiss: { instanceId: Schema.String },
 	ClickedLogs: { instanceId: Schema.String },
 	Finished: {},
@@ -100,7 +100,8 @@ export const InstanceTrayNoDeps = Html.component({
 		RequestedOpen: ($) => $.evolve({ open: true }),
 		RequestedClose: ($) => $.evolve({ open: false }),
 		Chose: ($, { id, latestStart }) => $.evolve({ chosen: { id, latestStart } }),
-		ClickedStop: ($, { instanceId }) => $.run(StopInstance.make({ instanceId }).pipe(finished)),
+		ClickedStop: ($, { instanceId, force }) =>
+			$.run(StopInstance.make({ instanceId, force }).pipe(finished)),
 		ClickedDismiss: ($, { instanceId }) => $.run(DismissCrash.make({ instanceId }).pipe(finished)),
 		ClickedLogs: ($, { instanceId }) =>
 			$.run(
@@ -131,6 +132,7 @@ export const InstanceTrayNoDeps = Html.component({
 	],
 	view: (h, { open, chosen }) => {
 		const { formatMessage } = h.reads.intl
+		const processes = AsyncResult.getOrElse(h.queries.processes, () => [])
 		const keys = keysOf(h.queries)
 		const primary = primaryKey(keys, chosen)
 
@@ -139,26 +141,26 @@ export const InstanceTrayNoDeps = Html.component({
 		const crashed = (key: TrayKey) =>
 			key.crashed && h.span.class('text-red').children(formatMessage(messages.crashed))
 		const actions = (key: TrayKey) => {
-			const end = formatMessage(key.crashed ? messages.dismiss : messages.stopInstance)
-			const logs = formatMessage(messages.viewLogs)
 			const { instanceId } = key
+			const stop = key.crashed
+				? undefined
+				: stopOf(h.reads.intl, processes, instanceId, (force) =>
+						Message.ClickedStop({ instanceId, force }),
+					)
+			const end = stop?.label ?? formatMessage(messages.dismiss)
+			const logs = formatMessage(messages.viewLogs)
 			return [
 				Tooltip(h, {
 					key: `end:${key.id}`,
 					text: end,
 					trigger: h.button
-						.attrs({ type: 'button', 'aria-label': end })
-						.class('active:scale-95 flex')
-						.on(
-							'click',
-							key.crashed
-								? Message.ClickedDismiss({ instanceId })
-								: Message.ClickedStop({ instanceId }),
-						)
+						.attrs({ type: 'button', 'aria-label': end, disabled: stop?.disabled ? '' : undefined })
+						.class('active:scale-95 disabled:opacity-50 flex')
+						.on('click', stop?.onPick ?? Message.ClickedDismiss({ instanceId }))
 						.children(
-							key.crashed
-								? XIcon(h).class('text-secondary size-5')
-								: StopCircleIcon(h).class('text-red size-5'),
+							stop
+								? StopCircleIcon(h).class('text-red size-5')
+								: XIcon(h).class('text-secondary size-5'),
 						),
 				}),
 				Tooltip(h, {

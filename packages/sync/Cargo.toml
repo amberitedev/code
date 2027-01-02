@@ -15,6 +15,7 @@ chrono = { workspace = true }
 copal-install = { workspace = true }
 encoding_rs = { workspace = true }
 engine = { workspace = true }
+instances = { workspace = true }
 parking_lot = { workspace = true }
 phf = { workspace = true }
 quartz_nbt = { workspace = true }

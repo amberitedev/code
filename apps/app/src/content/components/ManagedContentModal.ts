@@ -178,12 +178,12 @@ const entryAt = (items: AsyncResult.AsyncResult<ReadonlyArray<Item>, unknown>, p
 type Pack = Extract<typeof Source.Type, { readonly _tag: 'Modpack' }>
 
 /** What came of a change, whose failure names the file by `title`. */
-const outcome = (path: string, title: string, sides: boolean) =>
+const outcome = (where: Where, path: string, title: string, sides: boolean) =>
 	Command.map((result: ContentMessage) =>
 		result._tag === 'FailedChange' || result._tag === 'FailedSides'
 			? Message.FailedChange({ path, sides, reason: result.reason })
 			: result._tag === 'FileInUse'
-				? Message.FailedChange({ path, sides, reason: heldFile(title) })
+				? Message.FailedChange({ path, sides, reason: heldFile(where, title) })
 				: Message.Changed({ path }),
 	)
 
@@ -193,7 +193,7 @@ const setSides = (
 	sides: ReadonlyArray<{ readonly side: ContentSide; readonly enabled: boolean }>,
 ) =>
 	SetSides.make({ where: pack.where, instanceId: pack.instanceId, path, sides }).pipe(
-		outcome(path, title, true),
+		outcome(pack.where, path, title, true),
 	)
 
 const Model = Schema.Struct({
@@ -325,7 +325,7 @@ export const ManagedContentModal = Html.component({
 								instanceId: source.instanceId,
 								paths: [path],
 								change: enabled ? 'enable' : 'disable',
-							}).pipe(outcome(path, entry.title, false)),
+							}).pipe(outcome(source.where, path, entry.title, false)),
 						)
 			},
 			ClickedSide: ($, { path, side, enabled }) => {
@@ -407,7 +407,7 @@ export const ManagedContentModal = Html.component({
 									instanceId: source.instanceId,
 									paths: [path],
 									change: locked ? 'freeze' : 'unfreeze',
-								}).pipe(outcome(path, entry.title, false)),
+								}).pipe(outcome(source.where, path, entry.title, false)),
 							)
 			},
 			ClickedShowFile: ($, { path }) => {
@@ -507,7 +507,7 @@ export const ManagedContentModal = Html.component({
 									label: t(commonMessages.copyLinkButton),
 									icon: ClipboardCopyIcon,
 									onPick: Message.ClickedCopyLink({
-										url: `https://modrinth.com/${entry.row.project_type}/${project.slug}`,
+										url: `https://modrinth.com/${entry.type}/${project.slug}`,
 									}),
 								},
 							]

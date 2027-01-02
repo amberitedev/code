@@ -5,12 +5,8 @@ use rsfx::import;
 use rsfx::rpc::{Failure, RpcContext, RpcServerBuilder};
 
 use super::{EngineRpcs, Handlers, defect, streams, unary};
-use crate::changes::keys;
-use crate::{
-    access::Caller,
-    instance,
-    state::{self, InstanceMetadata},
-};
+use crate::{access::Caller, instance};
+use ::instances::{InstanceMetadata, changes::keys};
 
 import!({
     ContentSetSyncStatus, EnvironmentVariable, Hooks, Instance, InstanceInstallStage, InstanceLink, InstanceNotFound, InvalidId,
@@ -22,7 +18,7 @@ use super::engine_rpcs::{
     EditInstance, EditInstanceError, GetInstance, GetInstanceError,
     GetInstances, GetInstancesError, GetRecommendedJavaVersion,
     GetRecommendedJavaVersionError, GetRecommendedJavaVersionSuccess,
-    KillInstance, KillInstanceError, RemoveInstance, RemoveInstanceError,
+    RemoveInstance, RemoveInstanceError, StopInstance, StopInstanceError,
     WatchInstances, WatchInstancesError,
 };
 use super::shared::{
@@ -42,7 +38,7 @@ pub(super) fn register(
             get_instance,
             remove_instance,
             edit_instance,
-            kill_instance,
+            stop_instance,
             get_recommended_java_version,
         ]
     )
@@ -128,13 +124,17 @@ impl Handlers {
             .map_err(defect)
     }
 
-    async fn kill_instance(
+    async fn stop_instance(
         &self,
-        KillInstance { id }: KillInstance,
+        StopInstance { id, force }: StopInstance,
         call: RpcContext,
-    ) -> Result<(), Failure<KillInstanceError>> {
+    ) -> Result<(), Failure<StopInstanceError>> {
         self.on_instance(&call, &id).await?;
-        instance::kill(&self.engine, &id).await.map_err(defect)
+        self.engine
+            .process_manager
+            .stop(&id, force)
+            .await
+            .map_err(defect)
     }
 
     async fn get_recommended_java_version(
@@ -217,9 +217,9 @@ pub(super) fn to_instance(
 }
 
 pub(super) fn install_stage(
-    stage: state::InstanceInstallStage,
+    stage: ::instances::InstanceInstallStage,
 ) -> InstanceInstallStage {
-    use state::InstanceInstallStage as Stage;
+    use ::instances::InstanceInstallStage as Stage;
     match stage {
         Stage::Installed => InstanceInstallStage::Installed,
         Stage::MinecraftInstalling => InstanceInstallStage::MinecraftInstalling,
@@ -229,8 +229,8 @@ pub(super) fn install_stage(
     }
 }
 
-pub(super) fn to_link(link: state::InstanceLink) -> Option<InstanceLink> {
-    use state::InstanceLink as Link;
+pub(super) fn to_link(link: ::instances::InstanceLink) -> Option<InstanceLink> {
+    use ::instances::InstanceLink as Link;
     Some(match link {
         Link::Unmanaged => return None,
         Link::ModrinthModpack {
@@ -289,8 +289,8 @@ pub(super) fn to_link(link: state::InstanceLink) -> Option<InstanceLink> {
 
 pub(super) fn to_engine_link(
     link: Option<InstanceLink>,
-) -> Result<state::InstanceLink, InvalidId> {
-    use state::InstanceLink as Link;
+) -> Result<::instances::InstanceLink, InvalidId> {
+    use ::instances::InstanceLink as Link;
     let id = |id: String, what: &str| {
         id.parse().map_err(|_| InvalidId {
             value: id,
@@ -356,13 +356,15 @@ pub(super) fn to_engine_link(
 }
 
 pub(super) fn shared_instance(
-    attachment: state::SharedInstanceAttachment,
+    attachment: ::instances::SharedInstanceAttachment,
 ) -> SharedInstanceAttachment {
     SharedInstanceAttachment {
         id: attachment.id,
         role: match attachment.role {
-            state::SharedInstanceRole::Owner => SharedInstanceRole::Owner,
-            state::SharedInstanceRole::Member => SharedInstanceRole::Member,
+            ::instances::SharedInstanceRole::Owner => SharedInstanceRole::Owner,
+            ::instances::SharedInstanceRole::Member => {
+                SharedInstanceRole::Member
+            }
         },
         manager_id: attachment.manager_id,
         server_manager_name: attachment.server_manager_name,
@@ -376,9 +378,9 @@ pub(super) fn shared_instance(
 }
 
 pub(super) fn sync_status(
-    status: state::ContentSetSyncStatus,
+    status: ::instances::ContentSetSyncStatus,
 ) -> ContentSetSyncStatus {
-    use state::ContentSetSyncStatus as Status;
+    use ::instances::ContentSetSyncStatus as Status;
     match status {
         Status::Unknown => ContentSetSyncStatus::Unknown,
         Status::UpToDate => ContentSetSyncStatus::UpToDate,
@@ -390,19 +392,19 @@ pub(super) fn sync_status(
     }
 }
 
-fn memory(memory: state::MemorySettings) -> MemorySettings {
+fn memory(memory: ::instances::MemorySettings) -> MemorySettings {
     MemorySettings {
         maximum: memory.maximum,
     }
 }
 
 fn window_size(
-    state::WindowSize(width, height): state::WindowSize,
+    ::instances::WindowSize(width, height): ::instances::WindowSize,
 ) -> WindowSize {
     WindowSize { width, height }
 }
 
-fn hooks(hooks: state::Hooks) -> Hooks {
+fn hooks(hooks: ::instances::Hooks) -> Hooks {
     Hooks {
         pre_launch: hooks.pre_launch,
         wrapper: hooks.wrapper,
@@ -410,12 +412,15 @@ fn hooks(hooks: state::Hooks) -> Hooks {
     }
 }
 
-fn sandbox(sandbox: state::SandboxOverrides, local: bool) -> SandboxOverrides {
+fn sandbox(
+    sandbox: ::instances::SandboxOverrides,
+    local: bool,
+) -> SandboxOverrides {
     SandboxOverrides {
         mode: sandbox.mode.map(|mode| match mode {
-            state::SandboxMode::Never => SandboxMode::Never,
-            state::SandboxMode::Unrecognized => SandboxMode::Unrecognized,
-            state::SandboxMode::Always => SandboxMode::Always,
+            ::instances::SandboxMode::Never => SandboxMode::Never,
+            ::instances::SandboxMode::Unrecognized => SandboxMode::Unrecognized,
+            ::instances::SandboxMode::Always => SandboxMode::Always,
         }),
         allow_network: sandbox.allow_network,
         allow_downloads: sandbox.allow_downloads,
@@ -424,7 +429,9 @@ fn sandbox(sandbox: state::SandboxOverrides, local: bool) -> SandboxOverrides {
     }
 }
 
-fn visible_tabs(tabs: state::InstanceTabVisibility) -> InstanceTabVisibility {
+fn visible_tabs(
+    tabs: ::instances::InstanceTabVisibility,
+) -> InstanceTabVisibility {
     InstanceTabVisibility {
         files: tabs.files,
         worlds: tabs.worlds,
@@ -434,8 +441,8 @@ fn visible_tabs(tabs: state::InstanceTabVisibility) -> InstanceTabVisibility {
 
 fn to_engine_edit(
     update: InstanceUpdate,
-) -> Result<state::EditInstance, InvalidId> {
-    Ok(state::EditInstance {
+) -> Result<::instances::EditInstance, InvalidId> {
+    Ok(::instances::EditInstance {
         install_stage: None,
         launcher_feature_version: None,
         name: update.name,
@@ -443,7 +450,7 @@ fn to_engine_edit(
         icon_config: None,
         update_channel: update.update_channel.map(to_engine_release_channel),
         link: update.link.map(to_engine_link).transpose()?,
-        launch_overrides: Some(state::InstanceLaunchOverridesPatch {
+        launch_overrides: Some(::instances::InstanceLaunchOverridesPatch {
             java_path: update.java_path,
             extra_launch_args: update.extra_launch_args,
             custom_env_vars: update.custom_env_vars.map(|vars| {
@@ -452,34 +459,38 @@ fn to_engine_edit(
                 })
             }),
             memory: update.memory.map(|memory| {
-                memory.map(|memory| state::MemorySettings {
+                memory.map(|memory| ::instances::MemorySettings {
                     maximum: memory.maximum,
                 })
             }),
             force_fullscreen: update.force_fullscreen,
             game_resolution: update.game_resolution.map(|size| {
-                size.map(|size| state::WindowSize(size.width, size.height))
+                size.map(|size| {
+                    ::instances::WindowSize(size.width, size.height)
+                })
             }),
-            hooks: update.hooks.map(|hooks| state::Hooks {
+            hooks: update.hooks.map(|hooks| ::instances::Hooks {
                 pre_launch: hooks.pre_launch,
                 wrapper: hooks.wrapper,
                 post_exit: hooks.post_exit,
             }),
-            sandbox: update.sandbox.map(|sandbox| state::SandboxOverrides {
-                mode: sandbox.mode.map(|mode| match mode {
-                    SandboxMode::Never => state::SandboxMode::Never,
-                    SandboxMode::Unrecognized => {
-                        state::SandboxMode::Unrecognized
-                    }
-                    SandboxMode::Always => state::SandboxMode::Always,
-                }),
-                allow_network: sandbox.allow_network,
-                allow_downloads: sandbox.allow_downloads,
-                allow_documents: sandbox.allow_documents,
-                extra_paths: sandbox.extra_paths,
+            sandbox: update.sandbox.map(|sandbox| {
+                ::instances::SandboxOverrides {
+                    mode: sandbox.mode.map(|mode| match mode {
+                        SandboxMode::Never => ::instances::SandboxMode::Never,
+                        SandboxMode::Unrecognized => {
+                            ::instances::SandboxMode::Unrecognized
+                        }
+                        SandboxMode::Always => ::instances::SandboxMode::Always,
+                    }),
+                    allow_network: sandbox.allow_network,
+                    allow_downloads: sandbox.allow_downloads,
+                    allow_documents: sandbox.allow_documents,
+                    extra_paths: sandbox.extra_paths,
+                }
             }),
             visible_tabs: update.visible_tabs.map(|tabs| {
-                state::InstanceTabVisibility {
+                ::instances::InstanceTabVisibility {
                     files: tabs.files,
                     worlds: tabs.worlds,
                     screenshots: tabs.screenshots,
@@ -487,7 +498,7 @@ fn to_engine_edit(
             }),
         }),
         server: None,
-        content_set_patch: Some(state::AppliedContentSetPatch {
+        content_set_patch: Some(::instances::AppliedContentSetPatch {
             source_kind: None,
             game_version: update.game_version,
             protocol_version: Some(None),

@@ -2,6 +2,7 @@
 pub(crate) mod move_app_directory;
 use crate::ErrorKind;
 use crate::feeds::Feeds;
+use ::instances::InstanceFolders;
 use anyhow::Context;
 use copal_install::folders::Folders;
 use rsfx::sql_sqlite::SqliteClient;
@@ -12,6 +13,7 @@ use tokio::fs;
 pub const CACHES_FOLDER_NAME: &str = "caches";
 pub const INSTANCES_FOLDER_NAME: &str = "profiles";
 pub const INSTANCE_DATA_FOLDER_NAME: &str = "instance-data";
+pub const RUNS_FOLDER_NAME: &str = "runs";
 pub const METADATA_FOLDER_NAME: &str = "meta";
 /// Has to sort after `profiles`. Its files can be hard links in there, and Windows leaves such a file
 /// with the access of the folder that the sandbox was given last.
@@ -24,36 +26,6 @@ pub struct DirectoryInfo {
     instances_dir: PathBuf,
     logs_dir: Option<PathBuf>,
     metadata_dir: Option<PathBuf>,
-}
-
-/// The folders the parts of an instance work in.
-#[derive(Clone, Debug)]
-pub struct InstanceFolders {
-    /// Holds each instance's folder.
-    pub instances: PathBuf,
-    pub store: PathBuf,
-    pub synced_options: PathBuf,
-    /// Files on their way into an instance.
-    pub staging: PathBuf,
-    private: PathBuf,
-}
-
-impl InstanceFolders {
-    pub fn content_store(&self) -> PathBuf {
-        self.store.join("content")
-    }
-
-    /// An instance's own home, app data and temporary files, which no other instance reaches.
-    ///
-    /// This must not be used by the launcher, since anything in it can be tampered
-    /// with by the game.
-    pub fn private(&self, instance_id: &str) -> PathBuf {
-        // An ID such as `local:<uuid>` can't be a folder name on Windows, and removing the instance
-        // deletes this folder, so it is never the one above.
-        let name = instance_id
-            .replace(|letter: char| !letter.is_ascii_alphanumeric(), "-");
-        self.private.join(format!("instance-{name}"))
-    }
 }
 
 impl DirectoryInfo {
@@ -106,6 +78,7 @@ impl DirectoryInfo {
             synced_options: self.synced_options_dir(),
             staging: self.caches_dir().join("staging"),
             private: self.instance_data_dir(),
+            runs: self.config_dir.join(RUNS_FOLDER_NAME),
         }
     }
 
@@ -244,6 +217,18 @@ impl DirectoryInfo {
         self.instance_folders().private(instance_id)
     }
 
+    /// See [`InstanceFolders::run`].
+    pub fn run_folder(&self, instance_id: &str) -> PathBuf {
+        run_folder(&self.config_dir, instance_id)
+    }
+
+    /// What the next start of this program needs for the sandbox of the instance's game. Not in the run
+    /// folder, as the game gets parts of that.
+    pub fn sandbox_file(&self, instance_id: &str) -> PathBuf {
+        self.run_folder(instance_id)
+            .with_added_extension("sandbox.json")
+    }
+
     #[inline]
     pub fn synced_options_dir(&self) -> PathBuf {
         self.config_dir.join(SYNCED_OPTIONS_FOLDER_NAME)
@@ -259,6 +244,11 @@ impl DirectoryInfo {
     #[inline]
     pub fn caches_dir(&self) -> PathBuf {
         self.config_dir.join(CACHES_FOLDER_NAME)
+    }
+
+    /// Holds a folder for each loader that is installing itself. Its programs can write to it.
+    pub fn loader_installs_dir(&self) -> PathBuf {
+        self.caches_dir().join("loader-installs")
     }
 
     /// Finishes a pending move of the data directory from `previous` to `destination`.
@@ -303,7 +293,7 @@ impl DirectoryInfo {
             .as_ref()
             .is_some_and(|root| root != &destination_root);
         let pending_move =
-            super::content_store::setting(pool, "store_directory_move")
+            ::instances::content_store::setting(pool, "store_directory_move")
                 .await?
                 .filter(|checkpoint| !checkpoint.is_empty())
                 .map(|checkpoint| {
@@ -325,8 +315,10 @@ impl DirectoryInfo {
             let root = fs::canonicalize(root).await?;
             if locked_roots.insert(root.clone()) {
                 move_locks.push(
-                    super::content_store::ContentStore::lock_process(&root)
-                        .await?,
+                    ::instances::content_store::ContentStore::lock_process(
+                        &root,
+                    )
+                    .await?,
                 );
             }
         }
@@ -358,4 +350,11 @@ impl DirectoryInfo {
         drop(move_locks);
         Ok(())
     }
+}
+
+/// See [`DirectoryInfo::run_folder`].
+pub(super) fn run_folder(config_dir: &Path, instance_id: &str) -> PathBuf {
+    config_dir
+        .join(RUNS_FOLDER_NAME)
+        .join(::instances::folder_name(instance_id))
 }

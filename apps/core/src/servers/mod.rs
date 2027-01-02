@@ -1292,7 +1292,7 @@ fn last_printed(paths: &Paths, id: &str) -> Option<i64> {
 mod tests {
     use super::*;
     use crate::db;
-    use engine::state::{ClientConfig, InstanceKind, InstanceLink, ModLoader};
+    use instances::{ClientConfig, InstanceKind, InstanceLink, ModLoader};
 
     pub(super) async fn servers() -> (tempfile::TempDir, Arc<Servers>) {
         let dir = tempfile::tempdir().unwrap();
@@ -1337,7 +1337,7 @@ mod tests {
             &servers.engine,
             &server.id,
             &platform::Platform {
-                loader: engine::state::ModLoader::Vanilla,
+                loader: instances::ModLoader::Vanilla,
                 game_version: "1.21.1".into(),
                 loader_version: None,
             },

@@ -27,7 +27,7 @@ fn main() {
             .unwrap();
     let jar = out_dir.join(JAR_NAME);
 
-    let cached_jar = cached_jar_path(&out_dir);
+    let cached_jar = cached_jar_path();
     if let Some(cached_jar) = &cached_jar
         && fs::copy(cached_jar, &jar).is_ok()
     {
@@ -45,11 +45,12 @@ fn main() {
     }
 }
 
-/// Cargo uses a different `OUT_DIR` for each combination of profile, target,
-/// features, etc., none of which affect the jar. To avoid rebuilding it for each
-/// of them, it's cached in the target directory based on a hash of its inputs.
-fn cached_jar_path(out_dir: &Path) -> Option<PathBuf> {
-    let target_dir = target_dir(out_dir)?;
+/// Where every checkout on this computer finds the jar for these inputs. Gradle takes 10 to 30 s to
+/// start, even with nothing to do.
+fn cached_jar_path() -> Option<PathBuf> {
+    let gradle = env::var_os("GRADLE_USER_HOME")
+        .map(PathBuf::from)
+        .or_else(|| Some(env::home_dir()?.join(".gradle")))?;
 
     let mut hasher = DefaultHasher::new();
     for input in INPUTS {
@@ -58,24 +59,10 @@ fn cached_jar_path(out_dir: &Path) -> Option<PathBuf> {
     }
 
     Some(
-        target_dir
-            .join("sandbox-agent")
+        gradle
+            .join("copal-sandbox")
             .join(format!("{:016x}.jar", hasher.finish())),
     )
-}
-
-/// `OUT_DIR` is `<target dir>/[target triple]/<profile>/build/<package>/out`.
-fn target_dir(out_dir: &Path) -> Option<&Path> {
-    let build_dir = out_dir.ancestors().nth(2)?;
-    if build_dir.file_name()? != "build" {
-        return None;
-    }
-    let dir = build_dir.ancestors().nth(2)?;
-    if dir.file_name() == env::var_os("TARGET").as_deref() {
-        dir.parent()
-    } else {
-        Some(dir)
-    }
 }
 
 fn hash_path(path: &Path, hasher: &mut impl Hasher) -> io::Result<()> {
@@ -102,7 +89,7 @@ fn hash_path(path: &Path, hasher: &mut impl Hasher) -> io::Result<()> {
 fn store_cached_jar(jar: &Path, cached_jar: &Path) -> io::Result<()> {
     fs::create_dir_all(cached_jar.parent().unwrap())?;
 
-    // Builds of different profiles can run at the same time, so this has to be
+    // Other builds can read and write it at the same time, so this has to be
     // renamed into place
     let temp_jar =
         cached_jar.with_extension(format!("{}.tmp", std::process::id()));

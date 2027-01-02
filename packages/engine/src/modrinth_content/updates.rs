@@ -1,12 +1,11 @@
 use super::ModrinthContent;
-use crate::instances::content::project_type_for_file;
 use crate::modrinth::{FileUpdates, release_channel};
 use crate::saved::Freshness;
-use crate::state::instances::{
-    ContentEntry, InstanceFile,
+use ::instances::{
+    ContentEntry, InstanceFile, ProjectType, ReleaseChannel,
     adapters::sqlite::{content_rows, instance_rows},
+    content::project_type_for_file,
 };
-use crate::state::{ProjectType, ReleaseChannel};
 use std::collections::HashMap;
 
 #[derive(Clone, Debug)]
@@ -51,7 +50,7 @@ impl ModrinthContent {
             self.refresh_linked_modpack_update(instance_id),
         )?;
         // The live content list reads the updates this stored, but nothing else tells it.
-        crate::changes::content(&self.pool, instance_id);
+        ::instances::changes::content(&self.pool, instance_id);
 
         Ok(())
     }
@@ -189,11 +188,8 @@ impl ModrinthContent {
             .iter()
             .map(|candidate| candidate.current_version_id.as_str())
             .collect::<Vec<_>>();
-        let versions = self
-            .modrinth
-            .fresh_if(freshness == Freshness::New)
-            .versions(&version_ids)
-            .await?;
+        let versions =
+            self.versions_for_updates(&version_ids, freshness).await?;
         let channels_by_version_id = versions
             .into_iter()
             .map(|version| (version.id, release_channel(&version.version_type)))

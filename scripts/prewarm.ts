@@ -9,7 +9,7 @@ import * as NodePath from 'node:path'
 import { programFile, type Checkout } from './checkout.ts'
 
 const REPOSITORY = 'https://github.com/ilaigibb/prewarm'
-const COMMIT = 'f6cf4bd51ce13eea4039c58449fec7d437abb522'
+const COMMIT = '26071326e7eec81aa4c62f82cec51ccf24ba2914'
 
 /** The program, installed once per version for every checkout. */
 export function prewarm(checkout: Checkout): string {

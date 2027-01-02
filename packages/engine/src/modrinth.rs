@@ -25,7 +25,8 @@ use rsfx::{Exit, Never};
 use serde::{Deserialize, Serialize};
 
 use crate::saved::{Dated, Freshness, Saved};
-use crate::state::{ContentProblem, ReleaseChannel, Sessions};
+use crate::state::Sessions;
+use ::instances::{ContentProblem, ReleaseChannel};
 
 rsfx::import!({
     Environment, HashAlgorithm, ModrinthApi, Organization, Project, ProjectNotFound, TeamMember,
@@ -65,7 +66,7 @@ impl Modrinth {
             saved,
             "modrinth_files",
             FILES_FRESH_FOR,
-            Some(FILES_KEPT_FOR),
+            |_| Some(FILES_KEPT_FOR),
             {
                 let api = api.clone();
                 move |files| versions_of_files(api.clone(), files)

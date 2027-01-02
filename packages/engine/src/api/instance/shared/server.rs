@@ -23,8 +23,8 @@ pub async fn ensure_shared_instance(
         return Ok(attachment);
     }
     let (_, attachment) = owned_shared_instance(instance_id, state).await?;
-    crate::changes::instance(&state.pool, instance_id);
-    crate::changes::share(state, instance_id);
+    ::instances::changes::instance(&state.pool, instance_id);
+    crate::share_changes::share(state, instance_id);
     Ok(attachment)
 }
 
@@ -38,12 +38,14 @@ pub async fn ensure_unpublished_shared_instance(
     if let Some(attachment) = shared_attachment(instance_id, state).await? {
         return Ok(attachment);
     }
-    let metadata = crate::state::get_instance(instance_id, &state.pool)
+    let metadata = ::instances::get_instance(instance_id, &state.pool)
         .await?
-        .ok_or(crate::ErrorKind::InputError("unknown instance".to_string()))?;
+        .ok_or(crate::ErrorKind::InputError(
+        "unknown instance".to_string(),
+    ))?;
     attach_new_shared_instance(&metadata, state).await?;
-    crate::changes::instance(&state.pool, instance_id);
-    crate::changes::share(state, instance_id);
+    ::instances::changes::instance(&state.pool, instance_id);
+    crate::share_changes::share(state, instance_id);
     shared_attachment(instance_id, state).await?.ok_or_else(|| {
         crate::ErrorKind::InputError(
             "shared instance attachment was not persisted".to_string(),
@@ -55,16 +57,18 @@ pub async fn ensure_unpublished_shared_instance(
 /// What applying the latest version of share `shared_instance_id` to server `instance_id` takes,
 /// read as the Core's owner, who must read the share. `ApplyShare` reads it in its plan, and
 /// fetches the version's pool files for as long as the version's fetch ticket lasts. A caller told
-/// of a new version says so first ([`crate::changes::shared`]).
+/// of a new version says so first ([`crate::share_changes::shared`]).
 #[tracing::instrument(skip(state))]
 pub async fn followed_shared_instance_version(
     state: &Engine,
     instance_id: &str,
     shared_instance_id: &str,
 ) -> crate::Result<SharedInstanceInstallData> {
-    let metadata = crate::state::get_instance(instance_id, &state.pool)
+    let metadata = ::instances::get_instance(instance_id, &state.pool)
         .await?
-        .ok_or(crate::ErrorKind::InputError("unknown instance".to_string()))?;
+        .ok_or(crate::ErrorKind::InputError(
+        "unknown instance".to_string(),
+    ))?;
     let read = super::client::available_share(
         shared_instance_id,
         Age::Download,

@@ -267,7 +267,7 @@ async fn export_modpack(
     tokio::fs::create_dir_all(&staging).await.map_err(failed)?;
     let path = staging.join(format!("export-{}.mrpack", Uuid::new_v4()));
     let level = copal_files::Folder::open(&core.servers.paths().server(&id))
-        .map(|folder| engine::server_files::level_name(&folder))
+        .map(|folder| instances::server_files::level_name(&folder))
         .map_err(failed)?;
     let included = engine::instance::DEFAULT_SELECTED_EXPORT_PATH_PREFIXES
         .iter()
@@ -362,7 +362,7 @@ async fn install_modpack(
             .ok_or(NoRoomForPack {})?;
         file.write_all(&chunk).await.map_err(failed)?;
     }
-    engine::util::io::finish(&mut file).await.map_err(failed)?;
+    instances::io::finish(&mut file).await.map_err(failed)?;
     drop(file);
     let installed = platform::platform(&core.engine, &id)
         .await

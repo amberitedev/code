@@ -7,14 +7,13 @@ use crate::state::SyncedInstance;
 use crate::state::SyncedOptions;
 use anyhow::bail;
 use engine::ErrorKind;
-use engine::instances::content;
 use engine::modrinth_content;
-use engine::state::content_store::{StoredFileHandle, file_path_on_disk};
-use engine::state::{
-    ContentItem, ContentItemVersion, ContentSourceKind, InstanceMetadata,
-    ProjectType, SyncedOption, SyncedPackInfo,
-};
 use engine::util::fetch;
+use instances::{
+    ContentItem, ContentSourceKind, InstanceMetadata, ProjectType,
+    SyncedOption, SyncedPackInfo, content, content_store::StoredFileHandle,
+    paths::file_path_on_disk,
+};
 use std::collections::BTreeMap;
 
 use super::super::options::{
@@ -24,7 +23,7 @@ use super::super::options::{
 
 rsfx::import!({ Version } from "@amberite/contracts/modrinth");
 rsfx::import!({
-    ContentRow, ContentSourceKind as WireSourceKind,
+    ContentItemVersion, ContentRow, ContentSourceKind as WireSourceKind,
     ProjectType as WireProjectType
 } from "@amberite/contracts/engine");
 
@@ -143,7 +142,7 @@ async fn owns_file(
     if placement.path.is_empty() {
         return Ok(false);
     }
-    let Some(file) = engine::state::instances::adapters::sqlite::content_rows::get_instance_file_by_relative_path(&metadata.instance.id, &placement.path, state.pool()).await? else { return Ok(false); };
+    let Some(file) = instances::adapters::sqlite::content_rows::get_instance_file_by_relative_path(&metadata.instance.id, &placement.path, state.pool()).await? else { return Ok(false); };
     let kind = state
         .content_files
         .content_source_kind_for_project_path(
@@ -157,19 +156,14 @@ async fn owns_file(
     if file.sha1 != placement.sha1 {
         return Ok(false);
     }
-    let engine::state::content_store::FileContent::Stored {
-        stored_file, ..
-    } = state.content_store.file_content(&file).await?
+    let instances::content_store::FileContent::Stored { stored_file, .. } =
+        state.content_store.file_content(&file).await?
     else {
         return Ok(false);
     };
     Ok(state
         .content_store
-        .instance_file_matches(
-            &instance_dir(metadata, state)
-                .join(engine::state::content_store::content_file_path(&file)),
-            &stored_file.sha512,
-        )
+        .instance_file_matches(&metadata.instance, &file, &stored_file.sha512)
         .await?)
 }
 
@@ -337,8 +331,7 @@ async fn prepare_pack(
                 },
             )
             .await?;
-        if !plan.dependencies.is_empty()
-            && instance_is_running(metadata, state).await?
+        if !plan.dependencies.is_empty() && instance_is_running(metadata, state)
         {
             prepared.deferred = true;
             return Ok(prepared);
@@ -464,7 +457,7 @@ async fn apply_pack(
                 cached.enabled = pack.item.enabled;
             }
             if changed || joined {
-                engine::changes::content(state.pool(), instance_id);
+                instances::changes::content(state.pool(), instance_id);
             }
             return Ok(());
         }
@@ -485,7 +478,7 @@ async fn apply_pack(
                 .remove_project(instance_id, &previous.path)
                 .await?;
             items.retain(|item| item.file_path != previous.path);
-            engine::changes::content(state.pool(), instance_id);
+            instances::changes::content(state.pool(), instance_id);
         }
         library
             .instances
@@ -581,7 +574,7 @@ async fn apply_pack(
         }
     }
     let size = stored_file.size();
-    let sha1 = engine::util::content_hash::sha1_file_async(stored_file.path())
+    let sha1 = instances::content_hash::sha1_file_async(stored_file.path())
         .await?
         .1;
     let path = state
@@ -644,7 +637,7 @@ async fn apply_pack(
                 ..Default::default()
             },
         );
-    engine::changes::content(state.pool(), instance_id);
+    instances::changes::content(state.pool(), instance_id);
     Ok(())
 }
 
@@ -671,7 +664,7 @@ pub(super) async fn run_queued(
     )
     .await?;
     write_library(&library, state).await?;
-    engine::changes::content(state.pool(), instance_id);
+    instances::changes::content(state.pool(), instance_id);
     Ok(())
 }
 
@@ -696,7 +689,7 @@ async fn apply_instance_inner(
     {
         return Ok(());
     }
-    let running = instance_is_running(metadata, state).await?;
+    let running = instance_is_running(metadata, state);
     let global = get_global_options(state).await?;
     let has_packs = removed_pack_id.is_none()
         && library
@@ -716,7 +709,8 @@ async fn apply_instance_inner(
                         item.version.as_ref().map(|version| version.id.as_str())
                     })
                     .collect::<Vec<_>>();
-                let versions = state.modrinth.versions(&ids).await?;
+                let versions =
+                    state.modrinth_content.installed_versions(&ids).await?;
                 super::selection_compatibility::warm(metadata, &items, state)
                     .await?;
                 Ok((items, versions))
@@ -915,7 +909,7 @@ async fn apply_instance_inner(
                 .content_files
                 .remove_project(&metadata.instance.id, &placement.path)
                 .await?;
-            engine::changes::content(state.pool(), &metadata.instance.id);
+            instances::changes::content(state.pool(), &metadata.instance.id);
         }
         removed_ids.push(id);
     }
@@ -1007,7 +1001,7 @@ async fn capture_after_change(
         return Ok(());
     };
     if sync_files_are_protected(&metadata)
-        || instance_is_running(&metadata, state).await?
+        || instance_is_running(&metadata, state)
         || super::super::options::pending::contains(
             instance_id,
             SyncedOption::ResourcePacks,

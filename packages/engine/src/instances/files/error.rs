@@ -1,6 +1,4 @@
-use crate::state::content_store::PathError;
-use crate::state::instances::RecordError;
-use crate::util::io::IOError;
+use ::instances::{RecordError, io::IOError, paths::PathError};
 
 /// Why something was not done to an instance's files. What a caller of the protocol can act on,
 /// such as a file that is in use, is that call's own typed error instead.

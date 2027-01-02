@@ -1,12 +1,7 @@
+import type { Where } from '@amberite/client-runtime/instances'
 import type { ManagedContentItem } from '@amberite/client-runtime/queries/content/InstanceContent'
-import type { ContentItem, ContentRow } from '@amberite/contracts/engine'
-import type {
-	Dependency,
-	Organization,
-	Project,
-	TeamMember,
-	Version,
-} from '@amberite/contracts/modrinth'
+import type { ContentItem, ContentNames, ContentRow } from '@amberite/contracts/engine'
+import type { Dependency, Project, Version } from '@amberite/contracts/modrinth'
 import { loaderMessages } from '@amberite/ui/utils/tag-messages'
 import * as DateTime from 'effect/DateTime'
 import * as Schema from 'effect/Schema'
@@ -27,7 +22,6 @@ type ListedProject = Pick<
 	Project,
 	| 'id'
 	| 'slug'
-	| 'projectType'
 	| 'title'
 	| 'iconUrl'
 	| 'categories'
@@ -37,7 +31,7 @@ type ListedProject = Pick<
 	| 'serverSide'
 >
 
-/** A row of the content list, named from Modrinth when Modrinth knows its file. */
+/** A row of the content list, with Modrinth's names when Modrinth knows its file. */
 export interface ContentEntry {
 	readonly row: ContentRow
 	readonly title: string
@@ -51,37 +45,8 @@ export interface ContentEntry {
 	readonly update: string | null
 }
 
-/** Lookups the list has finished so far; a missing one leaves its row named by its file. */
-export interface Names {
-	readonly projects: ReadonlyMap<string, Project>
-	readonly versions: ReadonlyMap<string, Version>
-	readonly teams: ReadonlyMap<string, ReadonlyArray<TeamMember>>
-	readonly organizations: ReadonlyMap<string, Organization | null>
-}
-
 /** `title` without Minecraft's `§x` formatting codes, as Modrinth draws it. */
 const plain = (title: string) => title.replace(/§[0-9a-fk-orx]/gi, '')
-
-const ownerOf = (project: Project, names: Names): ContentOwner | undefined => {
-	const organization = project.organization && names.organizations.get(project.organization)
-	if (organization)
-		return {
-			name: organization.name,
-			avatarUrl: organization.iconUrl ?? null,
-			isUser: false,
-			href: `https://modrinth.com/organization/${organization.id}`,
-		}
-	const members = names.teams.get(project.team)
-	const owner = members?.find((member) => member.isOwner === true) ?? members?.[0]
-	return (
-		owner && {
-			name: owner.user.username,
-			avatarUrl: owner.user.avatarUrl ?? null,
-			isUser: true,
-			href: `/user/${encodeURIComponent(owner.user.username)}`,
-		}
-	)
-}
 
 /** Content a shared instance's member cannot change, as the engine refuses it. */
 const MANAGED_SOURCES: ReadonlyArray<string> = [
@@ -89,29 +54,6 @@ const MANAGED_SOURCES: ReadonlyArray<string> = [
 	'modrinth_modpack',
 	'imported_modpack',
 ]
-
-/** `member` is whether the instance follows someone else's shared instance, `locked` whether none of its content can change. */
-export const toEntry = (
-	row: ContentRow,
-	names: Names,
-	{ member, locked }: { readonly member: boolean; readonly locked: boolean },
-): ContentEntry => {
-	const managed =
-		locked || (member && row.source_kind !== null && MANAGED_SOURCES.includes(row.source_kind))
-	const project = row.project_id === null ? undefined : names.projects.get(row.project_id)
-	return {
-		row,
-		title: plain(
-			project?.title ?? row.embedded_metadata?.name ?? row.file_name.replace('.disabled', ''),
-		),
-		project,
-		version: row.version_id === null ? undefined : names.versions.get(row.version_id),
-		owner: project === undefined ? undefined : ownerOf(project, names),
-		type: row.project_type === 'shaderpack' ? 'shader' : row.project_type,
-		managed,
-		update: row.locked || managed ? null : row.update_version_id,
-	}
-}
 
 type SideSupport = readonly [client: Project['clientSide'], server: Project['serverSide']]
 
@@ -128,11 +70,83 @@ const sideSupport: Record<NonNullable<ContentItem['environment']>, SideSupport> 
 	unknown: ['unknown', 'unknown'],
 }
 
+type Some<A, K extends keyof A> = Pick<A, K> & Partial<A>
+
+/** Names as the engine sends them. What a list leaves out is drawn as unknown. */
+const named = ({
+	project,
+	version,
+	owner,
+	environment,
+}: {
+	readonly project: Some<NonNullable<ContentNames['project']>, 'id' | 'title' | 'icon_url'> | null
+	readonly version: Some<NonNullable<ContentNames['version']>, 'id' | 'version_number'> | null
+	readonly owner: ContentNames['owner']
+	readonly environment?: ContentNames['environment']
+}): Pick<ContentEntry, 'project' | 'version' | 'owner'> => {
+	const [clientSide, serverSide] = sideSupport[environment ?? 'unknown']
+	return {
+		project:
+			project === null
+				? undefined
+				: {
+						id: project.id,
+						slug: project.slug ?? null,
+						title: project.title,
+						iconUrl: project.icon_url,
+						categories: project.categories ?? [],
+						additionalCategories: project.additional_categories ?? [],
+						license: project.license ?? { id: '', name: '' },
+						clientSide,
+						serverSide,
+					},
+		version:
+			version === null
+				? undefined
+				: {
+						id: version.id,
+						versionNumber: version.version_number,
+						datePublished: DateTime.makeUnsafe(version.date_published ?? 0),
+					},
+		owner:
+			owner === null
+				? undefined
+				: {
+						name: owner.name,
+						avatarUrl: owner.avatar_url,
+						isUser: owner.type === 'user',
+						href:
+							owner.type === 'user'
+								? `/user/${encodeURIComponent(owner.name)}`
+								: `https://modrinth.com/organization/${owner.id}`,
+					},
+	}
+}
+
+/** `member` is whether the instance follows someone else's shared instance, `locked` whether none of its content can change. */
+export const toEntry = (
+	row: ContentRow,
+	{ member, locked }: { readonly member: boolean; readonly locked: boolean },
+): ContentEntry => {
+	const managed =
+		locked || (member && row.source_kind !== null && MANAGED_SOURCES.includes(row.source_kind))
+	const names = named(row.saved ?? { project: null, version: null, owner: null })
+	return {
+		row,
+		title: plain(
+			names.project?.title ?? row.embedded_metadata?.name ?? row.file_name.replace('.disabled', ''),
+		),
+		...names,
+		type: row.project_type === 'shaderpack' ? 'shader' : row.project_type,
+		managed,
+		update: row.locked || managed ? null : row.update_version_id,
+	}
+}
+
 /** A file a modpack or a share brings, which comes with its names. */
 export const toManagedEntry = (item: ManagedContentItem | ContentItem): ContentEntry => {
-	const { project, version, owner } = item
+	const { project, version } = item
 	const full = 'file_path' in item ? item : undefined
-	const [clientSide, serverSide] = sideSupport[full?.environment ?? 'unknown']
 	return {
 		row: {
 			path: full?.file_path ?? item.id,
@@ -151,41 +165,7 @@ export const toManagedEntry = (item: ManagedContentItem | ContentItem): ContentE
 			...(full?.server === undefined ? {} : { server: full.server }),
 		},
 		title: plain(project?.title ?? item.embedded_metadata?.name ?? item.file_name),
-		project:
-			project === null
-				? undefined
-				: {
-						id: project.id,
-						slug: full?.project?.slug ?? null,
-						projectType: 'mod',
-						title: project.title,
-						iconUrl: project.icon_url,
-						categories: full?.project?.categories ?? [],
-						additionalCategories: full?.project?.additional_categories ?? [],
-						license: full?.project?.license ?? { id: '', name: '' },
-						clientSide,
-						serverSide,
-					},
-		version:
-			version === null
-				? undefined
-				: {
-						id: version.id,
-						versionNumber: version.version_number,
-						datePublished: DateTime.makeUnsafe(full?.version?.date_published ?? 0),
-					},
-		owner:
-			owner === null
-				? undefined
-				: {
-						name: owner.name,
-						avatarUrl: owner.avatar_url,
-						isUser: owner.type === 'user',
-						href:
-							owner.type === 'user'
-								? `/user/${encodeURIComponent(owner.name)}`
-								: `https://modrinth.com/organization/${owner.id}`,
-					},
+		...named(item),
 		type: item.project_type === 'shaderpack' ? 'shader' : item.project_type,
 		managed: true,
 		update: null,
@@ -248,11 +228,7 @@ export const searchEntries = (entries: ReadonlyArray<ContentEntry>, search: stri
 			)
 }
 
-/** The ids each lookup needs, once each. */
-export const projectIds = (rows: ReadonlyArray<ContentRow>) => [
-	...new Set(rows.flatMap(({ project_id }) => (project_id === null ? [] : [project_id]))),
-]
-/** The installed versions and the ones they update to, which Update all shows. */
+/** The installed versions and the ones they update to, which Update all shows, once each. */
 export const versionIds = (rows: ReadonlyArray<ContentRow>) => [
 	...new Set(
 		rows.flatMap(({ version_id, update_version_id }) =>
@@ -288,7 +264,10 @@ export const dependentsOf = (
 	})
 
 /** What to do about a file a running server or game holds, as Windows holds their jars. */
-export const heldFile = (title: string) => `Stop the server to change ${title}.`
+export const heldFile = (where: Where, title: string) =>
+	where._tag === 'Core'
+		? `Stop the server to change ${title}.`
+		: `Close Minecraft to change ${title}.`
 
 /** Where content runs, in the order Modrinth lists it. */
 export const Environment = Schema.Literals([

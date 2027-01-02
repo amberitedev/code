@@ -33,6 +33,7 @@ export class WatchNotifications extends Query.StreamService<WatchNotifications>(
 export class SearchUsers extends Query.Service<SearchUsers>()('friends/SearchUsers', {
 	args: { query: Schema.String },
 	success: Schema.Array(SearchUser),
+	error: Schema.String,
 	staleTime: '1 minute',
 }) {
 	static readonly layer = this.toLayer(
@@ -40,7 +41,7 @@ export class SearchUsers extends Query.Service<SearchUsers>()('friends/SearchUse
 			Backend,
 			(backend) =>
 				({ query }) =>
-					Effect.orDie(backend.SearchUsers({ query })),
+					backend.SearchUsers({ query }).pipe(Effect.mapError((error) => error.message)),
 		),
 	)
 }

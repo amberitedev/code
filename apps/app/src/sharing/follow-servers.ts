@@ -5,10 +5,6 @@ import * as Schema from 'effect/Schema'
 import { Command } from 'effect/ui'
 
 const messages = defineMessages({
-	coreOffline: {
-		id: 'instance.linked-servers.push-failed.offline',
-		defaultMessage: 'Check that your Core is running, then try again.',
-	},
 	coreSignedOut: {
 		id: 'instance.linked-servers.push-failed.signed-out',
 		defaultMessage: 'Your Core is not signed in to this account. Add it again from Core settings.',
@@ -19,13 +15,19 @@ const messages = defineMessages({
 	},
 })
 
-/** Why a Core would not do what was asked. */
-export const FollowProblem = Schema.Literals(['coreOffline', 'coreSignedOut', 'coreProblem'])
+/** Why a Core would not do what was asked: one the App words itself, or a sentence. */
+export const FollowProblem = Schema.Union([
+	Schema.Literals(['coreSignedOut', 'coreProblem']),
+	Schema.Struct({ sentence: Schema.String }),
+])
 
-export const followProblem = (tag: string): typeof FollowProblem.Type =>
-	tag === 'RpcClientError'
-		? 'coreOffline'
-		: tag === 'SessionEnded' || tag === 'Forbidden'
+export const followProblem = (error: {
+	readonly _tag: string
+	readonly message: string
+}): typeof FollowProblem.Type =>
+	error._tag === 'RpcClientError'
+		? { sentence: error.message }
+		: error._tag === 'SessionEnded' || error._tag === 'Forbidden'
 			? 'coreSignedOut'
 			: 'coreProblem'
 
@@ -58,7 +60,7 @@ export class FollowServers extends Command.Service<FollowServers>()('sharing/Fol
 							Effect.as([]),
 							Effect.catch((error) =>
 								Effect.as(Effect.logWarning(`Could not push to server ${serverId}`, error), [
-									{ name, problem: followProblem(error._tag) },
+									{ name, problem: followProblem(error) },
 								]),
 							),
 						),
@@ -69,4 +71,4 @@ export class FollowServers extends Command.Service<FollowServers>()('sharing/Fol
 
 /** What to do about a Core that would not do what was asked. */
 export const followProblemText = (intl: VIntl, problem: typeof FollowProblem.Type) =>
-	intl.formatMessage(messages[problem])
+	typeof problem === 'string' ? intl.formatMessage(messages[problem]) : problem.sentence

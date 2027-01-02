@@ -11,8 +11,7 @@ use crate::state::{
     game_options_sync_is_enabled, load_game_option_preferences,
 };
 use engine::ErrorKind;
-use engine::state::InstanceMetadata;
-use engine::util::io;
+use instances::{InstanceMetadata, io};
 use std::collections::HashSet;
 
 pub(super) fn currently_launcher_owned_keys(

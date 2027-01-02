@@ -30,6 +30,7 @@ http-body-util = "0.1.3"
 hyper = { workspace = true, features = ["client", "http1", "server"] }
 hyper-util = { workspace = true, features = ["tokio"] }
 image = { workspace = true, features = ["gif", "jpeg", "png", "webp"] }
+instances = { workspace = true }
 itertools = { workspace = true }
 keyring = { workspace = true }
 modrinth-skin-rendering = { workspace = true, features = ["serde"] }

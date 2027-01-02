@@ -14,16 +14,12 @@ import { ServerSetup } from './setup/ServerSetup.ts'
 
 const messages = defineMessages({
 	failed: { id: 'servers.setup.reinstall-failed.title', defaultMessage: 'Reinstall Failed' },
-	failedText: {
-		id: 'servers.setup.reinstall-failed.text',
-		defaultMessage: 'An unexpected error occurred while reinstalling. Please try again later.',
-	},
 })
 
 const Message = UiSchema.TaggedEnum({
 	Finished: { plan: SetupPlan, world: WorldChanges },
 	Done: { plan: SetupPlan },
-	Failed: {},
+	Failed: { reason: Schema.String },
 	ClickedBrowse: {},
 	RequestedClose: {},
 })
@@ -82,7 +78,7 @@ export const ServerSetupModal = Html.component({
 					}).pipe(
 						Command.match({
 							onSuccess: () => Message.Done({ plan }),
-							onFailure: () => Message.Failed(),
+							onFailure: ({ reason }) => Message.Failed({ reason }),
 						}),
 					),
 				)
@@ -91,14 +87,14 @@ export const ServerSetupModal = Html.component({
 				$.evolve({ first: false })
 					.emit(ServerSetupModalEvents.Done({ plan }))
 					.emit(ServerSetupModalEvents.Closed()),
-			Failed: ($) =>
+			Failed: ($, { reason }) =>
 				$.evolve({ first: false }).send(
 					Notifications,
 					NotificationChange.Added({
 						notification: {
 							type: 'error',
 							title: $.reads.intl.formatMessage(messages.failed),
-							text: $.reads.intl.formatMessage(messages.failedText),
+							text: reason,
 						},
 					}),
 				),

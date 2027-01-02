@@ -506,6 +506,7 @@ it.effect('starts a world from Jump in, and stops the game it is open in', () =>
 					instancePath: 'Survival',
 					instanceName: 'Survival',
 					startTime: DateTime.makeUnsafe(2),
+					stop: 'ask' as const,
 				},
 			])
 			.click(button('Stop'))

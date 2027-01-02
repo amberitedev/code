@@ -349,9 +349,11 @@ impl Cores {
             let chunk = chunk.map_err(|error| lost(error.to_string()))?;
             file.write_all(&chunk).await.map_err(broken)?;
         }
-        engine::util::io::finish(&mut file).await.map_err(broken)?;
+        instances::io::finish(&mut file).await.map_err(broken)?;
         drop(file);
-        partial.persist(&path).map_err(|error| broken(error.error))
+        instances::io::place(partial, path.as_ref())
+            .await
+            .map_err(|error| Failure::die(format!("{error:#}")))
     }
 
     async fn upload(

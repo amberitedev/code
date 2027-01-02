@@ -47,7 +47,7 @@ export class CreateInviteLink extends Command.Service<CreateInviteLink>()(
 							maxUses,
 							replaceInviteId: replaces,
 						})
-						.pipe(Effect.catchTags({ RpcClientError: Effect.die }), Effect.mapError(shareFailed)),
+						.pipe(Effect.mapError(shareFailed)),
 		),
 	)
 }

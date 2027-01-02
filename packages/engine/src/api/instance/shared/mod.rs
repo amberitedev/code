@@ -3,12 +3,12 @@ use crate::install::{
     SharedInstanceExternalFileData, SharedInstanceInstallData,
 };
 use crate::saved::Freshness;
-use crate::state::instances::{InstanceLink, SharedInstanceAttachment};
-use crate::state::{
+use crate::state::Engine;
+use ::instances::{
     AppliedContentSetPatch, ContentSetSyncStatus, ContentSourceKind,
-    EditInstance, Engine, ModLoader, ProjectType, SharedInstanceRole,
+    EditInstance, InstanceLink, ModLoader, ProjectType,
+    SharedInstanceAttachment, SharedInstanceRole, server_files,
 };
-use crate::util::server_files;
 use anyhow::{Context, bail};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};

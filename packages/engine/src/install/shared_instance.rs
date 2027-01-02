@@ -14,15 +14,19 @@ use crate::api::instance::{
 };
 use crate::api::pack::install_from::CreatePackLocation;
 use crate::api::pack::install_mrpack::remove_file;
-use crate::instances::files::InstanceFileWriter;
-use crate::state::instances::adapters::sqlite::{content_rows, modpack_rows};
-use crate::state::{
-    ContentSetSyncStatus, ContentSourceKind, Engine, InstanceLink, ProjectType,
-    SharedInstanceAttachmentInput, SharedInstanceRole,
+use crate::api::pack::sandboxed_install::{
+    remove_server_pack, server_pack_files,
 };
+use crate::instances::files::InstanceFileWriter;
+use crate::state::Engine;
 use crate::util::fetch::{DownloadReason, REQWEST_CLIENT};
-use crate::util::server_files;
 use crate::workflows::RunProgress;
+use ::instances::{
+    ContentSetSyncStatus, ContentSourceKind, InstanceLink, ProjectType,
+    SharedInstanceAttachmentInput, SharedInstanceRole,
+    adapters::sqlite::{content_rows, modpack_rows},
+    server_files,
+};
 use anyhow::{Context, bail};
 use futures::StreamExt;
 use rsfx::sql_sqlite::SqliteClient;
@@ -54,7 +58,7 @@ pub(crate) async fn attach_pending_shared_instance(
     data: &SharedInstanceInstallData,
     pool: &SqliteClient,
 ) -> crate::Result<()> {
-    crate::state::attach_shared_instance(
+    ::instances::commands::attach_shared_instance(
         instance_id,
         SharedInstanceAttachmentInput {
             id: data.shared_instance_id.clone(),
@@ -99,7 +103,7 @@ pub(crate) async fn finalize_shared_instance_attachment(
 ) -> crate::Result<()> {
     // An owner who restored a kept version stays its owner, with changes to push unless the
     // version is the latest.
-    if let Some(owner) = crate::state::get_instance(instance_id, &state.pool)
+    if let Some(owner) = ::instances::get_instance(instance_id, &state.pool)
         .await?
         .and_then(|metadata| metadata.shared_instance)
         .filter(|attachment| attachment.role == SharedInstanceRole::Owner)
@@ -109,14 +113,14 @@ pub(crate) async fn finalize_shared_instance_attachment(
             || owner.latest_version == Some(data.version);
         if latest {
             keep_applied_files(instance_id, data, state).await?;
-            crate::state::set_shared_instance_pushed_version(
+            ::instances::commands::set_shared_instance_pushed_version(
                 instance_id,
                 None,
                 &state.pool,
             )
             .await?;
         }
-        return Ok(crate::state::set_shared_instance_sync_status(
+        return Ok(::instances::commands::set_shared_instance_sync_status(
             instance_id,
             if latest {
                 ContentSetSyncStatus::UpToDate
@@ -159,7 +163,7 @@ pub(crate) async fn finalize_shared_instance_attachment(
             )
             .await?;
     }
-    crate::state::attach_shared_instance(
+    ::instances::commands::attach_shared_instance(
         instance_id,
         SharedInstanceAttachmentInput {
             id: data.shared_instance_id.clone(),
@@ -232,7 +236,7 @@ struct SharedInstanceApplyPlan {
 
 impl SharedInstanceApplyPlan {
     async fn build(
-        metadata: &crate::state::InstanceMetadata,
+        metadata: &::instances::InstanceMetadata,
         data: &SharedInstanceInstallData,
         state: &Engine,
     ) -> crate::Result<Self> {
@@ -310,12 +314,10 @@ async fn apply_shared_instance_update_inner(
     instance_id: &str,
     data: &SharedInstanceInstallData,
 ) -> crate::Result<()> {
-    let metadata = crate::state::instances::commands::get_instance_metadata(
-        instance_id,
-        &state.pool,
-    )
-    .await?
-    .ok_or(ErrorKind::InputError("unknown instance".to_string()))?;
+    let metadata =
+        ::instances::commands::get_instance_metadata(instance_id, &state.pool)
+            .await?
+            .ok_or(ErrorKind::InputError("unknown instance".to_string()))?;
     remove_left_configs(instance_id, data, state).await?;
     let plan = SharedInstanceApplyPlan::build(&metadata, data, state).await?;
 
@@ -457,7 +459,7 @@ async fn apply_shared_instance_changes(
         .instances
         .edit(
             instance_id,
-            crate::state::EditInstance {
+            ::instances::EditInstance {
                 name: Some(data.name.clone()),
                 link: Some(shared_instance_link(data.modpack.as_ref())),
                 ..Default::default()
@@ -502,8 +504,18 @@ async fn remove_left_configs(
     Ok(())
 }
 
-pub(super) fn shared_instance_update_requires_full_apply(
-    metadata: &crate::state::InstanceMetadata,
+/// Whether the update would install the whole share again, with the instance as it is now.
+pub(super) async fn shared_instance_update_reinstalls(
+    metadata: &::instances::InstanceMetadata,
+    data: &SharedInstanceInstallData,
+    state: &Engine,
+) -> crate::Result<bool> {
+    Ok(shared_instance_update_requires_full_apply(metadata, data)
+        || shared_modpack_toggles(metadata, data, state).await?.missing)
+}
+
+fn shared_instance_update_requires_full_apply(
+    metadata: &::instances::InstanceMetadata,
     data: &SharedInstanceInstallData,
 ) -> bool {
     let (current_modpack_project_id, current_modpack_version_id) =
@@ -531,7 +543,7 @@ pub(super) fn shared_instance_update_requires_full_apply(
 }
 
 async fn current_shared_instance_content(
-    metadata: &crate::state::InstanceMetadata,
+    metadata: &::instances::InstanceMetadata,
     owner: Option<&OwnerSharedContent>,
     state: &Engine,
 ) -> crate::Result<CurrentSharedInstanceContent> {
@@ -600,7 +612,7 @@ async fn current_shared_instance_content(
 }
 
 async fn shared_modpack_toggles(
-    metadata: &crate::state::InstanceMetadata,
+    metadata: &::instances::InstanceMetadata,
     data: &SharedInstanceInstallData,
     state: &Engine,
 ) -> crate::Result<SharedModpackChanges> {
@@ -616,6 +628,9 @@ async fn shared_modpack_toggles(
         return Ok(SharedModpackChanges::default());
     };
     let inherited = shared_modpack_files(&modpack.version_id, state).await?;
+    if metadata.instance.kind.is_server() {
+        return server_modpack_changes(metadata, data, inherited, state).await;
+    }
     let entries = content_rows::get_content_entries(
         &metadata.applied_content_set.id,
         &state.pool,
@@ -629,12 +644,8 @@ async fn shared_modpack_toggles(
             .collect::<HashMap<_, _>>();
     let mut changes = SharedModpackChanges::default();
     for inherited in inherited {
-        let overridden = data.external_files.iter().any(|file| {
-            sharing::install::content_path(&file.file_type, &file.file_name)
-                .is_some_and(|path| path == inherited.path)
-        });
         let removed = inherited.is_removed(&data.removed_files);
-        let enabled = !removed && !overridden;
+        let enabled = !removed && !replaces(data, &inherited.path);
         let current = entries
             .iter()
             .filter(|entry| {
@@ -671,6 +682,52 @@ async fn shared_modpack_toggles(
     Ok(changes)
 }
 
+/// Whether the share has its own file in place of the modpack's at `path`.
+fn replaces(data: &SharedInstanceInstallData, path: &str) -> bool {
+    data.external_files.iter().any(|file| {
+        sharing::install::content_path(&file.file_type, &file.file_name)
+            .is_some_and(|own| own == path)
+    })
+}
+
+/// [`shared_modpack_toggles`] of a server, which leaves out what only players need and may have its
+/// own version of a file.
+async fn server_modpack_changes(
+    metadata: &::instances::InstanceMetadata,
+    data: &SharedInstanceInstallData,
+    inherited: Vec<sharing::install::ModpackFile>,
+    state: &Engine,
+) -> crate::Result<SharedModpackChanges> {
+    let mut changes = SharedModpackChanges::default();
+    let Some(wanted) = server_pack_files(state, metadata).await? else {
+        changes.missing = true;
+        return Ok(changes);
+    };
+    let placed =
+        content_rows::tracked_files(&state.pool, &metadata.instance.id)
+            .await?
+            .into_iter()
+            .filter(|(row, _)| row.by_pack())
+            .map(|(row, sides)| (row.relative_path, (row.sha1, sides.enabled)))
+            .collect::<HashMap<_, _>>();
+    for file in inherited {
+        let Some(sha1) = wanted.get(&file.path) else {
+            continue;
+        };
+        let removed = file.is_removed(&data.removed_files);
+        let enabled = !removed && !replaces(data, &file.path);
+        match placed.get(&file.path).filter(|(placed, _)| placed == sha1) {
+            Some(_) if removed => changes.removals.push(file.path),
+            Some((_, on)) if *on != enabled => {
+                changes.toggles.push((file.path, enabled));
+            }
+            None if enabled => changes.missing = true,
+            _ => {}
+        }
+    }
+    Ok(changes)
+}
+
 /// Inherited modpack file changes needed to match what the server shares.
 ///
 /// Files the server does not share with players are removed rather than disabled.
@@ -686,12 +743,10 @@ async fn ensure_shared_instance_additions_enabled(
     data: &SharedInstanceInstallData,
     state: &Engine,
 ) -> crate::Result<()> {
-    let metadata = crate::state::instances::commands::get_instance_metadata(
-        instance_id,
-        &state.pool,
-    )
-    .await?
-    .ok_or(ErrorKind::InputError("unknown instance".to_string()))?;
+    let metadata =
+        ::instances::commands::get_instance_metadata(instance_id, &state.pool)
+            .await?
+            .ok_or(ErrorKind::InputError("unknown instance".to_string()))?;
     let entries = content_rows::get_content_entries(
         &metadata.applied_content_set.id,
         &state.pool,
@@ -767,7 +822,7 @@ async fn owner_shared_content(
 /// `sharing::history::restore`: a member keeps what they added themselves, and an owner
 /// restoring a version keeps what they added since their last push (`owner`).
 fn replaced_by_shared_update(
-    entry: &crate::state::ContentEntry,
+    entry: &::instances::ContentEntry,
     file_name: &str,
     owner: Option<&OwnerSharedContent>,
 ) -> bool {
@@ -931,6 +986,24 @@ async fn apply_shared_instance_content_inner(
     .await
 }
 
+/// Leaves the configs the share has its own of and the update does not write: nothing would put the
+/// person's back over the pack's, or after the pack took its own away.
+fn keep_shared_configs(worlds: &NewWorlds, data: &SharedInstanceInstallData) {
+    let written: HashSet<_> = data
+        .external_files
+        .iter()
+        .map(|file| &file.file_name)
+        .collect();
+    let shared = data.applied_files.iter();
+    worlds.keep(
+        shared
+            .filter(|file| file.file_type == CONFIG_FILE_TYPE)
+            .map(|file| &file.file_name)
+            .filter(|path| !written.contains(path))
+            .map(String::as_str),
+    );
+}
+
 async fn install_shared_instance_base(
     report: &RunProgress,
     state: &Engine,
@@ -939,26 +1012,12 @@ async fn install_shared_instance_base(
     worlds: &NewWorlds,
 ) -> crate::Result<()> {
     if let Some(modpack) = data.modpack.clone() {
-        // The share has its own of these and the update does not write them, so the pack's would
-        // stay over the player's.
-        let written: HashSet<_> = data
-            .external_files
-            .iter()
-            .map(|file| &file.file_name)
-            .collect();
-        let shared = data.applied_files.iter();
-        worlds.keep(
-            shared
-                .filter(|file| file.file_type == CONFIG_FILE_TYPE)
-                .map(|file| &file.file_name)
-                .filter(|path| !written.contains(path))
-                .map(String::as_str),
-        );
+        keep_shared_configs(worlds, data);
         state
             .instances
             .edit(
                 instance_id,
-                crate::state::EditInstance {
+                ::instances::EditInstance {
                     link: Some(shared_instance_link(Some(&modpack))),
                     ..Default::default()
                 },
@@ -987,9 +1046,9 @@ async fn install_shared_instance_base(
             .instances
             .edit(
                 instance_id,
-                crate::state::EditInstance {
+                ::instances::EditInstance {
                     content_set_patch: Some(
-                        crate::state::AppliedContentSetPatch {
+                        ::instances::AppliedContentSetPatch {
                             source_kind: Some(
                                 ContentSourceKind::SharedInstance,
                             ),
@@ -1011,13 +1070,12 @@ async fn install_shared_instance_base(
                 loader: data.loader,
             },
         );
-        let context =
-            crate::state::instances::commands::get_instance_launch_context(
-                instance_id,
-                &state.pool,
-            )
-            .await?
-            .ok_or(ErrorKind::InputError("unknown instance".to_string()))?;
+        let context = ::instances::commands::get_instance_launch_context(
+            instance_id,
+            &state.pool,
+        )
+        .await?
+        .ok_or(ErrorKind::InputError("unknown instance".to_string()))?;
         state
             .games
             .install(
@@ -1045,12 +1103,10 @@ async fn install_shared_instance_additions(
     data: &SharedInstanceInstallData,
     worlds: &NewWorlds,
 ) -> crate::Result<()> {
-    let metadata = crate::state::instances::commands::get_instance_metadata(
-        instance_id,
-        &state.pool,
-    )
-    .await?
-    .ok_or(ErrorKind::InputError("unknown instance".to_string()))?;
+    let metadata =
+        ::instances::commands::get_instance_metadata(instance_id, &state.pool)
+            .await?
+            .ok_or(ErrorKind::InputError("unknown instance".to_string()))?;
     let changes = shared_modpack_toggles(&metadata, data, state).await?;
     if changes.missing {
         bail!(ErrorKind::InputError(
@@ -1101,7 +1157,7 @@ async fn install_shared_instance_additions(
         .instances
         .edit(
             instance_id,
-            crate::state::EditInstance {
+            ::instances::EditInstance {
                 name: Some(data.name.clone()),
                 link: Some(shared_instance_link(data.modpack.as_ref())),
                 ..Default::default()
@@ -1117,12 +1173,10 @@ async fn remove_existing_shared_instance_content(
     data: &SharedInstanceInstallData,
     state: &Engine,
 ) -> crate::Result<()> {
-    let metadata = crate::state::instances::commands::get_instance_metadata(
-        instance_id,
-        &state.pool,
-    )
-    .await?
-    .ok_or(ErrorKind::InputError("unknown instance".to_string()))?;
+    let metadata =
+        ::instances::commands::get_instance_metadata(instance_id, &state.pool)
+            .await?
+            .ok_or(ErrorKind::InputError("unknown instance".to_string()))?;
     let entries = content_rows::get_content_entries(
         &metadata.applied_content_set.id,
         &state.pool,
@@ -1134,10 +1188,12 @@ async fn remove_existing_shared_instance_content(
         .into_iter()
         .map(|file| (file.id.clone(), file))
         .collect::<HashMap<_, _>>();
+    // What replaces a server's pack goes by the files it tracks, so those stay until then.
+    let is_server = metadata.instance.kind.is_server();
     let managed_ids = entries
         .iter()
         .filter(|entry| {
-            entry.source_kind.is_shared_instance_managed()
+            (entry.source_kind.is_shared_instance_managed() && !is_server)
                 || entry
                     .file_id
                     .as_ref()
@@ -1159,6 +1215,11 @@ async fn remove_existing_shared_instance_content(
                 .remove_project(instance_id, &file.relative_path)
                 .await?;
         }
+    }
+    if is_server && data.modpack.is_none() {
+        let worlds = NewWorlds::of(state, instance_id).await?;
+        keep_shared_configs(&worlds, data);
+        remove_server_pack(state, &metadata, &worlds).await?;
     }
     Ok(())
 }
@@ -1497,7 +1558,7 @@ async fn install_shared_instance_external_file(
 
     let bytes = match (&file.local, &file.pool) {
         (Some(path), _) => {
-            let bytes = crate::util::io::read(path).await?;
+            let bytes = ::instances::io::read(path).await?;
             downloaded.add(bytes.len() as u64);
             bytes
         }
@@ -1739,7 +1800,7 @@ pub(crate) async fn instance_has_shared_file(
         return Ok(false);
     }
 
-    let (_, sha1) = crate::util::content_hash::sha1_file_async(&path).await?;
+    let (_, sha1) = ::instances::content_hash::sha1_file_async(&path).await?;
     Ok(sha1.eq_ignore_ascii_case(expected_sha1))
 }
 
@@ -1790,7 +1851,7 @@ mod tests {
             } else {
                 add_instance(&engine, MEMBER, "member").await;
             }
-            let link = crate::state::EditInstance {
+            let link = ::instances::EditInstance {
                 link: Some(shared_instance_link(None)),
                 ..Default::default()
             };
@@ -1822,10 +1883,9 @@ mod tests {
             stayed: &[&str],
             left: &[(&str, &str)],
         ) {
-            let metadata =
-                crate::state::get_instance(MEMBER, &self.engine.pool)
-                    .await
-                    .unwrap();
+            let metadata = ::instances::get_instance(MEMBER, &self.engine.pool)
+                .await
+                .unwrap();
             let set = metadata.unwrap().applied_content_set;
             let files = sent.iter().map(|(file_type, path, text)| {
                 let local = self.dir.path().join(sha1(text));
@@ -1948,7 +2008,7 @@ mod tests {
     async fn an_owners_update_is_recorded_with_its_files() {
         let owner = Member::new(false).await;
         let pool = &owner.engine.pool;
-        crate::state::attach_shared_instance(
+        ::instances::commands::attach_shared_instance(
             MEMBER,
             SharedInstanceAttachmentInput {
                 id: "share".into(),
@@ -1980,7 +2040,7 @@ mod tests {
         )
         .await
         .unwrap();
-        let metadata = crate::state::get_instance(MEMBER, pool).await.unwrap();
+        let metadata = ::instances::get_instance(MEMBER, pool).await.unwrap();
         let attachment = metadata.unwrap().shared_instance.unwrap();
         assert_eq!(attachment.applied_version, Some(2));
         assert_eq!(attachment.latest_version, Some(2));
@@ -1988,7 +2048,7 @@ mod tests {
         let files = || crate::api::instance::all_applied_files(MEMBER, pool);
         assert_eq!(files().await.unwrap().map(|(version, _)| version), Some(2));
 
-        crate::state::clear_shared_instance(MEMBER, pool)
+        ::instances::commands::clear_shared_instance(MEMBER, pool)
             .await
             .unwrap();
         assert!(files().await.unwrap().is_none(), "for its next share");

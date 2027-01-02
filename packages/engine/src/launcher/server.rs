@@ -7,10 +7,9 @@ use anyhow::bail;
 use copal_install::download::Existing;
 use shared::Side;
 
-use crate::data::ModLoader;
 use crate::games::JavaProgress;
-use crate::state::InstanceInstallStage;
 use crate::{Engine, ErrorKind};
+use ::instances::{InstanceInstallStage, ModLoader};
 
 /// How a host starts an installed server: `java`, the host's own JVM flags (memory, temporary
 /// folder), then `args`, in `cwd`.
@@ -28,14 +27,11 @@ pub async fn server_command(
     id: &str,
 ) -> crate::Result<ServerCommand> {
     let context =
-        crate::state::instances::commands::get_instance_launch_context(
-            id,
-            &engine.pool,
-        )
-        .await?
-        .ok_or_else(|| {
-            ErrorKind::InputError(format!("unknown instance {id}"))
-        })?;
+        ::instances::commands::get_instance_launch_context(id, &engine.pool)
+            .await?
+            .ok_or_else(|| {
+                ErrorKind::InputError(format!("unknown instance {id}"))
+            })?;
     if engine.workflows.runs.paused(id) {
         bail!(ErrorKind::InstallPaused);
     }
@@ -73,7 +69,7 @@ pub async fn server_command(
             &folders,
             version,
             &info,
-            content_set.loader.on_launcher_meta(),
+            crate::games::on_launcher_meta(content_set.loader),
             &java.architecture,
         )?
     };

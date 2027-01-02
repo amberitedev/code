@@ -1,0 +1,130 @@
+use crate::content_store::{PathError, StoreError};
+use crate::io;
+use std::fs::Metadata;
+use std::path::Path;
+use tokio::fs::{self, File};
+
+pub async fn symlink_metadata_if_exists(
+    path: &Path,
+) -> std::io::Result<Option<Metadata>> {
+    match fs::symlink_metadata(path).await {
+        Ok(metadata) => Ok(Some(metadata)),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
+pub async fn sync_directory(path: &Path) -> std::io::Result<()> {
+    #[cfg(unix)]
+    File::open(path).await?.sync_all().await?;
+    #[cfg(not(unix))]
+    let _ = path;
+    Ok(())
+}
+
+#[expect(
+    clippy::disallowed_methods,
+    reason = "a copy is renamed or checked once it is on disk"
+)]
+pub async fn writable_copy(
+    source: &Path,
+    destination: &Path,
+) -> std::io::Result<()> {
+    let mut input = File::open(source).await?;
+    let permissions = input.metadata().await?.permissions();
+    let mut output = File::create(destination).await?;
+    tokio::io::copy(&mut input, &mut output).await?;
+    io::finish(&mut output).await?;
+    fs::set_permissions(destination, permissions).await?;
+    make_writable(destination).await
+}
+
+async fn make_writable(destination: &Path) -> std::io::Result<()> {
+    let mut permissions = fs::metadata(destination).await?.permissions();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        permissions.set_mode(permissions.mode() | 0o200);
+    }
+    #[cfg(not(unix))]
+    #[allow(
+        clippy::permissions_set_readonly_false,
+        reason = "Windows only: clears the read-only attribute"
+    )]
+    permissions.set_readonly(false);
+    fs::set_permissions(destination, permissions).await
+}
+
+#[cfg(windows)]
+pub fn link_unavailable(error: &std::io::Error) -> bool {
+    matches!(
+        error.kind(),
+        std::io::ErrorKind::PermissionDenied | std::io::ErrorKind::Unsupported
+    ) || cfg!(windows) && matches!(error.raw_os_error(), Some(1 | 50 | 1314))
+}
+
+/// On this task: after a cancel another thread would still do it, while the undo runs.
+pub async fn remove_instance_file(path: &Path) -> Result<(), StoreError> {
+    let metadata = fs::symlink_metadata(path).await?;
+    if metadata.is_dir() {
+        return Err(StoreError::NotAFile(
+            "refusing to remove a directory as content",
+        ));
+    }
+    io::before_change();
+    #[cfg(windows)]
+    if metadata.is_file() && metadata.permissions().readonly() {
+        use std::os::windows::fs::OpenOptionsExt;
+        use windows::Win32::Storage::FileSystem::{
+            FILE_READ_ATTRIBUTES, FILE_WRITE_ATTRIBUTES,
+        };
+        let file = std::fs::OpenOptions::new()
+            .access_mode(FILE_READ_ATTRIBUTES.0 | FILE_WRITE_ATTRIBUTES.0)
+            .open(path)?;
+        let original = file.metadata()?.permissions();
+        let mut writable = original.clone();
+        #[allow(
+            clippy::permissions_set_readonly_false,
+            reason = "Windows only: clears the read-only attribute"
+        )]
+        writable.set_readonly(false);
+        file.set_permissions(writable)?;
+        let removed = std::fs::remove_file(path);
+        file.set_permissions(original)?;
+        removed?;
+    } else {
+        std::fs::remove_file(path)?;
+    }
+    #[cfg(not(windows))]
+    std::fs::remove_file(path)?;
+    if let Some(parent) = path.parent() {
+        sync_directory(parent).await?;
+    }
+    Ok(())
+}
+
+pub async fn validate_parent_directories(
+    root: &Path,
+    path: &Path,
+) -> Result<(), PathError> {
+    let outside = || PathError::Relative(path.display().to_string());
+    let parent = path.parent().ok_or_else(outside)?;
+    let below = parent.strip_prefix(root).map_err(|_| outside())?;
+    let mut current = root.to_path_buf();
+    for component in below.components() {
+        current.push(component);
+        if let Some(metadata) = symlink_metadata_if_exists(&current).await?
+            && !metadata.is_dir()
+        {
+            let name = component.as_os_str().to_string_lossy();
+            return Err(PathError::NotAFolder(name.into_owned()));
+        }
+    }
+    Ok(())
+}
+
+pub(in crate::content_store) async fn path_exists(
+    path: &Path,
+) -> std::io::Result<bool> {
+    fs::try_exists(path).await
+}

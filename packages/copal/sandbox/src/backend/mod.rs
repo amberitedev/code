@@ -14,7 +14,7 @@ use async_trait::async_trait;
 use enum_dispatch::enum_dispatch;
 
 use crate::{
-    ExposedPath, SandboxCommand, SavedSandbox,
+    ExposedPath, ForbiddenBy, SandboxCommand, SavedSandbox,
     backend::pathset::{PathSet, ReadWritePathSet},
     helper::MakeHelper,
     path_access::{PathPermission, PathRules},
@@ -27,6 +27,8 @@ mod linux;
 mod macos;
 pub mod noop;
 pub(super) mod pathset;
+#[cfg(unix)]
+mod relay;
 #[cfg(all(test, feature = "os-sandbox"))]
 mod tests;
 #[cfg(unix)]
@@ -35,12 +37,19 @@ mod unix;
 mod windows;
 
 #[cfg(windows)]
-pub(crate) use windows::{Helpers, SavedAppContainer};
+pub(crate) use windows::{
+    Helpers, SavedAppContainer, appcontainer::sid, lock::create_private,
+};
+
+#[cfg(unix)]
+pub(crate) use relay::SavedRelay;
 
 /// What runs in this program for a sandbox.
-#[cfg(not(windows))]
+#[cfg(unix)]
 #[derive(Debug)]
-pub(crate) struct Helpers;
+pub(crate) struct Helpers {
+    _relay: Option<tokio::task::JoinSet<()>>,
+}
 
 /// See [`crate::SandboxEnv::new`].
 #[async_trait]
@@ -58,16 +67,16 @@ pub trait SandboxEnv: Debug + Send + Sync {
         command: SandboxCommand,
     ) -> Result<crate::SandboxChild>;
 
-    /// See [`crate::SandboxEnv::this_computer_is_allowed`].
-    fn this_computer_is_allowed(&self, _name: &OsStr) -> Result<bool> {
-        Ok(true)
+    /// Who forbids sandboxes, when `output` of a sandbox that failed says that.
+    fn forbidden_by(&self, _output: &str) -> Option<ForbiddenBy> {
+        None
     }
 
-    /// See [`crate::SandboxEnv::allow_this_computer`].
-    async fn allow_this_computer(
+    /// See [`crate::SandboxEnv::take_back_access`].
+    async fn take_back_access(
         &self,
         _name: &OsStr,
-        _description: &OsStr,
+        _folder: &Path,
     ) -> Result<()> {
         Ok(())
     }
@@ -81,18 +90,42 @@ pub(crate) fn resume(
     #[cfg(windows)]
     return windows::appcontainer::resume(saved, api);
 
-    // Nothing else has to run on these.
-    #[cfg(not(windows))]
-    let _ = api;
-    #[cfg(all(target_os = "linux", feature = "os-sandbox"))]
-    return Ok((linux::bubblewrap::resume(saved), Helpers));
-    #[cfg(all(target_os = "macos", feature = "os-sandbox"))]
-    return Ok((macos::resume(saved), Helpers));
-    #[cfg(all(unix, not(feature = "os-sandbox")))]
+    #[cfg(unix)]
     {
-        let _ = saved;
-        anyhow::bail!("this build has no OS sandbox")
+        let relay = match (&saved.relay, &saved.api, api) {
+            (Some(relay), Some(known), Some(api)) => {
+                Some(relay::resume(relay, known.port, api)?)
+            }
+            _ => None,
+        };
+        let helpers = Helpers { _relay: relay };
+        #[cfg(all(target_os = "linux", feature = "os-sandbox"))]
+        return Ok((linux::bubblewrap::resume(saved), helpers));
+        #[cfg(all(target_os = "macos", feature = "os-sandbox"))]
+        return Ok((macos::resume(saved), helpers));
+        #[cfg(not(feature = "os-sandbox"))]
+        {
+            drop(helpers);
+            anyhow::bail!("this build has no OS sandbox")
+        }
     }
+}
+
+/// A new file that only the person running this program can open, and no sandbox.
+#[cfg(unix)]
+pub(crate) fn create_private(path: &Path) -> Result<std::fs::File> {
+    use std::os::unix::fs::OpenOptionsExt;
+
+    Ok(std::fs::File::options()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(path)?)
+}
+
+/// A Flatpak starts its sandboxes in another way. There they use the addresses of this computer.
+pub(crate) fn in_flatpak() -> bool {
+    cfg!(target_os = "linux") && Path::new("/.flatpak-info").exists()
 }
 
 /// Where the program that starts sandboxes runs.
@@ -124,15 +157,7 @@ pub async fn create_env(
 
     #[cfg(all(target_os = "linux", feature = "os-sandbox"))]
     {
-        const FLATPAK_INFO_PATH: &str = "/.flatpak-info";
-
-        if tokio::fs::try_exists(FLATPAK_INFO_PATH)
-            .await
-            .map_err(|err| {
-                anyhow::anyhow!(err)
-                    .context("checking if `{FLATPAK_INFO_PATH}` exists")
-            })?
-        {
+        if in_flatpak() {
             linux::flatpak::Flatpak::init(make_helper).await
         } else {
             linux::bubblewrap::init(surroundings).await

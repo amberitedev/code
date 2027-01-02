@@ -1,8 +1,8 @@
-use super::content_store::normalize;
 use crate::ErrorKind;
-use crate::state::instances::adapters::sqlite::instance_rows;
-use crate::state::{
-    DirectoryInfo, InstanceLaunchContext, JavaVersion, ModLoader,
+use crate::state::{DirectoryInfo, JavaVersion};
+use ::instances::{
+    InstanceLaunchContext, ModLoader, adapters::sqlite::instance_rows,
+    paths::normalize,
 };
 use anyhow::bail;
 use copal_install::meta::minecraft::{AssetsIndex, LoggingConfiguration};

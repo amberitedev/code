@@ -3,15 +3,17 @@
 mod downloads;
 mod install;
 mod java;
+mod steps;
 
 use std::collections::HashSet;
 use std::sync::Arc;
 
 use anyhow::{Context, bail};
 use copal_install::download::Existing;
-use copal_install::loaders::{self, PickedLoader};
+use copal_install::loaders::{self, Loader, PickedLoader};
 use copal_install::meta::minecraft::{Catalog, Version};
 use copal_install::version::{ResolvedVersion, VersionInfo, installed_id};
+use copal_sandbox::SandboxEnv;
 use rsfx::sql_sqlite::SqliteClient;
 use shared::Side;
 
@@ -21,9 +23,21 @@ use crate::ErrorKind;
 use crate::api::metadata::GameVersions;
 use crate::feeds::Feeds;
 use crate::saved::Freshness;
-use crate::state::content_store::ContentStore;
-use crate::state::instances::ContentSet;
-use crate::state::{DirectoryInfo, InstanceInstallStage, ModLoader};
+use crate::state::{DirectoryInfo, Host, InstanceHooks};
+use ::instances::{
+    ContentSet, InstanceInstallStage, ModLoader, content_store::ContentStore,
+};
+
+/// The loader as `copal-install` knows it. Vanilla is no loader, and Paper is not on launcher-meta.
+pub(crate) fn on_launcher_meta(loader: ModLoader) -> Option<Loader> {
+    match loader {
+        ModLoader::Vanilla | ModLoader::Paper => None,
+        ModLoader::Fabric => Some(Loader::Fabric),
+        ModLoader::Quilt => Some(Loader::Quilt),
+        ModLoader::Forge => Some(Loader::Forge),
+        ModLoader::NeoForge => Some(Loader::NeoForge),
+    }
+}
 
 /// Amberite's metadata, which adds what a server needs to launcher-meta's, at the same paths.
 /// Served from the repository until it has a CDN. `AMBERITE_SERVER_META_URL` points a Core
@@ -32,7 +46,7 @@ const SERVER_META_URL: &str =
     "https://raw.githubusercontent.com/amberitedev/code/main/meta/";
 
 /// Finds and installs what instances run on. Making the instances is
-/// [`Instances`](crate::instances::Instances)' work, and starting them the host's.
+/// [`Instances`](instances::Instances)' work, and starting them the host's.
 pub struct Games {
     pub(crate) pool: SqliteClient,
     pub(crate) directories: DirectoryInfo,
@@ -41,6 +55,10 @@ pub struct Games {
     pub(crate) feeds: Feeds,
     pub(crate) downloads: LimitedDownloads,
     pub(crate) versions: GameVersions,
+    pub(crate) host: Host,
+    pub(crate) hooks: Arc<dyn InstanceHooks>,
+    /// Or why this computer has none.
+    pub(crate) sandbox_env: Result<SandboxEnv, String>,
 }
 
 /// A version of Minecraft with the loader version an instance has on it.
@@ -100,7 +118,7 @@ impl Games {
         wanted: Option<&str>,
         side: Side,
     ) -> crate::Result<Option<PickedLoader>> {
-        if loader.on_launcher_meta().is_none() {
+        if on_launcher_meta(loader).is_none() {
             return Ok(None);
         }
         let wanted = wanted.unwrap_or("latest");
@@ -156,8 +174,7 @@ impl Games {
         side: Side,
     ) -> crate::Result<Game> {
         let game = self.find(content, side).await?;
-        if game.loader.is_none() && content.loader.on_launcher_meta().is_some()
-        {
+        if game.loader.is_none() && on_launcher_meta(content.loader).is_some() {
             bail!(ErrorKind::NoLoaderVersion {
                 loader: content.loader,
             });
@@ -203,10 +220,7 @@ impl Games {
     pub(crate) async fn refresh_infos(&self) -> crate::Result<()> {
         self.versions.minecraft(Freshness::Fresh).await?;
         let mut refreshed = HashSet::new();
-        for metadata in
-            crate::state::instances::commands::list_instances(&self.pool)
-                .await?
-        {
+        for metadata in ::instances::list_instances(&self.pool).await? {
             let instance = metadata.instance;
             if instance.install_stage != InstanceInstallStage::Installed {
                 continue;

@@ -1,36 +1,35 @@
 use super::ModrinthContent;
 use super::updates::file_updates;
 use crate::ErrorKind;
-use crate::instances::content::project_type_for_file;
 use crate::modrinth::{
     FileUpdates, ModrinthFile, environment, release_channel, team_owner,
 };
 use crate::pack::install_from::CreatePackFile;
 use crate::pack::install_mrpack::record_modpack_files;
 use crate::saved::Freshness;
-use crate::state::content_store::content_file_path;
-use crate::state::instances::adapters::sqlite;
-use crate::state::instances::adapters::sqlite::content_rows::EntrySides;
-use crate::state::instances::adapters::sqlite::modpack_rows::{
-    ModpackFiles, get_modpack_files, save_modpack_files,
-};
-use crate::state::instances::{
-    ContentEntry, ContentSet, ContentSourceKind, Instance,
-    InstanceInstallCandidate, InstanceInstallTarget, InstanceLink,
-};
-use crate::state::{
-    ContentFile, ContentItem, ContentItemOwner, ContentItemProject,
-    ContentItemVersion, LinkedModpackInfo, ModLoader, OwnerType, ProjectType,
-    ReleaseChannel,
-};
 use crate::util::fetch::{DownloadMeta, DownloadReason};
+use ::instances::{
+    ContentEntry, ContentFile, ContentItem, ContentSet, ContentSourceKind,
+    Instance, InstanceInstallCandidate, InstanceInstallTarget, InstanceLink,
+    LinkedModpackInfo, ModLoader, ProjectType, ReleaseChannel,
+    adapters::sqlite::{
+        self,
+        content_rows::EntrySides,
+        modpack_rows::{ModpackFiles, get_modpack_files, save_modpack_files},
+    },
+    content::project_type_for_file,
+    paths::content_file_path,
+};
 use anyhow::bail;
 use dashmap::DashMap;
 use rsfx::sql_sqlite::SqliteClient;
 use std::collections::{HashMap, HashSet};
 
-rsfx::import!({ ServerSides } from "@amberite/contracts/engine");
-rsfx::import!({ Dependency, Environment, Organization, Project, TeamMember, Version, VersionV3 } from "@amberite/contracts/modrinth");
+rsfx::import!({
+    ContentItemOwner, ContentItemProject, ContentItemVersion, ContentNames, ContentOwnerType,
+    ServerSides,
+} from "@amberite/contracts/engine");
+rsfx::import!({ Dependency, Environment, Organization, Project, SideSupport, TeamMember, Version, VersionV3 } from "@amberite/contracts/modrinth");
 
 #[derive(Clone, Debug)]
 pub(super) struct ResolvedContentScope {
@@ -313,7 +312,7 @@ impl ModrinthContent {
             ContentFilter::ExcludeSourceKind {
                 source_kind: ContentSourceKind::ImportedModpack,
                 exclude_untracked: resolved.instance.install_stage
-                    != crate::state::InstanceInstallStage::Installed,
+                    != ::instances::InstanceInstallStage::Installed,
             }
         } else if let Some(ids) = modpack_ids.as_ref() {
             ContentFilter::ExcludeModpack(ids)
@@ -500,7 +499,7 @@ impl ModrinthContent {
                 },
                 include_untracked: !shared_instance_scope
                     && resolved.instance.install_stage
-                        != crate::state::InstanceInstallStage::Installed,
+                        != ::instances::InstanceInstallStage::Installed,
             }));
         }
 
@@ -545,40 +544,25 @@ impl ModrinthContent {
         else {
             return Ok(None);
         };
-        let modrinth = self.modrinth.fresh_if(freshness == Freshness::New);
         let (project, version) = tokio::try_join!(
-            modrinth.project(&project_id),
-            modrinth.version(&version_id),
+            self.installed.project(&project_id),
+            self.installed.version(&version_id),
         )?;
         let version_project_id = version
             .as_ref()
             .filter(|version| version.project_id != project_id)
             .map(|version| version.project_id.clone());
         let project = if let Some(version_project_id) = version_project_id {
-            modrinth.project(&version_project_id).await?.or(project)
+            self.installed
+                .project(&version_project_id)
+                .await?
+                .or(project)
         } else {
             project
         };
         let project =
-            project.ok_or(crate::state::ContentProblem::ProjectMissing)?;
-        let owner = if let Some(org_id) = project.organization.clone().flatten()
-        {
-            let org = modrinth.organization(&org_id).await?;
-            org.map(|org| ContentItemOwner {
-                id: org.id,
-                name: org.name,
-                avatar_url: org.icon_url.flatten(),
-                owner_type: OwnerType::Organization,
-            })
-        } else {
-            let team = modrinth.team(&project.team).await?;
-            team_owner(&team).map(|member| ContentItemOwner {
-                id: member.user.id.clone(),
-                name: member.user.username.clone(),
-                avatar_url: member.user.avatar_url.clone().flatten(),
-                owner_type: OwnerType::User,
-            })
-        };
+            project.ok_or(::instances::ContentProblem::ProjectMissing)?;
+        let owner = self.installed.owner(&project).await?;
         let update_version = match &version {
             Some(version) => {
                 self.linked_modpack_update(
@@ -992,10 +976,7 @@ impl ModrinthContent {
         }
         let version_id_refs = version_ids.iter().copied().collect::<Vec<_>>();
         let versions = or_offline(
-            self.modrinth
-                .fresh_if(freshness == Freshness::New)
-                .versions(&version_id_refs)
-                .await,
+            self.versions_for_updates(&version_id_refs, freshness).await,
         );
         let channels_by_version_id = versions
             .into_iter()
@@ -1013,6 +994,22 @@ impl ModrinthContent {
             .collect()
     }
 
+    /// The installed versions, whose channel decides where updates come from. Listing finds the
+    /// updates a refresh stored only when both read them here.
+    pub(super) async fn versions_for_updates(
+        &self,
+        ids: &[&str],
+        freshness: Freshness,
+    ) -> crate::Result<Vec<Version>> {
+        if freshness == Freshness::Any {
+            return self.installed_versions(ids).await;
+        }
+        self.modrinth
+            .fresh_if(freshness == Freshness::New)
+            .versions(ids)
+            .await
+    }
+
     async fn content_files_to_content_items(
         &self,
         instance: &Instance,
@@ -1020,25 +1017,13 @@ impl ModrinthContent {
         files: &[(String, ContentFile)],
         freshness: Freshness,
     ) -> crate::Result<Vec<ContentItem>> {
-        let project_ids = files
-            .iter()
-            .filter_map(|(_, file)| {
-                file.metadata
-                    .as_ref()
-                    .map(|metadata| metadata.project_id.clone())
-            })
-            .collect::<HashSet<_>>();
-        let version_ids = files
-            .iter()
-            .filter_map(|(_, file)| {
-                file.metadata
-                    .as_ref()
-                    .map(|metadata| metadata.version_id.clone())
-            })
-            .collect::<HashSet<_>>();
-        let meta = self
-            .resolve_metadata(&project_ids, &version_ids, freshness)
-            .await;
+        let (project_ids, version_ids) = modrinth_ids(files);
+        let meta = if freshness == Freshness::Any {
+            self.installed.metadata(&project_ids, &version_ids).await?
+        } else {
+            self.resolve_metadata(&project_ids, &version_ids, freshness)
+                .await
+        };
         let embedded_metadata = self
             .files
             .resolve_embedded_content_metadata(instance, loader, files)
@@ -1049,20 +1034,7 @@ impl ModrinthContent {
             .iter()
             .enumerate()
             .map(|(index, (path, file))| {
-                let project = file.metadata.as_ref().and_then(|metadata| {
-                    meta.projects
-                        .iter()
-                        .find(|project| project.id == metadata.project_id)
-                });
-                let version = file.metadata.as_ref().and_then(|metadata| {
-                    meta.versions
-                        .iter()
-                        .find(|version| version.id == metadata.version_id)
-                });
-                let owner = project.and_then(|project| {
-                    resolve_owner(project, &meta.teams, &meta.organizations)
-                });
-
+                let names = meta.names(file);
                 ContentItem {
                     synced_pack: None,
                     server: None,
@@ -1073,20 +1045,10 @@ impl ModrinthContent {
                     enabled: file.enabled,
                     locked: file.locked,
                     project_type: file.project_type,
-                    project: project.map(content_item_project),
-                    version: version.map(|version| ContentItemVersion {
-                        id: version.id.clone(),
-                        version_number: version.version_number.clone(),
-                        file_name: file.file_name.clone(),
-                        date_published: Some(version.date_published.clone()),
-                    }),
-                    environment: resolve_environment(
-                        file.metadata
-                            .as_ref()
-                            .map(|metadata| metadata.version_id.as_str()),
-                        &meta.versions_v3,
-                    ),
-                    owner,
+                    project: names.project,
+                    version: names.version,
+                    environment: names.environment,
+                    owner: names.owner,
                     has_update: file.update_version_id.is_some(),
                     update_version_id: file.update_version_id.clone(),
                     date_added: modification_times[index].clone(),
@@ -1187,7 +1149,7 @@ impl Sides {
                     && recorded.is_some_and(EntrySides::off_for_server)),
             disabled_player: recorded.is_some_and(|sides| {
                 sides.client_requirement
-                    == crate::state::ContentRequirement::Unsupported
+                    == ::instances::ContentRequirement::Unsupported
             }),
             sides_unlocked: recorded.is_some_and(|sides| sides.unlocked),
             server_override: recorded
@@ -1197,12 +1159,56 @@ impl Sides {
     }
 }
 
-struct ResolvedMetadata {
-    projects: Vec<Project>,
-    versions: Vec<Version>,
-    versions_v3: Vec<VersionV3>,
-    teams: Vec<Vec<TeamMember>>,
-    organizations: Vec<Organization>,
+/// What Modrinth says about some projects and versions, as far as it is known.
+#[derive(PartialEq)]
+pub(super) struct ResolvedMetadata {
+    pub(super) projects: Vec<Project>,
+    pub(super) versions: Vec<Version>,
+    pub(super) versions_v3: Vec<VersionV3>,
+    pub(super) teams: Vec<Vec<TeamMember>>,
+    pub(super) organizations: Vec<Organization>,
+}
+
+impl ResolvedMetadata {
+    /// The names of `file`, all empty for one Modrinth does not know.
+    pub(super) fn names(&self, file: &ContentFile) -> ContentNames {
+        let ids = file.metadata.as_ref();
+        let project = ids.and_then(|ids| {
+            self.projects.iter().find(|it| it.id == ids.project_id)
+        });
+        let version = ids.and_then(|ids| {
+            self.versions.iter().find(|it| it.id == ids.version_id)
+        });
+        ContentNames {
+            project: project.map(content_item_project),
+            version: version.map(|version| ContentItemVersion {
+                id: version.id.clone(),
+                version_number: version.version_number.clone(),
+                file_name: file.file_name.clone(),
+                date_published: Some(version.date_published.clone()),
+            }),
+            environment: resolve_environment(
+                ids.map(|ids| ids.version_id.as_str()),
+                &self.versions_v3,
+            )
+            .filter(|environment| *environment != Environment::Unknown)
+            .or_else(|| project.and_then(project_environment)),
+            owner: project.and_then(|project| {
+                resolve_owner(project, &self.teams, &self.organizations)
+            }),
+        }
+    }
+}
+
+/// The projects and the versions `files` are.
+pub(super) fn modrinth_ids(
+    files: &[(String, ContentFile)],
+) -> (HashSet<String>, HashSet<String>) {
+    files
+        .iter()
+        .filter_map(|(_, file)| file.metadata.as_ref())
+        .map(|ids| (ids.project_id.clone(), ids.version_id.clone()))
+        .unzip()
 }
 
 impl ModrinthContent {
@@ -1263,7 +1269,21 @@ fn resolve_environment(
         .and_then(environment)
 }
 
-fn resolve_owner(
+/// Where a whole project runs, for a version that doesn't say: packs, shaders and many plugins.
+fn project_environment(project: &Project) -> Option<Environment> {
+    use SideSupport::{Optional, Required, Unsupported};
+    Some(match (&project.client_side, &project.server_side) {
+        (Required, Required) => Environment::ClientAndServer,
+        (Required, Optional) => Environment::ClientOnlyServerOptional,
+        (Optional, Required) => Environment::ServerOnlyClientOptional,
+        (Optional, Optional) => Environment::ClientOrServer,
+        (Required | Optional, Unsupported) => Environment::ClientOnly,
+        (Unsupported, Required | Optional) => Environment::ServerOnly,
+        _ => return None,
+    })
+}
+
+pub(super) fn resolve_owner(
     project: &Project,
     teams: &[Vec<TeamMember>],
     organizations: &[Organization],
@@ -1278,7 +1298,7 @@ fn resolve_owner(
                 id: organization.id.clone(),
                 name: organization.name.clone(),
                 avatar_url: organization.icon_url.clone().flatten(),
-                owner_type: OwnerType::Organization,
+                r#type: ContentOwnerType::Organization,
             })
     } else {
         teams
@@ -1292,7 +1312,7 @@ fn resolve_owner(
                 id: member.user.id.clone(),
                 name: member.user.username.clone(),
                 avatar_url: member.user.avatar_url.clone().flatten(),
-                owner_type: OwnerType::User,
+                r#type: ContentOwnerType::User,
             })
     }
 }
@@ -1312,7 +1332,7 @@ fn content_item_project(project: &Project) -> ContentItemProject {
 fn file_metadata_from_entry_or_cache(
     entry: Option<&ContentEntry>,
     cached: Option<ModrinthFile>,
-) -> Option<crate::state::FileMetadata> {
+) -> Option<::instances::FileMetadata> {
     let project_id = entry
         .and_then(|entry| entry.project_id.clone())
         .or_else(|| cached.as_ref().map(|file| file.project_id.clone()))?;
@@ -1320,7 +1340,7 @@ fn file_metadata_from_entry_or_cache(
         .and_then(|entry| entry.version_id.clone())
         .or_else(|| cached.as_ref().map(|file| file.version_id.clone()))?;
 
-    Some(crate::state::FileMetadata {
+    Some(::instances::FileMetadata {
         project_id,
         version_id,
     })
@@ -1455,7 +1475,7 @@ impl ModrinthContent {
         else {
             return Ok(());
         };
-        let Some(version) = self.modrinth.version(&version_id).await? else {
+        let Some(version) = self.installed.version(&version_id).await? else {
             return Ok(());
         };
         self.linked_modpack_update(

@@ -68,20 +68,22 @@ fn build_java_jars() {
         out_dir.join("java/libs").display()
     );
 
-    // Cargo reruns this script whenever the java files look newer, as after a checkout or rebase.
-    // Gradle takes 10-30 s even with nothing to do.
-    let stamp = out_dir.join("java/inputs.stamp");
+    // Gradle takes 10-30 s even with nothing to do. Every checkout on this computer shares the JAR
+    // for these inputs, and the one in `target` is all that CI keeps for its next run.
     let inputs = java_inputs_hash();
-    if out_dir.join("java/libs/theseus.jar").is_file()
-        && fs::read_to_string(&stamp).is_ok_and(|built| built == inputs)
-    {
+    let jar = out_dir.join("java/libs/theseus.jar");
+    let kept: Vec<_> = [
+        Some(out_dir.join("java-kept")),
+        gradle_home().map(|home| home.join("amberite-engine")),
+    ]
+    .into_iter()
+    .flatten()
+    .map(|folder| folder.join(format!("{inputs}.jar")))
+    .collect();
+    fs::create_dir_all(out_dir.join("java/libs")).unwrap();
+    if kept.iter().any(|kept| fs::copy(kept, &jar).is_ok()) {
+        keep_jar(&jar, &kept);
         return;
-    }
-    // A failed run can still rewrite the JAR, so only a finished one leaves a stamp.
-    if let Err(error) = fs::remove_file(&stamp)
-        && error.kind() != std::io::ErrorKind::NotFound
-    {
-        panic!("Could not remove {}: {error}", stamp.display());
     }
 
     #[cfg(target_os = "windows")]
@@ -112,7 +114,29 @@ fn build_java_jars() {
     }
     // An input edited while Gradle ran may not be in the JAR.
     if java_inputs_hash() == inputs {
-        fs::write(stamp, inputs).unwrap();
+        keep_jar(&jar, &kept);
+    }
+}
+
+fn gradle_home() -> Option<PathBuf> {
+    env::var_os("GRADLE_USER_HOME")
+        .map(PathBuf::from)
+        .or_else(|| Some(env::home_dir()?.join(".gradle")))
+}
+
+/// Puts the JAR in each of the places that doesn't have it. Renamed into place, as other builds can
+/// read and write it at the same time.
+fn keep_jar(jar: &Path, places: &[PathBuf]) {
+    for place in places.iter().filter(|place| !place.exists()) {
+        let partial = place.with_extension(std::process::id().to_string());
+        if let Err(error) = fs::create_dir_all(place.parent().unwrap())
+            .and_then(|()| fs::copy(jar, &partial))
+            .and_then(|_| fs::rename(&partial, place))
+        {
+            println!(
+                "cargo::warning=The next build may run Gradle again: {error}"
+            );
+        }
     }
 }
 

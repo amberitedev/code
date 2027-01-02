@@ -9,7 +9,7 @@ use futures::future::BoxFuture;
 
 use rsfx::sql_sqlite::SqliteClient;
 
-use crate::state::instances::adapters::sqlite::instance_rows;
+use ::instances::adapters::sqlite::instance_rows;
 use copal_files::Folder;
 
 rsfx::import!({ InstanceKind, NotForThisKind } from "@amberite/contracts/engine");
@@ -72,15 +72,6 @@ pub(crate) async fn of_instance(
 ) -> crate::Result<Option<InstanceKind>> {
     let instance = instance_rows::get_instance_by_id(id, pool).await?;
     Ok(instance.map(|instance| (&instance.kind).into()))
-}
-
-impl From<&crate::state::InstanceKind> for InstanceKind {
-    fn from(kind: &crate::state::InstanceKind) -> Self {
-        match kind {
-            crate::state::InstanceKind::Client(_) => Self::Client {},
-            crate::state::InstanceKind::Server(_) => Self::Server {},
-        }
-    }
 }
 
 #[cfg(test)]

@@ -2,14 +2,19 @@
 
 use std::{
     io::{BufRead, BufReader, PipeReader, PipeWriter, Read},
-    net::{Ipv4Addr, TcpListener, TcpStream},
+    net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream},
     path::{Path, PathBuf},
     sync::{Mutex, MutexGuard, PoisonError},
 };
 
+#[cfg(target_os = "macos")]
+use std::net::UdpSocket;
+
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
 use crate::{
-    PathRule, SandboxChild, SandboxCommand, SandboxEnv, SandboxRules,
-    SandboxStdio,
+    PathRule, SandboxChild, SandboxCommand, SandboxEnv, SandboxError,
+    SandboxRules, SandboxStdio,
 };
 
 /// The test that a sandbox runs. Outside of one it does nothing.
@@ -88,7 +93,15 @@ impl Fixture {
         } else {
             SandboxEnv::without_desktop(None).await
         };
-        let mut child = env.unwrap().spawn(command).await.unwrap();
+        self.start_in(env.unwrap(), command).await
+    }
+
+    pub async fn start_in(
+        &self,
+        env: SandboxEnv,
+        command: SandboxCommand,
+    ) -> Running {
+        let mut child = env.spawn(command).await.unwrap();
         Running {
             results: BufReader::new(child.stdout.take().unwrap()),
             stdin: child.stdin.take(),
@@ -203,6 +216,18 @@ fn act(action: &str) -> std::io::Result<String> {
                 argument.parse().unwrap(),
             ))?;
         }
+        #[cfg(target_os = "macos")]
+        "listen" => _ = TcpListener::bind(argument)?,
+        #[cfg(target_os = "macos")]
+        "listen-udp" => _ = UdpSocket::bind(argument)?,
+        #[cfg(target_os = "macos")]
+        "listen-by-connectx" => {
+            use_by_connectx(libc::SOCK_STREAM, argument.parse().unwrap())?;
+        }
+        #[cfg(target_os = "macos")]
+        "receive-by-connectx" => {
+            use_by_connectx(libc::SOCK_DGRAM, argument.parse().unwrap())?;
+        }
         "variable" => {
             if std::env::var_os(argument).is_none() {
                 return Ok("not set".into());
@@ -228,6 +253,79 @@ fn act(action: &str) -> std::io::Result<String> {
     Ok(OK.into())
 }
 
+/// `connectx` gives a socket its own address too, and it keeps that when it then can't connect. What
+/// comes after is how visitors are then answered: TCP listens, and UDP connects, as a connected one
+/// receives without asking.
+#[cfg(target_os = "macos")]
+fn use_by_connectx(kind: libc::c_int, port: u16) -> std::io::Result<()> {
+    use std::{
+        io::Error,
+        os::fd::{AsRawFd, FromRawFd, OwnedFd},
+        ptr::{from_ref, null, null_mut},
+    };
+
+    let address = |ip: Ipv4Addr, port: u16| libc::sockaddr_in {
+        sin_len: size_of::<libc::sockaddr_in>() as u8,
+        sin_family: libc::AF_INET as libc::sa_family_t,
+        sin_port: port.to_be(),
+        sin_addr: libc::in_addr {
+            s_addr: u32::from(ip).to_be(),
+        },
+        sin_zero: [0; 8],
+    };
+    let length = size_of::<libc::sockaddr_in>() as libc::socklen_t;
+    let own = address(Ipv4Addr::LOCALHOST, port);
+    // TCP refuses a multicast address and UDP port 0, but only after the socket has its own.
+    let target = if kind == libc::SOCK_STREAM {
+        address(Ipv4Addr::new(224, 0, 0, 1), 9)
+    } else {
+        address(Ipv4Addr::LOCALHOST, 0)
+    };
+    let anyone = address(Ipv4Addr::LOCALHOST, 9);
+    let ends = libc::sa_endpoints_t {
+        sae_srcif: 0,
+        sae_srcaddr: from_ref(&own).cast(),
+        sae_srcaddrlen: length,
+        sae_dstaddr: from_ref(&target).cast(),
+        sae_dstaddrlen: length,
+    };
+    let reuse: libc::c_int = 1;
+    unsafe {
+        let socket = libc::socket(libc::AF_INET, kind, 0);
+        if socket < 0 {
+            return Err(Error::last_os_error());
+        }
+        let socket = OwnedFd::from_raw_fd(socket);
+        let fd = socket.as_raw_fd();
+        libc::setsockopt(
+            fd,
+            libc::SOL_SOCKET,
+            libc::SO_REUSEADDR,
+            from_ref(&reuse).cast(),
+            size_of::<libc::c_int>() as libc::socklen_t,
+        );
+        libc::connectx(
+            fd,
+            from_ref(&ends),
+            0,
+            0,
+            null(),
+            0,
+            null_mut(),
+            null_mut(),
+        );
+        let result = if kind == libc::SOCK_STREAM {
+            libc::listen(fd, 1)
+        } else {
+            libc::connect(fd, from_ref(&anyone).cast(), length)
+        };
+        if result != 0 {
+            return Err(Error::last_os_error());
+        }
+    }
+    Ok(())
+}
+
 /// A rule, what a sandbox does with it, and whether that works with the rule alone.
 struct Row {
     rules: SandboxRules,
@@ -249,6 +347,8 @@ fn rows(fixture: &Fixture, port: u16) -> Vec<Row> {
         // Only that it opens nothing here. A test doesn't connect to other computers.
         internet: _,
         this_computer: _,
+        // `a_sandbox_cannot_listen_on_the_port_of_another_program`
+        never_listen: _,
         desktop: _,
         // Need a desktop that is running.
         portals: _,
@@ -272,7 +372,7 @@ fn rows(fixture: &Fixture, port: u16) -> Vec<Row> {
             action: action("variable", "PATH"),
             works: true,
         },
-        // Windows needs a permission for it, which its own tests give.
+        // On Windows it is only for Java, which has its own tests.
         #[cfg(not(windows))]
         Row {
             rules: SandboxRules {
@@ -368,6 +468,72 @@ async fn each_rule_allows_one_thing_and_nothing_works_without_one() {
     registry.delete_subkey(registry_key(&fixture)).unwrap();
 }
 
+/// Each thing that a default was opened for, and the nearest thing that stays closed: whether a game
+/// has it, and a server.
+fn default_rows() -> Vec<(String, bool, bool)> {
+    let variable = |name| action("variable", name);
+    #[cfg_attr(windows, expect(unused_mut, reason = "it has no others"))]
+    let mut rows = vec![
+        (variable("SteamGameId"), true, false),
+        (variable("SteamAppUser"), false, false),
+    ];
+    // What is in it depends on the player: `a_game_gets_no_keyboard_that_the_player_can_read`
+    #[cfg(target_os = "linux")]
+    rows.push((action("list", "/dev/input"), true, false));
+    #[cfg(target_os = "macos")]
+    for root in ["/opt/homebrew", "/usr/local"] {
+        for (folder, open) in [("Cellar", true), ("var", false)] {
+            let folder = Path::new(root).join(folder);
+            if folder.exists() {
+                rows.push((action("list", folder.display()), open, open));
+            }
+        }
+    }
+    rows
+}
+
+/// Runs itself again with what Steam sets for a program that it starts.
+#[cfg_attr(target_os = "linux", ignore = "needs `bwrap` and `xdg-dbus-proxy`")]
+#[tokio::test]
+async fn the_defaults_open_what_mods_need_and_nothing_next_to_it() {
+    const AGAIN: &str = "COPAL_SANDBOX_TEST_BY_STEAM";
+    let fixture = Fixture::new();
+    if std::env::var_os(AGAIN).is_none() {
+        let output = std::process::Command::new(
+            std::env::current_exe().unwrap(),
+        )
+        .args([
+            "--exact",
+            "backend::tests::the_defaults_open_what_mods_need_and_nothing_next_to_it",
+            "--include-ignored",
+        ])
+        .envs([(AGAIN, "1"), ("SteamGameId", "1"), ("SteamAppUser", "me")])
+        .output()
+        .unwrap();
+        let text = String::from_utf8_lossy(&output.stdout);
+        assert!(text.contains("1 passed"), "{output:?}");
+        return;
+    }
+
+    let rows = default_rows();
+    let actions = rows.iter().map(|row| row.0.clone()).collect::<Vec<_>>();
+    let game = SandboxRules {
+        // A test leaves the player's documents alone.
+        folders: Vec::new(),
+        ..SandboxRules::game()
+    };
+    let game = fixture.results(game, &actions).await;
+    let server = fixture.results(SandboxRules::server(), &actions).await;
+    for (index, (action, in_game, in_server)) in rows.iter().enumerate() {
+        let results = [&game[index], &server[index]];
+        assert_eq!(
+            results.map(|result| result == OK),
+            [*in_game, *in_server],
+            "{action} in a game and a server: {results:?}"
+        );
+    }
+}
+
 #[cfg_attr(target_os = "linux", ignore = "needs `bwrap`")]
 #[tokio::test]
 async fn blocks_beat_what_the_command_gives() {
@@ -387,6 +553,49 @@ async fn blocks_beat_what_the_command_gives() {
     command.rules.never = vec![PathRule::HardBlock(folder)];
     let env = SandboxEnv::without_desktop(None).await.unwrap();
     env.spawn(command).await.unwrap_err();
+}
+
+/// CI also runs it where the system forbids sandboxes, and says who does.
+#[cfg_attr(target_os = "linux", ignore = "needs `bwrap`")]
+#[tokio::test]
+async fn a_check_says_what_is_wrong() {
+    let fixture = Fixture::new();
+    let env = SandboxEnv::without_desktop(None).await.unwrap();
+    let works = env.check(fixture.command("a", &[])).await;
+    if let Ok(expected) = std::env::var("COPAL_SANDBOX_TEST_FORBIDDEN_BY") {
+        let error = works.unwrap_err();
+        let Some(SandboxError::Forbidden { by, output }) = error.downcast_ref()
+        else {
+            panic!("{error:?}");
+        };
+        assert_eq!(format!("{by:?}"), expected, "{output}");
+        return;
+    }
+    works.unwrap();
+
+    let mut command = fixture.command("a", &[]);
+    command.args = vec!["--no-such-option".into()];
+    let error = env.check(command).await.unwrap_err();
+    assert!(
+        matches!(
+            error.downcast_ref(),
+            Some(SandboxError::ProgramFailed { output, .. })
+                if output.contains("no-such-option")
+        ),
+        "{error:?}"
+    );
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn a_bubblewrap_that_is_not_there_is_named() {
+    let error = SandboxEnv::without_desktop(Some("/no/bwrap".into()))
+        .await
+        .unwrap_err();
+    assert!(matches!(
+        error.downcast_ref(),
+        Some(SandboxError::NoBubblewrap)
+    ));
 }
 
 #[cfg_attr(target_os = "linux", ignore = "needs `bwrap`")]
@@ -453,14 +662,20 @@ async fn what_it_leaves_behind_stays_until_it_has_ended() {
         stdin,
         mut results,
     } = sandbox;
-    let saved = child.saved().unwrap().clone();
+    let file = fixture.dir.path().join("saved.json");
+    child.saved().unwrap().save(&file).unwrap();
+    let file_mode = std::os::unix::fs::MetadataExt::mode(
+        &std::fs::metadata(&file).unwrap(),
+    );
+    assert_eq!(file_mode & 0o777, 0o600);
+    let saved = crate::SavedSandbox::load(&file).unwrap().unwrap();
     drop(child);
     // On Linux the second one is a socket, which goes at once. The sandbox has its own hold on it.
     assert!(saved.leftovers[0].exists());
 
     drop(stdin);
     results.read_to_end(&mut Vec::new()).unwrap();
-    saved.clean_up();
+    saved.clean_up().unwrap();
     assert!(!saved.leftovers.iter().any(|path| path.exists()));
 }
 
@@ -551,22 +766,120 @@ async fn it_reaches_the_desktop_when_its_starter_is_gone() {
     drop(stdin);
     assert_eq!(next_result(&mut results), OK);
     results.read_to_end(&mut Vec::new()).unwrap();
-    saved.clean_up();
+    saved.clean_up().unwrap();
+}
+
+/// Makes an answer several times longer than what a pipe holds.
+pub(super) const LONG: usize = 20_000;
+
+/// A program on this computer that answers with its name and what it was told until the end.
+pub(super) async fn local_program(name: &'static str) -> SocketAddr {
+    let listener = tokio::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
+        .await
+        .unwrap();
+    let address = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        while let Ok((mut stream, _)) = listener.accept().await {
+            tokio::spawn(async move {
+                stream.write_all(name.as_bytes()).await.unwrap();
+                let mut heard = String::new();
+                stream.read_to_string(&mut heard).await.unwrap();
+                let answer = format!(" heard {heard}").repeat(LONG);
+                stream.write_all(answer.as_bytes()).await.unwrap();
+            });
+        }
+    });
+    address
+}
+
+/// With the internet as a game has it, and without. Linux then has no network at all.
+#[cfg(unix)]
+#[cfg_attr(target_os = "linux", ignore = "needs `bwrap` and `xdg-dbus-proxy`")]
+#[tokio::test(flavor = "multi_thread")]
+async fn java_reaches_only_the_local_programs_it_is_given() {
+    let fixture = Fixture::new();
+    let java = PathBuf::from(std::env::var_os("JAVA_HOME").unwrap());
+    let folder = fixture.folder("Game");
+    let program = folder.join("Connect.java");
+    std::fs::write(&program, include_str!("windows/tests/Connect.java"))
+        .unwrap();
+    let programs =
+        [local_program("first").await, local_program("second").await];
+    let other = local_program("other").await;
+    for internet in [true, false] {
+        let mut local_programs = crate::LocalPrograms::default();
+        let [first, second] =
+            programs.map(|program| local_programs.allow(program).to_string());
+        let again = format!("again/{first}");
+        let mut command = fixture.command("a", &[]);
+        command.is_jvm = true;
+        command.executable = java.join("bin").join("java");
+        command.args = [first, second, again, other.to_string()]
+            .map(Into::into)
+            .into();
+        command.args.insert(0, program.clone().into());
+        command.shared_read_only_paths.push(java.clone());
+        command.read_write_paths.push(folder.clone());
+        command.local_programs = local_programs;
+        command.extra_environment = [
+            ("SAY".into(), "hello".into()),
+            ("PROGRAM".into(), program.clone().into()),
+        ]
+        .into();
+        command.rules.internet = internet;
+        command.rules.desktop = internet;
+        // As a game has it. No system but Windows really keeps them apart for Java.
+        command.rules.this_computer = internet;
+        let mut sandbox = fixture.start(command).await;
+        _ = sandbox.next();
+        std::io::Write::write_all(sandbox.stdin.as_mut().unwrap(), b"\n")
+            .unwrap();
+        for name in ["first", "second", "first"] {
+            let answer = format!("{name}{}", " heard hello".repeat(LONG));
+            assert!(sandbox.next() == answer, "all of what {name} says");
+        }
+        assert_eq!(sandbox.next().starts_with("other"), internet);
+        sandbox.finish().await;
+    }
 }
 
 #[cfg(target_os = "macos")]
 #[tokio::test]
-async fn a_local_program_can_be_reached_without_the_rest_of_this_computer() {
+async fn a_sandbox_cannot_listen_on_the_port_of_another_program() {
     let fixture = Fixture::new();
-    let [given, other] =
-        [(); 2].map(|()| TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap());
-    let [given, other] = [&given, &other].map(|it| it.local_addr().unwrap());
-    let actions = [given, other].map(|it| action("connect", it.port()));
-    let mut command = fixture.command("a", &actions);
-    command.rules.internet = true;
-    command.local_programs.allow(given);
-    let mut sandbox = fixture.start(command).await;
-    assert_eq!(sandbox.next(), OK);
-    assert_ne!(sandbox.next(), OK);
-    sandbox.finish().await;
+    let other = TcpListener::bind((Ipv4Addr::UNSPECIFIED, 0)).unwrap();
+    let taken = other.local_addr().unwrap().port();
+    let mut addresses = ["0.0.0.0", "127.0.0.1", "[::]", "[::1]"]
+        .map(String::from)
+        .to_vec();
+    // The address for other computers. Connecting a UDP socket sends nothing.
+    let udp = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).unwrap();
+    if udp.connect("192.0.2.1:9").is_ok() {
+        addresses.push(udp.local_addr().unwrap().ip().to_string());
+    }
+    let mut closed = vec![
+        action("listen-by-connectx", taken),
+        action("receive-by-connectx", taken),
+    ];
+    for address in addresses {
+        for name in ["listen", "listen-udp"] {
+            closed.push(action(name, format!("{address}:{taken}")));
+        }
+    }
+    let open = [
+        action("listen", "0.0.0.0:0"),
+        action("listen-udp", "0.0.0.0:0"),
+        action("connect", taken),
+    ];
+    let actions = [closed.as_slice(), &open].concat();
+
+    let rules = SandboxRules {
+        never_listen: [taken].into(),
+        ..SandboxRules::server()
+    };
+    let results = fixture.results(rules, &actions).await;
+    for (index, (action, result)) in actions.iter().zip(&results).enumerate() {
+        let expected = if index < closed.len() { DENIED } else { OK };
+        assert_eq!(result, expected, "{action}");
+    }
 }

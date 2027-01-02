@@ -5,8 +5,7 @@ use super::options_file::{options_path, read_document};
 use crate::state::SyncedOptions;
 use anyhow::Context;
 use engine::ErrorKind;
-use engine::state::InstanceMetadata;
-use engine::util::io;
+use instances::{InstanceMetadata, io};
 use std::collections::BTreeSet;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -101,7 +100,7 @@ pub(crate) async fn merge_resource_pack_entries(
     if options.entries == original {
         return Ok(ResourcePackOptionsUpdate::Applied(options));
     }
-    if instance_is_running(metadata, state).await? {
+    if instance_is_running(metadata, state) {
         return Ok(ResourcePackOptionsUpdate::Deferred);
     }
     let raw = serde_json::to_string(&options.entries)?;

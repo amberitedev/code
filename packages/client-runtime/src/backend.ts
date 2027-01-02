@@ -6,6 +6,7 @@ import * as SubscriptionRef from 'effect/SubscriptionRef'
 import { HttpClient, HttpClientRequest } from 'effect/http'
 import { RpcClient, type RpcClientError, RpcSerialization } from 'effect/rpc'
 
+import { explaining } from './calls.ts'
 import { Session } from './session.ts'
 
 /** The calls the App makes to our backend: the public ones and a signed-in account's. */
@@ -21,7 +22,10 @@ export class Backend extends Context.Service<
 	 * carries the `Session`'s token. Needs an `HttpClient`, which the desktop gets from Rust.
 	 */
 	static readonly layer = (url: string) =>
-		Layer.effect(Backend, RpcClient.make(BackendRpcs)).pipe(
+		Layer.effect(
+			Backend,
+			Effect.map(RpcClient.make(BackendRpcs), (client) => explaining('backend', client)),
+		).pipe(
 			Layer.provide(
 				Layer.unwrap(
 					Effect.map(Session, ({ signedIn }) =>

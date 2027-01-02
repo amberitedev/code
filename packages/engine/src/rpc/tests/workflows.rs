@@ -1,3 +1,5 @@
+mod stopped;
+
 use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader};
 use std::process::{Command, Stdio};
@@ -20,13 +22,17 @@ use super::super::engine_rpcs::{
 };
 use super::{Ended, FakeModrinth, Host, config, failed, serve};
 use crate::Engine;
+use crate::api::metadata::GameVersions;
 use crate::api::pack::sandboxed_install::repair_server_pack;
 use crate::saved::Freshness;
 use crate::self_hosted::accounts::AccountEndpoints;
-use crate::state::instances::adapters::sqlite::instance_rows;
 use crate::state::tests::{add_instance, add_server, engine};
-use crate::state::{BackendSession, BackendSessionKind, ContentSourceKind};
+use crate::state::{BackendSession, BackendSessionKind, EngineConfig};
 use crate::workflows::stub::{self, Install};
+use ::instances::{
+    ContentSourceKind,
+    adapters::sqlite::{content_rows, instance_rows},
+};
 use sharing::backend::fake::FakeBackend;
 
 rsfx::import!({
@@ -93,9 +99,8 @@ async fn watch_until(
             }
         }
     };
-    tokio::time::timeout(Duration::from_secs(30), wait)
-        .await
-        .expect("the runs reached the state in time");
+    let in_time = tokio::time::timeout(Duration::from_secs(30), wait).await;
+    assert!(in_time.is_ok(), "the runs still wait: {rows:#?}");
     rows
 }
 
@@ -450,13 +455,13 @@ async fn a_finished_run_leaves_the_list_and_the_instance_installed() {
         .await
         .unwrap();
     watch_until(&client, gone(&execution_id)).await;
-    let done = crate::state::get_instance("local:done", &engine.pool)
+    let done = ::instances::get_instance("local:done", &engine.pool)
         .await
         .unwrap()
         .unwrap();
     assert_eq!(
         done.instance.install_stage,
-        crate::state::InstanceInstallStage::Installed
+        ::instances::InstanceInstallStage::Installed
     );
 }
 
@@ -662,7 +667,7 @@ async fn a_cancel_keeps_a_new_instance_that_someone_put_a_world_in() {
     assert_eq!(std::fs::read_dir(&saves).unwrap().count(), 1);
     assert_eq!(
         stage(&engine, id).await,
-        crate::state::InstanceInstallStage::NotInstalled
+        ::instances::InstanceInstallStage::NotInstalled
     );
     let warning =
         tokio::time::timeout(Duration::from_secs(10), warnings.next())
@@ -704,7 +709,7 @@ async fn a_server_projects_instance_is_linked_as_it_is_made() {
     .await;
 
     let link = async |id| {
-        crate::state::get_instance(id, &engine.pool)
+        ::instances::get_instance(id, &engine.pool)
             .await
             .unwrap()
             .unwrap()
@@ -712,11 +717,11 @@ async fn a_server_projects_instance_is_linked_as_it_is_made() {
     };
     assert!(matches!(
         link("local:vanilla").await,
-        crate::state::InstanceLink::ServerProject { project_id } if project_id == "server"
+        ::instances::InstanceLink::ServerProject { project_id } if project_id == "server"
     ));
     assert!(matches!(
         link("local:modded").await,
-        crate::state::InstanceLink::ServerProjectModpack { content_version_id, .. }
+        ::instances::InstanceLink::ServerProjectModpack { content_version_id, .. }
             if content_version_id == "v1"
     ));
 }
@@ -778,7 +783,7 @@ async fn a_shared_instance_is_attached_to_its_share_and_a_cancel_deletes_it() {
 
     watch_until(&client, |rows| failed_with(rows, &execution_id).is_some())
         .await;
-    let metadata = crate::state::get_instance("local:joined", &engine.pool)
+    let metadata = ::instances::get_instance("local:joined", &engine.pool)
         .await
         .unwrap()
         .expect("a failed install keeps the instance");
@@ -838,7 +843,7 @@ async fn a_share_that_is_gone_or_not_as_it_was_shown_makes_nothing() {
 
 #[tokio::test]
 async fn an_import_is_named_after_its_folder_and_a_cancel_deletes_it() {
-    use crate::state::InstanceInstallStage::PackInstalling;
+    use ::instances::InstanceInstallStage::PackInstalling;
     let dir = tempfile::tempdir().unwrap();
     let engine = engine(dir.path().to_path_buf()).await;
     let client = serve(Arc::clone(&engine), Arc::new(Host));
@@ -875,7 +880,7 @@ async fn an_import_is_named_after_its_folder_and_a_cancel_deletes_it() {
 
 #[tokio::test]
 async fn a_copy_takes_its_own_folder_and_a_cancel_leaves_the_source() {
-    use crate::state::InstanceInstallStage::PackInstalling;
+    use ::instances::InstanceInstallStage::PackInstalling;
     let dir = tempfile::tempdir().unwrap();
     let engine = engine(dir.path().to_path_buf()).await;
     let client = serve(Arc::clone(&engine), Arc::new(Host));
@@ -908,9 +913,9 @@ async fn a_copy_takes_its_own_folder_and_a_cancel_leaves_the_source() {
 /// The vanilla instance `local:played`, and its world's folder.
 async fn played_instance(engine: &Engine) -> std::path::PathBuf {
     add_instance(engine, "local:played", "played").await;
-    let vanilla = crate::state::EditInstance {
-        content_set_patch: Some(crate::state::AppliedContentSetPatch {
-            loader: Some(crate::state::ModLoader::Vanilla),
+    let vanilla = ::instances::EditInstance {
+        content_set_patch: Some(::instances::AppliedContentSetPatch {
+            loader: Some(::instances::ModLoader::Vanilla),
             ..Default::default()
         }),
         ..Default::default()
@@ -928,10 +933,11 @@ async fn played_instance(engine: &Engine) -> std::path::PathBuf {
 async fn a_copy_that_did_not_finish_has_no_worlds_yet() {
     crate::install_crypto_provider();
     let dir = tempfile::tempdir().unwrap();
-    let engine = engine(dir.path().to_path_buf()).await;
-    let client = serve(Arc::clone(&engine), Arc::new(Host));
+    let config = config(dir.path().to_path_buf()).await;
     let api = FakeModrinth::default().serve().await;
-    minecraft_never_downloads(&engine, &api).await;
+    minecraft_never_downloads(&config, &api).await;
+    let engine = Engine::new(config).await.unwrap();
+    let client = serve(Arc::clone(&engine), Arc::new(Host));
     let world = played_instance(&engine).await;
 
     let copy = CopyInstance {
@@ -966,10 +972,12 @@ async fn a_finished_copy_has_its_worlds() {
 
     crate::install_crypto_provider();
     let dir = tempfile::tempdir().unwrap();
-    let engine = engine(dir.path().to_path_buf()).await;
-    let client = serve(Arc::clone(&engine), Arc::new(Host));
+    let config = config(dir.path().to_path_buf()).await;
     let files = FakeModrinth::default();
     let api = files.serve().await;
+    minecraft_at(&config, format!("{api}version")).await;
+    let engine = Engine::new(config).await.unwrap();
+    let client = serve(Arc::clone(&engine), Arc::new(Host));
     played_instance(&engine).await;
 
     // Another process writes it: a test that starts a program meanwhile would hold it open.
@@ -1010,7 +1018,6 @@ printf '%s\n' 'java.specification.version = 1.8' 'java.version = 1.8.0' 'os.arch
         "time": "2026-01-01T00:00:00Z", "releaseTime": "2026-01-01T00:00:00Z",
     });
     files.answer("/v2/version", 200, version);
-    minecraft_at(&engine, format!("{api}version")).await;
 
     let copy = CopyInstance {
         instance_id: "local:copied".into(),
@@ -1029,11 +1036,8 @@ printf '%s\n' 'java.specification.version = 1.8' 'java.version = 1.8.0' 'os.arch
     assert!(!saves.join(".amberite-installing").exists());
 }
 
-async fn stage(
-    engine: &Engine,
-    id: &str,
-) -> crate::state::InstanceInstallStage {
-    crate::state::get_instance(id, &engine.pool)
+async fn stage(engine: &Engine, id: &str) -> ::instances::InstanceInstallStage {
+    ::instances::get_instance(id, &engine.pool)
         .await
         .unwrap()
         .unwrap()
@@ -1043,7 +1047,7 @@ async fn stage(
 
 #[tokio::test]
 async fn each_install_of_an_instance_runs_and_a_cancel_puts_its_stage_back() {
-    use crate::state::InstanceInstallStage::{Installed, MinecraftInstalling};
+    use ::instances::InstanceInstallStage::{Installed, MinecraftInstalling};
     let dir = tempfile::tempdir().unwrap();
     let engine = engine(dir.path().to_path_buf()).await;
     let client = serve(Arc::clone(&engine), Arc::new(Host));
@@ -1104,14 +1108,14 @@ async fn a_host_learns_how_its_install_ended() {
 #[tokio::test]
 async fn opening_the_engine_resets_only_the_install_stages_no_run_will_finish()
 {
-    use crate::state::InstanceInstallStage::{
+    use ::instances::InstanceInstallStage::{
         MinecraftInstalling, NotInstalled,
     };
     let dir = tempfile::tempdir().unwrap();
     let engine = engine(dir.path().to_path_buf()).await;
     add_instance(&engine, "local:left", "left").await;
     add_instance(&engine, "local:paused", "paused").await;
-    crate::state::instances::commands::set_instance_install_stage(
+    ::instances::commands::set_instance_install_stage(
         "local:left",
         MinecraftInstalling,
         &engine.pool,
@@ -1142,20 +1146,7 @@ async fn an_install_of_an_instance_whose_game_is_open_is_refused_before_it_start
     let engine = engine(dir.path().to_path_buf()).await;
     let client = serve(Arc::clone(&engine), Arc::new(Host));
     add_instance(&engine, "local:open", "open").await;
-    // The test's own process stands in for the game.
-    let pid = i64::from(std::process::id());
-    let started = crate::state::running_process_start_times(vec![pid])
-        .await
-        .unwrap()[&pid];
-    sqlx::query(
-        "INSERT INTO processes (pid, start_time, name, executable, instance_id)
-         VALUES (?, ?, 'game', 'java', 'local:open')",
-    )
-    .bind(pid)
-    .bind(started)
-    .execute(&engine.pool)
-    .await
-    .unwrap();
+    engine.process_manager.pretend_running("local:open");
 
     let refused = client
         .call(InstallExistingInstanceDiscard(InstallExistingInstance {
@@ -1303,33 +1294,48 @@ async fn a_paused_pack_install_blocks_launching_and_a_cancel_restores_its_backup
     assert!(!engine.workflows.runs.paused(over.id));
     assert_eq!(
         stage(&engine, over.id).await,
-        crate::state::InstanceInstallStage::Installed
+        ::instances::InstanceInstallStage::Installed
     );
 }
 
 /// A modpack whose only files are `overrides`, for a Minecraft version that never downloads.
 fn pack_with(overrides: &[(&str, &str)]) -> Vec<u8> {
+    let overrides = overrides
+        .iter()
+        .map(|(path, text)| (format!("overrides/{path}"), *text));
+    pack_of(serde_json::json!([]), overrides)
+}
+
+/// As [`pack_with`], with the `files` its index lists and the `entries` of its archive.
+fn pack_of<'a>(
+    files: serde_json::Value,
+    entries: impl IntoIterator<Item = (String, &'a str)>,
+) -> Vec<u8> {
     use std::io::Write;
 
     let mut pack = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
     let options = zip::write::SimpleFileOptions::default();
+    let index = serde_json::json!({
+        "formatVersion": 1, "game": "minecraft", "versionId": "1",
+        "name": "Pack", "dependencies": { "minecraft": "1.21.1" },
+        "files": files,
+    });
     pack.start_file("modrinth.index.json", options).unwrap();
-    pack.write_all(br#"{"formatVersion":1,"game":"minecraft","versionId":"1","name":"Pack","dependencies":{"minecraft":"1.21.1"},"files":[]}"#).unwrap();
-    for (path, text) in overrides {
-        pack.start_file(format!("overrides/{path}"), options)
-            .unwrap();
+    pack.write_all(index.to_string().as_bytes()).unwrap();
+    for (path, text) in entries {
+        pack.start_file(path, options).unwrap();
         pack.write_all(text.as_bytes()).unwrap();
     }
     pack.finish().unwrap().into_inner()
 }
 
 /// Installs of Minecraft 1.21.1 fail: `api` has no file for it.
-async fn minecraft_never_downloads(engine: &Engine, api: &str) {
-    minecraft_at(engine, format!("{api}none")).await;
+async fn minecraft_never_downloads(config: &EngineConfig, api: &str) {
+    minecraft_at(config, format!("{api}none")).await;
 }
 
 /// The only Minecraft is 1.21.1, whose version info is at `url`.
-async fn minecraft_at(engine: &Engine, url: String) {
+async fn minecraft_at(config: &EngineConfig, url: String) {
     let catalog = serde_json::from_value(serde_json::json!({
         "latest": { "release": "1.21.1", "snapshot": "1.21.1" },
         "versions": [{
@@ -1339,7 +1345,7 @@ async fn minecraft_at(engine: &Engine, url: String) {
         }],
     }))
     .unwrap();
-    engine.games.versions.save_minecraft(catalog).await;
+    GameVersions::save_minecraft_in(&config.db, catalog).await;
 }
 
 /// Modrinth at `api` has these packs, by version id.
@@ -1373,8 +1379,8 @@ async fn a_shares_new_pack_leaves_the_configs_the_share_has_its_own_of() {
     let api = modrinth.serve().await;
     let mut config = config(dir.path().to_path_buf()).await;
     config.modrinth_api = Some(api.clone());
+    minecraft_never_downloads(&config, &api).await;
     let engine = Engine::new(config).await.unwrap();
-    minecraft_never_downloads(&engine, &api).await;
     let pack =
         pack_with(&[("config/own.txt", "pack"), ("config/pack.txt", "pack")]);
     has_packs(&modrinth, &api, [("v2", pack)]);
@@ -1427,9 +1433,9 @@ async fn a_pack_update_its_retry_and_its_cancel_leave_played_worlds_alone() {
     let api = modrinth.serve().await;
     let mut config = config(dir.path().to_path_buf()).await;
     config.modrinth_api = Some(api.clone());
+    minecraft_never_downloads(&config, &api).await;
     let engine = Engine::new(config).await.unwrap();
     let client = serve(Arc::clone(&engine), Arc::new(Host));
-    minecraft_never_downloads(&engine, &api).await;
 
     let packs = [
         (
@@ -1454,8 +1460,8 @@ async fn a_pack_update_its_retry_and_its_cancel_leave_played_worlds_alone() {
 
     let id = "local:played";
     add_instance(&engine, id, "played").await;
-    let link = crate::state::EditInstance {
-        link: Some(crate::state::InstanceLink::ModrinthModpack {
+    let link = ::instances::EditInstance {
+        link: Some(::instances::InstanceLink::ModrinthModpack {
             project_id: "p".into(),
             version_id: "v1".into(),
         }),
@@ -1561,10 +1567,11 @@ fn is_link(path: &std::path::Path) -> bool {
 async fn an_update_changes_nothing_behind_a_link() {
     crate::install_crypto_provider();
     let dir = tempfile::tempdir().unwrap();
-    let engine = engine(dir.path().to_path_buf()).await;
-    let client = serve(Arc::clone(&engine), Arc::new(Host));
+    let config = config(dir.path().to_path_buf()).await;
     let api = FakeModrinth::default().serve().await;
-    minecraft_never_downloads(&engine, &api).await;
+    minecraft_never_downloads(&config, &api).await;
+    let engine = Engine::new(config).await.unwrap();
+    let client = serve(Arc::clone(&engine), Arc::new(Host));
     let over = PackOver::new(&engine, dir.path(), "local:linked").await;
     let pack = pack_with(&[("config/pack.txt", "pack"), ("new.txt", "pack")]);
     std::fs::write(dir.path().join("New.mrpack"), pack).unwrap();
@@ -1627,15 +1634,458 @@ async fn an_update_changes_nothing_behind_a_link() {
     assert_eq!(read(&since.join("pack.txt")), "theirs");
 }
 
+/// Keeps a version of `share` in its owner's history for each of these packs, from version 1 on.
+async fn has_pushed(
+    engine: &Engine,
+    packs: impl IntoIterator<Item = &'static str>,
+) {
+    for (version, pack) in (1..).zip(packs) {
+        let mut content = modrinth_content(&[]);
+        content["modpackId"] = pack.into();
+        let entry = serde_json::json!({
+            "version": version, "created": 0, "content": content,
+            "files": [], "diffs": [],
+        });
+        sqlx::query(
+            "INSERT INTO share_history (share_id, version, entry)
+             VALUES ('share', ?, ?)",
+        )
+        .bind(version)
+        .bind(entry.to_string())
+        .execute(&engine.pool)
+        .await
+        .unwrap();
+    }
+}
+
+/// An owner's instance with a mod of their own and a pack file they edited, and the start of its
+/// update to a version of the share with the same pack and Minecraft. Installs of Minecraft fail.
+async fn same_pack_update(
+    dir: &std::path::Path,
+    id: &str,
+) -> (Arc<Engine>, std::path::PathBuf, ApplyShare) {
+    let modrinth = FakeModrinth::default();
+    let api = modrinth.serve().await;
+    let mut config = config(dir.to_path_buf()).await;
+    config.modrinth_api = Some(api.clone());
+    minecraft_never_downloads(&config, &api).await;
+    let engine = Engine::new(config).await.unwrap();
+    let pack = pack_with(&[
+        ("mods/helper.jar", "helper"),
+        ("kubejs/own.js", "pack"),
+        ("options.txt", "pack"),
+    ]);
+    has_packs(&modrinth, &api, [("pack", pack)]);
+
+    add_instance(&engine, id, "same").await;
+    let link = ::instances::InstanceLink::SharedInstance {
+        modpack_project_id: Some("p".into()),
+        modpack_version_id: Some("pack".into()),
+    };
+    own(&engine, id, &link, 2).await;
+    place(&engine, id, "q", "own", ContentSourceKind::Local).await;
+    let instance = engine.directories.instances_dir().join("same");
+    for path in ["kubejs/own.js", "options.txt", "saves/Mine/level.dat"] {
+        let path = instance.join(path);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, "mine").unwrap();
+    }
+    has_pushed(&engine, ["pack", "pack"]).await;
+    let update = ApplyShare {
+        run_id: "same".into(),
+        instance_id: id.into(),
+        share: ShareVersion::Kept { version: 1 },
+    };
+    (engine, instance, update)
+}
+
+/// The update installs the whole pack again, as its mod is not there, and stops at Minecraft.
+#[tokio::test]
+async fn a_small_share_update_that_became_a_reinstall_is_undone_whole() {
+    let dir = tempfile::tempdir().unwrap();
+    let (engine, instance, update) =
+        same_pack_update(dir.path(), "local:same-missing").await;
+    let client = serve(Arc::clone(&engine), Arc::new(Host));
+    let read = |path: &str| std::fs::read_to_string(instance.join(path)).ok();
+
+    let execution_id = client.call(ApplyShareDiscard(update)).await.unwrap();
+    watch_until(&client, |rows| failed_with(rows, &execution_id).is_some())
+        .await;
+    assert_eq!(read("kubejs/own.js").as_deref(), Some("pack"));
+    assert_eq!(read("options.txt").as_deref(), Some("pack"));
+
+    client
+        .call(CancelWorkflow {
+            execution_id: execution_id.clone(),
+        })
+        .await
+        .unwrap();
+    watch_until(&client, gone(&execution_id)).await;
+    let undone = ["kubejs/own.js", "options.txt", "saves/Mine/level.dat"]
+        .map(|path| (path, read(path)));
+    for (path, text) in &undone {
+        assert_eq!(text.as_deref(), Some("mine"), "{path}: {undone:?}");
+    }
+    assert_eq!(file_names(&instance.join("mods")), ["a-own.jar"]);
+}
+
+/// The update writes none of the pack's files, so a link in front of one does not stop it.
+#[tokio::test]
+async fn a_small_share_update_leaves_a_linked_folder_of_the_pack_alone() {
+    let dir = tempfile::tempdir().unwrap();
+    let id = "local:same-linked";
+    let (engine, instance, update) = same_pack_update(dir.path(), id).await;
+    let client = serve(Arc::clone(&engine), Arc::new(Host));
+    engine
+        .content_files
+        .add_project_bytes(
+            id,
+            "helper.jar",
+            "helper".into(),
+            None,
+            Some(::instances::ProjectType::Mod),
+            ContentSourceKind::ModrinthModpack,
+            None,
+            None,
+        )
+        .await
+        .unwrap();
+    let scripts = dir.path().join("my-scripts");
+    link_away(&instance, "kubejs", &scripts);
+
+    let execution_id = client.call(ApplyShareDiscard(update)).await.unwrap();
+    let rows = watch_until(&client, |rows| {
+        !rows.contains_key(&execution_id)
+            || failed_with(rows, &execution_id).is_some()
+    })
+    .await;
+    let failed = failed_with(&rows, &execution_id);
+    assert!(failed.is_none(), "{failed:?}");
+    assert!(is_link(&instance.join("kubejs")));
+    let script = std::fs::read_to_string(scripts.join("own.js")).unwrap();
+    assert_eq!(script, "mine");
+}
+
+/// Refused before its backup, which a retry does not make again: the folder could be a real one by
+/// then, with files the backup does not have.
+#[tokio::test]
+async fn a_small_share_update_that_becomes_a_reinstall_is_refused_over_a_link()
+{
+    let dir = tempfile::tempdir().unwrap();
+    let (engine, instance, update) =
+        same_pack_update(dir.path(), "local:same-refused").await;
+    let client = serve(Arc::clone(&engine), Arc::new(Host));
+    let read = |path: &str| std::fs::read_to_string(instance.join(path)).ok();
+    let scripts = dir.path().join("my-scripts");
+    link_away(&instance, "kubejs", &scripts);
+
+    let execution_id = client.call(ApplyShareDiscard(update)).await.unwrap();
+    let refused = |rows: &BTreeMap<String, WorkflowRun>| {
+        failed_with(rows, &execution_id).map(|error| {
+            error.cause.0.to_string().contains("“kubejs” is a link")
+        })
+    };
+    let rows = watch_until(&client, |rows| refused(rows).is_some()).await;
+    let failed = failed_with(&rows, &execution_id);
+    assert_eq!(refused(&rows), Some(true), "{failed:?}");
+    assert_eq!(read("options.txt").as_deref(), Some("mine"));
+
+    unlink(&instance.join("kubejs"), "own.js", "since");
+    client
+        .call(ApplyShareResume {
+            execution_id: execution_id.clone(),
+        })
+        .await
+        .unwrap();
+    watch_until(&client, |rows| refused(rows) == Some(false)).await;
+    assert_eq!(read("kubejs/own.js").as_deref(), Some("pack"));
+    client
+        .call(CancelWorkflow {
+            execution_id: execution_id.clone(),
+        })
+        .await
+        .unwrap();
+    watch_until(&client, gone(&execution_id)).await;
+    assert_eq!(read("kubejs/own.js").as_deref(), Some("since"));
+    assert_eq!(read("options.txt").as_deref(), Some("mine"));
+    let script = std::fs::read_to_string(scripts.join("own.js")).unwrap();
+    assert_eq!(script, "mine");
+}
+
+/// A server with version `one` of a share that is built on a modpack, and a mod the share adds.
+/// Installs of Minecraft fail, so an update that installs the pack stops right after it placed it.
+struct PackFollower {
+    dir: tempfile::TempDir,
+    engine: Arc<Engine>,
+    instance: std::path::PathBuf,
+    id: &'static str,
+}
+
+impl PackFollower {
+    /// The server was played on, and its owner edited two configs.
+    async fn new(id: &'static str) -> Self {
+        crate::install_crypto_provider();
+        let dir = tempfile::tempdir().unwrap();
+        let modrinth = FakeModrinth::default();
+        let api = modrinth.serve().await;
+        let mut config = config(dir.path().join("core")).await;
+        config.modrinth_api = Some(api.clone());
+        minecraft_never_downloads(&config, &api).await;
+        let engine = Engine::new(config).await.unwrap();
+        let pack = |files: &[(&str, &'static str)]| {
+            let players_only = serde_json::json!([{
+                "path": "mods/players.jar", "fileSize": 1,
+                "hashes": { "sha1": "0".repeat(40), "sha512": "0".repeat(128) },
+                "env": { "client": "required", "server": "unsupported" },
+                "downloads": ["https://cdn.modrinth.com/players.jar"],
+            }]);
+            let both = [
+                ("overrides/mods/helper.jar", "helper"),
+                ("server-overrides/mods/helper.jar", "server helper"),
+                ("client-overrides/mods/looks.jar", "looks"),
+                ("overrides/datapacks/tweaks.zip", "tweaks"),
+            ];
+            let entries = both.iter().chain(files);
+            pack_of(
+                players_only,
+                entries.map(|(path, text)| ((*path).to_owned(), *text)),
+            )
+        };
+        let one = pack(&[
+            ("overrides/config/both.txt", "one"),
+            ("overrides/config/edited.txt", "one"),
+            ("overrides/config/left.txt", "one"),
+            ("overrides/kubejs/old.js", "one"),
+        ]);
+        let two = pack(&[
+            ("overrides/config/both.txt", "two"),
+            ("overrides/kubejs/new.js", "two"),
+        ]);
+        has_packs(&modrinth, &api, [("one", one), ("two", two)]);
+        add_server(&engine, id, "follower", 25565).await;
+        let instance = engine.directories.instances_dir().join("follower");
+        let server = Self {
+            dir,
+            engine,
+            instance,
+            id,
+        };
+        server.write("world/level.dat", "played");
+        server.take(Some("one")).await.unwrap_err();
+        assert_eq!(server.read("config/both.txt").as_deref(), Some("one"));
+        server.write("config/both.txt", "mine");
+        server.write("config/edited.txt", "mine");
+        server
+    }
+
+    /// Takes a version of the share that is built on `pack`. One without a pack still shares
+    /// `config/left.txt`, as the pack had it.
+    async fn take(&self, pack: Option<&str>) -> crate::Result<()> {
+        use sha1::Digest;
+
+        let added = self.dir.path().join("added.jar");
+        std::fs::write(&added, "added").unwrap();
+        let still_shared = pack.is_none().then(|| {
+            serde_json::json!({
+                "fileName": "config/left.txt", "fileType": "config", "fileSize": 3,
+                "sha1": "0".repeat(40), "sha256": "0".repeat(64),
+                "object": "0".repeat(64), "objectSize": 1,
+            })
+        });
+        let data = serde_json::from_value(serde_json::json!({
+            "shared_instance_id": "share", "manager_id": null,
+            "name": "Friends", "version": 2, "modrinth_ids": [],
+            "applied_files": Vec::from_iter(still_shared),
+            "external_files": [{
+                "file_name": "added.jar", "file_type": "mod", "url": "",
+                "file_size": 5, "local": added,
+                "sha1": hex::encode(sha1::Sha1::digest("added")),
+            }],
+            "modpack": pack.map(|version| serde_json::json!({
+                "project_id": "p", "version_id": version, "title": "Pack",
+                "icon_url": null,
+            })),
+            "game_version": "1.21.1", "loader": "vanilla",
+            "loader_version": null,
+        }))
+        .unwrap();
+        let (engine, id) = (&self.engine, self.id);
+        let progress = engine.workflows.runs.progress(id);
+        let taken = engine
+            .installs
+            .run(
+                crate::install::shared_instance::apply_shared_instance_update(
+                    &progress, engine, id, &data,
+                ),
+            )
+            .await;
+        ::instances::commands::set_instance_install_stage(
+            id,
+            ::instances::InstanceInstallStage::Installed,
+            &engine.pool,
+        )
+        .await
+        .unwrap();
+        taken
+    }
+
+    fn read(&self, path: &str) -> Option<String> {
+        std::fs::read_to_string(self.instance.join(path)).ok()
+    }
+
+    fn write(&self, path: &str, text: &str) {
+        let path = self.instance.join(path);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    }
+
+    /// The server has these files with these texts, and no others.
+    fn has(&self, files: &[(&str, &str)]) {
+        let mut found = BTreeMap::new();
+        let mut folders = vec![self.instance.clone()];
+        while let Some(folder) = folders.pop() {
+            for entry in std::fs::read_dir(folder).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    folders.push(path);
+                    continue;
+                }
+                let name = path.strip_prefix(&self.instance).unwrap();
+                found.insert(
+                    name.to_string_lossy().replace('\\', "/"),
+                    std::fs::read_to_string(&path).unwrap(),
+                );
+            }
+        }
+        let files = files
+            .iter()
+            .map(|(path, text)| ((*path).to_owned(), (*text).to_owned()));
+        assert_eq!(found, files.collect());
+    }
+
+    /// The client-only files of the pack, which the server shows as not installed.
+    async fn left_out(&self) -> Vec<String> {
+        content_rows::skipped_files(&self.engine.pool, self.id)
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|file| file.relative_path)
+            .collect()
+    }
+}
+
+/// It took every file of the pack for missing, and installed the whole pack again each time.
+#[tokio::test]
+async fn a_server_on_a_pack_share_takes_an_update_without_the_pack_again() {
+    let server = PackFollower::new("pack-share-small").await;
+    for _ in 0..2 {
+        server.take(Some("one")).await.unwrap();
+        server.has(&[
+            ("config/both.txt", "mine"),
+            ("config/edited.txt", "mine"),
+            ("config/left.txt", "one"),
+            ("datapacks/tweaks.zip", "tweaks"),
+            ("kubejs/old.js", "one"),
+            ("mods/added.jar", "added"),
+            ("mods/helper.jar", "server helper"),
+            ("world/level.dat", "played"),
+        ]);
+        assert_eq!(server.left_out().await, ["mods/players.jar"]);
+    }
+}
+
+#[tokio::test]
+async fn a_server_on_a_pack_share_that_drops_its_pack_keeps_what_was_edited() {
+    let server = PackFollower::new("pack-share-dropped").await;
+    server.take(Some("one")).await.unwrap();
+    let error = server.take(None).await.unwrap_err();
+    // The mod the share adds comes after Minecraft.
+    server.has(&[
+        ("config/both.txt", "mine"),
+        ("config/edited.txt", "mine"),
+        ("config/left.txt", "one"),
+        ("world/level.dat", "played"),
+    ]);
+    assert!(server.left_out().await.is_empty(), "{error:#}");
+}
+
+#[tokio::test]
+async fn a_server_on_a_pack_share_is_whole_after_a_failed_update_and_its_cancel()
+ {
+    let server = PackFollower::new("pack-share-cancel").await;
+    server.take(Some("one")).await.unwrap();
+    let (engine, id) = (&server.engine, server.id);
+    let link = ::instances::InstanceLink::SharedInstance {
+        modpack_project_id: Some("p".into()),
+        modpack_version_id: Some("one".into()),
+    };
+    own(engine, id, &link, 2).await;
+    has_pushed(engine, ["two", "one"]).await;
+    let rows = async || content_rows::tracked_files(&engine.pool, id).await;
+    let before = rows().await.unwrap();
+    let client = serve(Arc::clone(engine), Arc::new(Host));
+    let update = ApplyShare {
+        run_id: id.into(),
+        instance_id: id.into(),
+        share: ShareVersion::Kept { version: 1 },
+    };
+    let execution_id = client.call(ApplyShareDiscard(update)).await.unwrap();
+    let failed = |rows: &BTreeMap<String, WorkflowRun>| {
+        failed_with(rows, &execution_id).is_some()
+            && server.read("config/both.txt").as_deref() == Some("two")
+    };
+    let updated = [
+        ("config/both.txt", "two"),
+        ("config/edited.txt", "mine"),
+        ("datapacks/tweaks.zip", "tweaks"),
+        ("kubejs/new.js", "two"),
+        ("mods/helper.jar", "server helper"),
+        ("world/level.dat", "played"),
+    ];
+    watch_until(&client, failed).await;
+    server.has(&updated);
+
+    server.write("config/both.txt", "before the retry");
+    client
+        .call(ApplyShareResume {
+            execution_id: execution_id.clone(),
+        })
+        .await
+        .unwrap();
+    watch_until(&client, failed).await;
+    server.has(&updated);
+
+    client
+        .call(CancelWorkflow {
+            execution_id: execution_id.clone(),
+        })
+        .await
+        .unwrap();
+    watch_until(&client, gone(&execution_id)).await;
+    server.has(&[
+        ("config/both.txt", "mine"),
+        ("config/edited.txt", "mine"),
+        ("config/left.txt", "one"),
+        ("datapacks/tweaks.zip", "tweaks"),
+        ("kubejs/old.js", "one"),
+        ("mods/added.jar", "added"),
+        ("mods/helper.jar", "server helper"),
+        ("world/level.dat", "played"),
+    ]);
+    assert_eq!(rows().await.unwrap(), before);
+    assert_eq!(server.left_out().await, ["mods/players.jar"]);
+}
+
 /// The pack has a folder where the player has a file.
 #[tokio::test]
 async fn an_update_a_file_is_in_the_way_of_is_cancelled() {
     crate::install_crypto_provider();
     let dir = tempfile::tempdir().unwrap();
-    let engine = engine(dir.path().to_path_buf()).await;
-    let client = serve(Arc::clone(&engine), Arc::new(Host));
+    let config = config(dir.path().to_path_buf()).await;
     let api = FakeModrinth::default().serve().await;
-    minecraft_never_downloads(&engine, &api).await;
+    minecraft_never_downloads(&config, &api).await;
+    let engine = Engine::new(config).await.unwrap();
+    let client = serve(Arc::clone(&engine), Arc::new(Host));
     let over = PackOver::new(&engine, dir.path(), "local:in-the-way").await;
     let pack = pack_with(&[("notes/pack.txt", "pack")]);
     std::fs::write(dir.path().join("New.mrpack"), pack).unwrap();
@@ -1920,7 +2370,7 @@ async fn a_reinstall_that_waited_for_one_that_failed_changes_nothing() {
     }
     assert_eq!(
         stage(&engine, id).await,
-        crate::state::InstanceInstallStage::Installed
+        ::instances::InstanceInstallStage::Installed
     );
 }
 
@@ -1951,7 +2401,7 @@ async fn a_resumed_pack_install_restores_its_backup_before_trying_again() {
     assert!(!backup.exists());
     assert_eq!(
         stage(&engine, over.id).await,
-        crate::state::InstanceInstallStage::Installed
+        ::instances::InstanceInstallStage::Installed
     );
 }
 
@@ -2195,13 +2645,10 @@ async fn a_pack_that_never_downloaded_leaves_the_game_version_alone() {
     modrinth.answer("/v2/files/v2.jar", 500, "down");
     let game_version = async || {
         let metadata =
-            crate::state::instances::commands::get_instance_metadata(
-                id,
-                &engine.pool,
-            )
-            .await
-            .unwrap()
-            .unwrap();
+            ::instances::commands::get_instance_metadata(id, &engine.pool)
+                .await
+                .unwrap()
+                .unwrap();
         metadata.applied_content_set.game_version
     };
     assert_eq!(game_version().await, "1.21.1");
@@ -2414,7 +2861,7 @@ async fn place(
             &format!("a-{id}.jar"),
             id.to_owned().into(),
             None,
-            Some(crate::state::ProjectType::Mod),
+            Some(::instances::ProjectType::Mod),
             source,
             Some(project),
             Some(id),
@@ -2427,7 +2874,7 @@ async fn place(
 async fn own(
     engine: &Engine,
     instance_id: &str,
-    link: &crate::state::InstanceLink,
+    link: &::instances::InstanceLink,
     version: i32,
 ) {
     engine
@@ -2437,17 +2884,17 @@ async fn own(
         })
         .await
         .unwrap();
-    crate::state::attach_shared_instance(
+    ::instances::commands::attach_shared_instance(
         instance_id,
-        crate::state::SharedInstanceAttachmentInput {
+        ::instances::SharedInstanceAttachmentInput {
             id: "share".into(),
-            role: crate::state::SharedInstanceRole::Owner,
+            role: ::instances::SharedInstanceRole::Owner,
             restored_from_remote: false,
             manager_id: None,
             server_manager_name: None,
             server_manager_icon_url: None,
             linked_user_id: Some("me".into()),
-            status: crate::state::ContentSetSyncStatus::UpToDate,
+            status: ::instances::ContentSetSyncStatus::UpToDate,
             applied_version: Some(version),
             applied_backtrack_version: None,
             latest_version: Some(version),
@@ -2502,7 +2949,7 @@ async fn an_owners_push_after_restoring_a_version_holds_what_it_restored() {
     std::fs::create_dir_all(engine.directories.instances_dir().join("owner"))
         .unwrap();
     // As an earlier restore left it. Its first one installs Minecraft again.
-    let link = crate::state::InstanceLink::SharedInstance {
+    let link = ::instances::InstanceLink::SharedInstance {
         modpack_project_id: None,
         modpack_version_id: None,
     };
@@ -2585,7 +3032,7 @@ async fn a_share_provides_the_files_of_the_modpack_it_was_made_from() {
         crate::api::instance::get_linked_modpack_content_counts(&engine, id)
             .await
             .unwrap();
-    assert_eq!(provided[&crate::state::ProjectType::Mod], 2);
+    assert_eq!(provided[&::instances::ProjectType::Mod], 2);
 }
 
 #[tokio::test]
@@ -2617,7 +3064,7 @@ async fn a_push_lists_a_modpacks_own_file_only_once_it_is_removed() {
     let (engine, _fake) = owners_app(dir.path(), 1, content).await;
     let id = "local:packed";
     add_instance(&engine, id, "packed").await;
-    let link = crate::state::InstanceLink::ModrinthModpack {
+    let link = ::instances::InstanceLink::ModrinthModpack {
         project_id: "packs".into(),
         version_id: "pack".into(),
     };
@@ -2629,7 +3076,7 @@ async fn a_push_lists_a_modpacks_own_file_only_once_it_is_removed() {
             "helper.jar",
             "helper".into(),
             None,
-            Some(crate::state::ProjectType::Mod),
+            Some(::instances::ProjectType::Mod),
             ContentSourceKind::ModrinthModpack,
             None,
             None,
@@ -2669,7 +3116,7 @@ async fn the_first_push_of_a_modpack_never_read_here_lists_the_owners_files() {
     let (engine, _fake) = owners_app(dir.path(), 1, content).await;
     let id = "local:never-read";
     add_instance(&engine, id, "never-read").await;
-    let link = crate::state::InstanceLink::ModrinthModpack {
+    let link = ::instances::InstanceLink::ModrinthModpack {
         project_id: "packs".into(),
         version_id: "pack".into(),
     };

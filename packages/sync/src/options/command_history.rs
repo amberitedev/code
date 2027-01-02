@@ -8,8 +8,7 @@ use super::orchestration::{
 };
 use crate::state::SyncedInstance;
 use crate::state::SyncedOptions;
-use engine::state::{InstanceMetadata, SyncedOption};
-use engine::util::io;
+use instances::{InstanceMetadata, SyncedOption, io};
 use std::path::PathBuf;
 
 const COMMAND_HISTORY_LIMIT: usize = 50;

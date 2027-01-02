@@ -5,9 +5,9 @@ use serde::{Deserialize, Serialize};
 use crate::{
     Engine,
     install::{InstallPhaseDetails, InstallProgressReporter},
-    prelude::ModLoader,
-    state::{AppliedContentSetPatch, EditInstance, InstanceInstallStage},
-    util::io,
+};
+use ::instances::{
+    AppliedContentSetPatch, EditInstance, InstanceInstallStage, ModLoader, io,
 };
 
 use super::{finish_import, recache_icon};

@@ -6,7 +6,7 @@
 use std::sync::Arc;
 
 use engine::install::Unfinished;
-use engine::state::{SharedInstanceAttachment, SharedInstanceRole};
+use instances::{SharedInstanceAttachment, SharedInstanceRole};
 use rsfx::rpc::{Failure, RpcContext, RpcServerBuilder};
 use shared::ApiError;
 
@@ -50,10 +50,14 @@ impl Core {
         }
         // Read now, so a version that cannot go fails the call, and from the backend: the App just
         // pushed one. The update takes the same answer.
-        let change = engine::changes::ShareChange::Other;
-        engine::changes::shared(&self.engine, &shared_instance_id, change)
-            .await
-            .map_err(|error| fail(engine::rpc::failure(&error)))?;
+        let change = engine::share_changes::ShareChange::Other;
+        engine::share_changes::shared(
+            &self.engine,
+            &shared_instance_id,
+            change,
+        )
+        .await
+        .map_err(|error| fail(engine::rpc::failure(&error)))?;
         engine::instance::followed_shared_instance_version(
             &self.engine,
             &id,

@@ -140,7 +140,7 @@ pub fn data_dir() -> PathBuf {
 
 /// Where a system service keeps its data on each OS. `core-cli setup` gives this folder to the
 /// `amberite-core` account.
-fn default_data_dir() -> PathBuf {
+pub(super) fn default_data_dir() -> PathBuf {
     if cfg!(windows) {
         std::env::var_os("ProgramData")
             .map_or_else(|| PathBuf::from(r"C:\ProgramData"), PathBuf::from)

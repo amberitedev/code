@@ -15,9 +15,13 @@ use super::recovery::name_on_disk;
 use crate::api::pack::sandboxed_install::{
     instance_dir, instance_metadata, open_folder,
 };
-use crate::state::instances::adapters::filesystem::server_addon_type;
-use crate::state::{Engine, ProjectType};
-use crate::util::{io::sync_files, server_files};
+use crate::state::Engine;
+use ::instances::{
+    ProjectType,
+    addon_files::server_addon_type,
+    io::{before_change, sync_files},
+    server_files,
+};
 
 /// Holds the worlds still being gathered. Minecraft lists a folder only by the `level.dat` directly
 /// in it, so it does not show these.
@@ -221,6 +225,7 @@ impl NewWorlds {
         let mut seen = self.seen();
         if let Entry::Vacant(new) = seen.gathered.entry(name_on_disk(world)) {
             // An install that stopped may have left some of it.
+            before_change();
             self.folder.remove(&gathered)?;
             new.insert(world.to_owned());
         }
@@ -240,7 +245,7 @@ impl NewWorlds {
     /// Moves in the gathered worlds, once all their files are placed.
     pub(crate) async fn move_in(&self, state: &Engine) -> crate::Result<()> {
         self.move_in_gathered().await?;
-        crate::changes::worlds(&state.pool, &self.instance_id);
+        ::instances::changes::worlds(&state.pool, &self.instance_id);
         Ok(())
     }
 
@@ -260,16 +265,22 @@ impl NewWorlds {
         for world in new.values() {
             self.move_in_one(world, &gathered(world))?;
         }
+        // One that stopped right after its last world left the folder.
+        for beside in ["saves/", ""] {
+            let _ = self.folder.remove_empty_dir(&gathering(beside));
+        }
         Ok(())
     }
 
     fn move_in_one(&self, world: &str, gathered: &str) -> std::io::Result<()> {
+        before_change();
         if self.is_there(world) {
             self.folder.remove(gathered)?;
         } else {
             patient(world, || self.folder.rename(gathered, world))?;
             self.folder.sync_beside(world)?;
         }
+        before_change();
         let _ = self.folder.remove_empty_dir(&gathering(world));
         Ok(())
     }

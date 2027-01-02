@@ -2,7 +2,10 @@ use std::{
     collections::BTreeMap,
     ffi::{CStr, CString, OsStr, OsString},
     io::{Read, Write},
-    os::fd::{AsRawFd, OwnedFd},
+    os::{
+        fd::{AsRawFd, OwnedFd},
+        unix::{ffi::OsStrExt, fs::MetadataExt},
+    },
     path::{Path, PathBuf},
     sync::Arc,
 };
@@ -16,15 +19,16 @@ use libseccomp::{
 use uuid::Uuid;
 
 use crate::{
-    ExposedPath, SandboxRules, SavedSandbox,
+    ExposedPath, ForbiddenBy, SandboxError, SandboxRules, SavedSandbox,
     backend::{
-        SandboxChild, SandboxChildOp, SandboxCommand, SandboxEnv,
+        Helpers, SandboxChild, SandboxChildOp, SandboxCommand, SandboxEnv,
         SandboxExitStatus, SandboxHandle, SandboxHandleOp, Surroundings,
         linux::{
             WritableMemoryFile, dbus_proxy::DbusProxy,
             file_sharing::FileSharing, find_command,
         },
         pathset::{PathSet, ReadWritePathSet},
+        relay,
         unix::{self, UnixChild},
     },
     path_access::{PathPermission, PathRules},
@@ -42,17 +46,10 @@ pub async fn init(surroundings: Surroundings) -> Result<Box<dyn SandboxEnv>> {
         Surroundings::NoDesktop { bubblewrap } => (bubblewrap, None),
     };
     let bwrap = match bwrap {
-        Some(bwrap) => {
-            anyhow::ensure!(
-                bwrap.is_absolute() && bwrap.exists(),
-                "there is no Bubblewrap at {bwrap:?}"
-            );
-            bwrap
-        }
-        None => find_command("bwrap")
-            .await
-            .context("searching for `bwrap` executable")?,
+        Some(path) => (path.is_absolute() && path.exists()).then_some(path),
+        None => find_command("bwrap").await.ok(),
     };
+    let bwrap = bwrap.ok_or(SandboxError::NoBubblewrap)?;
     let dev_null = unix::open_dev_null().context("opening /dev/null")?;
     Ok(Box::new(BubblewrapEnv {
         bwrap,
@@ -72,14 +69,22 @@ pub struct BubblewrapEnv {
 
 #[async_trait]
 impl SandboxEnv for BubblewrapEnv {
+    fn forbidden_by(&self, output: &str) -> Option<ForbiddenBy> {
+        super::forbidden_by(output)
+    }
+
     async fn spawn(
         &self,
         command: SandboxCommand,
     ) -> Result<crate::SandboxChild> {
         super::ensure_valid_command(&command).await?;
         let env = self.clone();
-        crate::backend::run_on_spawn_thread(move || spawn(&env, command))
-            .await?
+        let runtime = tokio::runtime::Handle::current();
+        crate::backend::run_on_spawn_thread(move || {
+            let _runtime = runtime.enter();
+            spawn(&env, command)
+        })
+        .await?
     }
 }
 
@@ -366,6 +371,7 @@ fn spawn(
         internet,
         // The same as `internet`, or the command isn't valid
         this_computer: _,
+        never_listen: _,
         desktop,
         portals,
         requests: _,
@@ -425,6 +431,11 @@ fn spawn(
         for device in DESKTOP_DEVICES {
             builder.bind_if_exists(BindBehaviour::Device, Path::new(*device));
         }
+        // Games watch the folder, also when it is empty
+        builder.create_dir("/dev/input", 0o755);
+        for device in controllers(Path::new("/dev/input"), is_controller) {
+            builder.bind_if_exists(BindBehaviour::Device, &device);
+        }
         for entry in std::fs::read_dir("/dev").into_iter().flatten().flatten() {
             if entry.file_name().as_encoded_bytes().starts_with(b"nvidia") {
                 builder.bind_if_exists(BindBehaviour::Device, &entry.path());
@@ -480,6 +491,17 @@ fn spawn(
                 );
             }
         }
+    }
+
+    // Inside, `/tmp` is another one, so no rule gives a sandbox that of this computer
+    let relay_parent = desktop
+        .as_ref()
+        .map_or_else(std::env::temp_dir, |it| it.runtime_dir.clone());
+    let relay = relay::start(&mut command, &relay_parent)?;
+    if let Some(relay) = &relay {
+        // Linux lets it write to a pipe in there all the same
+        builder
+            .bind_if_exists(BindBehaviour::NoFollowRead, relay.folder.path());
     }
 
     // Bind executable
@@ -610,11 +632,18 @@ fn spawn(
         .ok()
         .map(|BubblewrapInfo { child_pid }| child_pid);
 
+    let (relay, saved_relay) = relay
+        .map(|relay| {
+            leftovers.push(relay.folder.keep());
+            (relay.task, relay.saved)
+        })
+        .unzip();
     let saved = SavedSandbox {
         path_set,
         path_rules,
         leftovers: leftovers.clone(),
         api: None,
+        relay: saved_relay,
     };
     let mut child = crate::SandboxChild {
         stdin: pipes.stdin,
@@ -624,6 +653,7 @@ fn spawn(
             child,
             inside,
             _dbus_proxy: dbus_proxy,
+            _helpers: Helpers { _relay: relay },
         }),
         handle: SandboxHandle::Bubblewrap(BubblewrapSandboxHandle {
             file_sharing,
@@ -649,6 +679,57 @@ pub fn resume(saved: &SavedSandbox) -> SandboxHandle {
         path_set: Arc::new(saved.path_set.clone()),
         path_rules: Arc::new(saved.path_rules.clone()),
     })
+}
+
+/// What a game gets of `/dev/input`: all of it, so that a controller can be plugged in later. But a
+/// player in the group `input`, which programs that remap keys ask for, can also read and press the keys
+/// of every keyboard there. Then only the controllers of this moment.
+fn controllers(
+    folder: &Path,
+    is_controller: impl Fn(&Path) -> bool,
+) -> Vec<PathBuf> {
+    let (controllers, others): (Vec<_>, Vec<_>) = std::fs::read_dir(folder)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|path| !path.is_dir())
+        .partition(|path| is_controller(path));
+    if others.iter().any(|path| can_open(path)) {
+        controllers
+    } else {
+        vec![folder.to_path_buf()]
+    }
+}
+
+fn can_open(path: &Path) -> bool {
+    let Ok(path) = CString::new(path.as_os_str().as_bytes()) else {
+        return true;
+    };
+    [libc::R_OK, libc::W_OK]
+        .into_iter()
+        .any(|mode| unsafe { libc::access(path.as_ptr(), mode) } == 0)
+}
+
+/// Goes by what udev found out, which is also how the system picks what a player may open.
+fn is_controller(device: &Path) -> bool {
+    // These only ever tell of sticks and their buttons
+    let is_joystick = device
+        .file_name()
+        .is_some_and(|name| name.as_bytes().starts_with(b"js"));
+    if is_joystick {
+        return true;
+    }
+    let Ok(metadata) = device.metadata() else {
+        return false;
+    };
+    let number = metadata.rdev();
+    let (major, minor) = (libc::major(number), libc::minor(number));
+    let found =
+        std::fs::read_to_string(format!("/run/udev/data/c{major}:{minor}"))
+            .unwrap_or_default();
+    let is = |kind| found.lines().any(|line| line == kind);
+    is("E:ID_INPUT_JOYSTICK=1") && !is("E:ID_INPUT_KEYBOARD=1")
 }
 
 /// What the `desktop` rule needs of this computer.
@@ -844,6 +925,7 @@ pub(crate) struct BubblewrapChild {
     /// The first process of the sandbox. `None` when Bubblewrap could not start one.
     inside: Option<libc::pid_t>,
     _dbus_proxy: Option<DbusProxy>,
+    _helpers: Helpers,
 }
 
 #[async_trait]
@@ -1426,4 +1508,28 @@ fn create_seccomp_filter() -> Result<std::os::fd::OwnedFd> {
     let fd = WritableMemoryFile::open(c"modrinth-sandbox-seccomp-bpf")?;
     let fd = fd.write_filter(filter)?;
     Ok(fd)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{fs, os::unix::fs::PermissionsExt};
+
+    use super::*;
+
+    #[test]
+    fn a_game_gets_no_keyboard_that_the_player_can_read() {
+        let folder = tempfile::tempdir().unwrap();
+        let folder = folder.path();
+        let [keyboard, controller] =
+            ["event0", "event1"].map(|name| folder.join(name));
+        for device in [&keyboard, &controller] {
+            fs::write(device, "").unwrap();
+        }
+        let given = || controllers(folder, |device| *device == controller);
+        assert_eq!(given(), [controller.as_path()]);
+
+        fs::set_permissions(&keyboard, fs::Permissions::from_mode(0o000))
+            .unwrap();
+        assert_eq!(given(), [folder]);
+    }
 }

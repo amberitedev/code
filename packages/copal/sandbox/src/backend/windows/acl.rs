@@ -47,6 +47,9 @@
 //! *union* of all grants of all instances. Since instances get cleaned up
 //! later, revoking a grant still works.
 //!
+//! A [`GrantKind::Kept`] is the exception: it stays in the ACL when its instances are gone. Its SID
+//! is in the ledger next to the instances, and [`super::keep`] says why it can stay.
+//!
 //! [^1]: When we're preparing to spawn an instance, we give the ledger entry a
 //! UUID; after we've actually spawned the process, *then* we put the PID and
 //! process creation time into the ledger (both of these let us uniquely
@@ -82,7 +85,9 @@ use crate::path_access::PathPermission;
 
 use super::appcontainer::{
     apply_grant, is_access_denied, is_grant_listed, revoke_grant,
+    strip_verbatim_prefix,
 };
+use super::keep::FolderId;
 use super::sid::Sid;
 
 const REGISTRY_BASE: &str = r"Software\MinecraftSandbox";
@@ -113,6 +118,8 @@ impl From<PathPermission> for PermissionType {
 #[serde(rename_all = "snake_case")]
 pub enum GrantKind {
     File,
+    /// A file or folder whose ACL entries stay: see [`super::keep`].
+    Kept,
     RegistryKey,
 }
 
@@ -179,6 +186,27 @@ pub(super) struct ProcessIdentity {
 struct RegistryState {
     #[serde(default)]
     instances: Vec<Instance>,
+    #[serde(default)]
+    kept: Vec<KeptFolder>,
+}
+
+/// A folder that a label is given each time under the same SID, which nothing else is.
+#[derive(Debug, Deserialize, Serialize)]
+struct KeptFolder {
+    label: String,
+    path: String,
+    id: FolderId,
+    sid: String,
+}
+
+impl KeptFolder {
+    /// Whether the path still leads to it.
+    fn is_there(&self) -> bool {
+        match FolderId::of(Path::new(&self.path)) {
+            Ok(id) => id == self.id,
+            Err(err) => err.kind() != io::ErrorKind::NotFound,
+        }
+    }
 }
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -351,6 +379,78 @@ impl<'a> LockedAclLedger<'a> {
             })?)
     }
 
+    /// The grant of a folder that stays given to `label`. Everything else loses what it had in there.
+    /// `None` when there is nothing, or when it is on a drive that can't tell folders apart.
+    pub fn keep(
+        &mut self,
+        label: &str,
+        path: &Path,
+        permission: PermissionType,
+    ) -> Result<Option<Grant>> {
+        let Some(mut grant) = Grant::from_path(label, path, permission)? else {
+            return Ok(None);
+        };
+        let id = match FolderId::of(Path::new(&grant.path)) {
+            Ok(id) => id,
+            Err(err) => {
+                tracing::warn!(
+                    "a sandbox can't keep its access to {path:?}: {err}"
+                );
+                return Ok(None);
+            }
+        };
+        grant.kind = GrantKind::Kept;
+        let known = self.state.kept.iter().find(|kept| {
+            kept.label == label
+                && kept.id == id
+                && paths_equal(&kept.path, &grant.path)
+        });
+        if let Some(known) = known {
+            grant.sid = known.sid.clone();
+            return Ok(Some(grant));
+        }
+        let name = format!("sandbox.kept.{}", Uuid::now_v7());
+        grant.sid = Sid::of_capability(name)?.to_text()?;
+        self.state.kept.retain(|kept| {
+            let is_replaced = paths_equal(&kept.path, &grant.path)
+                || kept.label != label && is_in(&kept.path, &grant.path);
+            !is_replaced && kept.is_there()
+        });
+        self.state.kept.push(KeptFolder {
+            label: label.to_owned(),
+            path: grant.path.clone(),
+            id,
+            sid: grant.sid.clone(),
+        });
+        Ok(Some(grant))
+    }
+
+    /// Lets no sandbox have what was kept for this folder, or for one inside it, again.
+    pub fn forget(&mut self, folder: &Path) -> Result<()> {
+        self.state.kept.retain(|kept| !is_in(&kept.path, folder));
+        self.persist()
+    }
+
+    /// The folder above this one that a sandbox keeps, if there is one.
+    pub fn kept_above(&self, folder: &Path) -> Option<&Path> {
+        self.state
+            .kept
+            .iter()
+            .find(|kept| {
+                is_in(folder, &kept.path)
+                    && !is_in(&kept.path, folder)
+                    && kept.is_there()
+            })
+            .map(|kept| Path::new(&kept.path))
+    }
+
+    /// What the sandboxes that run now were given.
+    pub fn in_use(&self) -> Vec<Grant> {
+        effective_union(&self.state, |instance| {
+            instance.state.is_alive().unwrap_or(true)
+        })
+    }
+
     /// Removes stale instances, and prepares the ledger to add a new instance.
     pub fn prepare(
         mut self,
@@ -425,6 +525,15 @@ impl PreparedInstance<'_> {
         &self.desired_effective
     }
 
+    /// Whether another sandbox that runs was already given the same.
+    pub fn is_given(&self, grant: &Grant) -> bool {
+        effective_union(&self.ledger.state, |instance| {
+            instance.id != self.id
+                && !self.dead_instances.contains(&instance.id)
+        })
+        .contains(grant)
+    }
+
     /// Removes the grants of stale instances, except for `not_revoked`, which are kept
     /// so that the next instance to be spawned tries to revoke them again.
     pub fn finalize_pruning(&mut self, not_revoked: &[Grant]) -> Result<()> {
@@ -460,6 +569,9 @@ impl PreparedInstance<'_> {
         let instance = self.ledger.instance_mut(id)?;
         instance.state = InstanceState::Failed;
         instance.grants.retain(|grant| {
+            if grant.kind == GrantKind::Kept {
+                return false;
+            }
             let other = kept.iter().find(|other| other.same_target(grant));
             if other.is_some_and(|other| {
                 permission_strength(other.permission)
@@ -512,11 +624,15 @@ impl ProcessIdentity {
         })
     }
 
-    fn is_alive(self) -> Result<bool> {
-        Ok(self.open()?.is_some())
+    /// Also of one that closed itself to us, as everything in a sandbox can.
+    pub(super) fn is_alive(self) -> Result<bool> {
+        let running = copal_run::Process::running(self.pid)?;
+        let ours = format!("{} {}", self.pid, self.creation_time);
+        Ok(running.is_some_and(|process| process.to_text() == ours))
     }
 
-    /// `None` when it has ended. Windows gives its id to no other process while this is open.
+    /// `None` when it has ended or closed itself to us. Windows gives its id to no other process while
+    /// this is open.
     pub(super) fn open(self) -> Result<Option<OwnedHandle>> {
         let handle = match unsafe {
             OpenProcess(
@@ -527,8 +643,7 @@ impl ProcessIdentity {
         } {
             Ok(handle) => handle,
             Err(error) if error.code() == E_INVALIDARG => return Ok(None),
-            // Processes we spawn are always openable by us, so a denied open
-            // means the PID has been reused by an unrelated process
+            // Or an unrelated process has the PID by now
             Err(error) if error.code() == E_ACCESSDENIED => return Ok(None),
             Err(error) => {
                 return Err(io::Error::other(error.to_string()).into());
@@ -583,6 +698,13 @@ fn effective_union<'a>(
 
 pub fn paths_equal(first: &str, second: &str) -> bool {
     path_key(first) == path_key(second)
+}
+
+/// Whether it is the folder or something inside it.
+fn is_in(path: impl AsRef<Path>, folder: impl AsRef<Path>) -> bool {
+    let key =
+        |path: &Path| path_key(&strip_verbatim_prefix(path).to_string_lossy());
+    Path::new(&key(path.as_ref())).starts_with(key(folder.as_ref()))
 }
 
 fn path_key(path: &str) -> String {

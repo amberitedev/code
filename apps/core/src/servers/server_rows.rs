@@ -8,10 +8,8 @@ use std::{
 use color_eyre::eyre::{Result, eyre};
 rsfx::import!({ CrashCause } from "@amberite/contracts/core");
 use copal_run::End;
-use engine::{
-    Engine,
-    state::{InstanceKind, InstanceMetadata},
-};
+use engine::Engine;
+use instances::{InstanceKind, InstanceMetadata};
 use sqlx::{SqliteConnection, SqlitePool};
 
 use crate::network::firewall::SERVER_PORTS;

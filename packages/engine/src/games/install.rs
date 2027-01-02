@@ -1,7 +1,8 @@
 //! Installing the Minecraft an instance runs on, with its loader.
 
 use std::future::Future;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use anyhow::Context;
@@ -11,15 +12,13 @@ use copal_install::processor::Steps;
 use shared::Side;
 
 use super::java::JavaProgress;
-use super::{Game, Games, install_side};
+use super::{Game, Games, install_side, on_launcher_meta};
 use crate::install::{
     InstallPhaseDetails, InstallPhaseId, InstallProgress,
     InstallProgressReporter,
 };
 use crate::launcher::read_protocol_version_from_jar;
-use crate::state::instances::commands;
-use crate::state::{InstanceInstallStage, InstanceLaunchContext, ModLoader};
-use crate::util::io;
+use ::instances::{InstanceInstallStage, InstanceLaunchContext, ModLoader};
 
 const PROGRESS_STEP_BYTES: u64 = 256 * 1024;
 
@@ -42,11 +41,12 @@ impl Games {
         id: &str,
         reporter: &InstallProgressReporter,
     ) -> crate::Result<()> {
-        let context = commands::get_instance_launch_context(id, &self.pool)
-            .await?
-            .with_context(|| {
-                format!("tried to install a nonexistent instance {id}")
-            })?;
+        let context =
+            ::instances::commands::get_instance_launch_context(id, &self.pool)
+                .await?
+                .with_context(|| {
+                    format!("tried to install a nonexistent instance {id}")
+                })?;
         self.install(&context, false, reporter).await
     }
 
@@ -79,8 +79,11 @@ impl Games {
         id: &str,
         stage: InstanceInstallStage,
     ) -> crate::Result<()> {
-        commands::set_instance_install_stage(id, stage, &self.pool).await?;
-        crate::changes::instance(&self.pool, id);
+        ::instances::commands::set_instance_install_stage(
+            id, stage, &self.pool,
+        )
+        .await?;
+        ::instances::changes::instance(&self.pool, id);
         Ok(())
     }
 
@@ -110,11 +113,6 @@ impl Games {
             });
             reporter.show(phase, progress, details.clone());
         };
-        let instance = io::canonicalize(
-            self.directories
-                .instances_dir()
-                .join(&context.instance.path),
-        )?;
 
         // One after the other, so a failure names the one that failed.
         show(InstallPhaseId::ResolvingMinecraft, None);
@@ -129,8 +127,7 @@ impl Games {
             loader,
             side,
         };
-        if game.loader.is_none() && content.loader.on_launcher_meta().is_some()
-        {
+        if game.loader.is_none() && on_launcher_meta(content.loader).is_some() {
             game.loader = self
                 .loader(
                     &content.game_version,
@@ -140,7 +137,7 @@ impl Games {
                 )
                 .await?;
             let version = game.loader.as_ref().map(|loader| loader.id.as_str());
-            commands::set_applied_content_set_loader_version(
+            ::instances::commands::set_applied_content_set_loader_version(
                 id, version, &self.pool,
             )
             .await?;
@@ -149,6 +146,12 @@ impl Games {
         let info = self.info(&game, existing).await?;
         let progress = JavaProgress::Install(reporter);
         let java = self.java_for(context, info.java_major(), progress).await?;
+        // First, so that nothing is downloaded for a loader that can't be installed.
+        let runner = if info.has_steps() {
+            Some(Arc::new(self.step_runner(context, &java).await?))
+        } else {
+            None
+        };
 
         tracing::info!("Downloading Minecraft {}", info.id);
         show(InstallPhaseId::DownloadingMinecraft, None);
@@ -186,7 +189,7 @@ impl Games {
                 existing,
             )
             .await?;
-            commands::set_applied_content_set_loader_version(
+            ::instances::commands::set_applied_content_set_loader_version(
                 id,
                 Some(&build),
                 &self.pool,
@@ -194,30 +197,34 @@ impl Games {
             .await?;
         }
 
-        let steps = Steps {
-            folders: &folders,
-            version: &info,
-            game_version,
-            side: install_side(side),
-            instance: &instance,
-            java: Path::new(&java.path),
-            java_arch: &java.architecture,
-        };
-        steps
-            .run(&|done, total| {
-                show(
-                    InstallPhaseId::RunningLoaderProcessors,
-                    Some((done as u64, total as u64)),
-                );
-            })
-            .await?;
+        if let Some(runner) = runner {
+            let steps = Steps {
+                folders: &folders,
+                version: &info,
+                game_version,
+                side: install_side(side),
+                java_arch: &java.architecture,
+                work: &self.directories.loader_installs_dir(),
+                existing,
+                downloads: &self.downloads,
+                runner,
+            };
+            steps
+                .run(&|done, total| {
+                    show(
+                        InstallPhaseId::RunningLoaderProcessors,
+                        Some((done as u64, total as u64)),
+                    );
+                })
+                .await?;
+        }
 
         let jar: PathBuf = match side {
             Side::Client => folders.client_jar(&info.id),
             Side::Server => folders.server_jar(game_version),
         };
         let protocol = read_protocol_version_from_jar(jar).await?;
-        commands::set_applied_content_set_protocol_version(
+        ::instances::commands::set_applied_content_set_protocol_version(
             id, protocol, &self.pool,
         )
         .await?;

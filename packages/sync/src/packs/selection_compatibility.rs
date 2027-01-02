@@ -1,5 +1,5 @@
 use crate::state::SyncedOptions;
-use engine::state::InstanceMetadata;
+use instances::InstanceMetadata;
 use parking_lot::Mutex;
 use serde_json::Value;
 use std::collections::HashMap;
@@ -268,13 +268,13 @@ pub(super) async fn compatible(path: &Path, game: Option<PackFormat>) -> bool {
 /// Populates archive metadata before the worker acquires the synced-option lock.
 pub(super) async fn warm(
     metadata: &InstanceMetadata,
-    items: &[engine::state::ContentItem],
+    items: &[instances::ContentItem],
     state: &SyncedOptions,
 ) -> engine::Result<()> {
     if game_format(metadata, state).await.ok().flatten().is_some() {
         let directory = super::super::options::instance_dir(metadata, state);
         for item in items.iter().filter(|item| {
-            item.project_type == engine::state::ProjectType::ResourcePack
+            item.project_type == instances::ProjectType::ResourcePack
         }) {
             let _ =
                 read_zip_json(&directory.join(&item.file_path), "pack.mcmeta")

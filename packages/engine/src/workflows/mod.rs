@@ -48,8 +48,8 @@ rsfx::import!({
 } from "@amberite/contracts/engine");
 
 /// The link a new instance starts with: the server project it plays, or none.
-fn link(link: Option<ServerProjectLink>) -> crate::state::InstanceLink {
-    use crate::state::InstanceLink;
+fn link(link: Option<ServerProjectLink>) -> ::instances::InstanceLink {
+    use ::instances::InstanceLink;
     match link {
         None => InstanceLink::Unmanaged,
         Some(ServerProjectLink::ServerProject { project_id }) => {
@@ -127,7 +127,7 @@ impl Workflows {
     ) -> crate::Result<()> {
         if K::MAKES_INSTANCE {
             let id = payload.instance_id();
-            let taken = crate::state::instances::adapters::sqlite::instance_rows::get_instance_by_id(
+            let taken = ::instances::adapters::sqlite::instance_rows::get_instance_by_id(
                 id,
                 &engine.pool,
             )
@@ -273,14 +273,14 @@ async fn take_turn<K: Kind>(
 /// Every install ends here: Minecraft's install leaves the
 /// instance at `minecraft_installing` when it reports to a run.
 async fn installed(engine: &Engine, instance_id: &str) -> crate::Result<()> {
-    crate::state::instances::commands::set_instance_install_stage(
+    ::instances::commands::set_instance_install_stage(
         instance_id,
-        crate::state::InstanceInstallStage::Installed,
+        ::instances::InstanceInstallStage::Installed,
         &engine.pool,
     )
     .await?;
     engine.hooks().installed(engine, instance_id).await;
-    crate::changes::instance(&engine.pool, instance_id);
+    ::instances::changes::instance(&engine.pool, instance_id);
     Ok(())
 }
 
@@ -329,17 +329,18 @@ impl Steps {
     ) -> impl Future<Output = Result<T, InstallFailed>> + Send {
         let steps = self.clone();
         async move {
-            CURRENT_INSTALL
-                .scope((), Box::pin(work))
-                .await
-                .map_err(|error| {
-                    tracing::warn!("Install step failed: {error:#}");
-                    InstallFailed {
-                        phase: steps.runs.phase(&steps.execution_id),
-                        kind: crate::rpc::failure_kind(&error),
-                        cause: crate::failure::cause(&error),
-                    }
-                })
+            ::instances::io::before_change();
+            let done = CURRENT_INSTALL.scope((), Box::pin(work)).await;
+            // Between the step's work and its place in the run's journal.
+            ::instances::io::before_change();
+            done.map_err(|error| {
+                tracing::warn!("Install step failed: {error:#}");
+                InstallFailed {
+                    phase: steps.runs.phase(&steps.execution_id),
+                    kind: crate::rpc::failure_kind(&error),
+                    cause: crate::failure::cause(&error),
+                }
+            })
         }
     }
 }

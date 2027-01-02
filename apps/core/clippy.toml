@@ -1,11 +1,15 @@
 allow-dbg-in-tests = true
 # Clippy reads only this file for the Core, so the file writes are here as well as in /clippy.toml.
 disallowed-methods = [
-  { path = "std::fs::write", reason = "a crash can leave half a file. Use `engine::util::io::write`, `write_whole` in the Core, or `copal_files::Folder::write`. If half a file does no harm, `#[expect]` this and say why" },
-  { path = "std::fs::copy", reason = "a crash can leave half a file. Use `engine::util::io::write`, `write_whole` in the Core, or `copal_files::Folder::write`. If half a file does no harm, `#[expect]` this and say why" },
-  { path = "std::fs::File::create", reason = "a crash can leave half a file. Use `engine::util::io::write`, `write_whole` in the Core, or `copal_files::Folder::write`. If half a file does no harm, `#[expect]` this and say why" },
-  { path = "tokio::fs::write", reason = "a crash can leave half a file. Use `engine::util::io::write`, `write_whole` in the Core, or `copal_files::Folder::write`. If half a file does no harm, `#[expect]` this and say why", allow-invalid = true },
-  { path = "tokio::fs::copy", reason = "a crash can leave half a file. Use `engine::util::io::write`, `write_whole` in the Core, or `copal_files::Folder::write`. If half a file does no harm, `#[expect]` this and say why", allow-invalid = true },
-  { path = "tokio::fs::File::create", reason = "a crash can leave half a file. Use `engine::util::io::write`, `write_whole` in the Core, or `copal_files::Folder::write`. If half a file does no harm, `#[expect]` this and say why", allow-invalid = true },
+  { path = "std::fs::write", reason = "a crash can leave half a file. Use `instances::io::write`, `write_whole` in the Core, or `copal_files::Folder::write`. If half a file does no harm, `#[expect]` this and say why" },
+  { path = "std::fs::copy", reason = "a crash can leave half a file. Use `instances::io::write`, `write_whole` in the Core, or `copal_files::Folder::write`. If half a file does no harm, `#[expect]` this and say why" },
+  { path = "std::fs::File::create", reason = "a crash can leave half a file. Use `instances::io::write`, `write_whole` in the Core, or `copal_files::Folder::write`. If half a file does no harm, `#[expect]` this and say why" },
+  { path = "tokio::fs::write", reason = "a crash can leave half a file. Use `instances::io::write`, `write_whole` in the Core, or `copal_files::Folder::write`. If half a file does no harm, `#[expect]` this and say why", allow-invalid = true },
+  { path = "tokio::fs::copy", reason = "a crash can leave half a file. Use `instances::io::write`, `write_whole` in the Core, or `copal_files::Folder::write`. If half a file does no harm, `#[expect]` this and say why", allow-invalid = true },
+  { path = "tokio::fs::File::create", reason = "a crash can leave half a file. Use `instances::io::write`, `write_whole` in the Core, or `copal_files::Folder::write`. If half a file does no harm, `#[expect]` this and say why", allow-invalid = true },
+  { path = "tempfile::NamedTempFile::persist", reason = "a power cut after the rename can leave an empty file. Use `instances::io::place` or `write`, or `write_whole` in the Core. If its bytes are on disk before this, `#[expect]` this and say so", allow-invalid = true },
+  { path = "tempfile::NamedTempFile::persist_noclobber", reason = "a power cut after the rename can leave an empty file. Use `instances::io::place` or `write`, or `write_whole` in the Core. If its bytes are on disk before this, `#[expect]` this and say so", allow-invalid = true },
+  { path = "tempfile::TempPath::persist", reason = "a power cut after the rename can leave an empty file. Use `instances::io::place` or `write`, or `write_whole` in the Core. If its bytes are on disk before this, `#[expect]` this and say so", allow-invalid = true },
+  { path = "tempfile::TempPath::persist_noclobber", reason = "a power cut after the rename can leave an empty file. Use `instances::io::place` or `write`, or `write_whole` in the Core. If its bytes are on disk before this, `#[expect]` this and say so", allow-invalid = true },
   { path = "sqlx_core::pool::Pool::begin", reason = "use `db::write`: the engine writes to the same file" },
 ]

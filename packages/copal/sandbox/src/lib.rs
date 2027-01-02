@@ -33,9 +33,10 @@ mod util;
 
 use std::{
     collections::BTreeMap,
-    io::{PipeReader, PipeWriter},
+    io::{PipeReader, PipeWriter, Read},
     path::{Path, PathBuf},
     sync::Arc,
+    time::Duration,
 };
 
 use anyhow::Result;
@@ -43,7 +44,7 @@ use derive_more::Debug;
 use futures::future::BoxFuture;
 
 pub use backend::SandboxExitStatus;
-pub use error::SandboxError;
+pub use error::{ForbiddenBy, SandboxError};
 pub use local_programs::LocalPrograms;
 pub use path_access::{PathPermission, PathRule};
 pub use rules::{Requests, SandboxRules};
@@ -135,7 +136,7 @@ impl SandboxEnv {
     ///
     /// # Errors
     ///
-    /// The same as [`SandboxEnv::new`].
+    /// [`SandboxError::NoBubblewrap`], and the same as [`SandboxEnv::new`].
     pub async fn without_desktop(bubblewrap: Option<PathBuf>) -> Result<Self> {
         let surroundings = Surroundings::NoDesktop { bubblewrap };
         Self::create(helper::make_default, surroundings).await
@@ -172,26 +173,74 @@ impl SandboxEnv {
         self.imp.spawn(command).await
     }
 
-    /// Whether [`SandboxRules::this_computer`] works yet for sandboxes with this
-    /// [`app_container_name`](SandboxCommand::app_container_name). Only Windows needs a permission.
-    pub fn this_computer_is_allowed(&self, name: &str) -> Result<bool> {
-        self.imp.this_computer_is_allowed(name.as_ref())
-    }
-
-    /// Asks for that permission, once for all sandboxes with this name. Windows shows a prompt for an
-    /// administrator. Until someone says yes, sandboxes start without it.
+    /// Runs `command` to its end, to see whether sandboxes work here. Use a program that ends at once,
+    /// such as `java -version`, with the rules and paths of what you want to start. Never asks for an
+    /// administrator, and ends the program after a minute. Another account can get another answer.
     ///
     /// # Errors
     ///
-    /// [`SandboxError::ElevationRefused`] when they say no. Remember that, and don't ask each time.
-    pub async fn allow_this_computer(
+    /// [`SandboxError::Forbidden`] or [`SandboxError::ProgramFailed`], and everything that
+    /// [`spawn`](Self::spawn) can fail with.
+    pub async fn check(&self, mut command: SandboxCommand) -> Result<()> {
+        command.stdin = SandboxStdio::Null;
+        command.stdout = SandboxStdio::Null;
+        command.stderr = SandboxStdio::Pipe;
+        command.die_with_parent = true;
+        command.may_elevate = false;
+        let mut child = self.spawn(command).await?;
+        let stderr = child.stderr.take();
+        let (tell, told) = tokio::sync::oneshot::channel();
+        // Something that the program started can keep this open for longer than it runs itself. A
+        // thread of tokio would then keep us from ending.
+        std::thread::spawn(move || {
+            let mut output = Vec::new();
+            _ = stderr.map(|mut it| it.read_to_end(&mut output));
+            _ = tell.send(output);
+        });
+        let limit = Duration::from_secs(60);
+        let (status, too_slow) =
+            match tokio::time::timeout(limit, child.wait()).await {
+                Ok(status) => (status?, false),
+                Err(_) => {
+                    child.kill().await?;
+                    (child.wait().await?, true)
+                }
+            };
+        if status.success() && !too_slow {
+            return Ok(());
+        }
+        let told = tokio::time::timeout(Duration::from_secs(1), told).await;
+        let output = told.ok().and_then(Result::ok).unwrap_or_default();
+        let mut output = String::from_utf8_lossy(&output).trim().to_owned();
+        if too_slow {
+            output.push_str(" (ended by us, as it ran for a minute)");
+        }
+        Err(match self.imp.forbidden_by(&output) {
+            Some(by) => SandboxError::Forbidden { by, output },
+            None => SandboxError::ProgramFailed { status, output },
+        }
+        .into())
+    }
+
+    /// Takes away what sandboxes with this name can do in `folder` and everything inside, also what
+    /// [`keep_access`](SandboxCommand::keep_access) left there. Only Windows leaves something.
+    ///
+    /// For a folder that no sandbox uses any more. Also for one that was copied out of a kept folder
+    /// with its permissions, or moved out of it, before anything else uses it: until this, or until
+    /// another sandbox starts that keeps it, the old sandbox can still use it. A plain copy doesn't
+    /// take permissions along, and a deleted folder needs nothing.
+    ///
+    /// # Errors
+    ///
+    /// Takes nothing away while a sandbox that was given the folder runs, or when it is inside of a
+    /// folder that a sandbox keeps. Also errors, after it did the rest, when the permissions of a file
+    /// can't be changed.
+    pub async fn take_back_access(
         &self,
         name: &str,
-        description: &str,
+        folder: &Path,
     ) -> Result<()> {
-        self.imp
-            .allow_this_computer(name.as_ref(), description.as_ref())
-            .await
+        self.imp.take_back_access(name.as_ref(), folder).await
     }
 }
 
@@ -231,6 +280,14 @@ pub struct SandboxCommand {
     /// (Windows only) Directory for the program's own home, app data and temporary
     /// files. Created if missing, and has to be this sandbox's alone.
     pub private_dir: PathBuf,
+    /// (Windows only) Where a copy of [the helper](helper) goes, which looks after the connections to
+    /// this computer and keeps what [`SavedSandbox::kill`] needs, until the sandbox ends. Other programs
+    /// in it are deleted, and the sandbox may not write there. Without it, a sandbox starts without
+    /// [`SandboxRules::this_computer`], and can keep a later run of this program from ending it.
+    pub helper_dir: PathBuf,
+    /// (Windows only) Programs that [`SandboxRules::this_computer`] does not open, wherever they listen,
+    /// such as the launcher itself.
+    pub closed_programs: Vec<PathBuf>,
     /// What it may do besides that.
     pub rules: SandboxRules,
     /// What directory the executable is ran from.
@@ -246,9 +303,16 @@ pub struct SandboxCommand {
     /// If set, performs some extra platform-specific setup to get the JVM to
     /// work.
     pub is_jvm: bool,
+    /// How many of the last [`args`](Self::args) are the main class of Java and what it gets. With
+    /// [`local_programs`](Self::local_programs), these and our own options are not on the command line on
+    /// macOS, where other sandboxes can read it.
+    pub java_main_args: usize,
     /// Whether the spawned child should terminate when the parent process
     /// terminates. macOS has nothing for this, so there it runs on.
     pub die_with_parent: bool,
+    /// (Windows only) How many bytes of memory everything in the sandbox may use together. What
+    /// asks for more does not get it, and Java ends by that. It needs more than its heap.
+    pub memory_limit: Option<u64>,
     /// Default io behaviour for stdin.
     pub stdin: SandboxStdio,
     /// Default io behaviour for stdout.
@@ -270,6 +334,15 @@ pub struct SandboxCommand {
     /// A file in here that turned inheriting off inherits its folder's permissions again, so never
     /// name a folder that a person chose, such as their documents.
     pub must_reach: Vec<PathBuf>,
+    /// (Windows only) Which of the paths above belong to this sandbox alone, such as the folder of a
+    /// server. It keeps its access to them after it has ended. So the next start only looks for files
+    /// that came without it, where it would otherwise change the permissions of every file again.
+    ///
+    /// Only this label can use what is kept, and only as long as the same folder is at the same path.
+    /// Each start takes away what other sandboxes could do in there. What is copied out of it with its
+    /// permissions, or moved out of it, stays open to this one until
+    /// [`SandboxEnv::take_back_access`] closes it.
+    pub keep_access: Vec<PathBuf>,
     /// (Windows only) Puts other files in place of those that would make the start fail with
     /// [`SandboxError::Unreachable`]. Then the start is tried again. It gets a folder without what is
     /// in it, because Windows looks in there only once the folder is good.
@@ -279,7 +352,7 @@ pub struct SandboxCommand {
     ///
     /// Has no default, so that no two launchers share one by accident. Use the same one
     /// for everything a launcher starts. Sandboxes with different ones can't connect to
-    /// each other on this computer, and each one asks for an administrator once.
+    /// each other on this computer.
     ///
     /// Must remain stable and unique, and may be displayed to users, but don't
     /// treat it as a localized string.
@@ -307,24 +380,38 @@ impl Default for SandboxCommand {
             shared_read_only_paths: Vec::new(),
             read_write_paths: Vec::new(),
             private_dir: PathBuf::new(),
+            helper_dir: PathBuf::new(),
+            closed_programs: Vec::new(),
             rules: SandboxRules::default(),
             working_directory: None,
             extra_environment: BTreeMap::new(),
             local_programs: LocalPrograms::default(),
             is_jvm: false,
+            java_main_args: 0,
             die_with_parent: false,
+            memory_limit: None,
             stdin: SandboxStdio::Null,
             stdout: SandboxStdio::Inherit,
             stderr: SandboxStdio::Inherit,
             label: SandboxArg::default(),
             may_elevate: true,
             must_reach: Vec::new(),
+            keep_access: Vec::new(),
             repair: None,
             app_container_name: SandboxArg::default(),
             app_container_description: SandboxArg::default(),
             on_start: Vec::new(),
             on_finish: Vec::new(),
         }
+    }
+}
+
+impl SandboxCommand {
+    /// (Windows only) The SID that only sandboxes with its [`label`](Self::label) have, such as for a
+    /// pipe that no other one may open.
+    #[cfg(windows)]
+    pub fn sid(&self) -> Result<String> {
+        backend::sid(self)
     }
 }
 

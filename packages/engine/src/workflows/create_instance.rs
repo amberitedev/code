@@ -12,8 +12,8 @@ use crate::install::{
     InstallProgressReporter,
 };
 use crate::rpc::shared::to_engine_loader;
-use crate::state::InstanceInstallStage;
 use crate::{Engine, ErrorKind};
+use ::instances::InstanceInstallStage;
 
 rsfx::import!({
     CreateInstance, InstallFailed, WorkflowName, WorkflowRun, WorkflowStatus
@@ -92,13 +92,12 @@ async fn install(
     engine
         .installs
         .run(async {
-            let context =
-                crate::state::instances::commands::get_instance_launch_context(
-                    instance_id,
-                    &engine.pool,
-                )
-                .await?
-                .ok_or(ErrorKind::InputError("unknown instance".to_string()))?;
+            let context = ::instances::commands::get_instance_launch_context(
+                instance_id,
+                &engine.pool,
+            )
+            .await?
+            .ok_or(ErrorKind::InputError("unknown instance".to_string()))?;
             #[cfg(any(test, feature = "testing"))]
             if let Some(step) = super::stub::next(instance_id) {
                 return step.run().await;

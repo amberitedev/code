@@ -1143,8 +1143,7 @@ async fn the_owner_sets_the_servers_name_channel_and_launch_settings_on_its_inst
         .unwrap()
         .unwrap();
     assert_eq!(instance.instance.name, "Survival");
-    let engine::state::InstanceKind::Server(config) = instance.instance.kind
-    else {
+    let instances::InstanceKind::Server(config) = instance.instance.kind else {
         panic!("a server's instance is a server");
     };
     assert_eq!(config.memory_mb, 3072);
@@ -1165,7 +1164,7 @@ async fn a_server_exports_as_a_pack() {
         &core.state.engine,
         &server,
         &crate::servers::platform::Platform {
-            loader: engine::state::ModLoader::Fabric,
+            loader: instances::ModLoader::Fabric,
             game_version: "1.21.1".into(),
             loader_version: Some("0.16.0".into()),
         },
@@ -1229,14 +1228,11 @@ async fn engine_wide_access_is_the_owners() {
 #[tokio::test]
 async fn the_content_is_announced_once_an_install_lets_the_server_go() {
     let core = core().await;
-    let mut server = Box::pin(
-        core.state
-            .engine
-            .pool()
-            .reactive([engine::keys::instance(&core.server)], || {
-                std::future::ready(Ok::<_, rsfx::Never>(()))
-            }),
-    );
+    let mut server =
+        Box::pin(core.state.engine.pool().reactive(
+            [instances::changes::keys::instance(&core.server)],
+            || std::future::ready(Ok::<_, rsfx::Never>(())),
+        ));
     futures::StreamExt::next(&mut server).await;
     let hold = core.state.servers.hold(&core.server).unwrap();
     super::servers::finish_job(Arc::clone(&core.state), hold).await;
@@ -1538,7 +1534,7 @@ async fn a_failed_loader_install_leaves_the_server_as_it_was() {
     let core = core().await;
     let engine = &core.state.engine;
     let fabric = |game_version: &str| Platform {
-        loader: engine::state::ModLoader::Fabric,
+        loader: instances::ModLoader::Fabric,
         game_version: game_version.into(),
         loader_version: Some("0.16.0".into()),
     };
@@ -1563,7 +1559,7 @@ async fn a_version_change_core_stopped_during_is_undone_once_cancelled() {
     let core = core().await;
     let engine = &core.state.engine;
     let vanilla = |game_version: &str| Platform {
-        loader: engine::state::ModLoader::Vanilla,
+        loader: instances::ModLoader::Vanilla,
         game_version: game_version.into(),
         loader_version: None,
     };
@@ -1609,7 +1605,7 @@ async fn a_version_change_core_stopped_during_is_undone_once_cancelled() {
     let instance = engine::instance::get(engine, &core.server).await.unwrap();
     assert_eq!(
         instance.unwrap().instance.install_stage,
-        engine::state::InstanceInstallStage::Installed
+        instances::InstanceInstallStage::Installed
     );
     let now = platform::platform(engine, &core.server).await.unwrap();
     assert_eq!(now, Some(vanilla("1.21.1")));
@@ -1682,9 +1678,13 @@ async fn the_doctor_and_disk_usage_are_the_owners() {
         .iter()
         .map(|check| check.name.as_str())
         .collect();
-    assert_eq!(names, ["pairing", "backend", "router", "ports", "java"]);
-    // No backend is set and the network is off in tests.
-    for check in &doctor.checks {
+    assert_eq!(
+        names,
+        ["pairing", "backend", "router", "ports", "java", "sandbox"]
+    );
+    // No backend is set and the network is off in tests. Whether a sandbox works depends on the
+    // computer.
+    for check in &doctor.checks[..5] {
         let expected = if check.name == "java" {
             CheckState::Ok
         } else {

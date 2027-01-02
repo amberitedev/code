@@ -17,10 +17,11 @@ import * as Schema from 'effect/Schema'
 import * as Semaphore from 'effect/Semaphore'
 import * as Stream from 'effect/Stream'
 import * as SubscriptionRef from 'effect/SubscriptionRef'
-import { RpcClient, type RpcClientError, RpcSerialization } from 'effect/rpc'
+import { RpcClient, RpcClientError, RpcSerialization } from 'effect/rpc'
 import { Socket } from 'effect/socket'
 
 import { Backend } from './backend.ts'
+import { CallFailed, explaining, wrapCalls } from './calls.ts'
 import { Desktop } from './desktop.ts'
 import { Session } from './session.ts'
 
@@ -83,7 +84,10 @@ export const connectingCoreSocket = Layer.effect(
 				Stream.runHead,
 			)
 			if (Option.isNone(cores) || cores.value === null)
-				return yield* Effect.die(new Error('Amberite could not be reached.'))
+				return yield* CallFailed.unreached(
+					'backend',
+					new RpcClientError.RpcClientDefect({ message: 'No account yet', cause: null }),
+				)
 			const core = cores.value.find((each) => each.id === coreId)
 			if (core === undefined) return yield* new CoreNotOnAccount({ coreId })
 			if (!core.certFingerprint)
@@ -185,9 +189,6 @@ export type CoreClient = RpcClient.FromGroup<typeof CoreRpcs, RpcClientError.Rpc
 
 const sessionEnded = (error: unknown) => Predicate.isTagged(error, 'SessionEnded')
 
-const isCall = (value: unknown): value is (...args: ReadonlyArray<unknown>) => unknown =>
-	typeof value === 'function'
-
 /**
  * `client`, with each call that fails because this device's session at the Core ended made once
  * more on the client `renewed` gives. A socket carries one session, so the retry needs a new one.
@@ -196,39 +197,28 @@ export const renewing = <C extends object>(
 	client: C,
 	renewed: Effect.Effect<C, never, Scope.Scope>,
 ): C =>
-	new Proxy(client, {
-		get: (target, key) => {
-			const method: unknown = Reflect.get(target, key)
-			if (!isCall(method)) return method
-			return (...args: ReadonlyArray<unknown>) => {
-				const result = method(...args)
-				const again = (core: C) => {
-					const call: unknown = Reflect.get(core, key)
-					return isCall(call) ? call(...args) : undefined
-				}
-				if (Stream.isStream(result))
-					return Stream.catchIf(result, sessionEnded, () =>
-						Stream.unwrap(
-							Effect.map(renewed, (core) => {
-								const next = again(core)
-								return Stream.isStream(next) ? next : result
-							}),
-						),
-					)
-				if (Effect.isEffect(result))
-					// @effect-diagnostics-next-line anyUnknownInErrorContext:off -- any call of the client, whose types the proxy cannot name
-					return Effect.catchIf(result, sessionEnded, () =>
-						Effect.scoped(
-							Effect.flatMap(renewed, (core) => {
-								const next = again(core)
-								// @effect-diagnostics-next-line anyUnknownInErrorContext:off -- as above
-								return Effect.isEffect(next) ? next : result
-							}),
-						),
-					)
-				return result
-			}
-		},
+	wrapCalls(client, (result, again) => {
+		if (Stream.isStream(result))
+			return Stream.catchIf(result, sessionEnded, () =>
+				Stream.unwrap(
+					Effect.map(renewed, (core) => {
+						const next = again(core)
+						return Stream.isStream(next) ? next : result
+					}),
+				),
+			)
+		if (Effect.isEffect(result))
+			// @effect-diagnostics-next-line anyUnknownInErrorContext:off -- any call of the client, whose types the proxy cannot name
+			return Effect.catchIf(result, sessionEnded, () =>
+				Effect.scoped(
+					Effect.flatMap(renewed, (core) => {
+						const next = again(core)
+						// @effect-diagnostics-next-line anyUnknownInErrorContext:off -- as above
+						return Effect.isEffect(next) ? next : result
+					}),
+				),
+			)
+		return result
 	})
 
 /**
@@ -304,7 +294,10 @@ export class Cores extends Context.Service<
 					const protocol = yield* Layer.build(
 						socketProtocol(open, { failFast: true }).pipe(Layer.provide(hooks)),
 					)
-					const core = yield* RpcClient.make(CoreRpcs).pipe(Effect.provide(protocol))
+					const core = explaining(
+						'core',
+						yield* RpcClient.make(CoreRpcs).pipe(Effect.provide(protocol)),
+					)
 					return { core, reach, askAgain, watch }
 				}),
 				idleTimeToLive: '5 minutes',

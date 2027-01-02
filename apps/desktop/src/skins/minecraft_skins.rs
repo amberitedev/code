@@ -1248,7 +1248,9 @@ fn get_fallback_default_skin() -> engine::Result<&'static Skin> {
 fn local_skin_texture_key(texture_blob: &[u8]) -> Arc<str> {
     Arc::from(format!(
         "local-{}",
-        engine::encode_hex(sha2::Sha256::digest(texture_blob).as_slice()),
+        instances::content_hash::encode_hex(
+            sha2::Sha256::digest(texture_blob).as_slice()
+        ),
     ))
 }
 

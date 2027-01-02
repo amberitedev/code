@@ -28,13 +28,16 @@ public final class TheseusRpc {
     private final Map<UUID, ResponseWaiter<?>> awaitingResponse = new ConcurrentHashMap<>();
     private final Map<String, Function<JsonElement[], JsonElement>> handlers;
     private final Socket socket;
+    private final Runnable onClose;
 
-    private TheseusRpc(Socket socket, RpcHandlers handlers) {
+    private TheseusRpc(Socket socket, RpcHandlers handlers, Runnable onClose) {
         this.socket = socket;
+        this.onClose = onClose;
         this.handlers = handlers.build();
     }
 
-    public static void connectAndStart(String host, int port, String token, RpcHandlers handlers) throws IOException {
+    public static void connectAndStart(String host, int port, String token, RpcHandlers handlers, Runnable onClose)
+            throws IOException {
         if (RPC.get() != null) {
             throw new IllegalStateException("Can only connect to RPC once");
         }
@@ -42,7 +45,7 @@ public final class TheseusRpc {
         final Socket socket = new Socket(host, port);
         // The launcher talks to nobody who does not say this first
         socket.getOutputStream().write((token + '\n').getBytes(StandardCharsets.UTF_8));
-        final TheseusRpc rpc = new TheseusRpc(socket, handlers);
+        final TheseusRpc rpc = new TheseusRpc(socket, handlers, onClose);
         final Thread mainThread = new Thread(rpc::mainThread, "Theseus RPC Main");
         final Thread readThread = new Thread(rpc::readThread, "Theseus RPC Read");
         mainThread.setDaemon(true);
@@ -110,7 +113,10 @@ public final class TheseusRpc {
             final BufferedReader reader =
                     new BufferedReader(new InputStreamReader(socket.getInputStream(), StandardCharsets.UTF_8));
             while (true) {
-                final RpcMessage message = GSON.fromJson(reader.readLine(), MESSAGE_TYPE);
+                final String line = reader.readLine();
+                // The launcher closed. The game goes on without it.
+                if (line == null) return;
+                final RpcMessage message = GSON.fromJson(line, MESSAGE_TYPE);
                 if (message.method == null) {
                     final ResponseWaiter<?> waiter = awaitingResponse.get(message.id);
                     if (waiter != null) {
@@ -123,6 +129,8 @@ public final class TheseusRpc {
         } catch (IOException e) {
             throw new UncheckedIOException(e);
         } catch (InterruptedException ignored) {
+        } finally {
+            onClose.run();
         }
     }
 

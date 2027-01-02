@@ -1,6 +1,10 @@
 //! Looking after a sandbox again, after the program that started it has ended.
 
-use std::path::PathBuf;
+use std::{
+    fs,
+    io::{ErrorKind, Write},
+    path::{Path, PathBuf},
+};
 
 use anyhow::Result;
 use derive_more::Debug;
@@ -17,12 +21,8 @@ use crate::{
 /// What another run of the program needs to look after a sandbox that outlived the one before. From
 /// [`SandboxChild::saved`](crate::SandboxChild::saved).
 ///
-/// Keep it where no sandbox can read it, and until the sandbox has ended. Whoever has it can ask the
-/// launcher for what the sandbox may. The real token of the account is not in it.
-///
-/// On Linux and macOS, another sandbox that reaches this computer can take the port of the launcher's
-/// service while no launcher runs. It then learns the secret of this one, and can ask the next launcher
-/// for what this one may.
+/// [Save](Self::save) it where no sandbox can read it, and until the sandbox has ended. Whoever has it can
+/// ask the launcher for what the sandbox may. The real token of the account is not in it.
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct SavedSandbox {
     pub(crate) path_set: ReadWritePathSet,
@@ -32,6 +32,9 @@ pub struct SavedSandbox {
     pub(crate) leftovers: Vec<PathBuf>,
     #[debug(skip)]
     pub(crate) api: Option<SavedApiChild>,
+    #[cfg(unix)]
+    #[debug(skip)]
+    pub(crate) relay: Option<backend::SavedRelay>,
     #[cfg(windows)]
     #[debug(skip)]
     pub(crate) windows: backend::SavedAppContainer,
@@ -46,17 +49,38 @@ pub struct ResumedSandbox {
 }
 
 impl SavedSandbox {
+    /// Writes it to `file`, which only the person running this program can open. Blocks.
+    pub fn save(&self, file: &Path) -> Result<()> {
+        // Who may open a file is decided when it is made.
+        if let Err(err) = fs::remove_file(file)
+            && err.kind() != ErrorKind::NotFound
+        {
+            return Err(err.into());
+        }
+        backend::create_private(file)?.write_all(&serde_json::to_vec(self)?)?;
+        Ok(())
+    }
+
+    /// What [`save`](Self::save) wrote, if there is a `file`. Blocks.
+    pub fn load(file: &Path) -> Result<Option<Self>> {
+        match fs::read(file) {
+            Ok(saved) => Ok(Some(serde_json::from_slice(&saved)?)),
+            Err(err) if err.kind() == ErrorKind::NotFound => Ok(None),
+            Err(err) => Err(err.into()),
+        }
+    }
+
     /// Does again what the program that started it did: serve its requests, and on Windows let the
-    /// player drop files on it. Other [`LocalPrograms`](crate::LocalPrograms) stay closed on Windows,
-    /// because anything can have their ports by now. On Linux, files that the player drops or chooses
-    /// stay closed too.
+    /// player drop files on it. Other [`LocalPrograms`](crate::LocalPrograms) stay closed, because
+    /// anything can have their ports by now. On Linux, files that the player drops or chooses stay closed
+    /// too.
     ///
     /// Only for one that still runs. Has to be called inside of a Tokio runtime.
     ///
     /// # Errors
     ///
-    /// On Linux and macOS when another program has the port of the service by now. Then a game can't
-    /// open links or join servers that ask who the player is.
+    /// When nothing can reach the sandbox anymore, such as when its folder is gone on Linux and macOS.
+    /// Then a game can't open links or join servers that ask who the player is.
     pub fn resume(&self, service: SandboxApiService) -> Result<ResumedSandbox> {
         let api = self
             .api
@@ -79,13 +103,31 @@ impl SavedSandbox {
         self.api.as_ref().map(|api| api.account)
     }
 
+    /// Ends it and everything it started at once, so it saves nothing. Also what closed its processes to
+    /// us, which every program in a sandbox can. Blocks.
+    ///
+    /// `false` when you have to end its first process yourself: always on Linux and macOS, and on
+    /// Windows without a [`helper_dir`](crate::SandboxCommand::helper_dir) or when somebody ended our
+    /// helper in there.
+    pub fn kill(&self) -> Result<bool> {
+        #[cfg(windows)]
+        return self.windows.kill();
+        #[cfg(not(windows))]
+        Ok(false)
+    }
+
     /// Deletes what a sandbox leaves behind. On Windows it also ends what the sandbox started and left
     /// running, because the next sandbox takes back its folders. That can take seconds, and blocks. Only
     /// for one whose first process has ended.
-    pub fn clean_up(&self) {
+    ///
+    /// # Errors
+    ///
+    /// On Windows when that process still runs. Then nothing happens to it.
+    pub fn clean_up(&self) -> Result<()> {
         #[cfg(windows)]
-        self.windows.end_all();
+        self.windows.end_all()?;
         remove(&self.leftovers);
+        Ok(())
     }
 }
 

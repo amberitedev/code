@@ -11,8 +11,7 @@ use crate::state::SyncedOptions;
 use anyhow::bail;
 use encoding_rs::{UTF_8, UTF_16BE, UTF_16LE};
 use engine::GameOptionsPackSource;
-use engine::state::{InstanceLink, InstanceMetadata, SyncedOption};
-use engine::util::io;
+use instances::{InstanceLink, InstanceMetadata, SyncedOption, io};
 use std::io::ErrorKind;
 use std::path::Path;
 

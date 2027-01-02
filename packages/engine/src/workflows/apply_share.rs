@@ -19,8 +19,8 @@ use crate::install::{
     InstallPhaseDetails as Details, InstallPhaseId as Phase,
     SharedInstanceInstallData,
 };
-use crate::state::InstanceMetadata;
 use crate::{Engine, ErrorKind};
+use ::instances::InstanceMetadata;
 
 rsfx::import!({
     ApplyShare, InstallFailed, ShareVersion, WorkflowName, WorkflowRun, WorkflowStatus
@@ -80,12 +80,10 @@ async fn plan(
     payload: &ApplyShare,
 ) -> crate::Result<(InstanceMetadata, SharedInstanceInstallData)> {
     let id = &payload.instance_id;
-    let metadata = crate::state::instances::commands::get_instance_metadata(
-        id,
-        &engine.pool,
-    )
-    .await?
-    .ok_or(ErrorKind::InputError("unknown instance".to_string()))?;
+    let metadata =
+        ::instances::commands::get_instance_metadata(id, &engine.pool)
+            .await?
+            .ok_or(ErrorKind::InputError("unknown instance".to_string()))?;
     crate::api::instance::ensure_metadata_content_unlocked(&metadata)?;
     let share = match &payload.share {
         ShareVersion::Latest {} => {
@@ -147,8 +145,8 @@ async fn update(
             apply_shared_instance_update(&progress, engine, id, share).await?;
             restore_disabled_projects(id, disabled, engine).await?;
             finalize_shared_instance_attachment(id, share, engine).await?;
-            crate::changes::instance(&engine.pool, id);
-            crate::changes::share(engine, id);
+            ::instances::changes::instance(&engine.pool, id);
+            crate::share_changes::share(engine, id);
             Ok(())
         })
         .await

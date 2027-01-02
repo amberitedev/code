@@ -2,65 +2,86 @@
 
 use std::{
     ffi::OsStr,
-    io::{BufReader, Read, Write},
-    net::{Ipv4Addr, SocketAddr, TcpListener},
+    io::{BufReader, PipeReader, PipeWriter, Read, Write},
+    net::{Ipv4Addr, SocketAddr, SocketAddrV4, TcpListener, UdpSocket},
     os::windows::{
         io::{AsRawHandle, OwnedHandle},
         process::CommandExt,
     },
+    panic::{AssertUnwindSafe, resume_unwind},
     path::{Path, PathBuf},
     process::{Command, Stdio},
+    time::Duration,
 };
 
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use copal_run::{End, Event, Server, Start, State, ping::Ping};
+use futures::FutureExt;
 use windows::{
     Win32::{
         Foundation::{
-            CloseHandle, HANDLE, WAIT_OBJECT_0, WAIT_TIMEOUT, WIN32_ERROR,
+            CloseHandle, E_ACCESSDENIED, GENERIC_ALL, HANDLE, WAIT_OBJECT_0,
+            WAIT_TIMEOUT, WIN32_ERROR,
         },
         Security::{
-            Isolation::DeleteAppContainerProfile, SECURITY_CAPABILITIES,
-            SID_AND_ATTRIBUTES,
+            AdjustTokenPrivileges, DACL_SECURITY_INFORMATION,
+            Isolation::DeleteAppContainerProfile, LookupPrivilegeValueW,
+            PSECURITY_DESCRIPTOR, SE_DEBUG_NAME, SE_PRIVILEGE_REMOVED,
+            SECURITY_CAPABILITIES, SID_AND_ATTRIBUTES, SetKernelObjectSecurity,
+            TOKEN_ADJUST_PRIVILEGES, TOKEN_PRIVILEGES,
         },
+        Storage::FileSystem::WRITE_DAC,
         System::{
-            Console::{CTRL_BREAK_EVENT, GenerateConsoleCtrlEvent},
+            Console::{
+                CTRL_BREAK_EVENT, GenerateConsoleCtrlEvent, GetStdHandle,
+                STD_ERROR_HANDLE, STD_OUTPUT_HANDLE,
+            },
             JobObjects::{
                 AssignProcessToJobObject, CreateJobObjectW,
                 JOB_OBJECT_LIMIT_BREAKAWAY_OK,
                 JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
                 JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
-                JobObjectExtendedLimitInformation, SetInformationJobObject,
+                JobObjectExtendedLimitInformation, OpenJobObjectW,
+                SetInformationJobObject, TerminateJobObject,
             },
-            SystemServices::SE_GROUP_ENABLED,
+            StationsAndDesktops::{
+                CreateDesktopW, CreateWindowStationW, DESKTOP_READOBJECTS,
+                GetProcessWindowStation, GetThreadDesktop, OpenDesktopW,
+                OpenWindowStationW, SetProcessWindowStation,
+            },
+            SystemServices::{JOB_OBJECT_TERMINATE, SE_GROUP_ENABLED},
             Threading::{
                 CREATE_NO_WINDOW, CREATE_SUSPENDED, CreateProcessW,
-                EXTENDED_STARTUPINFO_PRESENT, GetExitCodeProcess, INFINITE,
-                OpenProcess, OpenThread,
+                EXTENDED_STARTUPINFO_PRESENT, GetCurrentProcess,
+                GetCurrentThreadId, GetExitCodeProcess, INFINITE, OpenProcess,
+                OpenProcessToken, OpenThread,
                 PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES,
-                PROCESS_DUP_HANDLE, PROCESS_INFORMATION,
+                PROCESS_ACCESS_RIGHTS, PROCESS_DUP_HANDLE, PROCESS_INFORMATION,
                 PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE,
-                PROCESS_TERMINATE, PROCESS_VM_READ, STARTUPINFOEXW,
-                STARTUPINFOW, THREAD_GET_CONTEXT, TerminateProcess,
-                WaitForSingleObject,
+                PROCESS_TERMINATE, PROCESS_VM_READ, STARTF_USESTDHANDLES,
+                STARTUPINFOEXW, STARTUPINFOW, THREAD_GET_CONTEXT,
+                TerminateProcess, WaitForSingleObject,
             },
         },
     },
-    core::PCWSTR,
+    core::{PCWSTR, PWSTR, w},
 };
 use winreg::{RegKey, enums::HKEY_CURRENT_USER};
 
 use super::{
     AttributeList, ProcThreadAttribute,
-    acl::{AppliedAclLedger, Grant, PermissionType},
+    acl::{AppliedAclLedger, Grant, GrantKind, PermissionType},
     appcontainer,
+    desktop::name_of,
+    localhost,
     sid::{Sid, wide},
 };
 use crate::{
-    LocalPrograms, SandboxCommand, SandboxEnv, SandboxRules, SandboxStdio,
-    SavedSandbox,
+    LocalPrograms, SandboxChild, SandboxCommand, SandboxEnv, SandboxRules,
+    SandboxStdio, SavedSandbox,
     api::service::tests::{request_that_says_nothing, service},
     backend::tests::{
-        ACTIONS, DENIED, Fixture, INSIDE, OK, action, next_result, read, write,
+        ACTIONS, DENIED, Fixture, INSIDE, LONG, OK, action, local_program,
+        next_result, read, write,
     },
 };
 
@@ -219,31 +240,6 @@ async fn a_sandbox_cannot_take_another_ones_label() {
     owner.finish().await;
 }
 
-/// Changes a setting of the whole computer. Without an administrator it fails, and never asks for one.
-#[cfg_attr(windows, ignore = "needs an administrator")]
-#[tokio::test]
-async fn an_administrator_can_let_sandboxes_reach_this_computer() {
-    let fixture = Fixture::new();
-    fixture.sid();
-    let sid =
-        appcontainer::app_container_sid(fixture.identity.as_ref()).unwrap();
-    let env = SandboxEnv::new().await.unwrap();
-    assert!(!env.this_computer_is_allowed(&fixture.identity).unwrap());
-    appcontainer::reaches_this_computer(&sid.as_psid(), true).unwrap();
-    assert!(env.this_computer_is_allowed(&fixture.identity).unwrap());
-
-    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
-    let port = listener.local_addr().unwrap().port();
-    for internet in [true, false] {
-        let mut command = fixture.command("a", &[action("connect", port)]);
-        command.rules.internet = internet;
-        command.rules.this_computer = true;
-        let mut sandbox = fixture.start(command).await;
-        assert_eq!(sandbox.next(), OK, "with the internet: {internet}");
-        sandbox.finish().await;
-    }
-}
-
 #[tokio::test]
 async fn a_game_can_join_a_server_on_the_same_computer() {
     let fixture = Fixture::new();
@@ -378,29 +374,6 @@ async fn java_finds_its_files_below_a_folder_of_an_administrator() {
     sandbox.finish().await;
 }
 
-/// Makes an answer several times longer than what a pipe holds.
-const LONG: usize = 20_000;
-
-/// A program on this computer that answers with its name and what it was told until the end.
-async fn local_program(name: &'static str) -> SocketAddr {
-    let listener = tokio::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
-        .await
-        .unwrap();
-    let address = listener.local_addr().unwrap();
-    tokio::spawn(async move {
-        while let Ok((mut stream, _)) = listener.accept().await {
-            tokio::spawn(async move {
-                stream.write_all(name.as_bytes()).await.unwrap();
-                let mut heard = String::new();
-                stream.read_to_string(&mut heard).await.unwrap();
-                let answer = format!(" heard {heard}").repeat(LONG);
-                stream.write_all(answer.as_bytes()).await.unwrap();
-            });
-        }
-    });
-    address
-}
-
 // Several threads, because these tests wait for a sandbox while the pipes have to go on.
 #[tokio::test(flavor = "multi_thread")]
 async fn java_reaches_only_the_local_programs_it_is_given() {
@@ -426,10 +399,8 @@ async fn java_reaches_only_the_local_programs_it_is_given() {
     command.read_write_paths.push(folder);
     command.local_programs = local_programs;
     command.extra_environment = [("SAY".into(), "hello".into())].into();
-    // Nobody gave the permission for this, so it starts without it.
+    // Without a folder for the helper it starts without this.
     command.rules.this_computer = true;
-    let env = SandboxEnv::new().await.unwrap();
-    assert!(!env.this_computer_is_allowed(&fixture.identity).unwrap());
     let mut sandbox = fixture.start(command).await;
 
     // Outside of a sandbox a program can be first, but gets nothing and does not keep the game out.
@@ -453,6 +424,234 @@ async fn java_reaches_only_the_local_programs_it_is_given() {
     }
     assert_eq!(sandbox.next(), "ConnectException", "another local program");
     sandbox.finish().await;
+}
+
+/// Java in a sandbox that may reach this computer, with our helper beside it.
+struct Asking {
+    child: Option<SandboxChild>,
+    input: PipeWriter,
+    output: BufReader<PipeReader>,
+}
+
+impl Asking {
+    async fn start(fixture: &Fixture, closed_programs: Vec<PathBuf>) -> Self {
+        let java = PathBuf::from(std::env::var_os("JAVA_HOME").unwrap());
+        let folder = fixture.folder("Game");
+        let program = folder.join("Connect.java");
+        std::fs::write(&program, include_str!("tests/Connect.java")).unwrap();
+        let mut command = fixture.command("a", &[]);
+        command.is_jvm = true;
+        command.executable = java.join("bin").join("java.exe");
+        command.args = vec![program.clone().into()];
+        command.shared_read_only_paths.push(java);
+        command.read_write_paths.push(folder);
+        command.helper_dir = fixture.dir.path().join("helper");
+        command.closed_programs = closed_programs;
+        command.extra_environment = [
+            ("SAY".into(), "hello".into()),
+            ("PROGRAM".into(), program.into()),
+        ]
+        .into();
+        // Games have both.
+        command.rules.internet = true;
+        command.rules.this_computer = true;
+        command.die_with_parent = false;
+        let env = SandboxEnv::with_helper(helper_command).await.unwrap();
+        let mut child = env.spawn(command).await.unwrap();
+        let mut asking = Self {
+            input: child.stdin.take().unwrap(),
+            output: BufReader::new(child.stdout.take().unwrap()),
+            child: Some(child),
+        };
+        next_result(&mut asking.output);
+        asking
+    }
+
+    fn ask<const N: usize>(&mut self, addresses: [&str; N]) -> [String; N] {
+        writeln!(self.input, "{}", addresses.join(" ")).unwrap();
+        addresses.map(|_| next_result(&mut self.output))
+    }
+}
+
+/// Says everything back over UDP.
+fn local_udp_program(port: u16) -> SocketAddr {
+    let program = UdpSocket::bind((Ipv4Addr::LOCALHOST, port)).unwrap();
+    let address = program.local_addr().unwrap();
+    std::thread::spawn(move || {
+        let mut packet = [0; 100];
+        // An error is about somebody who did not wait for the answer.
+        loop {
+            if let Ok((length, from)) = program.recv_from(&mut packet) {
+                _ = program.send_to(&packet[..length], from);
+            }
+        }
+    });
+    address
+}
+
+/// This test program, in which [`helper`] is what an App does first.
+fn helper_command() -> Command {
+    let mut command = Command::new(std::env::current_exe().unwrap());
+    command.args(["--exact", HELPER_TEST]);
+    command
+}
+
+const HELPER_TEST: &str = "backend::windows::tests::helper";
+
+/// Async, like the `main` of some programs.
+#[tokio::test]
+async fn helper() {
+    let ours = std::env::args_os()
+        .skip_while(|argument| argument != HELPER_TEST)
+        .skip(1)
+        .collect::<Vec<_>>();
+    if !ours.is_empty() {
+        assert!(crate::helper::run_with_args(ours).unwrap());
+    }
+}
+
+/// In the order that they started: what carries connections, and then the keeper.
+fn helpers_of(fixture: &Fixture) -> Vec<u32> {
+    let folder = fixture.dir.path().join("helper");
+    let folder = appcontainer::strip_verbatim_prefix(&folder);
+    let mut helpers = super::lock::processes()
+        .unwrap()
+        .into_iter()
+        .filter(|process| {
+            localhost::look_at(*process).is_some_and(|process| {
+                localhost::program_of(HANDLE(process.as_raw_handle()))
+                    .is_ok_and(|program| {
+                        Path::new(&program).starts_with(&folder)
+                    })
+            })
+        })
+        .collect::<Vec<_>>();
+    helpers.sort_by_key(|process| {
+        let process = copal_run::Process::running(*process).unwrap().unwrap();
+        let text = process.to_text();
+        text.split_once(' ').unwrap().1.parse::<u64>().unwrap()
+    });
+    helpers
+}
+
+fn open_to_end(process: u32) -> OwnedHandle {
+    let access = PROCESS_TERMINATE | PROCESS_SYNCHRONIZE;
+    let process = unsafe { OpenProcess(access, false, process) }.unwrap();
+    super::to_owned_handle(process).unwrap()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn java_reaches_this_computer_for_as_long_as_the_sandbox_runs() {
+    let fixture = Fixture::new();
+    let mut java = Asking::start(&fixture, Vec::new()).await;
+    let program = local_program("program").await;
+    let udp = local_udp_program(0);
+    let nobody = {
+        let free = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        free.local_addr().unwrap()
+    };
+    let asked = [
+        &program.to_string(),
+        &format!("localhost:{}", program.port()),
+        &format!("nio/{program}"),
+        &format!("again/{program}"),
+        &format!("udp/{udp}"),
+        &format!("udp/{nobody}"),
+        "udp/itself",
+        &nobody.to_string(),
+        &format!("nio/{nobody}"),
+        "itself",
+    ];
+    let heard = format!("program{}", " heard hello".repeat(LONG));
+    let expected = [
+        heard.as_str(),
+        &heard,
+        "connected",
+        &heard,
+        "hello hello hello",
+        "PortUnreachableException",
+        "hello hello hello",
+        "ConnectException",
+        "ConnectException",
+        "itself!",
+    ];
+    let check = |java: &mut Asking| {
+        for ((asked, heard), expected) in
+            asked.iter().zip(java.ask(asked)).zip(expected)
+        {
+            assert!(heard == expected, "{asked} gives {heard:.60}");
+        }
+    };
+    check(&mut java);
+
+    // Everything that this program does for it.
+    java.child = None;
+    check(&mut java);
+
+    // Java asked before it was there.
+    let late = format!("udp/{}", local_udp_program(nobody.port()));
+    assert_eq!(java.ask([late.as_str()]), ["hello hello hello"]);
+
+    let helpers = helpers_of(&fixture);
+    let [helper, _keeper] = helpers[..] else {
+        panic!("one helper and a keeper, not {helpers:?}")
+    };
+    let process = open_to_end(helper);
+    unsafe { TerminateProcess(HANDLE(process.as_raw_handle()), 1) }.unwrap();
+    wait_for_the_end_of(&process);
+    assert_eq!(
+        java.ask([&program.to_string(), "itself"]),
+        ["ConnectException", "itself!"]
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn java_never_reaches_a_closed_program() {
+    let fixture = Fixture::new();
+    let ourselves = std::env::current_exe().unwrap();
+    let mut java = Asking::start(&fixture, vec![ourselves]).await;
+    // Only now, like a launcher that starts again during a game.
+    for _ in 0..2 {
+        let address = local_program("launcher").await.to_string();
+        let program = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let udp = format!("udp/{}", program.local_addr().unwrap());
+        assert_eq!(
+            java.ask([&address, &udp]),
+            ["ConnectException", "SocketTimeoutException"]
+        );
+        program.set_nonblocking(true).unwrap();
+        let heard = program.recv_from(&mut [0; 100]).unwrap_err();
+        assert_eq!(heard.kind(), std::io::ErrorKind::WouldBlock);
+        java.child = None;
+    }
+    assert_eq!(java.ask(["itself"]), ["itself!"]);
+
+    let [helper, _keeper] = helpers_of(&fixture)[..] else {
+        panic!("one helper and a keeper")
+    };
+    let helper = open_to_end(helper);
+    drop(java);
+    wait_for_the_end_of(&helper);
+}
+
+#[test]
+fn the_agent_opens_links_for_a_game_with_its_own_class_loader() {
+    let dir = tempfile::tempdir().unwrap();
+    let agent = crate::minecraft::create_sandbox_agent(dir.path()).unwrap();
+    let folder = dir.path().join("net/minecraft/client/gui");
+    std::fs::create_dir_all(&folder).unwrap();
+    let program = folder.join("GuiScreen.java");
+    std::fs::write(&program, include_str!("tests/GuiScreen.java")).unwrap();
+    let java = PathBuf::from(std::env::var_os("JAVA_HOME").unwrap());
+    let output = Command::new(java.join("bin").join("java.exe"))
+        .arg(format!("-javaagent:{}", agent.display()))
+        .arg("-Dmodrinth.sandboxagent.transform.openuri=true")
+        .arg(program)
+        .output()
+        .unwrap();
+    let [said, errors] = [&output.stdout, &output.stderr]
+        .map(|output| String::from_utf8_lossy(output));
+    assert_eq!(said.trim(), "taken", "{errors}");
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -508,6 +707,131 @@ async fn java_reaches_only_the_service_of_the_next_run() {
     saved.resume(service()).unwrap_err();
 }
 
+/// Started by a service, as on an installed Core. What we give a server is all it needs, and nothing of
+/// it reaches us over 127.0.0.1. Each folder in `COPAL_RUN_SERVERS` is a server, as copal-run's
+/// `tests/get.sh` makes them.
+#[cfg_attr(windows, ignore = "needs Minecraft servers")]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_service_runs_a_minecraft_server_in_one() {
+    if !is_a_service(
+        "backend::windows::tests::a_service_runs_a_minecraft_server_in_one",
+    ) {
+        return;
+    }
+    let servers = std::env::var_os("COPAL_RUN_SERVERS")
+        .expect("COPAL_RUN_SERVERS is set");
+    let mut tried = 0;
+    for folder in std::fs::read_dir(servers).unwrap() {
+        let folder = folder.unwrap().path();
+        println!("{}", folder.display());
+        minecraft_server(&folder).await;
+        tried += 1;
+    }
+    assert_ne!(tried, 0);
+}
+
+async fn minecraft_server(folder: &Path) {
+    let fixture = Fixture::new();
+    let run_folder = fixture.dir.path().join("run");
+    // Not 127.0.0.1, which a relay needs with this same port.
+    let here = Ipv4Addr::new(127, 0, 0, 2);
+    let free = TcpListener::bind((here, 0)).unwrap();
+    let port = free.local_addr().unwrap().port();
+    drop(free);
+    std::fs::write(folder.join("eula.txt"), "eula=true\n").unwrap();
+    std::fs::write(
+        folder.join("server.properties"),
+        format!(
+            "server-ip={here}\nserver-port={port}\nonline-mode=false\n\
+             level-type=flat\nview-distance=3\n"
+        ),
+    )
+    .unwrap();
+    let launch = std::fs::read_to_string(folder.join("launch.txt")).unwrap();
+    let mut launch = launch.lines();
+    let java = PathBuf::from(launch.next().unwrap()).with_extension("exe");
+
+    let mut command = fixture.command("server", &[]);
+    command.rules = SandboxRules::server();
+    command.extra_environment.clear();
+    command.is_jvm = true;
+    command.die_with_parent = false;
+    command.shared_read_only_paths =
+        vec![java.parent().unwrap().parent().unwrap().to_owned()];
+    command.stdin = SandboxStdio::Null;
+    let start = Start::new(&java, folder, &run_folder)
+        .args(launch)
+        .sandbox(command.sid().unwrap());
+    let env = SandboxEnv::without_desktop(None).await.unwrap();
+    let runtime = tokio::runtime::Handle::current();
+    let (give, child) = std::sync::mpsc::channel();
+    let server = start
+        .start_with(move |launch| {
+            command.executable = launch.java;
+            command.args = launch.args.into_iter().map(Into::into).collect();
+            command.read_only_paths.push(launch.agent_folder);
+            command.read_write_paths =
+                vec![launch.folder.clone(), launch.java_folder];
+            command.working_directory = Some(launch.folder);
+            command.stdout = SandboxStdio::File(launch.output.try_clone()?);
+            command.stderr = SandboxStdio::File(launch.output);
+            let child = runtime
+                .block_on(env.spawn(command))
+                .map_err(|err| std::io::Error::other(format!("{err:#}")))?;
+            let process = child.id().unwrap();
+            give.send(child).unwrap();
+            Ok(process)
+        })
+        .await
+        .unwrap();
+    let mut child = child.recv().unwrap();
+
+    let plays = plays_and_stops(&server, SocketAddrV4::new(here, port));
+    let plays = tokio::time::timeout(Duration::from_mins(5), plays);
+    let played = AssertUnwindSafe(plays).catch_unwind().await;
+    if !matches!(played, Ok(Ok(()))) {
+        child.kill().await.unwrap();
+        let said = std::fs::read(server.output()).unwrap_or_default();
+        println!("{}", String::from_utf8_lossy(&said));
+    }
+    played.unwrap_or_else(|panic| resume_unwind(panic)).unwrap();
+    child.wait().await.unwrap();
+    let end = Server::ended(&run_folder).await.unwrap();
+    assert_eq!(end, Some(End::Stopped));
+    assert!(folder.join("world").join("level.dat").exists());
+}
+
+async fn plays_and_stops(server: &Server, minecraft: SocketAddrV4) {
+    // Until Java has loaded, which it does not announce.
+    let mut again = tokio::time::interval(Duration::from_millis(200));
+    let mut events = loop {
+        again.tick().await;
+        match server.events().await {
+            Ok(events) => break events,
+            Err(err) => assert!(server.is_running().unwrap(), "{err}"),
+        }
+    };
+    if server.state().await.unwrap() != State::Ready {
+        while let Some(event) = events.next().await
+            && event != Event::State(State::Ready)
+        {}
+    }
+    let players = server.run("list").await.unwrap();
+    assert!(players.contains("There are 0"), "{players}");
+
+    // A player of this computer, who cannot reach a sandbox by themselves.
+    let public = tokio::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0));
+    let public = public.await.unwrap();
+    let ping = Ping::new("127.0.0.1", public.local_addr().unwrap().port());
+    let bring_in = async {
+        let (player, real) = public.accept().await.unwrap();
+        server.bring_in(player, real.ip(), minecraft, b"key").await
+    };
+    let (status, _) = tokio::join!(ping.send(), bring_in);
+    assert!(status.unwrap().version.is_some());
+    server.stop().await.unwrap();
+}
+
 fn wait_for_the_end_of(process: &OwnedHandle) {
     let process = HANDLE(process.as_raw_handle());
     let ended = unsafe { WaitForSingleObject(process, INFINITE) };
@@ -531,18 +855,49 @@ async fn a_clean_up_ends_what_the_sandbox_started() {
 
     let saved = sandbox.child.saved().unwrap().clone();
     let first = saved.windows.open().unwrap().unwrap();
+    saved.clean_up().unwrap_err();
+    assert!(sandbox.child.try_wait().unwrap().is_none());
     // Closes its input, which ends the first process and not the one it started.
     drop(sandbox);
     wait_for_the_end_of(&first);
     let still_runs =
         unsafe { WaitForSingleObject(HANDLE(started.as_raw_handle()), 0) };
     assert_eq!(still_runs, WAIT_TIMEOUT);
-    saved.clean_up();
+    saved.clean_up().unwrap();
     let has_ended =
         unsafe { WaitForSingleObject(HANDLE(started.as_raw_handle()), 0) };
     assert_eq!(has_ended, WAIT_OBJECT_0);
     assert!(again.child.try_wait().unwrap().is_none());
     again.finish().await;
+}
+
+/// It refuses before it changes anything, so this needs no administrator.
+#[test]
+fn an_administrator_only_lets_one_sandbox_read_files() {
+    const ONE: &str = "S-1-15-2-1-2-3-4-5-6-7";
+    const OTHER: &str = "S-1-15-2-7-6-5-4-3-2-1";
+    const ALL: &str = "S-1-15-2-1";
+    use GrantKind::{File, RegistryKey};
+    use PermissionType::{Read, Traverse, Write};
+    for (identity, sid, kind, permission, expected) in [
+        (ALL, ALL, File, Read, "is not a sandbox"),
+        (ONE, OTHER, File, Read, "can't be asked for"),
+        (ONE, ONE, RegistryKey, Read, "can't be asked for"),
+        (ONE, ONE, File, Write, "can't be asked for"),
+        (ONE, ONE, File, Traverse, "can't be asked for"),
+    ] {
+        let grant = Grant {
+            sid: sid.into(),
+            kind,
+            path: r"C:\nothing-here".into(),
+            permission,
+        };
+        let changes =
+            serde_json::json!({ "identity": identity, "apply": [grant] });
+        let refused = appcontainer::run_helper([changes.to_string().into()]);
+        let refused = refused.unwrap_err().to_string();
+        assert!(refused.contains(expected), "{refused}");
+    }
 }
 
 #[tokio::test]
@@ -554,11 +909,15 @@ async fn a_pipe_is_for_one_sandbox() {
         copal_run::Pipe::listen(&name, &label.to_text().unwrap()).unwrap();
     let open = action("open-pipe", &name);
     let make = action("make-pipe", format!("{name}-next"));
+    let add = action("add-pipe", &name);
     for (label, expected) in [("b", DENIED), ("a", OK)] {
-        let command = fixture.command(label, &[open.clone(), make.clone()]);
+        let command =
+            fixture.command(label, &[open.clone(), make.clone(), add.clone()]);
         let mut sandbox = fixture.start(command).await;
         assert_eq!(sandbox.next(), expected, "{label}");
         assert_eq!(sandbox.next(), DENIED, "{label} makes one");
+        // Windows counts it as writing, so who may open it can, and only fools itself with it.
+        assert_eq!(sandbox.next(), expected, "{label} makes one by that name");
         sandbox.finish().await;
     }
 }
@@ -601,6 +960,370 @@ fn windows_lets_every_sandbox_read_program_files() {
             .unwrap()
             .unwrap();
     assert!(appcontainer::is_already_granted(&grant).unwrap());
+}
+
+/// Not even in a folder that is its own.
+#[tokio::test]
+async fn a_sandbox_cannot_read_what_is_saved_of_it() {
+    let fixture = Fixture::new();
+    let folder = fixture.folder("a");
+    let file = folder.join("saved.json");
+    let mut command = fixture.command(
+        "a",
+        &["hold".into(), action("read", file.display()), read(&folder)],
+    );
+    command.die_with_parent = false;
+    command.read_write_paths.push(folder);
+    let mut sandbox = fixture.start(command).await;
+    assert_eq!(sandbox.next(), "holding");
+    let saved = sandbox.child.saved().unwrap();
+    std::fs::write(&file, "of an earlier one").unwrap();
+    saved.save(&file).unwrap();
+    assert!(SavedSandbox::load(&file).unwrap().is_some());
+
+    drop(sandbox.stdin.take());
+    assert_eq!(sandbox.next(), DENIED);
+    assert_eq!(sandbox.next(), OK);
+    sandbox.finish().await;
+}
+
+#[tokio::test]
+async fn a_service_gives_each_one_a_desktop_of_its_own() {
+    if !is_a_service(
+        "backend::windows::tests::a_service_gives_each_one_a_desktop_of_its_own",
+    ) {
+        return;
+    }
+    let fixture = Fixture::new();
+    let actions = ["desktop", "change-station", "change-desktop", "hold"];
+    let mut first = fixture
+        .start(fixture.command("a", &actions.map(Into::into)))
+        .await;
+    let desktop = first.next();
+    assert_eq!(first.next(), DENIED, "the station's permissions");
+    assert_eq!(first.next(), DENIED, "its own desktop's permissions");
+    assert_eq!(first.next(), "holding");
+    // The same label shows that this works when it is allowed.
+    for (label, expected) in [("b", DENIED), ("a", OK)] {
+        let command =
+            fixture.command(label, &[action("open-desktop", &desktop)]);
+        let mut sandbox = fixture.start(command).await;
+        assert_eq!(sandbox.next(), expected, "{label}");
+        sandbox.finish().await;
+    }
+    first.finish().await;
+
+    let java = PathBuf::from(std::env::var_os("JAVA_HOME").unwrap());
+    let folder = fixture.folder("Game");
+    let program = folder.join("Window.java");
+    std::fs::write(&program, include_str!("tests/Window.java")).unwrap();
+    let mut command = fixture.command("a", &[]);
+    command.is_jvm = true;
+    command.executable = java.join("bin").join("java.exe");
+    command.args = vec![program.into()];
+    command.shared_read_only_paths.push(java);
+    command.read_write_paths.push(folder);
+    let mut sandbox = fixture.start(command).await;
+    assert_eq!(sandbox.next(), "true", "a window of Java");
+    sandbox.finish().await;
+}
+
+/// Runs the test with this name again as a service has it: on a hidden desktop. `true` in there, and
+/// everywhere else `false` once that one has passed.
+fn is_a_service(test: &str) -> bool {
+    const STAGE: &str = "COPAL_SANDBOX_TEST_STAGE";
+    let program = std::env::current_exe().unwrap();
+    let args = ["--exact", test, "--nocapture", "--include-ignored"];
+    match std::env::var(STAGE).as_deref() {
+        Ok("desktop") => {
+            // For the next one, which starts with what this one has
+            unsafe { std::env::set_var(STAGE, "service") };
+            let command =
+                format!("\"{}\" {}", program.display(), args.join(" "));
+            std::process::exit(run_on_a_hidden_desktop(&command));
+        }
+        Ok(_) => true,
+        Err(_) => {
+            // So that no other test changes the same folders
+            let _turn = Fixture::new();
+            let done = Command::new(program)
+                .args(args)
+                .env(STAGE, "desktop")
+                .output()
+                .unwrap();
+            let [said, errors] = [done.stdout, done.stderr]
+                .map(|said| String::from_utf8_lossy(&said).into_owned());
+            println!("{said}{errors}");
+            assert!(done.status.success(), "{}", done.status);
+            assert!(said.contains("1 passed"), "it did not run");
+            false
+        }
+    }
+}
+
+/// Waits for its end, and tells how it ended. Moves this whole program to that desktop.
+fn run_on_a_hidden_desktop(command: &str) -> i32 {
+    const ALL: u32 = GENERIC_ALL.0;
+    unsafe {
+        let station =
+            CreateWindowStationW(PCWSTR::null(), 0, ALL, None).unwrap();
+        SetProcessWindowStation(station).unwrap();
+        CreateDesktopW(
+            w!("Default"),
+            PCWSTR::null(),
+            None,
+            Default::default(),
+            ALL,
+            None,
+        )
+        .unwrap();
+        let name = name_of(HANDLE(station.0)).unwrap();
+        let mut desktop = wide(format!(r"{name}\Default"));
+        let startup = STARTUPINFOW {
+            cb: size_of::<STARTUPINFOW>() as u32,
+            lpDesktop: PWSTR(desktop.as_mut_ptr()),
+            dwFlags: STARTF_USESTDHANDLES,
+            hStdOutput: GetStdHandle(STD_OUTPUT_HANDLE).unwrap(),
+            hStdError: GetStdHandle(STD_ERROR_HANDLE).unwrap(),
+            ..Default::default()
+        };
+        let mut process = PROCESS_INFORMATION::default();
+        CreateProcessW(
+            PCWSTR::null(),
+            Some(PWSTR(wide(command).as_mut_ptr())),
+            None,
+            None,
+            true,
+            CREATE_NO_WINDOW,
+            None,
+            PCWSTR::null(),
+            &startup,
+            &mut process,
+        )
+        .unwrap();
+        WaitForSingleObject(process.hProcess, INFINITE);
+        let mut code = 0;
+        GetExitCodeProcess(process.hProcess, &mut code).unwrap();
+        code as i32
+    }
+}
+
+#[tokio::test]
+async fn a_sandbox_gets_no_more_memory_than_its_limit() {
+    const MIB: u64 = 1024 * 1024;
+    let fixture = Fixture::new();
+    let mut command = fixture.command(
+        "a",
+        &[action("allocate", 64 * MIB), action("allocate", 512 * MIB)],
+    );
+    command.memory_limit = Some(256 * MIB);
+    let mut sandbox = fixture.start(command).await;
+    assert_eq!(sandbox.next(), OK);
+    let refused = sandbox.next();
+    assert!(refused.contains("out of memory"), "{refused}");
+    sandbox.finish().await;
+}
+
+/// The one process that runs from our folder when the sandbox doesn't reach this computer.
+fn keeper_of(fixture: &Fixture) -> u32 {
+    let [keeper] = helpers_of(fixture)[..] else {
+        panic!("one keeper")
+    };
+    keeper
+}
+
+/// As a hostile mod does. It starts when `input` says so.
+async fn start_closing(
+    fixture: &Fixture,
+    actions: [&str; 3],
+) -> crate::backend::tests::Running {
+    // An administrator with this can open everything, and GitHub's machines are one.
+    give_up_debugging();
+    let mut command =
+        fixture.command("a", &actions.map(|action| action.to_owned()));
+    command.die_with_parent = false;
+    command.helper_dir = fixture.dir.path().join("helper");
+    let env = SandboxEnv::with_helper(helper_command).await.unwrap();
+    fixture.start_in(env, command).await
+}
+
+#[tokio::test]
+async fn a_sandbox_that_closed_itself_can_be_ended() {
+    let fixture = Fixture::new();
+    let mut sandbox =
+        start_closing(&fixture, ["hold", "close-itself", "hold"]).await;
+    assert_eq!(sandbox.next(), "holding");
+    let id = sandbox.child.id().unwrap();
+    let saved = sandbox.child.saved().unwrap().clone();
+    let process = saved.windows.open().unwrap().unwrap();
+    let mut input = sandbox.stdin.take().unwrap();
+    input.write_all(b"\n").unwrap();
+    assert_eq!(sandbox.next(), OK);
+    assert_eq!(sandbox.next(), "holding");
+    for access in [PROCESS_TERMINATE, PROCESS_ACCESS_RIGHTS(WRITE_DAC.0)] {
+        let opened = unsafe { OpenProcess(access, false, id) };
+        assert_eq!(opened.unwrap_err().code(), E_ACCESSDENIED, "{access:?}");
+    }
+
+    // Everything that the launcher has of it.
+    drop(sandbox);
+    let keeper = keeper_of(&fixture);
+    let actions = [
+        action("end-job", saved.windows.job_name()),
+        action("open-process", keeper),
+        action("end-process", keeper),
+        "hold".into(),
+    ];
+    // Not even its own.
+    let own = fixture.command("a", &actions[..3]);
+    let mut own = fixture.start(own).await;
+    let mut other = fixture.start(fixture.command("b", &actions)).await;
+    for action in &actions[..3] {
+        assert_eq!(own.next(), DENIED, "{action}");
+        assert_eq!(other.next(), DENIED, "{action}");
+    }
+    own.finish().await;
+    assert_eq!(other.next(), "holding");
+    saved.clean_up().unwrap_err();
+    assert!(still_runs(&process), "nobody asked to end it");
+
+    let keeper = open_to_end(keeper);
+    let saved = serde_json::to_string(&saved).unwrap();
+    let saved: SavedSandbox = serde_json::from_str(&saved).unwrap();
+    assert!(saved.kill().unwrap());
+    wait_for_the_end_of(&process);
+    wait_for_the_end_of(&keeper);
+    assert!(!saved.kill().unwrap(), "its job is gone");
+    saved.clean_up().unwrap();
+    assert!(other.child.try_wait().unwrap().is_none());
+    other.finish().await;
+    drop(input);
+}
+
+#[tokio::test]
+async fn a_clean_up_ends_what_closed_itself() {
+    let fixture = Fixture::new();
+    let mut sandbox =
+        start_closing(&fixture, ["start-closed-child", "hold", "hold"]).await;
+    let started = sandbox.next().parse().unwrap();
+    assert_eq!(sandbox.next(), "holding");
+    let opened = unsafe { OpenProcess(PROCESS_TERMINATE, false, started) };
+    assert_eq!(opened.unwrap_err().code(), E_ACCESSDENIED);
+    let started = copal_run::Process::running(started).unwrap().unwrap();
+    let saved = sandbox.child.saved().unwrap().clone();
+    let first = saved.windows.open().unwrap().unwrap();
+    let keeper = open_to_end(keeper_of(&fixture));
+
+    drop(sandbox);
+    wait_for_the_end_of(&first);
+    assert!(started.is_running().unwrap());
+    assert!(
+        still_runs(&keeper),
+        "it has the only way to end the other one"
+    );
+    saved.clean_up().unwrap();
+    // It waits until the job is empty.
+    wait_for_the_end_of(&keeper);
+    assert!(!started.is_running().unwrap());
+}
+
+#[tokio::test]
+async fn a_sandbox_that_could_not_be_ended_later_does_not_start() {
+    let fixture = Fixture::new();
+    let mut command = fixture.command("a", &["hold".into()]);
+    command.die_with_parent = false;
+    command.helper_dir = fixture.dir.path().join("helper");
+    // It knows nothing of our arguments.
+    let other_program = || Command::new(std::env::current_exe().unwrap());
+    let env = SandboxEnv::with_helper(other_program).await.unwrap();
+    let failed = env.spawn(command).await.unwrap_err();
+    assert!(format!("{failed:#}").contains("had the job"), "{failed:#}");
+}
+
+/// One of them would otherwise keep every later sandbox from starting.
+#[test]
+fn a_helper_that_never_gets_ready_is_ended() {
+    // It waits for a line.
+    let stuck = Command::new("cmd")
+        .args(["/C", "set /p line="])
+        .creation_flags(CREATE_NO_WINDOW.0)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let process = open_to_end(stuck.id());
+    assert!(
+        super::keeper::once_ready(stuck, Duration::from_millis(100)).is_err()
+    );
+    wait_for_the_end_of(&process);
+}
+
+#[tokio::test]
+async fn a_damaged_helper_is_made_again() {
+    let fixture = Fixture::new();
+    let helper_dir = fixture.dir.path().join("helper");
+    for is_damaged in [false, true] {
+        if is_damaged {
+            let mut copies = std::fs::read_dir(&helper_dir).unwrap();
+            let copy = copies.next().unwrap().unwrap().path();
+            // Windows can still hold on to what just ran, but lets it have another name.
+            std::fs::rename(&copy, copy.with_extension("old.exe")).unwrap();
+            std::fs::write(&copy, [0; 64]).unwrap();
+        }
+        let mut command = fixture.command("a", &["hold".into()]);
+        command.die_with_parent = false;
+        command.helper_dir = helper_dir.clone();
+        let env = SandboxEnv::with_helper(helper_command).await.unwrap();
+        let mut sandbox = fixture.start_in(env, command).await;
+        assert_eq!(sandbox.next(), "holding");
+        let keeper = open_to_end(keeper_of(&fixture));
+        sandbox.finish().await;
+        wait_for_the_end_of(&keeper);
+    }
+}
+
+fn still_runs(process: &OwnedHandle) -> bool {
+    let process = HANDLE(process.as_raw_handle());
+    (unsafe { WaitForSingleObject(process, 0) }) == WAIT_TIMEOUT
+}
+
+/// From here on this program can open only what its person may. Who has no such right keeps none.
+fn give_up_debugging() {
+    let mut token = HANDLE::default();
+    let mut change = TOKEN_PRIVILEGES {
+        PrivilegeCount: 1,
+        ..Default::default()
+    };
+    change.Privileges[0].Attributes = SE_PRIVILEGE_REMOVED;
+    unsafe {
+        LookupPrivilegeValueW(
+            None,
+            SE_DEBUG_NAME,
+            &mut change.Privileges[0].Luid,
+        )
+        .unwrap();
+        OpenProcessToken(
+            GetCurrentProcess(),
+            TOKEN_ADJUST_PRIVILEGES,
+            &mut token,
+        )
+        .unwrap();
+        AdjustTokenPrivileges(token, false, Some(&change), 0, None, None)
+            .unwrap();
+        CloseHandle(token).unwrap();
+    }
+}
+
+/// Lets nobody open a process anymore, nor change that, not even who it runs as.
+fn close(process: HANDLE) -> std::io::Result<()> {
+    let nobody =
+        super::lock::Descriptor::new("D:P(D;;GA;;;WD)(D;;GA;;;OW)".into())
+            .unwrap();
+    let nobody = PSECURITY_DESCRIPTOR(nobody.attributes().lpSecurityDescriptor);
+    unsafe {
+        SetKernelObjectSecurity(process, DACL_SECURITY_INFORMATION, nobody)
+    }
+    .map_err(io_error)
 }
 
 /// How the program that started a sandbox goes away.
@@ -666,15 +1389,33 @@ fn outlives_its_starter(die_with_parent: bool, ending: Ending) -> bool {
 
     // Only one that still runs can end with a code of ours.
     const OURS: u32 = 77;
+    let keeper = (!die_with_parent).then(|| open_to_end(keeper_of(&fixture)));
     unsafe {
         if !die_with_parent {
-            _ = TerminateProcess(process, OURS);
+            // As the next launcher does it.
+            let saved = SavedSandbox::load(&saved_in(fixture.dir.path()));
+            let name = saved.unwrap().unwrap().windows.job_name();
+            let name = wide(name);
+            let job = OpenJobObjectW(
+                JOB_OBJECT_TERMINATE,
+                false,
+                PCWSTR(name.as_ptr()),
+            );
+            if job.is_err() {
+                _ = TerminateProcess(process, 1);
+            }
+            let job = super::to_owned_handle(job.expect("nobody kept its job"))
+                .unwrap();
+            TerminateJobObject(HANDLE(job.as_raw_handle()), OURS).unwrap();
         }
         // Returns once Windows has ended it.
         assert_eq!(WaitForSingleObject(process, INFINITE), WAIT_OBJECT_0);
         let mut code = 0;
         GetExitCodeProcess(process, &mut code).unwrap();
         CloseHandle(process).unwrap();
+        if let Some(keeper) = keeper {
+            wait_for_the_end_of(&keeper);
+        }
         code == OURS
     }
 }
@@ -741,10 +1482,57 @@ pub(in crate::backend) fn act(action: &str) -> std::io::Result<String> {
             "open-pipe" => {
                 std::fs::File::open(format!(r"\\.\pipe\{argument}-in"))?;
             }
-            "make-pipe" => {
+            "make-pipe" | "add-pipe" => {
                 let runtime = tokio::runtime::Runtime::new()?;
                 let _runtime = runtime.enter();
-                copal_run::Pipe::listen(argument, "S-1-15-3-1")?;
+                let listen = if name == "make-pipe" {
+                    copal_run::Pipe::listen
+                } else {
+                    copal_run::Pipe::listen_again
+                };
+                listen(argument, "S-1-15-3-1")?;
+            }
+            "desktop" => {
+                let desktop =
+                    GetThreadDesktop(GetCurrentThreadId()).map_err(io_error)?;
+                return Ok(name_of(HANDLE(desktop.0)).unwrap());
+            }
+            "open-desktop" => {
+                OpenDesktopW(
+                    PCWSTR(wide(argument).as_ptr()),
+                    Default::default(),
+                    false,
+                    DESKTOP_READOBJECTS.0,
+                )
+                .map_err(io_error)?;
+            }
+            "change-desktop" => {
+                let desktop =
+                    GetThreadDesktop(GetCurrentThreadId()).map_err(io_error)?;
+                let name = name_of(HANDLE(desktop.0)).unwrap();
+                OpenDesktopW(
+                    PCWSTR(wide(name).as_ptr()),
+                    Default::default(),
+                    false,
+                    WRITE_DAC.0,
+                )
+                .map_err(io_error)?;
+            }
+            "change-station" => {
+                let station = GetProcessWindowStation().map_err(io_error)?;
+                let name = name_of(HANDLE(station.0)).unwrap();
+                OpenWindowStationW(
+                    PCWSTR(wide(name).as_ptr()),
+                    false,
+                    WRITE_DAC.0,
+                )
+                .map_err(io_error)?;
+            }
+            "allocate" => {
+                let size = argument.parse().unwrap();
+                Vec::<u8>::new()
+                    .try_reserve_exact(size)
+                    .map_err(|_| std::io::ErrorKind::OutOfMemory)?;
             }
             "end-console" => {
                 GenerateConsoleCtrlEvent(CTRL_BREAK_EVENT, 0)
@@ -757,11 +1545,7 @@ pub(in crate::backend) fn act(action: &str) -> std::io::Result<String> {
                 // A thread made later, which Windows guards with the token's default.
                 let (sender, receiver) = std::sync::mpsc::channel();
                 std::thread::spawn(move || {
-                    sender
-                        .send(
-                            windows::Win32::System::Threading::GetCurrentThreadId(),
-                        )
-                        .unwrap();
+                    sender.send(GetCurrentThreadId()).unwrap();
                     loop {
                         std::thread::park();
                     }
@@ -776,6 +1560,27 @@ pub(in crate::backend) fn act(action: &str) -> std::io::Result<String> {
                 for access in [PROCESS_DUP_HANDLE, PROCESS_VM_READ] {
                     OpenProcess(access, false, number()).map_err(io_error)?;
                 }
+            }
+            "close-itself" => close(GetCurrentProcess())?,
+            "end-job" => {
+                let job = OpenJobObjectW(
+                    JOB_OBJECT_TERMINATE,
+                    false,
+                    PCWSTR(wide(argument).as_ptr()),
+                )
+                .map_err(io_error)?;
+                TerminateJobObject(job, 1).map_err(io_error)?;
+            }
+            "end-process" => {
+                OpenProcess(PROCESS_TERMINATE, false, number())
+                    .map_err(io_error)?;
+            }
+            "start-closed-child" => {
+                let child = Command::new(std::env::current_exe()?)
+                    .creation_flags(CREATE_SUSPENDED.0)
+                    .spawn()?;
+                close(HANDLE(child.as_raw_handle()))?;
+                return Ok(child.id().to_string());
             }
             "start-child" => {
                 let child = Command::new(std::env::current_exe()?)
@@ -802,6 +1607,11 @@ pub(in crate::backend) fn act(action: &str) -> std::io::Result<String> {
     Ok(OK.into())
 }
 
+/// Where [`start_sandbox`] saves it.
+fn saved_in(dir: &Path) -> PathBuf {
+    dir.join("saved.json")
+}
+
 /// Stands in for the App or a Core.
 fn start_sandbox(
     die_with_parent: bool,
@@ -811,7 +1621,7 @@ fn start_sandbox(
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let child = runtime
         .block_on(async {
-            SandboxEnv::new()
+            SandboxEnv::with_helper(helper_command)
                 .await?
                 .spawn(SandboxCommand {
                     executable: std::env::current_exe()?,
@@ -824,6 +1634,7 @@ fn start_sandbox(
                         ..Default::default()
                     },
                     private_dir: dir.join("private"),
+                    helper_dir: dir.join("helper"),
                     label: "server".into(),
                     may_elevate: false,
                     app_container_name: identity.into(),
@@ -836,6 +1647,9 @@ fn start_sandbox(
                 .await
         })
         .unwrap();
+    if let Some(saved) = child.saved() {
+        saved.save(&saved_in(&dir)).unwrap();
+    }
     child.id().unwrap().to_string()
 }
 
