@@ -52,14 +52,30 @@ impl GameVersions {
         db: &rsfx::sql_sqlite::SqliteClient,
         versions: VersionManifest,
     ) {
+        Self::in_db(db).await.save_minecraft(versions).await;
+    }
+
+    /// [`Self::save_minecraft_in`] for a mod loader.
+    #[cfg(test)]
+    pub async fn save_loader_in(
+        db: &rsfx::sql_sqlite::SqliteClient,
+        loader: &str,
+        versions: Manifest,
+    ) {
+        let key = LoaderVersions {
+            loader: loader.to_owned(),
+        };
+        Self::in_db(db).await.loaders.save(key, versions).await;
+    }
+
+    #[cfg(test)]
+    async fn in_db(db: &rsfx::sql_sqlite::SqliteClient) -> Self {
         let store = rsfx::persistence::BackingPersistence::sql(db.clone());
         Self::new(
             &Persistence::new(store.await.unwrap()),
             FetchSemaphore(std::sync::Arc::new(tokio::sync::Semaphore::new(1))),
             Sessions::new(None),
         )
-        .save_minecraft(versions)
-        .await;
     }
 
     pub async fn minecraft(

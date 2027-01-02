@@ -1089,6 +1089,54 @@ async fn each_install_of_an_instance_runs_and_a_cancel_puts_its_stage_back() {
 }
 
 #[tokio::test]
+async fn a_reinstall_that_failed_leaves_the_loader_version() {
+    let dir = tempfile::tempdir().unwrap();
+    let config = config(dir.path().to_path_buf()).await;
+    let api = FakeModrinth::default().serve().await;
+    minecraft_never_downloads(&config, &api).await;
+    let fabric = serde_json::json!({ "gameVersions": [{
+        "id": "1.21.1", "stable": true,
+        "loaders": [{
+            "id": "0.16.0", "url": format!("{api}none"), "stable": true,
+        }],
+    }] });
+    let fabric = serde_json::from_value(fabric).unwrap();
+    GameVersions::save_loader_in(&config.db, "fabric", fabric).await;
+    let engine = Engine::new(config).await.unwrap();
+    let client = serve(Arc::clone(&engine), Arc::new(Host));
+    let id = "local:loader";
+    add_instance(&engine, id, "loader").await;
+    // One that does not exist, so the install takes the stable one.
+    let edit = ::instances::EditInstance {
+        content_set_patch: Some(::instances::AppliedContentSetPatch {
+            game_version: Some("1.21.1".into()),
+            loader: Some(::instances::ModLoader::Fabric),
+            loader_version: Some(Some("0.0.1".into())),
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    engine.instances.edit(id, edit).await.unwrap();
+
+    let run = client
+        .call(InstallExistingInstanceDiscard(reinstall("loader", id)))
+        .await
+        .unwrap();
+    watch_until(&client, |rows| failed_with(rows, &run).is_some()).await;
+    client
+        .call(CancelWorkflow {
+            execution_id: run.clone(),
+        })
+        .await
+        .unwrap();
+    watch_until(&client, gone(&run)).await;
+
+    let metadata = ::instances::get_instance(id, &engine.pool).await.unwrap();
+    let loader = metadata.unwrap().applied_content_set.loader_version;
+    assert_eq!(loader.as_deref(), Some("0.0.1"));
+}
+
+#[tokio::test]
 async fn a_host_learns_how_its_install_ended() {
     let dir = tempfile::tempdir().unwrap();
     let engine = engine(dir.path().to_path_buf()).await;

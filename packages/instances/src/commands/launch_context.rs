@@ -40,7 +40,7 @@ pub async fn set_instance_install_stage(
 pub async fn set_applied_content_set_loader_version(
     instance_id: &str,
     loader_version: Option<&str>,
-    pool: &SqliteClient,
+    executor: impl sqlx::SqliteExecutor<'_>,
 ) -> Result<(), RecordError> {
     let modified = Utc::now().timestamp();
 
@@ -58,7 +58,7 @@ pub async fn set_applied_content_set_loader_version(
         modified,
         instance_id,
     )
-    .execute(pool)
+    .execute(executor)
     .await?;
 
     Ok(())
@@ -67,7 +67,7 @@ pub async fn set_applied_content_set_loader_version(
 pub async fn set_applied_content_set_protocol_version(
     instance_id: &str,
     protocol_version: Option<u32>,
-    pool: &SqliteClient,
+    executor: impl sqlx::SqliteExecutor<'_>,
 ) -> Result<(), RecordError> {
     let protocol_version = protocol_version.map(i64::from);
     let modified = Utc::now().timestamp();
@@ -86,7 +86,7 @@ pub async fn set_applied_content_set_protocol_version(
         modified,
         instance_id,
     )
-    .execute(pool)
+    .execute(executor)
     .await?;
 
     Ok(())

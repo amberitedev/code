@@ -18,12 +18,28 @@ use crate::install::{
     InstallProgressReporter,
 };
 use crate::launcher::read_protocol_version_from_jar;
-use ::instances::{InstanceInstallStage, InstanceLaunchContext, ModLoader};
+use ::instances::commands::{
+    set_applied_content_set_loader_version,
+    set_applied_content_set_protocol_version,
+};
+use ::instances::{
+    InstanceInstallStage, InstanceLaunchContext, ModLoader, RecordError,
+};
 
 const PROGRESS_STEP_BYTES: u64 = 256 * 1024;
 
+/// What an install found out about the versions an instance asks for.
+#[derive(Default)]
+struct Versions {
+    /// The loader version it got, when that is not the one it asks for.
+    loader: Option<Option<String>>,
+    protocol: Option<u32>,
+}
+
 impl Games {
     /// Installs what the instance runs on. `repairing` replaces the files that are already there.
+    /// What it found out about the versions is written last and at once, so an install that fails or
+    /// is stopped leaves the instance on those it had.
     ///
     /// Boxed, so that callers do not carry its size.
     pub(crate) fn install(
@@ -60,8 +76,13 @@ impl Games {
         let _installing = self.store.runtime_cache_lock.read().await;
         self.set_stage(&instance.id, InstanceInstallStage::MinecraftInstalling)
             .await?;
-        let result =
-            Box::pin(self.install_files(context, repairing, reporter)).await;
+        let result = async {
+            let versions =
+                Box::pin(self.install_files(context, repairing, reporter))
+                    .await?;
+            self.write(&instance.id, versions).await
+        }
+        .await;
         if result.is_err()
             && let Err(error) =
                 self.set_stage(&instance.id, instance.install_stage).await
@@ -87,13 +108,38 @@ impl Games {
         Ok(())
     }
 
+    async fn write(&self, id: &str, versions: Versions) -> crate::Result<()> {
+        ::instances::io::before_change();
+        self.pool
+            .with_transaction(async |tx| {
+                if let Some(loader) = &versions.loader {
+                    set_applied_content_set_loader_version(
+                        id,
+                        loader.as_deref(),
+                        &mut *tx,
+                    )
+                    .await?;
+                }
+                set_applied_content_set_protocol_version(
+                    id,
+                    versions.protocol,
+                    &mut *tx,
+                )
+                .await?;
+                Ok::<_, RecordError>(())
+            })
+            .await?;
+        Ok(())
+    }
+
+    /// Gets every file the instance runs on. Nothing of the instance itself changes.
     async fn install_files(
         &self,
         context: &InstanceLaunchContext,
         repairing: bool,
         reporter: &InstallProgressReporter,
-    ) -> crate::Result<()> {
-        let id = &context.instance.id;
+    ) -> crate::Result<Versions> {
+        let mut versions = Versions::default();
         let content = &context.applied_content_set;
         let side = context.instance.kind.side();
         let existing = if repairing {
@@ -136,11 +182,8 @@ impl Games {
                     side,
                 )
                 .await?;
-            let version = game.loader.as_ref().map(|loader| loader.id.as_str());
-            ::instances::commands::set_applied_content_set_loader_version(
-                id, version, &self.pool,
-            )
-            .await?;
+            versions.loader =
+                Some(game.loader.as_ref().map(|loader| loader.id.clone()));
         }
 
         let info = self.info(&game, existing).await?;
@@ -189,12 +232,7 @@ impl Games {
                 existing,
             )
             .await?;
-            ::instances::commands::set_applied_content_set_loader_version(
-                id,
-                Some(&build),
-                &self.pool,
-            )
-            .await?;
+            versions.loader = Some(Some(build));
         }
 
         if let Some(runner) = runner {
@@ -223,12 +261,8 @@ impl Games {
             Side::Client => folders.client_jar(&info.id),
             Side::Server => folders.server_jar(game_version),
         };
-        let protocol = read_protocol_version_from_jar(jar).await?;
-        ::instances::commands::set_applied_content_set_protocol_version(
-            id, protocol, &self.pool,
-        )
-        .await?;
-        Ok(())
+        versions.protocol = read_protocol_version_from_jar(jar).await?;
+        Ok(versions)
     }
 }
 
