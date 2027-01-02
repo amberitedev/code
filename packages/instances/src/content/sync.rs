@@ -13,7 +13,7 @@ use std::collections::{HashMap, HashSet};
 use std::ops::ControlFlow;
 use uuid::Uuid;
 
-use super::change::{ContentChange, ContentChangeResult, InstanceContent};
+use super::change::{ContentChange, InstanceContent};
 
 /// How many files are read to find where one that is gone went. Mostly it is the first.
 const READ_PER_MISSING: usize = 4;
@@ -202,16 +202,12 @@ impl ContentFiles {
             && file_status == InstanceFileStatus::Missing
             && !running
         {
-            file = match instance_content
+            file = instance_content
                 .apply_change(ContentChange::Toggle {
                     project_path: &file.relative_path,
                     desired_enabled: Some(false),
                 })
-                .await?
-            {
-                ContentChangeResult::File(file) => file,
-                _ => unreachable!("repair mutations return a content file"),
-            };
+                .await?;
             saved_files.insert(file.id.clone());
         }
         if file.missing != previous.missing {

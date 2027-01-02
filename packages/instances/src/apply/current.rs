@@ -59,13 +59,15 @@ pub struct Found<'a> {
 }
 
 impl Current {
-    /// Reads `folder` at the paths `asked`, and at those a pack or a share placed something.
+    /// Reads `folder` at the paths `asked`, and with `of_packs` also where a pack or a share placed
+    /// something.
     pub(super) fn read(
         folder: &Folder,
         side: Side,
         rows: Vec<(TrackedFile, EntrySides)>,
         placed: BTreeMap<String, Placed>,
         asked: &BTreeSet<String>,
+        of_packs: bool,
     ) -> io::Result<Self> {
         let mut current = Self {
             rows,
@@ -98,13 +100,12 @@ impl Current {
             current.properties = Some(text);
         }
 
-        let rows = current.rows.iter().filter(|(row, _)| row.by_pack());
-        let paths: BTreeSet<String> = asked
-            .iter()
-            .chain(current.placed.keys())
-            .chain(rows.map(|(row, _)| &row.relative_path))
-            .cloned()
-            .collect();
+        let mut paths = asked.clone();
+        if of_packs {
+            let rows = current.rows.iter().filter(|(row, _)| row.by_pack());
+            let rows = rows.map(|(row, _)| &row.relative_path);
+            paths.extend(current.placed.keys().chain(rows).cloned());
+        }
         current.looked_at = paths
             .iter()
             .map(|path| current.key(&place_on_disk(path, true)))

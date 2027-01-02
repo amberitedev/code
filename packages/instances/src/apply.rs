@@ -15,11 +15,11 @@ use copal_library::Sha512;
 use serde::{Deserialize, Serialize};
 use shared::Side;
 
-use crate::ContentSourceKind;
 use crate::adapters::sqlite::content_rows::{
     EntrySides, SkippedFile, TrackedFile,
 };
 use crate::instances::EditInstance;
+use crate::{ContentEntry, ContentSourceKind, InstanceFile};
 
 pub(crate) use self::change::settle;
 pub use self::rows::{placed_files, set_placed_file, set_placed_files};
@@ -43,6 +43,13 @@ pub struct Current {
     pub properties: Option<Vec<u8>>,
     /// Whether the disk takes `Config/a.toml` and `config/a.toml` for one file.
     pub ignores_case: bool,
+}
+
+/// A row of the instance's content with where it came from, also when its file is missing.
+#[derive(Debug)]
+pub(crate) struct Listed {
+    pub file: InstanceFile,
+    pub entry: Option<ContentEntry>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -13,7 +13,9 @@ use sqlx::Sqlite;
 
 use super::current::look;
 use super::sources::Sources;
-use super::{Bytes, Current, FileChange, Old, OnDisk, Plan, Ready, rows};
+use super::{
+    Bytes, Current, FileChange, Listed, Old, OnDisk, Plan, Ready, rows,
+};
 use crate::adapters::sqlite::{content_rows, instance_rows};
 use crate::addon_files::{project_type_from_relative_path, server_addon_type};
 use crate::commands::stale_sync_state;
@@ -36,7 +38,8 @@ impl ContentFiles {
         instance_id: &str,
         asked: &BTreeSet<String>,
     ) -> Result<Current, ContentError> {
-        self.read(&self.instance(instance_id).await?, asked).await
+        let instance = self.instance(instance_id).await?;
+        self.read(&instance, asked, true).await
     }
 
     /// Changes the instance as `plan` says for what it has now: all of its files and rows, or none.
@@ -52,14 +55,79 @@ impl ContentFiles {
         E: From<ContentError> + Send + 'static,
     {
         let (content, id) = (Arc::clone(self), instance_id.to_owned());
-        let applied = tokio::spawn(async move {
+        to_its_end(async move {
             let work = content.apply_locked(&id, &asked, &plan);
             content.instance_locks.content(&id, work).await
-        });
-        match applied.await {
-            Ok(done) => done,
-            Err(error) => std::panic::resume_unwind(error.into_panic()),
+        })
+        .await
+    }
+
+    /// [`apply_plan`](Self::apply_plan) for one mod or pack: reads only the paths `asked`, as a
+    /// modpack can have placed thousands of files. Returns what `plan` gives beside its plan.
+    pub(crate) async fn apply_to_one<T: Send + 'static>(
+        self: &Arc<Self>,
+        instance_id: &str,
+        asked: BTreeSet<String>,
+        plan: impl Fn(&Current, &[Listed]) -> Result<(Plan, T), ContentError>
+        + Send
+        + Sync
+        + 'static,
+    ) -> Result<T, ContentError> {
+        let (content, id) = (Arc::clone(self), instance_id.to_owned());
+        to_its_end(async move {
+            let work = content.apply_to_one_locked(&id, &asked, &plan);
+            let work = content.content_store.with_files(work);
+            content.instance_locks.content(&id, work).await
+        })
+        .await
+    }
+
+    async fn apply_to_one_locked<T: Send>(
+        &self,
+        instance_id: &str,
+        asked: &BTreeSet<String>,
+        plan: &(
+             impl Fn(&Current, &[Listed]) -> Result<(Plan, T), ContentError> + Sync
+         ),
+    ) -> Result<T, ContentError> {
+        let instance = self.instance(instance_id).await?;
+        settle(self, &instance).await?;
+        let files = self.transactions(&instance).await?;
+        for tries_left in (0..TRIES).rev() {
+            let current = self.read(&instance, asked, false).await?;
+            let listed = self.listed(&instance).await?;
+            let (plan, answer) = plan(&current, &listed)?;
+            match self.change(&instance, &files, &current, plan).await {
+                Err(ContentError::EditedMeanwhile(path)) if tries_left > 0 => {
+                    tracing::info!(%instance_id, path, "Planning a change again, as a file of it was edited");
+                }
+                done => return done.map(|()| answer),
+            }
         }
+        unreachable!("the last try returns")
+    }
+
+    async fn listed(
+        &self,
+        instance: &Instance,
+    ) -> Result<Vec<Listed>, ContentError> {
+        let entries = match &instance.applied_content_set_id {
+            Some(id) => {
+                content_rows::get_content_entries(id, &self.pool).await?
+            }
+            None => Vec::new(),
+        };
+        let mut entries: HashMap<_, _> = entries
+            .into_iter()
+            .filter_map(|entry| Some((entry.file_id.clone()?, entry)))
+            .collect();
+        let files =
+            content_rows::get_instance_files(&instance.id, &self.pool).await?;
+        let listed = files.into_iter().map(|file| Listed {
+            entry: entries.remove(&file.id),
+            file,
+        });
+        Ok(listed.collect())
     }
 
     async fn apply_locked<E: From<ContentError>>(
@@ -72,7 +140,7 @@ impl ContentFiles {
         settle(self, &instance).await?;
         let files = self.transactions(&instance).await?;
         for tries_left in (0..TRIES).rev() {
-            let current = self.read(&instance, asked).await?;
+            let current = self.read(&instance, asked, true).await?;
             let plan = plan(&current)?;
             match self.change(&instance, &files, &current, plan).await {
                 Err(ContentError::EditedMeanwhile(path)) if tries_left > 0 => {
@@ -135,6 +203,7 @@ impl ContentFiles {
         &self,
         instance: &Instance,
         asked: &BTreeSet<String>,
+        of_packs: bool,
     ) -> Result<Current, ContentError> {
         let rows =
             content_rows::tracked_files(&self.pool, &instance.id).await?;
@@ -143,7 +212,7 @@ impl ContentFiles {
         let asked = asked.clone();
         Ok(blocking(move || {
             let folder = open_instance_folder(&folder)?;
-            Current::read(&folder, side, rows, placed, &asked)
+            Current::read(&folder, side, rows, placed, &asked, of_packs)
         })
         .await?)
     }
@@ -327,6 +396,16 @@ pub(crate) fn settle<'a>(
         let store = &content.content_store;
         Ok(store.recover(Some(&instance.id)).await?)
     })
+}
+
+/// Runs `work` to its end, also when nobody waits for it any more.
+async fn to_its_end<T: Send + 'static>(
+    work: impl Future<Output = T> + Send + 'static,
+) -> T {
+    match tokio::spawn(work).await {
+        Ok(done) => done,
+        Err(error) => std::panic::resume_unwind(error.into_panic()),
+    }
 }
 
 async fn blocking<

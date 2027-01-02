@@ -1,14 +1,19 @@
 use super::entries::{ContentScope, upsert_entry_for_file};
 use super::{ContentError, ContentFiles, FileStamp};
 use crate::adapters::sqlite::{content_rows, instance_rows};
+use crate::apply::{
+    Current, FileChange, Listed, Old, OnDisk, Plan, RowChanges,
+};
 use crate::content_store::{
-    FileChangeRequest, FileContent, InstanceFileStatus, StoredFileHandle,
-    content_file_path,
+    FileChangeRequest, FileContent, InstanceFileStatus, StoreError,
+    StoredFileHandle, content_file_path, is_content_path,
 };
 use crate::{ContentProblem, ProjectType};
 use crate::{ContentSourceKind, InstanceFile, RecordError};
 use chrono::Utc;
+use std::collections::BTreeSet;
 use std::path::Path;
+use std::sync::Arc;
 
 #[derive(Clone, Copy)]
 pub struct ContentOrigin<'a> {
@@ -32,14 +37,6 @@ pub(super) enum ContentChange<'a> {
         project_path: &'a str,
         desired_enabled: Option<bool>,
     },
-    Remove {
-        project_path: &'a str,
-    },
-}
-
-pub(super) enum ContentChangeResult {
-    File(InstanceFile),
-    Removed,
 }
 
 enum PreparedChange {
@@ -55,10 +52,6 @@ enum PreparedChange {
     Toggle {
         file: InstanceFile,
         enabled: bool,
-    },
-    Remove {
-        relative_path: String,
-        file: Option<InstanceFile>,
     },
 }
 
@@ -121,7 +114,7 @@ impl<'a> InstanceContent<'a> {
     pub(super) async fn apply_change(
         &self,
         request: ContentChange<'_>,
-    ) -> Result<ContentChangeResult, ContentError> {
+    ) -> Result<InstanceFile, ContentError> {
         let mut prepared = match request {
             ContentChange::Install(request) => {
                 self.prepare_install(request).await?
@@ -130,9 +123,6 @@ impl<'a> InstanceContent<'a> {
                 project_path,
                 desired_enabled,
             } => self.prepare_toggle(project_path, desired_enabled).await?,
-            ContentChange::Remove { project_path } => {
-                self.prepare_remove(project_path).await?
-            }
         };
         prepared
             .file_change
@@ -149,17 +139,15 @@ impl<'a> InstanceContent<'a> {
             }
         };
 
-        if let PreparedChange::Install { .. } = &prepared.change
-            && let ContentChangeResult::File(file) = &output
-        {
-            if let Err(error) = self.save_hash(file).await {
+        if let PreparedChange::Install { .. } = &prepared.change {
+            if let Err(error) = self.save_hash(&output).await {
                 tracing::warn!(instance_id = %self.instance.id, %error, "Content installed, but its hash was not saved");
             }
             crate::changes::paths(
                 &self.content.pool,
                 &self.content.changed_paths,
                 &self.instance.id,
-                vec![file.relative_path.clone()],
+                vec![output.relative_path.clone()],
             );
         }
         Ok(output)
@@ -424,60 +412,10 @@ impl<'a> InstanceContent<'a> {
         })
     }
 
-    async fn prepare_remove(
-        &self,
-        project_path: &str,
-    ) -> Result<PendingContentChange, ContentError> {
-        self.content_scope()?;
-        let canonical_path = canonical_content_path(project_path);
-        ProjectType::get_from_parent_folder(canonical_path)
-            .ok_or(ContentProblem::NotFound)?;
-        let mut file = content_rows::get_instance_file_by_relative_path(
-            &self.instance.id,
-            project_path,
-            &self.content.pool,
-        )
-        .await?;
-        if file.is_none() && project_path != canonical_path {
-            file = content_rows::get_instance_file_by_relative_path(
-                &self.instance.id,
-                canonical_path,
-                &self.content.pool,
-            )
-            .await?
-            .filter(|file| content_file_path(file) == project_path);
-        }
-        let relative_path = file
-            .as_ref()
-            .map_or(project_path, |file| file.relative_path.as_str())
-            .to_string();
-        let file_change = self
-            .content
-            .content_store
-            .prepare_file_change(
-                &self.instance,
-                FileChangeRequest {
-                    relative_path: &relative_path,
-                    replacement: None,
-                    enabled: false,
-                    legacy_path: Some(project_path),
-                    previous_content: None,
-                },
-            )
-            .await?;
-        Ok(PendingContentChange {
-            file_change,
-            change: PreparedChange::Remove {
-                relative_path,
-                file,
-            },
-        })
-    }
-
     async fn commit(
         &self,
         prepared: &PendingContentChange,
-    ) -> Result<ContentChangeResult, ContentError> {
+    ) -> Result<InstanceFile, ContentError> {
         let legacy_sha1 = match &prepared.change {
             PreparedChange::Install { stored_file, .. } => Some(
                 crate::content_hash::sha1_file_async(stored_file.path())
@@ -550,7 +488,7 @@ impl<'a> InstanceContent<'a> {
                             .file_change
                             .commit(&mut *tx, Some(&file.id))
                             .await?;
-                        ContentChangeResult::File(file)
+                        file
                     }
                     PreparedChange::Toggle { file, enabled } => {
                         let mut updated = file.clone();
@@ -571,28 +509,7 @@ impl<'a> InstanceContent<'a> {
                             .file_change
                             .commit(&mut *tx, Some(&updated.id))
                             .await?;
-                        ContentChangeResult::File(updated)
-                    }
-                    PreparedChange::Remove {
-                        relative_path,
-                        file,
-                    } => {
-                        if let Some(file) = file {
-                            content_rows::remove_content_entries_for_file(
-                                &content_scope.content_set_id,
-                                &file.id,
-                                &mut *tx,
-                            )
-                            .await?;
-                            content_rows::remove_instance_file_by_relative_path(
-                        &self.instance.id,
-                        relative_path,
-                        &mut *tx,
-                    )
-                    .await?;
-                        }
-                        prepared.file_change.commit(&mut *tx, None).await?;
-                        ContentChangeResult::Removed
+                        updated
                     }
                 };
                 if let Some(sync_state) = stale_state {
@@ -630,10 +547,7 @@ impl ContentFiles {
         request: InstallContent<'_>,
     ) -> Result<String, ContentError> {
         let change = ContentChange::Install(request);
-        match self.apply(instance_id, change).await? {
-            ContentChangeResult::File(file) => Ok(file.relative_path),
-            _ => unreachable!("install mutations return a content path"),
-        }
+        Ok(self.apply(instance_id, change).await?.relative_path)
     }
 
     pub async fn toggle_disable_project(
@@ -646,29 +560,34 @@ impl ContentFiles {
             project_path,
             desired_enabled,
         };
-        match self.apply(instance_id, change).await? {
-            ContentChangeResult::File(file) => Ok(file.relative_path),
-            _ => unreachable!("toggle mutations return a content path"),
-        }
+        Ok(self.apply(instance_id, change).await?.relative_path)
     }
 
+    /// Removes a mod or pack: its file and its row together, or neither.
     pub async fn remove_project(
-        &self,
+        self: &Arc<Self>,
         instance_id: &str,
         project_path: &str,
     ) -> Result<(), ContentError> {
-        let change = ContentChange::Remove { project_path };
-        match self.apply(instance_id, change).await? {
-            ContentChangeResult::Removed => Ok(()),
-            _ => unreachable!("remove mutations return no content"),
+        let canonical = canonical_content_path(project_path);
+        ProjectType::get_from_parent_folder(canonical)
+            .ok_or(ContentProblem::NotFound)?;
+        if !is_content_path(project_path) {
+            return Err(StoreError::NotContent.into());
         }
+        let asked = BTreeSet::from([canonical.to_owned()]);
+        let path = project_path.to_owned();
+        self.apply_to_one(instance_id, asked, move |current, listed| {
+            Ok((plan_removal(current, listed, &path)?, ()))
+        })
+        .await
     }
 
     async fn apply(
         &self,
         instance_id: &str,
         change: ContentChange<'_>,
-    ) -> Result<ContentChangeResult, ContentError> {
+    ) -> Result<InstanceFile, ContentError> {
         InstanceContent::with(instance_id, self, |content| async move {
             content.apply_change(change).await
         })
@@ -685,4 +604,64 @@ fn canonical_file_name(relative_path: &str) -> Result<&str, ContentError> {
         .file_name()
         .and_then(|name| name.to_str())
         .ok_or(ContentError::BadName)
+}
+
+/// `path` is the row's or, of one that is off, the file's.
+fn plan_removal(
+    current: &Current,
+    listed: &[Listed],
+    path: &str,
+) -> Result<Plan, ContentError> {
+    let canonical = canonical_content_path(path);
+    let row = |wanted: &str| {
+        let mut files = listed.iter().map(|listed| &listed.file);
+        files.find(|file| file.relative_path == wanted)
+    };
+    let row = row(path).or_else(|| {
+        row(canonical).filter(|file| content_file_path(file) == path)
+    });
+    let at = row.map_or_else(|| path.to_owned(), content_file_path);
+    let mut plan = no_change();
+    if is_file(current, &at)? {
+        plan.files.push(FileChange::Remove {
+            path: at,
+            old: Old::Gone,
+        });
+    }
+    if let Some(row) = row {
+        let path = row.relative_path.clone();
+        revive(&mut plan, row, &path);
+        plan.rows.tracked.insert(path, None);
+    }
+    Ok(plan)
+}
+
+/// Whether a file is at `path`, as on disk.
+fn is_file(current: &Current, path: &str) -> Result<bool, StoreError> {
+    match current.disk.get(&current.key(path)) {
+        Some(OnDisk::File { .. }) => Ok(true),
+        Some(OnDisk::Other) => Err(StoreError::NotAFile(
+            "a link or a folder is in the place of this content; move it away first",
+        )),
+        None => Ok(false),
+    }
+}
+
+fn no_change() -> Plan {
+    Plan {
+        files: Vec::new(),
+        worlds: Vec::new(),
+        rows: RowChanges::default(),
+        aside: String::new(),
+    }
+}
+
+/// The row is at `path` from now on, and no longer counts as missing: a plan's other changes of rows
+/// pass over those.
+fn revive(plan: &mut Plan, row: &InstanceFile, path: &str) {
+    if row.missing || row.relative_path != path {
+        plan.rows
+            .moved
+            .insert(row.relative_path.clone(), path.to_owned());
+    }
 }
