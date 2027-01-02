@@ -29,6 +29,8 @@ use super::{
 
 /// How often we look whether the server listens.
 const LOOK_EVERY: Duration = Duration::from_millis(100);
+/// What we or another one had for a run before can still be closing for this long.
+const CLOSED_WITHIN: Duration = Duration::from_secs(1);
 /// What we still have this long after Minecraft listens belongs to a mod that is turned off.
 const MODS_LISTEN_WITHIN: Duration = Duration::from_mins(10);
 
@@ -60,8 +62,7 @@ impl KeptPorts {
     ///
     /// # Errors
     ///
-    /// When another program has one of them at one address. One that has it everywhere is no error: then
-    /// the program in the sandbox can't listen, and says so.
+    /// When another program has one of them, at one address or everywhere.
     pub async fn keep(
         tcp: &BTreeSet<u16>,
         udp: &BTreeSet<u16>,
@@ -81,28 +82,10 @@ impl KeptPorts {
         let mut kept = Vec::new();
         for (protocol, ports) in [(Protocol::Tcp, tcp), (Protocol::Udp, udp)] {
             for port in ports {
-                let everywhere = has(protocol, |ip, at, _| {
-                    at == *port && ip.is_unspecified()
-                });
-                if everywhere {
-                    continue;
-                }
                 for address in &mut addresses {
                     address.set_port(*port);
-                    let socket = match protocol {
-                        Protocol::Tcp => {
-                            take_tcp(*address).await?.map(Socket::Tcp)
-                        }
-                        Protocol::Udp => {
-                            take_udp(*address).await?.map(Socket::Udp)
-                        }
-                    };
-                    kept.extend(socket.map(|socket| Kept {
-                        protocol,
-                        port: *port,
-                        _socket: socket,
-                    }));
                 }
+                kept.extend(keep_one(protocol, *port, &addresses).await?);
             }
         }
         Ok(Self(kept))
@@ -136,9 +119,12 @@ impl KeptPorts {
                 until = Some(Instant::now() + MODS_LISTEN_WITHIN);
             }
             self.0.retain(|kept| {
-                !has(kept.protocol, |ip, port, by| {
-                    by == process && port == kept.port && ip.is_unspecified()
+                find(kept.protocol, |at, by| {
+                    by == process
+                        && at.port() == kept.port
+                        && at.ip().is_unspecified()
                 })
+                .is_none()
             });
             if !self.0.iter().any(|kept| kept.protocol == Protocol::Tcp) {
                 until.get_or_insert(Instant::now() + MODS_LISTEN_WITHIN);
@@ -148,16 +134,61 @@ impl KeptPorts {
     }
 }
 
+/// Takes `port` at all `addresses`, while nobody has it everywhere: that one could let go of it and take
+/// one address just before the server listens.
+async fn keep_one(
+    protocol: Protocol,
+    port: u16,
+    addresses: &[SocketAddr],
+) -> Result<Vec<Kept>, PortTaken> {
+    let until = Instant::now() + CLOSED_WITHIN;
+    loop {
+        let mut taken = everywhere(protocol, port);
+        // Not while another one has it, as that would take its packets.
+        if taken.is_none() {
+            let mut kept = Vec::new();
+            for address in addresses {
+                let socket = match protocol {
+                    Protocol::Tcp => take_tcp(*address).await?.map(Socket::Tcp),
+                    Protocol::Udp => take_udp(*address).await?.map(Socket::Udp),
+                };
+                kept.extend(socket.map(|socket| Kept {
+                    protocol,
+                    port,
+                    _socket: socket,
+                }));
+            }
+            taken = everywhere(protocol, port);
+            if taken.is_none() {
+                return Ok(kept);
+            }
+        }
+        if let Some(taken) = taken
+            && Instant::now() >= until
+        {
+            return Err(PortTaken(taken));
+        }
+        sleep(LOOK_EVERY).await;
+    }
+}
+
+/// Where somebody has `port` on every address.
+fn everywhere(protocol: Protocol, port: u16) -> Option<SocketAddr> {
+    find(protocol, |at, _| {
+        at.port() == port && at.ip().is_unspecified()
+    })
+}
+
 /// (Windows only) Takes `address` before a sandbox can, for this program to listen there later. `None`
-/// when this program has it already.
+/// when this computer does not have that address.
 ///
 /// # Errors
 ///
-/// When another program has it.
+/// When somebody has it, this program included.
 pub async fn take_tcp(
     address: SocketAddr,
 ) -> Result<Option<TcpSocket>, PortTaken> {
-    take(Protocol::Tcp, address, || {
+    take(address, || {
         // Without listening, which would take the visitors, and which the firewall can ask about.
         let socket = if address.is_ipv4() {
             TcpSocket::new_v4()?
@@ -174,15 +205,15 @@ pub async fn take_tcp(
 pub async fn take_udp(
     address: SocketAddr,
 ) -> Result<Option<UdpSocket>, PortTaken> {
-    take(Protocol::Udp, address, || UdpSocket::bind(address)).await
+    take(address, || UdpSocket::bind(address)).await
 }
 
 async fn take<T>(
-    protocol: Protocol,
     address: SocketAddr,
     bind: impl Fn() -> io::Result<T>,
 ) -> Result<Option<T>, PortTaken> {
-    for tries in 0..20 {
+    let until = Instant::now() + CLOSED_WITHIN;
+    loop {
         let error = match bind() {
             Ok(socket) => return Ok(Some(socket)),
             Err(error) => error,
@@ -195,30 +226,26 @@ async fn take<T>(
             tracing::debug!("unable to take {address}: {error}");
             return Ok(None);
         }
-        let ours = has(protocol, |ip, port, by| {
-            ip == address.ip()
-                && port == address.port()
-                && by == std::process::id()
-        });
-        // What we had for the run before can still be closing, and Windows doesn't list a TCP port that
-        // nobody listens on.
-        if !ours && tries == 5 {
+        if Instant::now() >= until {
             return Err(PortTaken(address));
         }
         sleep(LOOK_EVERY).await;
     }
-    Ok(None)
 }
 
-/// Whether somebody listens of whom `is` says yes to the address, the port and the process.
-fn has(protocol: Protocol, is: impl Fn(IpAddr, u16, u32) -> bool) -> bool {
+/// The address of the first listener of whom `is` says yes to the address and the process.
+fn find(
+    protocol: Protocol,
+    is: impl Fn(SocketAddr, u32) -> bool,
+) -> Option<SocketAddr> {
     match listeners(protocol) {
         Ok(listeners) => listeners
             .iter()
-            .any(|it| is(it.address.ip(), it.address.port(), it.process)),
+            .find(|it| is(it.address, it.process))
+            .map(|it| it.address),
         Err(error) => {
             tracing::warn!("unable to see who listens: {error}");
-            false
+            None
         }
     }
 }

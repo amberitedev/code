@@ -74,7 +74,7 @@ pub enum NotStarted {
     ClosedFolder(PathBuf),
     #[cfg(windows)]
     #[error(
-        "Another program has port {} at {}, or Windows keeps it for itself. End that program, or {}",
+        "Another program or server has port {} at {}, or Windows keeps it for itself. End it, or {}",
         .at.port(),
         .at.ip(),
         if *.is_minecrafts {
