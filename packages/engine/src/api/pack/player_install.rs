@@ -501,8 +501,8 @@ mod tests {
         ));
 
         let keys = ("overrides/config/defaultoptions/keybindings.txt", "keys");
-        let given = of(&[keys, ("overrides/servers.dat", "servers")], true);
-        let given = given.await;
+        let entries = [keys, ("overrides/servers.dat", "servers")];
+        let given = of(&entries, true).await;
         let options = given.game_options.unwrap();
         assert_eq!(options.source, Options::OverridesDefaultOptions);
         assert_eq!(options.document, None);

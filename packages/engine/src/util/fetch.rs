@@ -442,29 +442,6 @@ impl DownloadedFile {
             }
         }
     }
-
-    pub async fn copy_to(
-        &self,
-        path: &Path,
-        semaphore: &IoSemaphore,
-    ) -> crate::Result<()> {
-        let _permit = semaphore.0.acquire().await?;
-        let parent = path.parent().ok_or(ErrorKind::InputError(
-            "download destination has no parent directory".to_string(),
-        ))?;
-        io::create_dir_all(parent).await?;
-        let parent = parent.to_path_buf();
-        let temporary = tokio::task::spawn_blocking(move || {
-            tempfile::NamedTempFile::new_in(parent)
-                .map(|file| file.into_temp_path())
-        })
-        .await??;
-        ::instances::content_store::writable_copy(self.path(), &temporary)
-            .await?;
-        // On this task: after a cancel another thread would still do it, while the undo runs.
-        io::place(temporary, path).await?;
-        Ok(())
-    }
 }
 
 enum FetchBody {
