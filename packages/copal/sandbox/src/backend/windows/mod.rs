@@ -51,6 +51,8 @@ use windows::Win32::{
 };
 use windows::core::HRESULT;
 
+pub use ports::{KeptPorts, PortTaken};
+
 use crate::{
     SandboxArg, SandboxExitStatus, SandboxStdio,
     backend::{Pipes, SandboxChildOp},
@@ -66,6 +68,7 @@ mod keep;
 mod keeper;
 mod localhost;
 pub(super) mod lock;
+mod ports;
 mod relay;
 pub(crate) mod runas;
 mod sid;

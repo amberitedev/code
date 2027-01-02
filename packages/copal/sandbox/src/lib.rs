@@ -45,6 +45,8 @@ use derive_more::Debug;
 use futures::future::BoxFuture;
 
 pub use backend::SandboxExitStatus;
+#[cfg(windows)]
+pub use backend::{KeptPorts, PortTaken};
 pub use error::{ForbiddenBy, SandboxError};
 pub use local_programs::LocalPrograms;
 pub use path_access::{PathPermission, PathRule};

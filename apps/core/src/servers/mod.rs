@@ -723,6 +723,10 @@ impl Servers {
             }
         })?;
         launch.never_listen = self.closed_ports(id).await?;
+        #[cfg(windows)]
+        {
+            launch.ports = self.ports_to_keep(server).await?;
+        }
         let run_folder = self.paths.minecraft(id);
         // Its console is still being written.
         if Server::find(&run_folder).await?.is_some() {
