@@ -11,14 +11,15 @@ use zip::result::ZipError;
 
 use crate::InstallError;
 use crate::download::{DownloadError, Downloads, Hash, Source, text};
-use crate::meta::minecraft::VersionManifest;
+use crate::meta::minecraft::{Library, VersionManifest};
 use crate::meta::profile::{
     Processor, ProfileMetadata, SERVER_CLASSPATH_SEPARATOR, SERVER_JAR,
     SERVER_LIBRARY_DIRECTORY,
 };
-use crate::meta::util::get_path_from_artifact;
+use crate::meta::util::{Sha1, get_path_from_artifact};
 
 const MAX_INSTALLER_BYTES: u64 = 64 * 1024 * 1024;
+const MAX_ENTRY_BYTES: u64 = 64 * 1024 * 1024;
 
 /// What launcher-meta's profile of a build has as a library, with the maven its installer is on.
 /// NeoForge for 1.20.1 is called `forge` too.
@@ -53,6 +54,8 @@ pub enum InstallerError {
     Io(#[from] io::Error),
     #[error("its installer has no {0}")]
     Missing(String),
+    #[error("{0} in its installer is too large")]
+    TooLarge(String),
     #[error("it starts differently on Windows")]
     Windows,
     #[error("the install step {0} writes into the server folder")]
@@ -61,16 +64,9 @@ pub enum InstallerError {
     OnlyInInstaller(String),
 }
 
-/// What a server needs in place of what its loader's launcher-meta profile says.
-pub(crate) struct ServerStart {
-    /// The Java arguments that start it, after the host's own, with the `SERVER_*` placeholders.
-    pub arguments: Vec<String>,
-    /// Its install steps. None reads the installer.
-    pub steps: Vec<Processor>,
-}
-
 /// One build of Forge or NeoForge.
-struct Build {
+#[derive(PartialEq, Eq)]
+pub(crate) struct Build {
     /// Its folder in a maven, such as `net/neoforged/neoforge/21.1.77`.
     folder: String,
     /// The start of its files' names, such as `neoforge-21.1.77`.
@@ -79,14 +75,24 @@ struct Build {
 }
 
 impl Build {
-    fn of(profile: &ProfileMetadata) -> Result<Self, InstallerError> {
-        profile
-            .libraries
+    /// The build that has `libraries`, for the Minecraft version `game`.
+    pub fn of(
+        libraries: &[Library],
+        game: &str,
+    ) -> Result<Self, InstallerError> {
+        libraries
             .iter()
             .find_map(|library| {
                 let mut parts = library.name.split(':');
                 let (group, artifact) = (parts.next()?, parts.next()?);
-                let version = parts.next()?;
+                let mut version = parts.next()?;
+                // launcher-meta has betas of 20.2 as `1.20.2-20.2.3-beta`, which no maven does.
+                if artifact == "neoforge" {
+                    version = version
+                        .strip_prefix(game)
+                        .and_then(|rest| rest.strip_prefix('-'))
+                        .unwrap_or(version);
+                }
                 let (.., maven) = BUILDS
                     .iter()
                     .find(|(g, a, _)| (*g, *a) == (group, artifact))?;
@@ -103,34 +109,29 @@ impl Build {
     }
 }
 
-/// Downloads the installer of the build `profile` is of into `folder`, and reads from it how a
-/// server on that build and `minecraft` starts.
-pub(crate) async fn server_start(
+/// Downloads the installer of `build` into `folder`, and reads from it the Java arguments that
+/// start a server, after the host's own, with the `SERVER_*` placeholders.
+pub(crate) async fn server_arguments(
     downloads: &impl Downloads,
     folder: &Path,
+    build: Build,
     profile: &ProfileMetadata,
     minecraft: &VersionManifest,
-) -> Result<ServerStart, InstallError> {
-    let build = Build::of(profile)?;
-    let steps = server_steps(profile)?;
+) -> Result<Vec<String>, InstallError> {
     let known = known_libraries(profile, minecraft);
 
     let url = format!(
         "{}{}/{}-installer.jar",
         build.maven, build.folder, build.file
     );
-    let sha256 = text(downloads, format!("{url}.sha256"), folder).await?;
-    let mut hash = [0; 32];
-    hex::decode_to_slice(sha256.trim(), &mut hash)
-        .map_err(|_| InstallerError::NoChecksum(url.clone()))?;
     let source = Source {
+        hash: published_hash(downloads, folder, &url).await?,
         url,
-        hash: Hash::Sha256(hash),
         max_bytes: Some(MAX_INSTALLER_BYTES),
     };
     let installer = downloads.fetch(&source, folder, &|_| ()).await?;
 
-    let arguments = tokio::task::spawn_blocking(move || {
+    Ok(tokio::task::spawn_blocking(move || {
         let file = std::fs::File::open(&installer)?;
         let mut installer = ZipArchive::new(io::BufReader::new(file))?;
         let (arguments, libraries) =
@@ -143,8 +144,32 @@ pub(crate) async fn server_start(
         Ok(arguments)
     })
     .await
-    .map_err(|_| DownloadError::Stopped)??;
-    Ok(ServerStart { arguments, steps })
+    .map_err(|_| DownloadError::Stopped)??)
+}
+
+/// The hash published beside `url`. The newest Forge for 1.12.2, 1.14.4 and 1.15.2 has no SHA-256.
+async fn published_hash(
+    downloads: &impl Downloads,
+    folder: &Path,
+    url: &str,
+) -> Result<Hash, InstallError> {
+    let none = || InstallerError::NoChecksum(url.to_owned());
+    match text(downloads, format!("{url}.sha256"), folder).await {
+        Ok(hash) => {
+            let mut bytes = [0; 32];
+            hex::decode_to_slice(hash.trim(), &mut bytes)
+                .map_err(|_| none())?;
+            Ok(Hash::Sha256(bytes))
+        }
+        Err(DownloadError::NoAnswer { .. }) => {
+            let hash = text(downloads, format!("{url}.sha1"), folder).await?;
+            let mut bytes = [0; 20];
+            hex::decode_to_slice(hash.trim(), &mut bytes)
+                .map_err(|_| none())?;
+            Ok(Hash::Sha1(Sha1(bytes)))
+        }
+        Err(error) => Err(error.into()),
+    }
 }
 
 /// The Java arguments that start the server in a folder its installer ran in.
@@ -233,7 +258,7 @@ fn shim_arguments<R: Read + Seek>(
 
 /// The profile's install steps a server runs, with the installer gone: the steps that read it are
 /// dropped, and what they extract into the server folder's `libraries/` goes to the shared one.
-fn server_steps(
+pub(crate) fn server_steps(
     profile: &ProfileMetadata,
 ) -> Result<Vec<Processor>, InstallerError> {
     profile
@@ -364,13 +389,16 @@ fn bytes<R: Read + Seek>(
     archive: &mut ZipArchive<R>,
     name: &str,
 ) -> Result<Option<Vec<u8>>, InstallerError> {
-    let mut file = match archive.by_name(name) {
+    let file = match archive.by_name(name) {
         Ok(file) => file,
         Err(ZipError::FileNotFound) => return Ok(None),
         Err(error) => return Err(error.into()),
     };
     let mut bytes = Vec::new();
-    file.read_to_end(&mut bytes)?;
+    file.take(MAX_ENTRY_BYTES + 1).read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > MAX_ENTRY_BYTES {
+        return Err(InstallerError::TooLarge(name.to_owned()));
+    }
     Ok(Some(bytes))
 }
 
@@ -409,6 +437,10 @@ fn manifest_attributes(text: &str) -> HashMap<String, String> {
 
 #[cfg(test)]
 mod tests {
+    use std::io::Write;
+
+    use zip::write::SimpleFileOptions;
+
     use super::*;
 
     fn strings(values: &[&str]) -> Vec<String> {
@@ -450,6 +482,106 @@ mod tests {
             libraries.into_iter().collect::<Vec<_>>(),
             ["cpw/a.jar", "net/c.jar", "net/forge.jar", "org/b.jar"]
         );
+    }
+
+    #[test]
+    fn a_build_has_the_name_its_maven_has() {
+        for (library, game, file) in [
+            (
+                "net.minecraftforge:forge:1.20.1-47.4.0:universal",
+                "1.20.1",
+                "forge-1.20.1-47.4.0",
+            ),
+            (
+                "net.neoforged:forge:1.20.1-47.1.57:universal",
+                "1.20.1",
+                "forge-1.20.1-47.1.57",
+            ),
+            (
+                "net.neoforged:neoforge:1.20.2-20.2.3-beta:universal",
+                "1.20.2",
+                "neoforge-20.2.3-beta",
+            ),
+            (
+                "net.neoforged:neoforge:21.1.77:universal",
+                "1.21.1",
+                "neoforge-21.1.77",
+            ),
+        ] {
+            let library: Library =
+                serde_json::from_value(serde_json::json!({"name": library}))
+                    .unwrap();
+            assert_eq!(Build::of(&[library], game).unwrap().file, file);
+        }
+    }
+
+    fn jar(files: &[(&str, &[u8])]) -> Vec<u8> {
+        let mut jar = zip::ZipWriter::new(io::Cursor::new(Vec::new()));
+        for (name, bytes) in files {
+            jar.start_file(*name, SimpleFileOptions::default()).unwrap();
+            jar.write_all(bytes).unwrap();
+        }
+        jar.finish().unwrap().into_inner()
+    }
+
+    #[test]
+    fn a_server_starts_from_what_its_installer_has() {
+        let shim = jar(&[
+            ("META-INF/MANIFEST.MF", b"Class-Path: libraries/boot.jar\n"),
+            ("bootstrap-shim.list", b"hash\ta:b:1\ta/b.jar\n"),
+            (
+                "bootstrap-shim.properties",
+                b"Main-Class=a.Boot\nArguments=--target server\n",
+            ),
+        ]);
+        let old = jar(&[(
+            "META-INF/MANIFEST.MF",
+            b"Main-Class: a.Main\nClass-Path: libraries/c.jar minecraft_server.1.0.jar\n",
+        )]);
+        let arguments = b"-Xa=b -jar forge-1.0-9-shim.jar";
+        let shim_path =
+            "maven/net/minecraftforge/forge/1.0-9/forge-1.0-9-shim.jar";
+        let jar_path = "maven/net/minecraftforge/forge/1.0-9/forge-1.0-9.jar";
+        let shimmed: &[&str] = &[
+            "-cp",
+            "libraries/boot.jar:libraries/a/b.jar",
+            "a.Boot",
+            "--target",
+            "server",
+        ];
+        let from_forge: &[&str] = &[
+            "-cp",
+            "libraries/net/minecraftforge/forge/1.0-9/forge-1.0-9.jar:libraries/c.jar:minecraft_server.1.0.jar",
+            "a.Main",
+        ];
+        for (files, expected) in [
+            (
+                jar(&[
+                    ("data/unix_args.txt", arguments),
+                    ("data/win_args.txt", arguments),
+                    (shim_path, &shim),
+                ]),
+                [&["-Xa=b"], shimmed].concat(),
+            ),
+            (jar(&[(shim_path, &shim)]), shimmed.to_vec()),
+            (jar(&[(jar_path, &old)]), from_forge.to_vec()),
+            (
+                jar(&[("forge-1.0-9-universal.jar", &old)]),
+                from_forge.to_vec(),
+            ),
+        ] {
+            let library: Library = serde_json::from_value(
+                serde_json::json!({"name": "net.minecraftforge:forge:1.0-9"}),
+            )
+            .unwrap();
+            let build = Build::of(&[library], "1.0").unwrap();
+            let mut installer =
+                ZipArchive::new(io::Cursor::new(files)).unwrap();
+            assert_eq!(
+                java_arguments(&mut installer, &build).unwrap(),
+                expected
+            );
+        }
     }
 
     #[test]

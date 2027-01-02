@@ -18,6 +18,7 @@ use copal_install::folders::Folders;
 use copal_install::game::Install;
 use copal_install::loaders::PickedLoader;
 use copal_install::meta::minecraft::Version;
+use copal_install::meta::util::Sha1;
 use copal_install::version::{ResolvedVersion, VersionInfo};
 use copal_install::{Side, paper, server};
 use serde_json::json;
@@ -472,6 +473,7 @@ const GAME: &str = "https://mojang.test/1.0.json";
 const FORGE: &str = "https://meta.test/forge/v0/versions/9.json";
 const INSTALLER: &str = "https://maven.minecraftforge.net/net/minecraftforge/forge/1.0-9/forge-1.0-9-installer.jar";
 const INSTALLER_HASH: &str = "https://maven.minecraftforge.net/net/minecraftforge/forge/1.0-9/forge-1.0-9-installer.jar.sha256";
+const INSTALLER_SHA1: &str = "https://maven.minecraftforge.net/net/minecraftforge/forge/1.0-9/forge-1.0-9-installer.jar.sha1";
 
 /// The version info of Minecraft 1.0 and of Forge 9, and Forge's installer.
 fn version_files() -> Files {
@@ -589,6 +591,68 @@ async fn version_info_is_downloaded_once_for_each_side() {
     fs::write(server.path(), "cut off").unwrap();
     server.load(&files, Existing::Replace).await.unwrap();
     assert_eq!(files.asked(), all);
+}
+
+#[tokio::test]
+async fn an_installer_without_a_sha256_is_checked_against_its_sha1() {
+    let folder = tempfile::tempdir().unwrap();
+    let folders = Folders::new(folder.path());
+    let game = game_version();
+    let mut files = version_files();
+    files.files.remove(INSTALLER_HASH);
+    files
+        .files
+        .insert(INSTALLER_SHA1, "cd".repeat(20).into_bytes());
+    let forge = PickedLoader {
+        id: "9".to_owned(),
+        url: Some(FORGE.parse().unwrap()),
+    };
+    let info = VersionInfo {
+        folders: &folders,
+        game: &game,
+        loader: Some(&forge),
+        side: Side::Server,
+    };
+    info.load(&files, Existing::Keep).await.unwrap();
+    assert!(
+        files
+            .asked
+            .lock()
+            .unwrap()
+            .contains(&(INSTALLER.to_owned(), Hash::Sha1(Sha1([0xcd; 20]))))
+    );
+}
+
+/// Forge and NeoForge for 1.20.1 have some of the same version numbers, so one file name.
+#[tokio::test]
+async fn a_repair_does_not_keep_how_another_loader_starts() {
+    let folder = tempfile::tempdir().unwrap();
+    let folders = Folders::new(folder.path());
+    let game = game_version();
+    let mut files = version_files();
+    let forge = PickedLoader {
+        id: "9".to_owned(),
+        url: Some(FORGE.parse().unwrap()),
+    };
+    let info = VersionInfo {
+        folders: &folders,
+        game: &game,
+        loader: Some(&forge),
+        side: Side::Server,
+    };
+    info.load(&files, Existing::Keep).await.unwrap();
+    files.asked();
+
+    let profile = String::from_utf8(files.files[FORGE].clone()).unwrap();
+    let profile = profile.replace("net.minecraftforge:", "net.neoforged:");
+    files.files.insert(FORGE, profile.into_bytes());
+    info.load(&files, Existing::Replace).await.unwrap_err();
+    assert!(
+        files
+            .asked()
+            .iter()
+            .any(|url| url.starts_with("https://maven.neoforged.net/"))
+    );
 }
 
 #[tokio::test]

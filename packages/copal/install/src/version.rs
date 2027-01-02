@@ -8,7 +8,7 @@ use url::Url;
 
 use crate::download::{DownloadError, Downloads, Existing, json, save};
 use crate::folders::Folders;
-use crate::installer::{ServerStart, server_start};
+use crate::installer::{Build, server_arguments, server_steps};
 use crate::loaders::PickedLoader;
 use crate::meta::minecraft::{
     Download, DownloadType, Version, VersionManifest,
@@ -154,12 +154,8 @@ impl VersionInfo<'_> {
         if let Some((loader, Some(url))) = loader {
             let partial: ProfileMetadata =
                 json(downloads, url.to_string(), folder).await?;
-            let server = if !self.has_installer(url) {
-                None
-            } else if let Some(start) = self.installed_start().await {
-                Some(start)
-            } else {
-                let start = server_start(downloads, folder, &partial, &info);
+            let server = if self.has_installer(url) {
+                let start = self.server_start(downloads, &partial, &info);
                 let start =
                     start.await.map_err(|error| InstallError::ServerStart {
                         loader: loader.clone(),
@@ -167,11 +163,13 @@ impl VersionInfo<'_> {
                         source: Box::new(error),
                     })?;
                 Some(start)
+            } else {
+                None
             };
             info = merge_partial_version(partial, info);
-            if let Some(server) = server {
-                info.processors = Some(server.steps);
-                info.server_arguments = Some(server.arguments);
+            if let Some((arguments, steps)) = server {
+                info.processors = Some(steps);
+                info.server_arguments = Some(arguments);
             }
         }
         info.minecraft.id.0 = id;
@@ -184,15 +182,33 @@ impl VersionInfo<'_> {
         Ok(info)
     }
 
-    /// How the server starts, when it is installed. Its installer never changes, so a repair works
-    /// without it.
-    async fn installed_start(&self) -> Option<ServerStart> {
+    /// The Java arguments that start the server, and its install steps.
+    async fn server_start(
+        &self,
+        downloads: &impl Downloads,
+        profile: &ProfileMetadata,
+        minecraft: &VersionManifest,
+    ) -> Result<(Vec<String>, Vec<Processor>), InstallError> {
+        let build = Build::of(&profile.libraries, &self.game.id.0)?;
+        let steps = server_steps(profile)?;
+        let arguments = match self.installed_arguments(&build).await {
+            Some(arguments) => arguments,
+            None => {
+                let folder = self.folders.root();
+                server_arguments(downloads, folder, build, profile, minecraft)
+                    .await?
+            }
+        };
+        Ok((arguments, steps))
+    }
+
+    /// The arguments of the server when `build` is installed. An installer never changes, so a
+    /// repair works without it. Forge and NeoForge for 1.20.1 share some version numbers.
+    async fn installed_arguments(&self, build: &Build) -> Option<Vec<String>> {
         let bytes = tokio::fs::read(self.path()).await.ok()?;
         let info: ResolvedVersion = serde_json::from_slice(&bytes).ok()?;
-        Some(ServerStart {
-            arguments: info.server_arguments?,
-            steps: info.processors.unwrap_or_default(),
-        })
+        let installed = Build::of(&info.libraries, &self.game.id.0).ok()?;
+        info.server_arguments.filter(|_| installed == *build)
     }
 
     /// Whether the loader version at `url` is one whose server only its installer describes.
