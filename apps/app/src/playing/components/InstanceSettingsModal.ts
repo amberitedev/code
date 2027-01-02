@@ -46,7 +46,7 @@ import { Html } from 'effect/ui/html'
 import { InstanceIcon } from '../../components/InstanceIcon.ts'
 import { JavaVersions, RecommendedJava, windowless } from '../../java/java.ts'
 import { JavaSelector } from '../../java/JavaSelector.ts'
-import { MemorySlider } from '../../java/memory-slider.ts'
+import { memoryAmount, MemorySlider } from '../../java/memory-slider.ts'
 import { SettingsTab } from '../../settings/message.ts'
 import { InstanceTroubleshooting } from '../../troubleshooting/InstanceTroubleshooting.ts'
 import { troubleshootingMessages } from '../../troubleshooting/messages.ts'
@@ -278,9 +278,9 @@ const isSection = Schema.is(SettingsSection)
 /** The App settings tab that holds the defaults a section follows. */
 const appSettingsTab = {
 	sandbox: 'sandbox',
-	java: 'javaAndMemory',
-	window: 'window',
-	hooks: 'launchHooks',
+	java: 'launch',
+	window: 'launch',
+	hooks: 'launch',
 } as const satisfies Record<CustomSection, SettingsTab>
 
 const Message = UiSchema.TaggedEnum({
@@ -689,10 +689,19 @@ export const InstanceSettingsModalNoDeps = Html.component({
 
 		const javaTab = () => {
 			// The old Java tab puts each control 12px under its heading, not the settings rows' 10px.
-			const javaSection = <R = never>(title: string, control: View.Content<Message, R>) =>
+			const javaSection = <R = never>(
+				title: string,
+				control: View.Content<Message, R>,
+				beside: View.Content<Message> | false = false,
+			) =>
 				h.section
 					.class('flex flex-col')
-					.children(heading(title), h.div.class('pt-3').children(control))
+					.children(
+						h.div
+							.class('flex items-baseline justify-between gap-4')
+							.children(heading(title), beside),
+						h.div.class('pt-3').children(control),
+					)
 			const memory = model.memory ?? instance.memory?.maximum ?? shared?.memory.maximum ?? 512
 			const recommended = AsyncResult.isSuccess(h.queries.recommendedJava)
 				? h.queries.recommendedJava.value
@@ -710,6 +719,7 @@ export const InstanceSettingsModalNoDeps = Html.component({
 							Rested: ({ value }) => Message.Changed({ update: { memory: { maximum: value } } }),
 						},
 					}),
+					memoryAmount(h, memory),
 				),
 				h.section.class('flex flex-col').children(
 					h.div
@@ -721,7 +731,7 @@ export const InstanceSettingsModalNoDeps = Html.component({
 									.class('m-0 text-secondary')
 									.children(t(messages.recommendedJava, { version: recommended })),
 						),
-					h.div.class('pt-3').children(
+					h.div.class('card-surface mt-3 border-surface-5 p-4 shadow-none').children(
 						JavaSelector(h, {
 							key: 'java-path',
 							props: {

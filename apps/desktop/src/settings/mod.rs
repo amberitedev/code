@@ -64,9 +64,7 @@ const CLIENT_FLAGS: &[(&str, &str)] = &[
     ("advancedRendering", "advanced_rendering"),
     ("nativeDecorations", "native_decorations"),
     ("toggleSidebar", "toggle_sidebar"),
-    ("syncThemeAcrossDevices", "sync_theme_across_devices"),
-    ("syncBehaviorAcrossDevices", "sync_behavior_across_devices"),
-    ("syncFeaturesAcrossDevices", "sync_features_across_devices"),
+    ("syncSettings", "sync_settings"),
     ("showFilesTabInInstances", "show_files_tab_in_instances"),
     ("showWorldsTabInInstances", "show_worlds_tab_in_instances"),
     (

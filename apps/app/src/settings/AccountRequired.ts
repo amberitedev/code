@@ -26,6 +26,7 @@ export const AccountRequired = Html.component({
 	props: Schema.Struct({
 		icon: IconSchema,
 		description: Schema.String,
+		hidePattern: Schema.optional(Schema.Boolean),
 	}),
 	model: Schema.Null,
 	message: Message,
@@ -40,6 +41,7 @@ export const AccountRequired = Html.component({
 			icon: h.props.icon,
 			heading: h.reads.intl.formatMessage(messages.heading),
 			description: h.props.description,
+			hidePattern: h.props.hidePattern ?? false,
 			actions: [
 				Button(h, { type: 'colored', color: 'brand', size: 'xl', nativeType: 'button' })
 					.on('click', Message.ClickedSignIn())

@@ -12,6 +12,7 @@ import {
 import type { AccountState } from '@amberite/contracts/desktop'
 import { IconConfig, type Instance } from '@amberite/contracts/engine'
 import { BulletDivider } from '@amberite/ui/components/base/BulletDivider'
+import { EmptyState } from '@amberite/ui/components/base/EmptyState'
 import { IconButton } from '@amberite/ui/components/base/buttons/IconButton'
 import { IconEditorModal } from '@amberite/ui/components/base/icon-editor-modal/IconEditorModal'
 import { ActionMenu, type ActionMenuOption } from '@amberite/ui/components/floating/ActionMenu'
@@ -19,6 +20,7 @@ import { defineMessages } from '@amberite/ui/composables/i18n'
 import { I18n } from '@amberite/ui/providers/i18n'
 import { NotificationChange, Notifications } from '@amberite/ui/providers/notifications'
 import { commonMessages } from '@amberite/ui/utils/common-messages'
+import ArchiveIcon from '@modrinth/assets/icons/archive.svg?view'
 import MoreVerticalIcon from '@modrinth/assets/icons/more-vertical.svg?view'
 import * as Layer from 'effect/Layer'
 import * as AsyncResult from 'effect/reactivity/AsyncResult'
@@ -65,15 +67,19 @@ import { MinecraftRequiredModal } from './MinecraftRequiredModal.ts'
 import { stopOf } from '../stop.ts'
 
 const messages = defineMessages({
-	title: { id: 'app.behavior-settings.hidden-instances.title', defaultMessage: 'Hidden instances' },
 	description: {
-		id: 'app.behavior-settings.hidden-instances.amberite-description',
+		id: 'app.settings.archived.description',
 		defaultMessage:
-			"Instances you've hidden from your library on this device. Hidden instances aren't synced with your Amberite account.",
+			"Instances you've archived from your library on this device. Archived instances aren't synced with your Amberite account.",
 	},
 	empty: {
-		id: 'app.behavior-settings.hidden-instances.empty',
-		defaultMessage: "You haven't hidden any instances yet.",
+		id: 'app.settings.archived.empty-state.title',
+		defaultMessage: 'Nothing archived',
+	},
+	emptyHint: {
+		id: 'app.settings.archived.empty-state.description',
+		defaultMessage:
+			'Right-click an instance in your library and choose Archive to put it away here.',
 	},
 	moreOptions: {
 		id: 'app.behavior-settings.hidden-instances.more-options',
@@ -160,7 +166,7 @@ const finished = Command.match({
 	onFailure: ({ reason }: ActionFailed) => Message.Failed({ reason }),
 })
 
-/** Settings' list of what is hidden from the library, the way to bring it back. */
+/** Settings' Archived page: what is hidden from the library, and the way to bring it back. */
 export const HiddenInstancesSettingsNoDeps = Html.component({
 	name: 'HiddenInstancesSettings',
 	model: Model,
@@ -534,13 +540,19 @@ export const HiddenInstancesSettingsNoDeps = Html.component({
 				),
 			})
 		}
-		return h.section.class('mt-8 border-0 border-t border-solid border-divider pt-6').children(
-			h.h2.class('m-0 text-xl font-semibold text-contrast').children(t(messages.title)),
-			h.p.class('m-0 mt-1').children(t(messages.description)),
+		return h.section.children(
+			entries.length > 0 &&
+				h.p.class('m-0 px-1 leading-snug text-secondary').children(t(messages.description)),
 			entries.length === 0
-				? h.p
-						.class('m-0 mx-auto mt-6 text-center text-sm text-secondary')
-						.children(t(messages.empty))
+				? // In the middle of the page, and never so tall that an empty page scrolls.
+					h.div.class('grid min-h-[min(66vh,52rem)] place-items-center').children(
+						EmptyState(h, {
+							icon: ArchiveIcon,
+							heading: t(messages.empty),
+							description: t(messages.emptyHint),
+							hidePattern: true,
+						}),
+					)
 				: h.div
 						.class('mt-4 flex flex-col gap-2')
 						.children(

@@ -17,6 +17,7 @@ export const HoverTip = <M, R = never>(
 		trigger,
 		labelled = true,
 		class: className = 'shrink-0',
+		delay,
 	}: {
 		readonly key: string
 		readonly text: string | undefined
@@ -25,6 +26,7 @@ export const HoverTip = <M, R = never>(
 		readonly labelled?: boolean
 		/** How the link's box sits in its parent, for a trigger that may shrink. */
 		readonly class?: string
+		readonly delay?: number
 	},
 ) =>
 	text === undefined
@@ -32,6 +34,7 @@ export const HoverTip = <M, R = never>(
 		: Tooltip(h, {
 				key,
 				text,
+				delay,
 				trigger: h.a
 					.class('inline-flex', className)
 					.attr('tabindex', '0')

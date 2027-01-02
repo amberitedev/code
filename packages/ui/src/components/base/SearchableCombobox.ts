@@ -5,6 +5,7 @@ import { Html } from 'effect/ui/html'
 import { Combobox } from 'effect/ui/kit'
 
 import { I18n } from '../../providers/i18n.ts'
+import { Tooltip } from '../floating/Tooltip.ts'
 import { ComboboxFooter } from './Combobox.ts'
 import { Input } from './inputs/Input.ts'
 import { PaperChannelBadge } from './PaperChannelBadge.ts'
@@ -23,8 +24,8 @@ export const SearchableComboboxEvents = UiSchema.TaggedEnum({
 
 /**
  * A text field showing the picked choice that lists all of them when pressed, the old `Combobox`
- * with `searchable`. Typing narrows the list by label. `footer` adds a link-like button under
- * the list, with an eye icon that is struck out while `footer.on`.
+ * with `searchable`. Typing narrows the list by label, detail and keywords. `footer` adds a
+ * link-like button under the list, with an eye icon that is struck out while `footer.on`.
  */
 export const SearchableCombobox = Html.component({
 	name: 'SearchableCombobox',
@@ -35,11 +36,21 @@ export const SearchableCombobox = Html.component({
 				label: Schema.String,
 				/** Marks a Paper build that is not stable. */
 				channel: Schema.optional(Schema.Literals(['ALPHA', 'BETA'])),
+				/** A small picture before the label, such as a flag. */
+				image: Schema.optional(Schema.String),
+				/** Fainter text after the label. */
+				detail: Schema.optional(Schema.String),
+				/** Short text at the row's end, which `tooltip` explains. */
+				trailing: Schema.optional(Schema.Struct({ text: Schema.String, tooltip: Schema.String })),
+				/** Other words that typing finds it by. */
+				keywords: Schema.optional(Schema.Array(Schema.String)),
 			}),
 		),
 		value: Schema.NullOr(Schema.String),
 		placeholder: Schema.String,
 		emptyLabel: Schema.String,
+		/** Names the field, when no label beside it does. */
+		label: Schema.optional(Schema.String),
 		footer: Schema.optional(Schema.Struct({ label: Schema.String, on: Schema.Boolean })),
 		disabled: Schema.optional(Schema.Boolean),
 	}),
@@ -62,14 +73,17 @@ export const SearchableCombobox = Html.component({
 		const intl = h.reads.intl
 		const query = model.search?.trim().toLowerCase() ?? ''
 		const selected = options.find((option) => option.value === value)
-		const text = model.search ?? selected?.label ?? ''
+		// While the list is open the picked label is only the placeholder, so that typing replaces it.
+		const text = model.search ?? (model.open ? '' : (selected?.label ?? ''))
 		return Combobox(h, {
 			key: 'list',
 			props: {
 				open: model.open,
 				value: null,
 				inputValue: text,
-				items: options.filter((option) => option.label.toLowerCase().includes(query)),
+				items: options.filter(({ label, detail = '', keywords = [] }) =>
+					[label, detail, ...keywords].some((text) => text.toLowerCase().includes(query)),
+				),
 				filter: 'none',
 				disabled,
 				side: 'bottom',
@@ -82,11 +96,9 @@ export const SearchableCombobox = Html.component({
 				RequestedClose: () => Message.ChangedOpen({ open: false }),
 				Picked: ({ value: picked }) =>
 					typeof picked === 'string' ? Message.Picked({ value: picked }) : undefined,
-				// Only typing changes the text; a pick or a close would put a label in it.
+				// Only typing changes the text. The list also clears it once closed, which must not reopen it.
 				RequestedInputValue: ({ inputValue, reason }) =>
-					reason === 'input-change' || reason === 'input-clear'
-						? Message.Searched({ text: inputValue })
-						: undefined,
+					reason === 'input-change' ? Message.Searched({ text: inputValue }) : undefined,
 				Highlighted: () => undefined,
 				Settled: () => undefined,
 			},
@@ -98,9 +110,10 @@ export const SearchableCombobox = Html.component({
 							value: text,
 							disabled,
 							type: 'text',
-							placeholder,
+							placeholder: selected?.label ?? placeholder,
 							autocomplete: 'off',
 							wrapperClass: 'w-full',
+							inputAttrs: { 'aria-label': h.props.label },
 							input: combobox.input,
 							trailing: [
 								combobox
@@ -155,21 +168,42 @@ export const SearchableCombobox = Html.component({
 										.children(
 											combobox.items.map((item) => {
 												const picked = item.value === value
+												const option = options.find((option) => option.value === item.value)
 												return combobox
 													.item({ element: h.div.key(item.value), value: item.value })
 													.class(
-														'flex cursor-pointer items-center gap-2.5 px-4 py-3 text-left font-semibold leading-tight transition-all duration-150',
+														'flex cursor-pointer items-center gap-2.5 px-4 text-left font-semibold leading-tight transition-all duration-150',
+														option?.detail === undefined ? 'py-3' : 'py-2',
 														picked
 															? 'bg-button-bgSelected text-button-textSelected'
 															: 'bg-surface-4 text-primary hover:brightness-115 data-[highlighted]:brightness-115',
 													)
 													.children(
-														h.span.class('min-w-0 truncate').children(item.label),
-														PaperChannelBadge(h, {
-															intl,
-															channel: options.find((option) => option.value === item.value)
-																?.channel,
-														}),
+														option?.image !== undefined &&
+															h.img
+																.attrs({ src: option.image, alt: '', loading: 'lazy' })
+																.class('h-4 w-6 shrink-0 rounded-sm object-cover'),
+														h.span
+															.class('flex min-w-0 flex-col')
+															.children(
+																h.span.class('truncate').children(item.label),
+																option?.detail !== undefined &&
+																	h.span
+																		.class('truncate text-sm font-normal text-secondary')
+																		.children(option.detail),
+															),
+														PaperChannelBadge(h, { intl, channel: option?.channel }),
+														option?.trailing !== undefined &&
+															Tooltip(h, {
+																key: `trailing-${option.value}`,
+																text: option.trailing.tooltip,
+																delay: 0,
+																// Out of the tab order: focus stays in the field while the list is open.
+																trigger: h.a
+																	.attr('tabindex', '-1')
+																	.class('ml-auto shrink-0 font-normal tabular-nums text-secondary')
+																	.children(option.trailing.text),
+															}),
 													)
 											}),
 										),

@@ -1,40 +1,14 @@
 import { Toggle } from '../../../components/base/Toggle.ts'
 import { HoverTip } from '../../../components/floating/HoverTip.ts'
+import { InfoTip } from '../../../components/floating/InfoTip.ts'
 import type { View } from 'effect/ui'
 import type { Html } from 'effect/ui/html'
 
-// The rows inside a settings `TabbedModal`, as Modrinth's settings pages draw them. The App's
-// settings and an instance's settings both use them, so the two dialogs read alike.
+// The rows inside a settings `TabbedModal`. The App's settings put a `SettingsRow` per setting in
+// `SettingsCard`s; an instance's and a server's settings use the rows Modrinth's pages draw.
 
 /** One child or a list of them, as `.children` takes. */
 type Kids<M, R> = View.Content<M, R> | string | false | View.Children<M, R>
-
-/**
- * A titled group of rows, with a divider above it unless `divider` is false. The group under a
- * `SettingsSyncHeader` has no divider and takes `.class('mt-6')`.
- */
-export const SettingsSection = <M, R = never>(
-	h: Html.H<M>,
-	{
-		title,
-		divider = true,
-		children,
-	}: {
-		readonly title?: string
-		readonly divider?: boolean
-		readonly children: Kids<M, R>
-	},
-) =>
-	h.section
-		.class(divider && 'mt-8 border-0 border-t border-solid border-divider pt-6')
-		.children(
-			title !== undefined && h.h2.class('m-0 text-xl font-semibold text-contrast').children(title),
-			h.div.class('flex flex-col gap-6', title !== undefined && 'mt-4').children(children),
-		)
-
-/** The "Sync ... across devices" row at the top of a tab, with a divider under it. */
-export const SettingsSyncHeader = <M, R = never>(h: Html.H<M>, row: View.Content<M, R>) =>
-	h.section.class('border-0 border-b border-solid border-divider pb-6').children(row)
 
 /**
  * A setting with a switch on the right. `tooltip` explains why it is off and disabled; `muted`
@@ -110,3 +84,92 @@ export const SettingsFieldRow = <M, R = never>(
 			description !== undefined &&
 				h.p.class('m-0', tight && 'leading-tight', muted && 'text-secondary').children(description),
 		)
+
+/** A titled card with a line between its children, which pad themselves as `SettingsRow` does. */
+export const SettingsCard = <M, R = never>(
+	h: Html.H<M>,
+	{
+		title,
+		info,
+		children,
+	}: {
+		readonly title?: string | undefined
+		/** Explains the title behind an icon. */
+		readonly info?: string | undefined
+		readonly children: Kids<M, R>
+	},
+) =>
+	h.section
+		.class('flex flex-col gap-2.5')
+		.children(
+			title !== undefined &&
+				h.div
+					.class('flex items-center gap-1.5 px-1')
+					.children(
+						h.h2.class('m-0 text-lg font-semibold text-contrast').children(title),
+						info !== undefined && InfoTip(h, { key: 'info', text: info }),
+					),
+			h.div
+				.class(
+					'card-surface border-surface-5 shadow-none [&>*]:border-0 [&>*]:border-solid [&>*]:border-surface-5 [&>*+*]:border-t',
+				)
+				.children(children),
+		)
+
+/** A longer description moves behind the info icon, so that a row stays one or two lines. */
+const INLINE_DESCRIPTION_MAX = 120
+
+/**
+ * One setting in a `SettingsCard`: its name with the description right after it, `control` on the
+ * right and `children` across the row below. `info` explains the name behind an icon, and so does a
+ * long description. The settings' search finds the row by `id`, and a control can take its name from
+ * `${id}-label`.
+ */
+export const SettingsRow = <M, R = never>(
+	h: Html.H<M>,
+	{
+		id,
+		title,
+		description,
+		info,
+		control,
+		children,
+	}: {
+		readonly id: string
+		readonly title: string
+		readonly description?: Kids<M, R> | undefined
+		readonly info?: string | undefined
+		readonly control?: Kids<M, R> | undefined
+		readonly children?: Kids<M, R> | undefined
+	},
+) => {
+	const folds =
+		info === undefined &&
+		typeof description === 'string' &&
+		description.length > INLINE_DESCRIPTION_MAX
+	const tip = folds ? description : info
+	return h.div
+		.attr('data-setting', id)
+		.class('flex flex-col gap-3 px-4 py-3.5')
+		.children(
+			h.div
+				.class('flex flex-wrap items-center justify-between gap-x-6 gap-y-3')
+				.children(
+					h.div
+						.class('min-w-0 flex-[1_1_12rem] text-base leading-snug text-secondary')
+						.children(
+							h.h3
+								.id(`${id}-label`)
+								.class('m-0 mr-2 inline text-lg font-semibold text-contrast')
+								.children(title),
+							tip !== undefined &&
+								h.span
+									.class('mr-2 inline-flex align-[-0.15em]')
+									.children(InfoTip(h, { key: `${id}-info`, text: tip })),
+							!folds && description,
+						),
+					control !== undefined && h.div.class('max-w-full shrink-0').children(control),
+				),
+			children,
+		)
+}

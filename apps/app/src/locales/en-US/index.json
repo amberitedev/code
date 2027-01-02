@@ -164,6 +164,9 @@
   "app.appearance-settings.skip-non-essential-warnings.description": {
     "message": "Skip confirmations for low-risk actions such as duplicate installs, normal content deletion, bulk updates, unlinking, and repairs. Warnings for dangerous actions are always shown."
   },
+  "app.appearance-settings.skip-non-essential-warnings.short": {
+    "message": "Dangerous actions always ask."
+  },
   "app.appearance-settings.skip-non-essential-warnings.title": {
     "message": "Skip non-essential warnings"
   },
@@ -458,6 +461,9 @@
   "app.features-settings.show-all-screenshots.title": {
     "message": "Show all screenshots in sidebar"
   },
+  "app.features-settings.show-files-tab.info": {
+    "message": "Files shows everything in an instance's folder, such as its mod configs, and lets you edit it."
+  },
   "app.features-settings.show-files-tab.title": {
     "message": "Show Files tab in instances"
   },
@@ -472,6 +478,12 @@
   },
   "app.features-settings.show-jump-in.title": {
     "message": "Show Jump in section"
+  },
+  "app.features-settings.show-quickplay-tab.info": {
+    "message": "Quickplay lists an instance's worlds and servers, so you can start the game straight into one."
+  },
+  "app.features-settings.show-screenshots-tab.info": {
+    "message": "Screenshots shows the pictures you took while playing an instance."
   },
   "app.features-settings.show-screenshots-tab.title": {
     "message": "Show Screenshots tab in instances"
@@ -1247,6 +1259,12 @@
   "app.library.group.unknown": {
     "message": "Unknown group"
   },
+  "app.library.instance-archived.text": {
+    "message": "You can find it in Settings > Archived."
+  },
+  "app.library.instance-archived.title": {
+    "message": "Instance archived"
+  },
   "app.library.instance-hidden.text": {
     "message": "You can show it again in Settings > Behavior."
   },
@@ -1258,6 +1276,9 @@
   },
   "app.library.instance.action.add-to-favorites": {
     "message": "Add to favorites"
+  },
+  "app.library.instance.action.archive": {
+    "message": "Archive"
   },
   "app.library.instance.action.copy-path": {
     "message": "Copy path"
@@ -1291,6 +1312,9 @@
   },
   "app.library.instance.action.stop": {
     "message": "Stop"
+  },
+  "app.library.instance.action.unarchive": {
+    "message": "Unarchive"
   },
   "app.library.instance.action.unpublish": {
     "message": "Unpublish"
@@ -1829,8 +1853,23 @@
   "app.screenshots.sort.oldest": {
     "message": "Oldest"
   },
+  "app.settings.archived.description": {
+    "message": "Instances you've archived from your library on this device. Archived instances aren't synced with your Amberite account."
+  },
+  "app.settings.archived.empty": {
+    "message": "You haven't archived any instances yet."
+  },
+  "app.settings.archived.empty-state.description": {
+    "message": "Right-click an instance in your library and choose Archive to put it away here."
+  },
+  "app.settings.archived.empty-state.title": {
+    "message": "Nothing archived"
+  },
   "app.settings.default-instance-options.environment-variables.description": {
     "message": "Environment variables set when launching an instance."
+  },
+  "app.settings.default-instance-options.environment-variables.info": {
+    "message": "Written as NAME=value, separated by spaces. Leave this empty unless a guide or a mod asks for one."
   },
   "app.settings.default-instance-options.environment-variables.placeholder": {
     "message": "Enter environment variables..."
@@ -1855,6 +1894,9 @@
   },
   "app.settings.default-instance-options.java-arguments.description": {
     "message": "Arguments passed to Java when launching an instance."
+  },
+  "app.settings.default-instance-options.java-arguments.info": {
+    "message": "Extra options for Java, separated by spaces, such as -Xss2M. Leave this empty unless a guide or a mod asks for one."
   },
   "app.settings.default-instance-options.java-arguments.placeholder": {
     "message": "Enter Java arguments..."
@@ -1897,6 +1939,9 @@
   },
   "app.settings.default-instance-options.wrapper-hook.description": {
     "message": "Command used to wrap the Minecraft launch process."
+  },
+  "app.settings.default-instance-options.wrapper-hook.info": {
+    "message": "Starts the game through another program, such as gamemoderun on Linux. Amberite adds the game’s own command after it."
   },
   "app.settings.default-instance-options.wrapper-hook.placeholder": {
     "message": "Enter wrapper command..."
@@ -2933,6 +2978,9 @@
   "app.settings.java-installations.location.title": {
     "message": "Java {version, number} location"
   },
+  "app.settings.launch.advanced": {
+    "message": "Advanced"
+  },
   "app.settings.operating-system.macos": {
     "message": "macOS"
   },
@@ -2947,6 +2995,9 @@
   },
   "app.settings.privacy.telemetry.title": {
     "message": "Telemetry"
+  },
+  "app.settings.requires-restart": {
+    "message": "Requires an app restart."
   },
   "app.settings.resource-management.always-show-copy-details.description": {
     "message": "Show the Inspect details action while an install is queued or running. It is always available for failed or interrupted installs."
@@ -3101,6 +3152,9 @@
   "app.settings.resource-management.store.description": {
     "message": "Save space by reusing game installs, mods and packs across your instances."
   },
+  "app.settings.resource-management.store.legend": {
+    "message": "Unique: used by one instance. Shared: stored once and used by several. Orphaned: downloaded, but no instance uses it now."
+  },
   "app.settings.resource-management.store.nothing-to-clear": {
     "message": "No unused content to clear."
   },
@@ -3206,11 +3260,23 @@
   "app.settings.sandbox.unavailable": {
     "message": "Sandboxing is unavailable on this system, so instances that need the sandbox will not launch: {reason}"
   },
+  "app.settings.search.no-results": {
+    "message": "No settings match your search."
+  },
+  "app.settings.search.placeholder": {
+    "message": "Search settings..."
+  },
+  "app.settings.sidebar.label.general": {
+    "message": "General"
+  },
   "app.settings.sidebar.label.instance-defaults": {
     "message": "Instance defaults"
   },
   "app.settings.sidebar.label.system": {
     "message": "System"
+  },
+  "app.settings.sync-across-devices.covers": {
+    "message": "Syncs: {settings}"
   },
   "app.settings.synced-options.choose-sync-source.command-history-description": {
     "message": "Choose which instance to copy your command history from. This history is only used for the initial sync, and you can edit it from any instance afterward."
@@ -3428,8 +3494,17 @@
   "app.settings.synced-options.resource-packs.none-synced-yet": {
     "message": "You haven't synced any resource packs yet"
   },
+  "app.settings.sync.description": {
+    "message": "Same theme, language and behavior on every device you sign in on."
+  },
+  "app.settings.sync.title": {
+    "message": "Sync my settings"
+  },
   "app.settings.tabs.appearance": {
     "message": "Appearance"
+  },
+  "app.settings.tabs.archived": {
+    "message": "Archived"
   },
   "app.settings.tabs.behavior": {
     "message": "Behavior"
@@ -3449,6 +3524,9 @@
   "app.settings.tabs.language": {
     "message": "Language"
   },
+  "app.settings.tabs.launch": {
+    "message": "Launch"
+  },
   "app.settings.tabs.launch-hooks": {
     "message": "Launch hooks"
   },
@@ -3463,6 +3541,9 @@
   },
   "app.settings.tabs.sharing": {
     "message": "Sharing"
+  },
+  "app.settings.tabs.storage": {
+    "message": "Storage"
   },
   "app.settings.tabs.syncing": {
     "message": "Syncing"
@@ -4777,6 +4858,18 @@
   },
   "search.filter.locked.server.sync": {
     "message": "Sync with server"
+  },
+  "settings.account.main-account": {
+    "message": "Main account"
+  },
+  "settings.account.options": {
+    "message": "Options for {name}"
+  },
+  "settings.account.unlink-account": {
+    "message": "Unlink"
+  },
+  "settings.profile.profile-picture.change": {
+    "message": "Change picture"
   },
   "settings.sidebar.label.account": {
     "message": "Account"

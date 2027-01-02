@@ -5,21 +5,16 @@ import { UiSchema } from 'effect/ui'
 
 export const SettingsTab = Schema.Literals([
 	'appearance',
-	'features',
 	'behavior',
-	'language',
+	'archived',
 	'featureFlags',
 	'account',
-	'profile',
-	'social',
 	'privacy',
 	'cores',
 	'sharing',
 	'sandbox',
-	'javaAndMemory',
-	'window',
-	'launchHooks',
-	'resources',
+	'launch',
+	'storage',
 	'troubleshooting',
 ])
 export type SettingsTab = typeof SettingsTab.Type
@@ -40,7 +35,10 @@ export type SlidingValues = { readonly [Field in Sliding]?: number | undefined }
 
 export const SettingsMessage = UiSchema.TaggedEnum({
 	Hid: {},
-	ClickedTab: { tab: Schema.String },
+	AfterHid: {},
+	/** Picked a tab, or the setting `found` on it in the search. */
+	PickedTab: { tab: Schema.String, found: Schema.optional(Schema.String) },
+	ToggledAdvanced: { open: Schema.Boolean },
 	ChangedClient: { settings: ClientSettings },
 	ChangedShared: { settings: SharedSettings },
 	PickedTheme: { theme: AppTheme },
@@ -52,7 +50,6 @@ export const SettingsMessage = UiSchema.TaggedEnum({
 	Slid: { field: Sliding, value: Schema.Number },
 	Rested: { field: Sliding, value: Schema.Number },
 	SearchedFlags: { query: Schema.String },
-	SearchedLanguages: { query: Schema.String },
 	ClickedOpenFolder: { folder: AppFolder },
 	ClickedExportDebugInfo: {},
 	ClickedRefresh: {},

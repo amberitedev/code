@@ -8,14 +8,12 @@ import * as Result from 'effect/Result'
 import * as Stream from 'effect/Stream'
 
 type Behavior = UserPreferences['behavior']
-type SyncFlag = 'syncThemeAcrossDevices' | 'syncBehaviorAcrossDevices' | 'syncFeaturesAcrossDevices'
 type SettingOf<Value> = {
 	[Key in keyof ClientSettings]: ClientSettings[Key] extends Value ? Key : never
 }[keyof ClientSettings]
 
-/** One synced setting: the toggle that syncs it (none: it always syncs), and how the account keeps it. */
+/** One synced setting, and how the account keeps it. */
 interface Field {
-	readonly flag: SyncFlag | null
 	/** The account's choice, as this device's settings. Null: the account never chose. */
 	readonly chosen: (chosen: PreferencesUpdate) => Partial<ClientSettings> | null
 	readonly stored: (client: ClientSettings) => PreferencesUpdate
@@ -23,26 +21,22 @@ interface Field {
 }
 
 const behaviorField = <Preference extends keyof Behavior>(
-	flag: SyncFlag,
 	preference: Preference,
 	setting: SettingOf<Behavior[Preference]>,
 ): Field => ({
-	flag,
 	chosen: ({ behavior }) =>
 		behavior?.[preference] === undefined ? null : { [setting]: behavior[preference] },
 	stored: (client) => ({ behavior: { [preference]: client[setting] } }),
 	differs: (a, b) => a[setting] !== b[setting],
 })
 
+/** A setting the account keeps under the same name. */
 const behavior = (preference: keyof Behavior & SettingOf<boolean>) =>
-	behaviorField('syncBehaviorAcrossDevices', preference, preference)
-const feature = (preference: keyof Behavior & SettingOf<boolean>) =>
-	behaviorField('syncFeaturesAcrossDevices', preference, preference)
+	behaviorField(preference, preference)
 
-/** What the old App synced. The language always syncs; the rest follow their group's toggle. */
+/** What "Sync my settings" syncs. */
 const fields: ReadonlyArray<Field> = [
 	{
-		flag: 'syncThemeAcrossDevices',
 		chosen: ({ appearance }) =>
 			appearance?.auto
 				? { theme: 'system' }
@@ -54,30 +48,27 @@ const fields: ReadonlyArray<Field> = [
 		}),
 		differs: (a, b) => a.theme !== b.theme,
 	},
-	behaviorField('syncBehaviorAcrossDevices', 'minimizeApp', 'hideOnProcessStart'),
+	behaviorField('minimizeApp', 'hideOnProcessStart'),
 	behavior('refocusOnGameClose'),
-	behaviorField('syncBehaviorAcrossDevices', 'hideRightSidebar', 'toggleSidebar'),
+	behaviorField('hideRightSidebar', 'toggleSidebar'),
 	behavior('compactInstanceCards'),
 	behavior('showPlayTime'),
-	behaviorField('syncBehaviorAcrossDevices', 'hideNametag', 'hideNametagSkinsPage'),
+	behaviorField('hideNametag', 'hideNametagSkinsPage'),
 	behavior('warnOnUnknownModpacks'),
 	behavior('skipNonEssentialWarnings'),
-	feature('showJumpIn'),
-	feature('showFilesTabInInstances'),
-	feature('showWorldsTabInInstances'),
-	feature('showScreenshotsTabInInstances'),
-	feature('showSkinSelectorInSidebar'),
-	behaviorField('syncFeaturesAcrossDevices', 'quickInstanceCount', 'quickInstanceCount'),
+	behavior('showJumpIn'),
+	behavior('showFilesTabInInstances'),
+	behavior('showWorldsTabInInstances'),
+	behavior('showScreenshotsTabInInstances'),
+	behavior('showSkinSelectorInSidebar'),
+	behaviorField('quickInstanceCount', 'quickInstanceCount'),
 	{
-		flag: null,
 		chosen: ({ localization }) =>
 			localization?.locale === undefined ? null : { locale: localization.locale },
 		stored: ({ locale }) => ({ localization: { locale } }),
 		differs: (a, b) => a.locale !== b.locale,
 	},
 ]
-
-const syncs = (client: ClientSettings, field: Field) => field.flag === null || client[field.flag]
 
 /** One write of every piece, or null when there is nothing to write. */
 const combine = (pieces: ReadonlyArray<PreferencesUpdate>): PreferencesUpdate | null =>
@@ -94,28 +85,35 @@ const combine = (pieces: ReadonlyArray<PreferencesUpdate>): PreferencesUpdate | 
 
 /**
  * What to write to the account when this device's settings go from `prev` to `next`: each synced
- * setting that changed, and all of a group when its toggle turns on.
+ * setting that changed, and all of them when syncing turns on.
  */
 export const preferencesUpdate = (prev: ClientSettings, next: ClientSettings) =>
-	combine(
-		fields
-			.filter((field) => syncs(next, field) && (!syncs(prev, field) || field.differs(prev, next)))
-			.map((field) => field.stored(next)),
-	)
+	next.syncSettings
+		? combine(
+				fields
+					.filter((field) => !prev.syncSettings || field.differs(prev, next))
+					.map((field) => field.stored(next)),
+			)
+		: null
 
 /**
  * At sign-in: this device takes each synced setting the account chose, and the account saves this
  * device's value for each it never chose.
  */
-export const fromAccount = (local: ClientSettings, chosen: PreferencesUpdate) => {
-	const synced = fields.filter((field) => syncs(local, field))
-	return {
-		settings: synced.reduce((settings, field) => ({ ...settings, ...field.chosen(chosen) }), local),
-		unchosen: combine(
-			synced.filter((field) => field.chosen(chosen) === null).map((field) => field.stored(local)),
-		),
-	}
-}
+export const fromAccount = (local: ClientSettings, chosen: PreferencesUpdate) =>
+	local.syncSettings
+		? {
+				settings: fields.reduce(
+					(settings, field) => ({ ...settings, ...field.chosen(chosen) }),
+					local,
+				),
+				unchosen: combine(
+					fields
+						.filter((field) => field.chosen(chosen) === null)
+						.map((field) => field.stored(local)),
+				),
+			}
+		: { settings: local, unchosen: null }
 
 const changed = (a: ClientSettings, b: ClientSettings) =>
 	(Object.keys(a) as ReadonlyArray<keyof ClientSettings>).some((key) => a[key] !== b[key])

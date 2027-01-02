@@ -1,45 +1,23 @@
-import SearchIcon from '@modrinth/assets/icons/search.svg?view'
-import * as Effect from 'effect/Effect'
-import { Mount } from 'effect/ui'
-import type { Html } from 'effect/ui/html'
-
-import { Admonition } from '../../../../components/base/Admonition.ts'
-import { CheckCircleButton } from '../../../../components/base/buttons/CheckCircleButton.ts'
-import { Input } from '../../../../components/base/inputs/Input.ts'
 import { IntlFormatted } from '../../../../components/base/IntlFormatted.ts'
-import { HoverTip } from '../../../../components/floating/HoverTip.ts'
+import { SearchableCombobox } from '../../../../components/base/SearchableCombobox.ts'
 import { defineMessages, LOCALES, type VIntl } from '../../../../composables/i18n.ts'
 import {
 	commonSettingsMessages,
 	languageSelectorMessages,
 } from '../../../../utils/common-messages.ts'
+import type { Html } from 'effect/ui/html'
+
 import type { LanguageProduct } from './language-settings-coverage.ts'
 import { languageCoverage } from './language-settings-coverage.generated.ts'
 
-/** Enter in the search field moves to the first language listed. */
-export const EnterFocusesFirst = Mount.make('LanguageEnterFocusesFirst', {}, (list: HTMLElement) =>
-	Effect.acquireUseRelease(
-		Effect.sync(() => {
-			const onKeydown = (event: KeyboardEvent) => {
-				if (event.key !== 'Enter' || !(event.target instanceof HTMLInputElement)) return
-				list.querySelector<HTMLElement>('[role="radio"]')?.focus()
-			}
-			list.addEventListener('keydown', onKeydown)
-			return () => list.removeEventListener('keydown', onKeydown)
-		}),
-		() => Effect.never,
-		(stop) => Effect.sync(stop),
-	),
-)
-
 const messages = defineMessages({
-	coverageLabel: {
-		id: 'settings.language.coverage.label',
-		defaultMessage: '{percentage}% supported',
+	volunteers: {
+		id: 'settings.language.volunteers',
+		defaultMessage: 'Translated by volunteers on <crowdin-link>Crowdin</crowdin-link>.',
 	},
 	appCoverageTooltip: {
 		id: 'settings.language.coverage.app-tooltip',
-		defaultMessage: 'About {percentage}% of Amberite is available in this language.',
+		defaultMessage: 'About {percentage}% of Modrinth is available in this language.',
 	},
 	websiteCoverageTooltip: {
 		id: 'settings.language.coverage.website-tooltip',
@@ -70,165 +48,76 @@ const flagUrl = (code: string) => {
 		: undefined
 }
 
+/** Who translates the product, with a link to help. */
+export const languageCredit = <M>(h: Html.H<M>, intl: VIntl) =>
+	IntlFormatted(h, {
+		intl,
+		messageId: messages.volunteers,
+		tags: {
+			'crowdin-link': (chunks) =>
+				h.a
+					.attrs({ href: 'https://translate.modrinth.com', target: '_blank', rel: 'noopener' })
+					.class('text-link hover:underline')
+					.children(chunks),
+		},
+	})
+
 /**
- * Modrinth's language settings: a warning, a search, and each language with its flag and how much
- * of the product it covers, best covered first. The owner keeps the search text.
+ * A dropdown of every language, with its flag and how much of the product it covers, best covered
+ * first. Typing searches by either name.
  */
-export const LanguageSettings = <M>(
+export const LanguageSelect = <M>(
 	h: Html.H<M>,
 	{
 		intl,
 		product,
 		locale,
-		query,
-		onQuery,
 		onPick,
 	}: {
 		readonly intl: VIntl
 		readonly product: LanguageProduct
 		readonly locale: string
-		readonly query: string
-		readonly onQuery: (query: string) => M
 		readonly onPick: (locale: string) => M
 	},
 ) => {
-	const platform = intl.formatMessage(
-		product === 'app'
-			? languageSelectorMessages.platformApp
-			: languageSelectorMessages.platformSite,
-	)
 	const coverage: Readonly<Record<string, { readonly percentage: number }>> =
 		languageCoverage[product]
-	const locales = LOCALES.map((definition) => {
-		const meta = metas[definition.code]
-		return {
-			code: definition.code,
-			displayName: meta?.displayName?.message ?? definition.name,
-			translatedName: intl.formatMessage(definition.translatedName),
-			searchTerms:
-				meta?.searchTerms?.message === '-' ? [] : (meta?.searchTerms?.message.split('\n') ?? []),
-			coverage: coverage[definition.code]?.percentage,
-		}
-	}).toSorted((a, b) => (b.coverage ?? -1) - (a.coverage ?? -1))
-	const needle = query.trim().toLowerCase()
-	const searching = needle !== ''
-	const shown = searching
-		? locales.filter((entry) =>
-				[entry.code, entry.displayName, entry.translatedName, ...entry.searchTerms].some((text) =>
-					text.toLowerCase().includes(needle),
-				),
-			)
-		: locales
-	const category = intl.formatMessage(
-		searching ? languageSelectorMessages.searchResults : languageSelectorMessages.standardLanguages,
-	)
 	const coverageTip =
 		product === 'app' ? messages.appCoverageTooltip : messages.websiteCoverageTooltip
-	return h.div.children(
-		h.h2
-			.class('m-0 text-xl font-semibold text-contrast')
-			.children(intl.formatMessage(commonSettingsMessages.language)),
-		Admonition(h, {
-			type: 'warning',
-			body: intl.formatMessage(languageSelectorMessages.languageWarning, { platform }),
-		}).class('mb-4 mt-2 shadow-none'),
-		h.p.class('m-0 mb-4 text-secondary').children(
-			IntlFormatted(h, {
-				intl,
-				messageId: languageSelectorMessages.languagesDescription,
-				values: { platform },
-				tags: {
-					'crowdin-link': (chunks) =>
-						h.a
-							.attrs({ href: 'https://translate.modrinth.com', target: '_blank', rel: 'noopener' })
-							.class('text-link hover:underline')
-							.children(chunks),
+	const covered = (code: string) => coverage[code]?.percentage
+	return SearchableCombobox(h, {
+		key: 'language',
+		props: {
+			value: locale,
+			label: intl.formatMessage(commonSettingsMessages.language),
+			placeholder: intl.formatMessage(languageSelectorMessages.searchFieldPlaceholder),
+			emptyLabel: intl.formatMessage(languageSelectorMessages.noResults),
+			options: LOCALES.toSorted((a, b) => (covered(b.code) ?? -1) - (covered(a.code) ?? -1)).map(
+				({ code, name, translatedName }) => {
+					const meta = metas[code]
+					const label = meta?.displayName?.message ?? name
+					const translated = intl.formatMessage(translatedName)
+					const words = meta?.searchTerms?.message
+					const percentage = covered(code)
+					const image = flagUrl(code)
+					return {
+						value: code,
+						label,
+						keywords: [code, ...(words === undefined || words === '-' ? [] : words.split('\n'))],
+						...(translated.localeCompare(label, undefined, { sensitivity: 'base' }) !== 0 && {
+							detail: translated,
+						}),
+						...(image !== undefined && { image }),
+						...(percentage !== undefined && {
+							trailing: {
+								text: `${percentage}%`,
+								tooltip: intl.formatMessage(coverageTip, { percentage }),
+							},
+						}),
+					}
 				},
-			}),
-		),
-		h.div
-			.class('flex flex-col gap-4')
-			.onMount(EnterFocusesFirst())
-			.children(
-				LOCALES.length > 1 &&
-					h.div.class('-mb-4').children(
-						Input(h, {
-							id: 'language-search',
-							type: 'search',
-							name: 'language',
-							icon: SearchIcon,
-							value: query,
-							placeholder: intl.formatMessage(languageSelectorMessages.searchFieldPlaceholder),
-							wrapperClass: 'w-full',
-							onInput: (value) => onQuery(String(value ?? '')),
-						}),
-						h.div
-							.class('sr-only')
-							.attr('aria-live', 'polite')
-							.children(
-								searching
-									? intl.formatMessage(languageSelectorMessages.searchResultsAnnouncement, {
-											matches: shown.length,
-										})
-									: '',
-							),
-					),
-				h.div
-					.attrs({ role: 'radiogroup', 'aria-label': category })
-					.class('flex flex-col gap-1')
-					.children(
-						h.strong.class('pb-1 pt-3 font-semibold text-contrast').children(category),
-						searching &&
-							shown.length === 0 &&
-							h.div
-								.class('p-4 text-secondary')
-								.attr('tabindex', '0')
-								.children(intl.formatMessage(languageSelectorMessages.noResults)),
-						shown.map((entry) => {
-							const flag = flagUrl(entry.code)
-							const translated =
-								entry.translatedName.localeCompare(entry.displayName, undefined, {
-									sensitivity: 'base',
-								}) !== 0
-							const label = [
-								entry.displayName,
-								translated && entry.translatedName,
-								entry.coverage !== undefined &&
-									intl.formatMessage(messages.coverageLabel, { percentage: entry.coverage }),
-							]
-								.filter((part) => part !== false)
-								.join('. ')
-							return CheckCircleButton(h, {
-								checked: entry.code === locale,
-								children: [
-									flag !== undefined &&
-										h.img
-											.attrs({ src: flag, alt: '', 'aria-hidden': 'true', loading: 'lazy' })
-											.class('h-4 w-6 shrink-0 rounded-sm object-cover'),
-									h.span
-										.class('flex min-w-0 flex-1 items-baseline gap-2 overflow-hidden')
-										.children(
-											h.span.class('truncate text-sm sm:text-base').children(entry.displayName),
-											translated &&
-												h.span
-													.class('truncate text-xs font-normal text-secondary sm:text-sm')
-													.children(entry.translatedName),
-										),
-									entry.coverage !== undefined &&
-										HoverTip(h, {
-											key: `coverage-${entry.code}`,
-											text: intl.formatMessage(coverageTip, { percentage: entry.coverage }),
-											labelled: false,
-											class: 'ml-auto shrink-0 text-xs font-normal text-secondary sm:text-sm',
-											trigger: h.span.children(`${entry.coverage}%`),
-										}),
-								],
-							})
-								.key(entry.code)
-								.attr('aria-label', label)
-								.on('click', onPick(entry.code))
-						}),
-					),
 			),
-	)
+		},
+		onEmit: { Selected: ({ value }) => onPick(value), FooterClicked: () => undefined },
+	})
 }

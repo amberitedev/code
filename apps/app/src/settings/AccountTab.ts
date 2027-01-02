@@ -9,12 +9,15 @@ import {
 } from '@amberite/contracts/accounts'
 import { Button } from '@amberite/ui/components/base/buttons/Button'
 import { IconButton } from '@amberite/ui/components/base/buttons/IconButton'
-import { Tooltip } from '@amberite/ui/components/floating/Tooltip'
+import { ActionMenu } from '@amberite/ui/components/floating/ActionMenu'
 import { ConfirmModal } from '@amberite/ui/components/modal/ConfirmModal'
 import { defineMessages } from '@amberite/ui/composables/i18n'
+import { SettingsCard, SettingsRow } from '@amberite/ui/layouts/shared/settings/SettingsRows'
 import { I18n } from '@amberite/ui/providers/i18n'
 import { NotificationChange, Notifications } from '@amberite/ui/providers/notifications'
 import { commonMessages } from '@amberite/ui/utils/common-messages'
+import CheckIcon from '@modrinth/assets/icons/check.svg?view'
+import MoreHorizontalIcon from '@modrinth/assets/icons/more-horizontal.svg?view'
 import PlusIcon from '@modrinth/assets/icons/plus.svg?view'
 import SpinnerIcon from '@modrinth/assets/icons/spinner.svg?view'
 import TrashIcon from '@modrinth/assets/icons/trash.svg?view'
@@ -26,30 +29,25 @@ import { AsyncResult } from 'effect/reactivity'
 import { Command, Component, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
-import { MinecraftSignInErrorModal } from '../account/components/MinecraftAccounts.ts'
-import { minecraftName } from '../account/components/MinecraftHead.ts'
+import {
+	minecraftAccountMessages,
+	MinecraftSignInErrorModal,
+} from '../account/components/MinecraftAccounts.ts'
+import { minecraftAccount } from '../account/components/MinecraftHead.ts'
 import { LinkMinecraftAccount } from '../account/sign-in.ts'
 import { linkFailedNotification } from '../account/sign-in-failure.ts'
 
-const messages = defineMessages({
+export const accountMessages = defineMessages({
 	linked: { id: 'settings.account.linked.title', defaultMessage: 'Minecraft accounts' },
 	linkedDescription: {
 		id: 'settings.account.linked.description',
 		defaultMessage:
 			'You can sign in to Amberite with any of these, and friends find you by any of their names. The main one gives you your username. Microsoft asks you to sign in to an account before it is linked.',
 	},
-	main: { id: 'settings.account.main', defaultMessage: 'Main' },
+	main: { id: 'settings.account.main-account', defaultMessage: 'Main account' },
 	makeMain: { id: 'settings.account.make-main', defaultMessage: 'Make main' },
-	unlink: { id: 'settings.account.unlink', defaultMessage: 'Unlink {name}' },
-	unlinkMain: {
-		id: 'settings.account.unlink-main',
-		defaultMessage: 'Make another account your main one before unlinking this one.',
-	},
-	unlinkLast: {
-		id: 'settings.account.unlink-last',
-		defaultMessage: 'This is the only account you can sign in with.',
-	},
-	link: { id: 'settings.account.link', defaultMessage: 'Link a Minecraft account' },
+	unlink: { id: 'settings.account.unlink-account', defaultMessage: 'Unlink' },
+	options: { id: 'settings.account.options', defaultMessage: 'Options for {name}' },
 	loadFailed: {
 		id: 'settings.account.load-failed',
 		defaultMessage: 'Could not load your Minecraft accounts. Check your connection.',
@@ -85,6 +83,7 @@ const Message = UiSchema.TaggedEnum({
 	},
 	FailedSignIn: { failure: MinecraftSignInFailed },
 	HidFailure: {},
+	ToggledMenu: { id: Schema.String, open: Schema.Boolean },
 	ClickedUnlink: { id: Schema.String },
 	ClickedMakeMain: { id: Schema.String },
 	ClickedRetry: {},
@@ -172,23 +171,27 @@ class DeleteAccount extends Command.Service<DeleteAccount>()('settings/DeleteAcc
 	)
 }
 
-const ROW = 'flex min-h-12 items-center gap-3 rounded-xl bg-surface-2 px-3 py-2'
-
-/** The Minecraft accounts linked to the signed-in Amberite account, and deleting it. */
+/**
+ * The Minecraft accounts linked to the signed-in Amberite account, and deleting it. `between` goes
+ * above the deletion, which is last on the page.
+ */
 export const AccountTabNoDeps = Html.component({
 	name: 'AccountTab',
 	props: Schema.Struct({ userId: Schema.String }),
 	model: Schema.Struct({
 		failure: Schema.NullOr(MinecraftSignInFailed),
 		deleting: Schema.Boolean,
+		/** The account whose menu is open. */
+		menu: Schema.NullOr(Schema.String),
 	}),
 	message: Message,
+	slots: ['between'],
 	reads: { intl: I18n },
 	queries: {
 		account: { query: WatchAccount, args: () => ({}) },
 	},
 }).make({
-	init: () => ({ failure: null, deleting: false }),
+	init: () => ({ failure: null, deleting: false, menu: null }),
 	update: {
 		ClickedLink: ($) =>
 			$.run(
@@ -209,6 +212,7 @@ export const AccountTabNoDeps = Html.component({
 			),
 		FailedSignIn: ($, { failure }) => $.evolve({ failure: () => failure }),
 		HidFailure: ($) => $.evolve({ failure: () => null }),
+		ToggledMenu: ($, { id, open }) => $.evolve({ menu: () => (open ? id : null) }),
 		ClickedUnlink: ($, { id }) => $.run(UnlinkMinecraftAccount.make({ id })),
 		ClickedMakeMain: ($, { id }) => $.run(SetMainMinecraftAccount.make({ id })),
 		ClickedRetry: ($) => $.run(RetryAccount.make().pipe(Command.asNoop)),
@@ -221,7 +225,7 @@ export const AccountTabNoDeps = Html.component({
 				Notifications,
 				NotificationChange.Added({
 					notification: {
-						title: $.reads.intl.formatMessage(messages[title]),
+						title: $.reads.intl.formatMessage(accountMessages[title]),
 						text: detail,
 						type: 'error',
 					},
@@ -236,93 +240,139 @@ export const AccountTabNoDeps = Html.component({
 			account?._tag === 'Known' && account.user.id === h.props.userId
 				? account.minecraftAccounts
 				: null
-		const mine = linked ?? []
-		const main = mine.find((account) => account.main)
+		const main = linked?.find((account) => account.main)
 		const busy =
 			h.isRunning(LinkMinecraftAccount) ||
 			h.isRunning(UnlinkMinecraftAccount) ||
 			h.isRunning(SetMainMinecraftAccount) ||
 			h.isRunning(DeleteAccount)
-		const heading = (text: string) =>
-			h.h2.class('m-0 text-lg font-semibold text-contrast').children(text)
-		const list = h.ul.class('m-0 flex list-none flex-col gap-1.5 p-0').children(
-			mine.map((account) =>
-				h.li
-					.key(account.id)
-					.class(ROW)
-					.children(
-						...minecraftName(h, account),
-						account.main
-							? h.span
-									.key('main')
-									.class('rounded-full bg-button-bg px-2.5 py-1 text-sm font-semibold')
-									.children(t(messages.main))
-							: Button(h, { size: 'sm', disabled: busy })
-									.key('make-main')
-									.on('click', Message.ClickedMakeMain({ id: account.id }))
-									.children(t(messages.makeMain)),
-						Tooltip(h, {
-							key: `unlink-${account.id}`,
-							text: account.main
-								? t(mine.length === 1 ? messages.unlinkLast : messages.unlinkMain)
-								: t(messages.unlink, { name: account.name }),
-							trigger: IconButton(h, {
-								label: t(messages.unlink, { name: account.name }),
-								size: 'sm',
-								disabled: busy || account.main,
-							})
-								.on('click', Message.ClickedUnlink({ id: account.id }))
-								.children(UnlinkIcon(h)),
-						}),
-					),
-			),
-		)
+		const row = 'flex items-center gap-3 px-4 py-2.5'
+		const accountRow = (account: { id: string; name: string; main: boolean }) =>
+			h.div
+				.key(account.id)
+				.class(row)
+				.children(
+					minecraftAccount(h, {
+						...account,
+						label: t(
+							account.main ? accountMessages.main : minecraftAccountMessages.minecraftAccount,
+						),
+					}),
+					account.main
+						? // As wide as the other rows' menu button, so that the two line up.
+							h.span
+								.class('flex size-10 shrink-0 items-center justify-center')
+								.children(CheckIcon(h).class('size-5 text-brand').attr('aria-hidden', 'true'))
+						: ActionMenu(h, {
+								key: `menu-${account.id}`,
+								label: t(accountMessages.options, { name: account.name }),
+								open: model.menu === account.id,
+								onOpenChange: (open) => Message.ToggledMenu({ id: account.id, open }),
+								options: [
+									{
+										id: 'make-main',
+										label: t(accountMessages.makeMain),
+										icon: CheckIcon,
+										disabled: busy,
+										onPick: Message.ClickedMakeMain({ id: account.id }),
+									},
+									{
+										id: 'unlink',
+										label: t(accountMessages.unlink),
+										icon: UnlinkIcon,
+										danger: true,
+										disabled: busy,
+										onPick: Message.ClickedUnlink({ id: account.id }),
+									},
+								],
+								view: (triggers) =>
+									triggers
+										.button(
+											IconButton(h, {
+												label: t(accountMessages.options, { name: account.name }),
+												type: 'quiet',
+											}),
+										)
+										.children(MoreHorizontalIcon(h)),
+							}),
+				)
 		return h.div.class('flex flex-col gap-6').children(
-			h.section.class('flex flex-col gap-2.5').children(
-				heading(t(messages.linked)),
-				h.p.class('m-0 text-secondary').children(t(messages.linkedDescription)),
-				account?._tag === 'Unreachable'
-					? h.div
-							.key('failed')
-							.class('flex items-center gap-3')
-							.children(
-								h.p.attr('role', 'alert').class('m-0 text-red').children(t(messages.loadFailed)),
-								Button(h, { size: 'sm' })
-									.on('click', Message.ClickedRetry())
-									.children(t(commonMessages.retryButton)),
+			h.div.attr('data-setting', 'minecraft-accounts').children(
+				SettingsCard(h, {
+					title: t(accountMessages.linked),
+					info: t(accountMessages.linkedDescription),
+					children: [
+						...(account?._tag === 'Unreachable'
+							? [
+									h.div
+										.key('failed')
+										.class(row)
+										.children(
+											h.p
+												.attr('role', 'alert')
+												.class('m-0 text-red')
+												.children(t(accountMessages.loadFailed)),
+											Button(h, { size: 'sm' })
+												.on('click', Message.ClickedRetry())
+												.children(t(commonMessages.retryButton)),
+										),
+								]
+							: linked === null
+								? [
+										h.div
+											.key('loading')
+											.class(row, 'text-secondary')
+											.children(
+												SpinnerIcon(h).class('size-5').attr('aria-hidden', 'true'),
+												t(commonMessages.loadingLabel),
+											),
+									]
+								: linked.map(accountRow)),
+						h.button
+							.key('add')
+							.attr('type', 'button')
+							.disabled(busy)
+							.class(
+								row,
+								'w-full cursor-pointer rounded-b-[inherit] bg-transparent text-base font-semibold text-contrast hover:bg-surface-4 focus-visible:bg-surface-4 disabled:cursor-not-allowed disabled:opacity-50',
 							)
-					: linked === null
-						? h.div
-								.key('loading')
-								.class('flex items-center gap-2 text-secondary')
-								.children(
-									SpinnerIcon(h).class('size-5').attr('aria-hidden', 'true'),
-									t(commonMessages.loadingLabel),
-								)
-						: list.key('linked'),
-				Button(h, { disabled: busy, loading: h.isRunning(LinkMinecraftAccount) })
-					.key('link')
-					.class('self-start')
-					.on('click', Message.ClickedLink())
-					.children(PlusIcon(h), t(messages.link)),
+							.on('click', Message.ClickedLink())
+							.children(
+								h.span
+									.class('flex size-9 shrink-0 items-center justify-center')
+									.children(
+										h.isRunning(LinkMinecraftAccount)
+											? SpinnerIcon(h).class('size-5').attr('aria-hidden', 'true')
+											: PlusIcon(h).class('size-5').attr('aria-hidden', 'true'),
+									),
+								t(minecraftAccountMessages.addAccount),
+							),
+					],
+				}),
 			),
-			h.hr.class('m-0 h-px w-full border-none bg-divider').attr('aria-hidden', 'true'),
-			h.section.class('flex flex-col gap-2.5').children(
-				heading(t(messages.deleteTitle)),
-				h.p.class('m-0 text-secondary').children(t(messages.deleteDescription)),
-				Button(h, { type: 'colored', color: 'red', disabled: busy || main === undefined })
-					.class('self-start')
-					.on('click', Message.ClickedDelete())
-					.children(TrashIcon(h), t(messages.deleteTitle)),
-			),
+			h.slots.between,
+			SettingsCard(h, {
+				children: SettingsRow(h, {
+					id: 'delete-account',
+					title: t(accountMessages.deleteTitle),
+					description: t(accountMessages.deleteDescription),
+					control: Button(h, {
+						type: 'colored',
+						color: 'red',
+						disabled: busy || main === undefined,
+					})
+						.on('click', Message.ClickedDelete())
+						.children(TrashIcon(h), t(accountMessages.deleteTitle)),
+				}),
+			}),
 			ConfirmModal(h, {
 				props: {
 					open: model.deleting,
-					title: t(messages.deleteConfirm),
-					description: t(messages.deleteDescription),
+					title: t(accountMessages.deleteConfirm),
+					description: t(accountMessages.deleteDescription),
 					hasToType: true,
 					confirmationText: main?.name ?? '',
-					proceedLabel: t(messages.deleteProceed),
+					proceedLabel: t(accountMessages.deleteProceed),
 				},
 				onEmit: {
 					Proceed: () => Message.ConfirmedDelete(),

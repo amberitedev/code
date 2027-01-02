@@ -2,7 +2,6 @@ import { Desktop } from '@amberite/client-runtime/desktop'
 import { WatchMinecraftAccounts } from '@amberite/client-runtime/queries/desktop'
 import { MinecraftSignInFailed } from '@amberite/contracts/accounts'
 import { Admonition } from '@amberite/ui/components/base/Admonition'
-import { Avatar } from '@amberite/ui/components/base/Avatar'
 import { Button } from '@amberite/ui/components/base/buttons/Button'
 import { ButtonLink } from '@amberite/ui/components/base/buttons/ButtonLink'
 import { FloatingMenu } from '@amberite/ui/components/floating/FloatingMenu'
@@ -29,9 +28,9 @@ import { Html } from 'effect/ui/html'
 
 import { DebugInformation } from '../../troubleshooting/DebugInformation.ts'
 import { minecraftAuthErrors } from '../minecraft-sign-in-errors.ts'
-import { minecraftHead } from './MinecraftHead.ts'
+import { minecraftAccount } from './MinecraftHead.ts'
 
-const messages = defineMessages({
+export const minecraftAccountMessages = defineMessages({
 	notSignedIn: { id: 'minecraft-account.not-signed-in', defaultMessage: 'Not signed in' },
 	addAccount: { id: 'minecraft-account.add-account', defaultMessage: 'Add account' },
 	removeAccount: { id: 'minecraft-account.remove-account', defaultMessage: 'Remove account' },
@@ -300,12 +299,12 @@ export const MinecraftAccountsCardNoDeps = Html.component({
 					'flex flex-col gap-3 rounded-xl border border-solid border-surface-5 bg-surface-3 p-3',
 				)
 				.children(
-					h.span.children(intl.formatMessage(messages.notSignedIn)),
+					h.span.children(intl.formatMessage(minecraftAccountMessages.notSignedIn)),
 					Button(h, { type: 'colored', color: 'brand', disabled: model.signingIn })
 						.on('click', Message.ClickedSignIn())
 						.children(
 							(model.signingIn ? SpinnerIcon : LogInIcon)(h),
-							intl.formatMessage(messages.signInToMinecraft),
+							intl.formatMessage(minecraftAccountMessages.signInToMinecraft),
 						),
 					errorModal,
 				)
@@ -314,31 +313,16 @@ export const MinecraftAccountsCardNoDeps = Html.component({
 				props: {
 					closeOnClick: true,
 					class:
-						'group/account flex w-full cursor-pointer items-center gap-2 rounded-lg border border-solid border-surface-5 bg-surface-3 px-3 py-2 text-left font-semibold transition-colors hover:bg-surface-4 focus-visible:bg-surface-4 aria-expanded:bg-surface-4',
+						'group/account flex w-full cursor-pointer items-center gap-3 rounded-xl border border-solid border-surface-5 bg-surface-3 px-3 py-2 text-left font-semibold transition-colors hover:bg-surface-4 focus-visible:bg-surface-4 aria-expanded:bg-surface-4',
 					panelClass: 'flex !w-(--anchor-width) flex-col p-2',
 				},
 				slots: {
 					default: [
-						Avatar(h, {
-							key: 'active',
-							props: {
-								size: '36px',
-								src:
-									active === undefined
-										? 'https://launcher-files.modrinth.com/assets/steve_head.png'
-										: minecraftHead(active.id),
-							},
+						...minecraftAccount(h, {
+							id: active?.id,
+							name: active?.name ?? intl.formatMessage(minecraftAccountMessages.selectAccount),
+							label: intl.formatMessage(minecraftAccountMessages.minecraftAccount),
 						}),
-						h.span
-							.class('flex w-full min-w-0 flex-col items-start')
-							.children(
-								h.span
-									.class('w-full truncate text-contrast')
-									.children(active?.name ?? intl.formatMessage(messages.selectAccount)),
-								h.span
-									.class('text-xs font-normal text-secondary')
-									.children(intl.formatMessage(messages.minecraftAccount)),
-							),
 						ChevronDownIcon(h)
 							.class(
 								'ml-auto size-5 shrink-0 text-secondary transition-transform duration-150 group-aria-expanded/account:rotate-180',
@@ -363,11 +347,10 @@ export const MinecraftAccountsCardNoDeps = Html.component({
 												: row.on('click', Message.ClickedSetActive({ id: account.id })),
 										)
 										.children(
-											Avatar(h, {
-												key: `head-${account.id}`,
-												props: { src: minecraftHead(account.id), size: '24px' },
+											minecraftAccount(h, {
+												...account,
+												label: intl.formatMessage(minecraftAccountMessages.minecraftAccount),
 											}),
-											h.span.class('truncate').children(account.name),
 										),
 									// The check gives way to the remove button while the row is hovered or focused.
 									account.active &&
@@ -378,11 +361,11 @@ export const MinecraftAccountsCardNoDeps = Html.component({
 											.attr('aria-hidden', 'true'),
 									Tooltip(h, {
 										key: `remove-${account.id}`,
-										text: intl.formatMessage(messages.removeAccount),
+										text: intl.formatMessage(minecraftAccountMessages.removeAccount),
 										trigger: h.button
 											.attrs({
 												type: 'button',
-												'aria-label': `${intl.formatMessage(messages.removeAccount)} ${account.name}`,
+												'aria-label': `${intl.formatMessage(minecraftAccountMessages.removeAccount)} ${account.name}`,
 											})
 											.class(
 												'absolute right-1 flex size-8 cursor-pointer items-center justify-center rounded-lg border-none bg-transparent p-0 text-secondary opacity-0 group-focus-within/row:opacity-100 group-hover/row:opacity-100 hover:bg-red hover:text-brand-inverted focus-visible:bg-red focus-visible:text-brand-inverted',
@@ -401,7 +384,7 @@ export const MinecraftAccountsCardNoDeps = Html.component({
 							.on('click', Message.ClickedSignIn())
 							.children(
 								PlusIcon(h).class('size-5 shrink-0 text-primary'),
-								intl.formatMessage(messages.addAccount),
+								intl.formatMessage(minecraftAccountMessages.addAccount),
 							),
 					),
 				},

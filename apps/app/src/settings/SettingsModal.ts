@@ -17,35 +17,31 @@ import type { Icon } from '@amberite/ui/icons/Icon'
 import { I18n } from '@amberite/ui/providers/i18n'
 import { NotificationChange, Notifications } from '@amberite/ui/providers/notifications'
 import { commonMessages, commonSettingsMessages } from '@amberite/ui/utils/common-messages'
+import ArchiveIcon from '@modrinth/assets/icons/archive.svg?view'
 import CircleUserIcon from '@modrinth/assets/icons/circle-user.svg?view'
-import CodeIcon from '@modrinth/assets/icons/code.svg?view'
-import CoffeeIcon from '@modrinth/assets/icons/coffee.svg?view'
+import DatabaseIcon from '@modrinth/assets/icons/database.svg?view'
 import EyeOffIcon from '@modrinth/assets/icons/eye-off.svg?view'
-import GaugeIcon from '@modrinth/assets/icons/gauge.svg?view'
-import HeartHandshakeIcon from '@modrinth/assets/icons/heart-handshake.svg?view'
-import LanguagesIcon from '@modrinth/assets/icons/languages.svg?view'
-import LightBulbIcon from '@modrinth/assets/icons/light-bulb.svg?view'
 import MessagesSquareIcon from '@modrinth/assets/icons/messages-square.svg?view'
 import PaintbrushIcon from '@modrinth/assets/icons/paintbrush.svg?view'
+import PlayIcon from '@modrinth/assets/icons/play.svg?view'
 import ServerStackIcon from '@modrinth/assets/icons/server-stack.svg?view'
 import Settings2Icon from '@modrinth/assets/icons/settings-2.svg?view'
 import ShareIcon from '@modrinth/assets/icons/share.svg?view'
 import ShieldIcon from '@modrinth/assets/icons/shield.svg?view'
 import SpinnerIcon from '@modrinth/assets/icons/spinner.svg?view'
 import ToggleRightIcon from '@modrinth/assets/icons/toggle-right.svg?view'
-import UserIcon from '@modrinth/assets/icons/user.svg?view'
-import WindowIcon from '@modrinth/assets/icons/window.svg?view'
 import WrenchIcon from '@modrinth/assets/icons/wrench.svg?view'
 import * as Effect from 'effect/Effect'
 import * as Layer from 'effect/Layer'
 import * as Schema from 'effect/Schema'
 import * as Stream from 'effect/Stream'
 import { AsyncResult } from 'effect/reactivity'
-import { Command, Component, Subscription, UiSchema } from 'effect/ui'
+import { Command, Component, Mount, Subscription, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
 import { ChecklistDismissed, SetChecklistDismissed } from '../account/components/Onboarding.ts'
 import { causeMessage } from '../causeMessage.ts'
+import { HiddenInstancesSettings } from '../playing/components/HiddenInstances.ts'
 import { SandboxSettingsForm } from '../playing/components/SandboxSettingsForm.ts'
 import { CoresSettings } from '../servers/components/CoresSettings.ts'
 import { PickedTheme, Theme } from '../shell/theme.ts'
@@ -60,31 +56,30 @@ import {
 	BehaviorTab,
 	type DisplayContext,
 	FeatureFlagsTab,
-	FeaturesTab,
-	LanguageTab,
+	SyncCard,
 } from './display-tabs.ts'
 import { AccountRequired } from './AccountRequired.ts'
 import { AccountTab } from './AccountTab.ts'
 import { SettingsMessage, SettingsTab } from './message.ts'
 import { ProfileTab } from './ProfileTab.ts'
+import { RevealSetting } from './reveal-setting.ts'
+import { ADVANCED_ROWS, searchEntries } from './search-entries.ts'
 import { SharingTab } from './SharingTab.ts'
 import { SocialTab } from './SocialTab.ts'
 import {
-	JavaAndMemoryTab,
-	LaunchHooksTab,
+	AppPrivacy,
+	LaunchTab,
 	parseArgs,
 	parseEnvVars,
-	PrivacyTab,
-	ResourcesTab,
+	StorageTab,
 	type SystemContext,
 	TroubleshootingTab,
-	WindowTab,
 } from './system-tabs.ts'
 
 export { SettingsTab } from './message.ts'
 
 const messages = defineMessages({
-	display: { id: 'settings.sidebar.label.display', defaultMessage: 'Display' },
+	general: { id: 'app.settings.sidebar.label.general', defaultMessage: 'General' },
 	account: { id: 'settings.sidebar.label.account', defaultMessage: 'Account' },
 	instanceDefaults: {
 		id: 'app.settings.sidebar.label.instance-defaults',
@@ -92,20 +87,18 @@ const messages = defineMessages({
 	},
 	system: { id: 'app.settings.sidebar.label.system', defaultMessage: 'System' },
 	appearance: { id: 'app.settings.tabs.appearance', defaultMessage: 'Appearance' },
-	features: { id: 'app.settings.tabs.features', defaultMessage: 'Features' },
 	behavior: { id: 'app.settings.tabs.behavior', defaultMessage: 'Behavior' },
-	language: { id: 'app.settings.tabs.language', defaultMessage: 'Language' },
+	archived: { id: 'app.settings.tabs.archived', defaultMessage: 'Archived' },
 	privacy: { id: 'app.settings.tabs.privacy', defaultMessage: 'Privacy' },
 	cores: { id: 'app.settings.tabs.cores', defaultMessage: 'Cores' },
 	sharing: { id: 'app.settings.tabs.sharing', defaultMessage: 'Sharing' },
 	sandbox: { id: 'app.settings.tabs.sandbox', defaultMessage: 'Sandboxing' },
-	javaAndMemory: { id: 'app.settings.tabs.java-and-memory', defaultMessage: 'Java and memory' },
-	window: { id: 'app.settings.tabs.window', defaultMessage: 'Window' },
-	launchHooks: { id: 'app.settings.tabs.launch-hooks', defaultMessage: 'Launch hooks' },
-	resources: { id: 'app.settings.tabs.resources', defaultMessage: 'Resources' },
-	profileSignIn: {
-		id: 'settings.profile.signed-out',
-		defaultMessage: 'Sign in with an Amberite account to customize your public profile.',
+	launch: { id: 'app.settings.tabs.launch', defaultMessage: 'Launch' },
+	storage: { id: 'app.settings.tabs.storage', defaultMessage: 'Storage' },
+	search: { id: 'app.settings.search.placeholder', defaultMessage: 'Search settings...' },
+	noResults: {
+		id: 'app.settings.search.no-results',
+		defaultMessage: 'No settings match your search.',
 	},
 	socialSignIn: {
 		id: 'settings.social.signed-out',
@@ -210,7 +203,9 @@ const Model = Schema.Struct({
 		maxConcurrentWrites: Schema.optional(Schema.Number),
 	}),
 	flagQuery: Schema.String,
-	languageQuery: Schema.String,
+	advancedOpen: Schema.Boolean,
+	/** The setting the search picked last, with a number that tells two picks of it apart. */
+	found: Schema.NullOr(Schema.Struct({ id: Schema.String, pick: Schema.Number })),
 })
 
 const SettingsModalEvents = UiSchema.TaggedEnum({
@@ -222,32 +217,25 @@ interface TabDefinition {
 	readonly value: SettingsTab
 	readonly icon: TabbedModalTab['icon']
 	readonly label: { readonly id: string; readonly defaultMessage: string }
-	readonly category: 'display' | 'account' | 'instanceDefaults' | 'system'
+	readonly category: 'general' | 'account' | 'instanceDefaults' | 'system'
 	readonly beta?: boolean
 }
 
 const TABS: ReadonlyArray<TabDefinition> = [
-	{ value: 'appearance', icon: PaintbrushIcon, label: messages.appearance, category: 'display' },
-	{ value: 'features', icon: LightBulbIcon, label: messages.features, category: 'display' },
-	{ value: 'behavior', icon: Settings2Icon, label: messages.behavior, category: 'display' },
-	{ value: 'language', icon: LanguagesIcon, label: messages.language, category: 'display' },
+	{ value: 'appearance', icon: PaintbrushIcon, label: messages.appearance, category: 'general' },
+	{ value: 'behavior', icon: Settings2Icon, label: messages.behavior, category: 'general' },
+	{ value: 'archived', icon: ArchiveIcon, label: messages.archived, category: 'general' },
 	{
 		value: 'featureFlags',
 		icon: ToggleRightIcon,
 		label: commonSettingsMessages.featureFlags,
-		category: 'display',
+		category: 'general',
 	},
 	{ value: 'account', icon: CircleUserIcon, label: messages.accountTab, category: 'account' },
-	{ value: 'profile', icon: UserIcon, label: commonSettingsMessages.profile, category: 'account' },
-	{
-		value: 'social',
-		icon: HeartHandshakeIcon,
-		label: commonSettingsMessages.social,
-		category: 'account',
-	},
 	{ value: 'privacy', icon: EyeOffIcon, label: messages.privacy, category: 'account' },
 	{ value: 'cores', icon: ServerStackIcon, label: messages.cores, category: 'account' },
 	{ value: 'sharing', icon: ShareIcon, label: messages.sharing, category: 'account' },
+	{ value: 'launch', icon: PlayIcon, label: messages.launch, category: 'instanceDefaults' },
 	{
 		value: 'sandbox',
 		icon: ShieldIcon,
@@ -255,20 +243,7 @@ const TABS: ReadonlyArray<TabDefinition> = [
 		category: 'instanceDefaults',
 		beta: true,
 	},
-	{
-		value: 'javaAndMemory',
-		icon: CoffeeIcon,
-		label: messages.javaAndMemory,
-		category: 'instanceDefaults',
-	},
-	{ value: 'window', icon: WindowIcon, label: messages.window, category: 'instanceDefaults' },
-	{
-		value: 'launchHooks',
-		icon: CodeIcon,
-		label: messages.launchHooks,
-		category: 'instanceDefaults',
-	},
-	{ value: 'resources', icon: GaugeIcon, label: messages.resources, category: 'system' },
+	{ value: 'storage', icon: DatabaseIcon, label: messages.storage, category: 'system' },
 	{
 		value: 'troubleshooting',
 		icon: WrenchIcon,
@@ -313,12 +288,21 @@ export const SettingsModalNoDeps = Html.component({
 		drafts: {},
 		sliding: {},
 		flagQuery: '',
-		languageQuery: '',
+		advancedOpen: false,
+		found: null,
 	}),
 	update: {
 		Hid: ($) => $.emit(SettingsModalEvents.Hide()),
-		ClickedTab: ($, { tab }) =>
-			isSettingsTab(tab) ? $.emit(SettingsModalEvents.Selected({ tab })) : $.model,
+		AfterHid: ($) => $.evolve({ found: null }),
+		PickedTab: ($, { tab, found }) =>
+			isSettingsTab(tab)
+				? $.evolve({
+						found: found === undefined ? null : { id: found, pick: ($.model.found?.pick ?? 0) + 1 },
+						advancedOpen:
+							$.model.advancedOpen || (found !== undefined && ADVANCED_ROWS.includes(found)),
+					}).emit(SettingsModalEvents.Selected({ tab }))
+				: $.model,
+		ToggledAdvanced: ($, { open }) => $.evolve({ advancedOpen: open }),
 		ChangedClient: ($, { settings }) => $.run(SaveClientSettings.make({ settings })),
 		ChangedShared: ($, { settings }) => $.run(SaveSharedSettings.make({ settings })),
 		PickedTheme: ($, { theme }) => {
@@ -375,7 +359,6 @@ export const SettingsModalNoDeps = Html.component({
 				: rested
 		},
 		SearchedFlags: ($, { query }) => $.evolve({ flagQuery: () => query }),
-		SearchedLanguages: ($, { query }) => $.evolve({ languageQuery: () => query }),
 		ClickedOpenFolder: ($, { folder }) => $.run(OpenAppFolder.make({ folder })),
 		ClickedExportDebugInfo: ($) => $.send(DebugExports, RequestedDebugExport({ instance: null })),
 		ClickedRefresh: ($) => $.run(RetrySettings.make().pipe(Command.asNoop)),
@@ -410,8 +393,23 @@ export const SettingsModalNoDeps = Html.component({
 		const intl = h.reads.intl
 		const { client, shared, accounts, update, info, onboarding } = h.queries
 		const developerMode = AsyncResult.isSuccess(client) && client.value.developerMode
-		const tabs = TABS.filter(({ value }) => value !== 'featureFlags' || developerMode)
+		const userId = AsyncResult.isSuccess(accounts)
+			? (accounts.value.signedIn?.userId ?? null)
+			: null
+		const shown: Partial<Record<SettingsTab, boolean>> = {
+			featureFlags: developerMode,
+			// Only an account can archive.
+			archived: userId !== null,
+		}
+		const tabs = TABS.filter(({ value }) => shown[value] ?? true)
 		const selected = tabs.some(({ value }) => value === h.props.tab) ? h.props.tab : 'appearance'
+		const pageName = intl.formatMessage(
+			tabs.find(({ value }) => value === selected)?.label ?? commonMessages.settingsLabel,
+		)
+		const macos = AsyncResult.isSuccess(info) && info.value.platform === 'macos'
+		const checklistAvailable = AsyncResult.isSuccess(onboarding) && onboarding.value.showChecklist
+		const { checklistDismissed } = h.queries
+		const checklistShown = AsyncResult.isSuccess(checklistDismissed) && !checklistDismissed.value
 		const content = () => {
 			const loading = () =>
 				h.div
@@ -427,51 +425,44 @@ export const SettingsModalNoDeps = Html.component({
 							.on('click', SettingsMessage.ClickedRefresh())
 							.children(intl.formatMessage(commonMessages.refreshButton))
 					: loading()
-			const userId = AsyncResult.isSuccess(accounts)
-				? (accounts.value.signedIn?.userId ?? null)
-				: null
 			const forAccount = <C>(icon: Icon, description: string, tab: (userId: string) => C) =>
 				!AsyncResult.isSuccess(accounts)
 					? loading()
 					: userId === null
 						? AccountRequired(h, {
 								key: `signed-out-${selected}`,
-								props: { icon, description },
+								// Privacy shows its own settings above it.
+								props: { icon, description, hidePattern: selected === 'privacy' },
 							})
 						: tab(userId)
 			switch (selected) {
 				case 'account':
 					return forAccount(CircleUserIcon, intl.formatMessage(messages.accountSignIn), (id) =>
-						AccountTab(h, { key: `account-${id}`, props: { userId: id } }),
-					)
-				case 'profile':
-					return forAccount(CircleUserIcon, intl.formatMessage(messages.profileSignIn), (id) =>
-						ProfileTab(h, { key: `profile-${id}`, props: { userId: id } }),
-					)
-				case 'social':
-					return forAccount(MessagesSquareIcon, intl.formatMessage(messages.socialSignIn), (id) =>
-						SocialTab(h, { key: `social-${id}`, props: { userId: id } }),
+						h.div.class('flex flex-col gap-6').children(
+							ProfileTab(h, { key: `profile-${id}`, props: { userId: id } }),
+							AccountTab(h, {
+								key: `account-${id}`,
+								props: { userId: id },
+								slots: {
+									between:
+										AsyncResult.isSuccess(client) && SyncCard(h, { intl, client: client.value }),
+								},
+							}),
+						),
 					)
 				case 'cores':
 					return forAccount(ServerStackIcon, intl.formatMessage(messages.coresSignIn), () =>
 						CoresSettings(h, { key: 'cores', props: {} }),
 					)
+				case 'archived':
+					return HiddenInstancesSettings(h, {
+						key: 'archived',
+						onEmit: { Opened: () => SettingsMessage.Hid() },
+					})
 				case 'sharing':
 					return forAccount(ShareIcon, intl.formatMessage(messages.sharingSignIn), (id) =>
 						SharingTab(h, { key: `sharing-${id}` }),
 					)
-				case 'javaAndMemory':
-					return JavaAndMemoryTab(h, {
-						intl,
-						shared: AsyncResult.isSuccess(shared) ? shared.value : null,
-						unread,
-						drafts: model.drafts,
-						sliding: model.sliding,
-					})
-				case 'launchHooks':
-					return AsyncResult.isSuccess(shared)
-						? LaunchHooksTab(h, { intl, shared: shared.value })
-						: unread
 			}
 			if (!AsyncResult.isSuccess(client)) return unread
 			const display: DisplayContext = {
@@ -480,9 +471,7 @@ export const SettingsModalNoDeps = Html.component({
 				theme: h.reads.theme.preferred,
 				systemTheme: h.reads.theme.system,
 				preferredDarkTheme: h.reads.theme.preferredDark,
-				signedIn: userId !== null,
-				developerMode,
-				macos: AsyncResult.isSuccess(info) && info.value.platform === 'macos',
+				macos,
 				sliding: model.sliding,
 			}
 			const system: SystemContext = {
@@ -493,25 +482,29 @@ export const SettingsModalNoDeps = Html.component({
 			switch (selected) {
 				case 'appearance':
 					return AppearanceTab(h, display)
-				case 'features':
-					return FeaturesTab(h, display, {
-						checklistAvailable: AsyncResult.isSuccess(onboarding) && onboarding.value.showChecklist,
-						checklistShown:
-							AsyncResult.isSuccess(h.queries.checklistDismissed) &&
-							!h.queries.checklistDismissed.value,
-					})
 				case 'behavior':
-					return BehaviorTab(h, display)
-				case 'language':
-					return LanguageTab(h, display, { query: model.languageQuery })
+					return BehaviorTab(h, display, { checklistAvailable, checklistShown })
 				case 'featureFlags':
 					return FeatureFlagsTab(h, display, { query: model.flagQuery })
 				case 'privacy':
-					return PrivacyTab(h, system)
-				case 'window':
-					return WindowTab(h, system)
-				case 'resources':
-					return ResourcesTab(h, system)
+					return h.div.class('flex flex-col gap-6').children(
+						AppPrivacy(h, system),
+						forAccount(MessagesSquareIcon, intl.formatMessage(messages.socialSignIn), (id) =>
+							SocialTab(h, { key: `social-${id}`, props: { userId: id } }),
+						),
+					)
+				case 'launch':
+					return LaunchTab(h, {
+						system,
+						shared: AsyncResult.isSuccess(shared) ? shared.value : null,
+						unread,
+						drafts: model.drafts,
+						advancedOpen: model.advancedOpen,
+						advancedPick:
+							model.found !== null && ADVANCED_ROWS.includes(model.found.id) ? model.found.pick : 0,
+					})
+				case 'storage':
+					return StorageTab(h, system)
 				case 'troubleshooting':
 					return TroubleshootingTab(h, system, {
 						exporting: isExporting(h.reads.exports, null),
@@ -538,6 +531,21 @@ export const SettingsModalNoDeps = Html.component({
 				hasFooter: true,
 				...(h.props.page === undefined ? {} : { opensOnPage: h.props.page }),
 				selected,
+				search: {
+					placeholder: intl.formatMessage(messages.search),
+					noResults: intl.formatMessage(messages.noResults),
+					entries: [
+						...searchEntries(intl, [
+							...(macos ? ['native-decorations'] : []),
+							...(checklistAvailable ? [] : ['show-getting-started-checklist']),
+						]),
+						...tabs.map(({ value, label }) => ({
+							id: value,
+							tab: value,
+							title: intl.formatMessage(label),
+						})),
+					],
+				},
 				tabs: tabs.map((tab) => ({
 					value: tab.value,
 					label: intl.formatMessage(tab.label),
@@ -548,11 +556,26 @@ export const SettingsModalNoDeps = Html.component({
 			},
 			onEmit: {
 				Hide: () => SettingsMessage.Hid(),
-				AfterHide: () => SettingsMessage.Done(),
-				Selected: ({ value }) => SettingsMessage.ClickedTab({ tab: value }),
+				AfterHide: () => SettingsMessage.AfterHid(),
+				Selected: ({ value, found }) => SettingsMessage.PickedTab({ tab: value, found }),
 			},
 			slots: {
-				content: content(),
+				content: h.div
+					.attrs({ role: 'region', 'aria-label': pageName })
+					.class('outline-none')
+					.children(
+						content(),
+						// Its own element, as a new key on the page would cut off an install running there.
+						model.found !== null &&
+							h.span
+								.key(`found-${model.found.pick}`)
+								.class('hidden')
+								.onMount(
+									RevealSetting({ id: model.found.id }).pipe(
+										Mount.map(() => SettingsMessage.Done()),
+									),
+								),
+					),
 				footer: h.div.class('mt-auto text-sm text-secondary').children(
 					downloading !== null &&
 						h.div

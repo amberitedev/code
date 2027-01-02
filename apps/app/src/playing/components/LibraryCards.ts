@@ -13,15 +13,15 @@ import type { VIntl } from '@amberite/ui/composables/i18n'
 import type { Icon } from '@amberite/ui/icons/Icon'
 import { commonMessages } from '@amberite/ui/utils/common-messages'
 import minecraftServerIcon from '@modrinth/assets/external/illustrations/minecraft_server_icon.png?url'
+import ArchiveIcon from '@modrinth/assets/icons/archive.svg?view'
 import CopyIcon from '@modrinth/assets/icons/copy.svg?view'
 import DownloadIcon from '@modrinth/assets/icons/download.svg?view'
 import EditIcon from '@modrinth/assets/icons/edit.svg?view'
 import ExternalIcon from '@modrinth/assets/icons/external.svg?view'
-import EyeIcon from '@modrinth/assets/icons/eye.svg?view'
-import EyeOffIcon from '@modrinth/assets/icons/eye-off.svg?view'
 import LogOutIcon from '@modrinth/assets/icons/log-out.svg?view'
 import MinusIcon from '@modrinth/assets/icons/minus.svg?view'
 import PlayIcon from '@modrinth/assets/icons/play.svg?view'
+import RestoreIcon from '@modrinth/assets/icons/restore.svg?view'
 import SettingsIcon from '@modrinth/assets/icons/settings.svg?view'
 import SpinnerIcon from '@modrinth/assets/icons/spinner.svg?view'
 import StarIcon from '@modrinth/assets/icons/star.svg?view'
@@ -305,8 +305,8 @@ export const visibilityOption = <M>(
 	onPick: M,
 ): ActionMenuOption<M> => ({
 	id: 'hide',
-	label: intl.formatMessage(hidden ? messages.showInLibrary : messages.hideFromLibrary),
-	icon: hidden ? EyeIcon : EyeOffIcon,
+	label: intl.formatMessage(hidden ? messages.unarchive : messages.archive),
+	icon: hidden ? RestoreIcon : ArchiveIcon,
 	onPick,
 })
 

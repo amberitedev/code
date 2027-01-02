@@ -6309,7 +6309,7 @@
     "defaultMessage": "Search results"
   },
   "settings.language.coverage.app-tooltip": {
-    "defaultMessage": "About {percentage}% of Amberite is available in this language."
+    "defaultMessage": "About {percentage}% of Modrinth is available in this language."
   },
   "settings.language.coverage.label": {
     "defaultMessage": "{percentage}% supported"
@@ -6337,6 +6337,9 @@
   },
   "settings.language.title": {
     "defaultMessage": "Language"
+  },
+  "settings.language.volunteers": {
+    "defaultMessage": "Translated by volunteers on <crowdin-link>Crowdin</crowdin-link>."
   },
   "settings.language.warning": {
     "defaultMessage": "Changing the {platform} language may cause some content to appear in English if a translation is not available. The {platform} is not yet fully translated, so some content may remain in English for certain languages."

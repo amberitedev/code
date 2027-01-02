@@ -50,9 +50,8 @@ export const ClientSettings = Schema.Struct({
 	advancedRendering: Schema.Boolean,
 	nativeDecorations: Schema.Boolean,
 	toggleSidebar: Schema.Boolean,
-	syncThemeAcrossDevices: Schema.Boolean,
-	syncBehaviorAcrossDevices: Schema.Boolean,
-	syncFeaturesAcrossDevices: Schema.Boolean,
+	/** Whether the account keeps the theme, the language and the behavior for every device. */
+	syncSettings: Schema.Boolean,
 	showFilesTabInInstances: Schema.Boolean,
 	showWorldsTabInInstances: Schema.Boolean,
 	showScreenshotsTabInInstances: Schema.Boolean,

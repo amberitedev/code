@@ -52,6 +52,6 @@ it.effect('lists only what is hidden, last hidden first, and shows one in the li
 
 it.effect('shows nothing while signed out, as only an account hides from its library', () =>
 	Effect.map(scene({ _tag: 'SignedOut' }), (scene) =>
-		scene.expect(HtmlLocator.role('heading', { name: 'Hidden instances' })).toBeAbsent(),
+		scene.expect(Locator.tag('section')).toBeAbsent(),
 	),
 )

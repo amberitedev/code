@@ -75,6 +75,9 @@ const messages = defineMessages({
 	cancel: { id: 'app.java-detection.cancel', defaultMessage: 'Cancel' },
 })
 
+/** The characters of a path that the copy button has room for. */
+const PATH_FITS = 28
+
 const DetectionEvents = UiSchema.TaggedEnum({ Picked: { java: JavaVersion }, Hide: {} })
 
 const DetectionMessage = UiSchema.TaggedEnum({
@@ -234,7 +237,8 @@ const selectPath = HtmlCommand.select(PathInput, () => Message.Focused())
 
 /**
  * A Java path with its checks: copy it, install the Java of `version`, detect the ones on this
- * computer, browse for one or type it. The owner keeps `path` and saves on `Selected`.
+ * computer, browse for one or type it. One row, which its owner pads or puts in a card. The owner
+ * keeps `path` and saves on `Selected`.
  */
 const JavaSelectorView = Html.component({
 	name: 'JavaSelector',
@@ -244,6 +248,8 @@ const JavaSelectorView = Html.component({
 		version: Schema.NullOr(Schema.Number),
 		disabled: Schema.optional(Schema.Boolean),
 		placeholder: Schema.optional(Schema.String),
+		/** Names the path in front of its status. */
+		title: Schema.optional(Schema.String),
 	}),
 	model: Schema.Struct({
 		editing: Schema.Boolean,
@@ -354,124 +360,134 @@ const JavaSelectorView = Html.component({
 			installing ? messages.installing : messages.installJava,
 			{ version: version ?? 0 },
 		)
-		return h.div
-			.class('card-surface flex flex-col gap-3 border-surface-5 p-4 shadow-none')
-			.children(
-				model.editing
-					? Input(h, {
-							key: 'java-path',
-							value: model.draft,
-							autocomplete: 'off',
-							placeholder: h.props.placeholder ?? intl.formatMessage(messages.pathPlaceholder),
-							wrapperClass: 'w-full',
-							onInput: (value) => Message.Typed({ value: String(value ?? '') }),
-							input: (input) =>
-								input
-									.ref(PathInput)
-									.on('keydown', ({ key }) =>
-										key === 'Enter'
-											? Message.CommittedPath()
-											: key === 'Escape'
-												? Message.CancelledEdit()
-												: undefined,
+		return h.div.class('flex flex-col gap-3').children(
+			h.div.class('flex flex-wrap items-center justify-between gap-x-6 gap-y-3').children(
+				h.div.class('flex min-w-0 flex-wrap items-center gap-x-3 gap-y-0.5').children(
+					h.props.title !== undefined &&
+						h.h3.class('m-0 text-lg font-semibold text-contrast').children(h.props.title),
+					path === ''
+						? h.span
+								.key('not-set')
+								.class('text-secondary')
+								.children(intl.formatMessage(messages.notSet))
+						: checked &&
+								h.span
+									.key('status')
+									.class(
+										'flex items-center gap-1.5 font-medium',
+										status === 'valid' ? 'text-green' : 'text-red',
 									)
-									.on('blur', Message.CommittedPath()),
-						})
-					: Tooltip(h, {
-							text: path === '' ? null : intl.formatMessage(messages.copyPath),
-							trigger: Button(h, { size: 'lg', disabled: path === '' })
-								.class('w-full !justify-between text-left')
+									.children(
+										(status === 'valid' ? CheckCircleIcon : XCircleIcon)(h).class('size-4'),
+										intl.formatMessage(status === 'valid' ? messages.valid : messages.invalid),
+									),
+				),
+				h.div.class('flex flex-wrap items-center gap-2').children(
+					path !== '' &&
+						Tooltip(h, {
+							key: 'copy-path',
+							text: path,
+							trigger: Button(h)
+								.attr('aria-label', intl.formatMessage(messages.copyPath))
 								.on('click', Message.ClickedCopy())
 								.children(
+									// Its end says which Java it is, so a long path fades out at its start.
 									h.span
 										.class(
-											'min-w-0 truncate text-base font-semibold',
-											path === '' ? 'text-secondary' : 'text-primary',
+											'flex max-w-60 justify-end overflow-hidden font-normal whitespace-nowrap text-secondary',
+											path.length > PATH_FITS &&
+												'[mask-image:linear-gradient(to_right,transparent,black_6rem)]',
 										)
-										.children(path === '' ? intl.formatMessage(messages.notSet) : path),
-									ClipboardCopyIcon(h).class('size-5 shrink-0 text-secondary'),
+										.children(h.span.children(path)),
+									ClipboardCopyIcon(h).attr('aria-hidden', 'true'),
 								),
 						}),
-				h.div
-					.class('flex flex-wrap items-center gap-2', checked ? 'justify-between' : 'justify-end')
-					.children(
-						checked &&
-							h.span
-								.class(
-									'flex items-center gap-1.5 font-medium',
-									status === 'valid' ? 'text-green' : 'text-red',
-								)
-								.children(
-									(status === 'valid' ? CheckCircleIcon : XCircleIcon)(h).class('size-4'),
-									intl.formatMessage(status === 'valid' ? messages.valid : messages.invalid),
-								),
-						h.div.class('flex flex-wrap items-center gap-2').children(
-							version !== null &&
-								(status === 'empty' || status === 'invalid') &&
-								Button(h, {
-									type: 'colored',
-									color: 'brand',
-									disabled,
-									loading: installing,
-								})
-									.on('click', Message.ClickedInstall())
-									.children(DownloadIcon(h), installLabel),
-							ActionMenu(h, {
-								key: 'java-options',
-								label: intl.formatMessage(messages.moreOptions),
-								open: model.menuOpen,
-								onOpenChange: (open) => Message.ToggledMenu({ open }),
-								options: [
-									...(version !== null && status === 'valid'
-										? [
-												{
-													id: 'install',
-													label: intl.formatMessage(messages.installJava, { version }),
-													icon: DownloadIcon,
-													disabled: installing,
-													onPick: Message.ClickedInstall(),
-												},
-											]
-										: []),
-									{
-										id: 'browse',
-										label: intl.formatMessage(messages.browse),
-										icon: FolderSearchIcon,
-										onPick: Message.ClickedBrowse(),
-									},
-									{
-										id: 'edit-path',
-										label: intl.formatMessage(messages.editPath),
-										icon: EditIcon,
-										onPick: Message.ClickedEdit(),
-									},
-								],
-								view: (triggers) =>
-									ButtonGroup(h).children(
-										Button(h, { disabled })
-											.on('click', Message.ClickedDetect())
-											.children(SearchIcon(h), intl.formatMessage(messages.detect)),
-										triggers
-											.button(
-												IconButton(h, {
-													label: intl.formatMessage(messages.moreOptions),
-													disabled,
-												}),
-											)
-											.children(DropdownIcon(h)),
-									),
-							}),
-						),
-					),
-				JavaDetectionModal(h, {
-					key: 'detect',
-					props: { open: model.detecting, version, currentPath: path },
-					onEmit: {
-						Picked: ({ java }) => Message.Chose({ java }),
-						Hide: () => Message.ClosedDetect(),
-					},
+					version !== null &&
+						(status === 'empty' || status === 'invalid') &&
+						Button(h, {
+							type: 'colored',
+							color: 'brand',
+							disabled,
+							loading: installing,
+						})
+							.on('click', Message.ClickedInstall())
+							.children(DownloadIcon(h), installLabel),
+					ActionMenu(h, {
+						key: 'java-options',
+						label: intl.formatMessage(messages.moreOptions),
+						open: model.menuOpen,
+						onOpenChange: (open) => Message.ToggledMenu({ open }),
+						options: [
+							...(version !== null && status === 'valid'
+								? [
+										{
+											id: 'install',
+											label: intl.formatMessage(messages.installJava, { version }),
+											icon: DownloadIcon,
+											disabled: installing,
+											onPick: Message.ClickedInstall(),
+										},
+									]
+								: []),
+							{
+								id: 'browse',
+								label: intl.formatMessage(messages.browse),
+								icon: FolderSearchIcon,
+								onPick: Message.ClickedBrowse(),
+							},
+							{
+								id: 'edit-path',
+								label: intl.formatMessage(messages.editPath),
+								icon: EditIcon,
+								onPick: Message.ClickedEdit(),
+							},
+						],
+						view: (triggers) =>
+							ButtonGroup(h).children(
+								Button(h, { disabled })
+									.on('click', Message.ClickedDetect())
+									.children(SearchIcon(h), intl.formatMessage(messages.detect)),
+								triggers
+									.button(
+										IconButton(h, {
+											label: intl.formatMessage(messages.moreOptions),
+											disabled,
+										}),
+									)
+									.children(DropdownIcon(h)),
+							),
+					}),
+				),
+			),
+			model.editing &&
+				Input(h, {
+					key: 'java-path',
+					value: model.draft,
+					autocomplete: 'off',
+					placeholder: h.props.placeholder ?? intl.formatMessage(messages.pathPlaceholder),
+					wrapperClass: 'w-full',
+					onInput: (value) => Message.Typed({ value: String(value ?? '') }),
+					input: (input) =>
+						input
+							.ref(PathInput)
+							.on('keydown', ({ key }) =>
+								key === 'Enter'
+									? Message.CommittedPath()
+									: key === 'Escape'
+										? Message.CancelledEdit()
+										: undefined,
+							)
+							.on('blur', Message.CommittedPath()),
 				}),
-			)
+			JavaDetectionModal(h, {
+				key: 'detect',
+				props: { open: model.detecting, version, currentPath: path },
+				onEmit: {
+					Picked: ({ java }) => Message.Chose({ java }),
+					Hide: () => Message.ClosedDetect(),
+				},
+			}),
+		)
 	},
 })
 

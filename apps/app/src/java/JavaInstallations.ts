@@ -1,5 +1,6 @@
 import { JavaVersion } from '@amberite/contracts/engine'
 import { defineMessages } from '@amberite/ui/composables/i18n'
+import { SettingsCard } from '@amberite/ui/layouts/shared/settings/SettingsRows'
 import { I18n } from '@amberite/ui/providers/i18n'
 import { NotificationChange, Notifications } from '@amberite/ui/providers/notifications'
 import * as Layer from 'effect/Layer'
@@ -11,8 +12,12 @@ import { Html } from 'effect/ui/html'
 import { JAVA_MAJOR_VERSIONS, JavaVersions, SetJavaVersion } from './java.ts'
 import { JavaSelector } from './JavaSelector.ts'
 
-const messages = defineMessages({
-	javaLocation: {
+export const javaInstallationMessages = defineMessages({
+	title: {
+		id: 'app.settings.tabs.java-installations',
+		defaultMessage: 'Java installations',
+	},
+	location: {
 		id: 'app.settings.java-installations.location.title',
 		defaultMessage: 'Java {version, number} location',
 	},
@@ -28,7 +33,7 @@ const Message = UiSchema.TaggedEnum({
 	Failed: { reason: Schema.String },
 })
 
-/** The Java the App launches each major version with, one selector per version. */
+/** A card with the Java the App launches each major version with, one selector per version. */
 const JavaInstallationsView = Html.component({
 	name: 'JavaInstallations',
 	model: Schema.Null,
@@ -54,7 +59,7 @@ const JavaInstallationsView = Html.component({
 				NotificationChange.Added({
 					notification: {
 						type: 'error',
-						title: $.reads.intl.formatMessage(messages.setFailed),
+						title: $.reads.intl.formatMessage(javaInstallationMessages.setFailed),
 						text: reason,
 					},
 				}),
@@ -64,18 +69,18 @@ const JavaInstallationsView = Html.component({
 		const intl = h.reads.intl
 		const { versions } = h.queries
 		const chosen = AsyncResult.isSuccess(versions) ? versions.value : []
-		return h.div.class('flex flex-col gap-4').children(
-			JAVA_MAJOR_VERSIONS.map((version) =>
+		return SettingsCard(h, {
+			title: intl.formatMessage(javaInstallationMessages.title),
+			children: JAVA_MAJOR_VERSIONS.map((version) =>
 				h.div
 					.key(`java-${version}`)
-					.class('flex flex-col gap-2.5')
+					.attr('data-setting', `java-${version}`)
+					.class('px-4 py-3.5')
 					.children(
-						h.h3
-							.class('m-0 text-lg font-semibold text-contrast')
-							.children(intl.formatMessage(messages.javaLocation, { version })),
 						JavaSelector(h, {
 							key: `java-selector-${version}`,
 							props: {
+								title: intl.formatMessage(javaInstallationMessages.location, { version }),
 								path: chosen.find((java) => java.parsedVersion === version)?.path ?? '',
 								version,
 							},
@@ -87,7 +92,7 @@ const JavaInstallationsView = Html.component({
 						}),
 					),
 			),
-		)
+		})
 	},
 })
 

@@ -190,14 +190,8 @@ export const messages = defineMessages({
 		id: 'app.library.instance.action.remove-from-group',
 		defaultMessage: 'Remove from group',
 	},
-	showInLibrary: {
-		id: 'app.library.instance.action.show-in-library',
-		defaultMessage: 'Show in library',
-	},
-	hideFromLibrary: {
-		id: 'app.library.instance.action.hide-from-library',
-		defaultMessage: 'Hide from library',
-	},
+	archive: { id: 'app.library.instance.action.archive', defaultMessage: 'Archive' },
+	unarchive: { id: 'app.library.instance.action.unarchive', defaultMessage: 'Unarchive' },
 	deleteInstance: {
 		id: 'instance.settings.tabs.general.delete',
 		defaultMessage: 'Delete instance',
@@ -265,13 +259,13 @@ export const messages = defineMessages({
 		id: 'app.library.selection.removing-shared-instances',
 		defaultMessage: 'Removing selected shared instances',
 	},
-	hiddenTitle: {
-		id: 'app.library.instance-hidden.title',
-		defaultMessage: 'Hidden from library',
+	archivedTitle: {
+		id: 'app.library.instance-archived.title',
+		defaultMessage: 'Instance archived',
 	},
-	hiddenText: {
-		id: 'app.library.instance-hidden.text',
-		defaultMessage: 'You can show it again in Settings > Behavior.',
+	archivedText: {
+		id: 'app.library.instance-archived.text',
+		defaultMessage: 'You can find it in Settings > Archived.',
 	},
 	welcomeTitle: { id: 'app.welcome-screen.title', defaultMessage: 'Welcome to Amberite' },
 	welcomeDescription: {
