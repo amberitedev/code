@@ -11,7 +11,6 @@ use std::{
     },
     panic::{AssertUnwindSafe, resume_unwind},
     path::{Path, PathBuf},
-    pin::pin,
     process::{Command, Stdio},
     time::Duration,
 };
@@ -555,13 +554,20 @@ async fn no_sandbox_takes_a_port_that_is_kept_for_another() {
                 let steal = format!("open {protocol} {address} {port} {how}");
 
                 let kept = keep(port).await.unwrap();
-                let mut handed = pin!(kept.hand_over(process));
-                let looks =
-                    timeout(Duration::from_millis(500), &mut handed).await;
-                assert!(looks.is_err(), "{steal}: let go before it listens");
-                assert_ne!(thief.act(&steal), OK, "{steal}, while it is kept");
+                let handed = tokio::spawn(kept.hand_over(process));
+                for _ in 0..TRIES {
+                    assert_ne!(
+                        thief.act(&steal),
+                        OK,
+                        "{steal}, while it is kept"
+                    );
+                }
+                assert!(!handed.is_finished(), "{steal}");
                 assert_eq!(server.act(&listen), OK, "{steal}");
-                timeout(Duration::from_secs(5), handed).await.unwrap();
+                timeout(Duration::from_secs(5), handed)
+                    .await
+                    .unwrap()
+                    .unwrap();
                 assert_ne!(thief.act(&steal), OK, "{steal}, after the server");
                 let who =
                     server.act(&format!("ask {protocol} {address} {port}"));
@@ -670,17 +676,17 @@ async fn nobody_takes_ipv6_from_a_server_without_it() {
     let port = free_port();
     let one = BTreeSet::from([port]);
     let kept = KeptPorts::keep(&one, &one, true).await.unwrap();
-    let mut handed = tokio::spawn(kept.hand_over(process));
+    let handed = tokio::spawn(kept.hand_over(process));
     for protocol in ["tcp", "udp"] {
         let listen = format!("open {protocol} 0.0.0.0 {port} plain");
         assert_eq!(server.act(&listen), OK);
     }
-    let looks = timeout(Duration::from_millis(500), &mut handed).await;
-    assert!(looks.is_err(), "let go of IPv6");
     for protocol in ["tcp", "udp"] {
         for address in ["127.0.0.2", "::1"] {
             let steal = format!("open {protocol} {address} {port} plain");
-            assert_ne!(thief.act(&steal), OK, "{steal}");
+            for _ in 0..TRIES {
+                assert_ne!(thief.act(&steal), OK, "{steal}");
+            }
         }
         let who = server.act(&format!("ask {protocol} 127.0.0.2 {port}"));
         assert_eq!(who, "server", "{protocol}");
@@ -693,6 +699,9 @@ async fn nobody_takes_ipv6_from_a_server_without_it() {
     assert_eq!(thief.act(&format!("open tcp ::1 {port} plain")), OK);
     thief.child.take().unwrap().kill().await.unwrap();
 }
+
+/// Enough for us to look more than once in the meantime.
+const TRIES: usize = 300;
 
 fn free_port() -> u16 {
     let free = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();

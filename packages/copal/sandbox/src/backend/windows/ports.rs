@@ -31,9 +31,9 @@ use super::{
 const LOOK_EVERY: Duration = Duration::from_millis(100);
 /// What we or another one had for a run before can still be closing for this long.
 const CLOSED_WITHIN: Duration = Duration::from_secs(1);
-/// What we still have this long after Minecraft listens belongs to something that is turned off, and we
-/// no longer look.
-const REST_LISTENS_WITHIN: Duration = Duration::from_mins(10);
+/// What nobody listens on for this long may belong to something that is turned off, so we look less often.
+const OFTEN_WITHIN: Duration = Duration::from_mins(10);
+const LOOK_LATER_EVERY: Duration = Duration::from_secs(5);
 
 #[derive(Debug, Error)]
 #[error("another program has port {} at {}, or Windows keeps it", .0.port(), .0.ip())]
@@ -101,20 +101,16 @@ impl KeptPorts {
             );
             return;
         };
-        let tcp = |kept: &[Kept]| {
-            kept.iter()
-                .filter(|kept| kept.protocol == Protocol::Tcp)
-                .count()
-        };
-        let all = tcp(&self.0);
-        let mut until = None;
+        let often_until = Instant::now() + OFTEN_WITHIN;
+        let mut next_look = Instant::now();
         let mut is_blind = false;
         while !self.0.is_empty() {
             // SAFETY: the handle is open.
             let waited = unsafe {
                 WaitForSingleObject(HANDLE(running.as_raw_handle()), 0)
             };
-            if waited == WAIT_OBJECT_0 {
+            let now = Instant::now();
+            if waited == WAIT_OBJECT_0 || (is_blind && now >= often_until) {
                 return;
             }
             if waited != WAIT_TIMEOUT && !is_blind {
@@ -123,9 +119,8 @@ impl KeptPorts {
                     io::Error::last_os_error()
                 );
                 is_blind = true;
-                until.get_or_insert(Instant::now() + REST_LISTENS_WITHIN);
             }
-            if until.is_none_or(|until| Instant::now() < until) {
+            if now >= next_look {
                 self.0.retain(|kept| {
                     find(kept.protocol, |at, by| {
                         by == process
@@ -136,11 +131,9 @@ impl KeptPorts {
                     })
                     .is_none()
                 });
-                if all == 0 || tcp(&self.0) < all {
-                    until.get_or_insert(Instant::now() + REST_LISTENS_WITHIN);
+                if now >= often_until {
+                    next_look = now + LOOK_LATER_EVERY;
                 }
-            } else if is_blind {
-                return;
             }
             sleep(LOOK_EVERY).await;
         }
