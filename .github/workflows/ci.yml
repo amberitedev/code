@@ -65,6 +65,7 @@ jobs:
               - apps/desktop/**
               - apps/core/**
               - packages/copal/**
+              - packages/config-merge/**
               - packages/contracts/**
               # rsfx, a submodule: a moved commit shows as the folder itself.
               - packages/effect-rs
