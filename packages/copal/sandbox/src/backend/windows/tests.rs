@@ -630,7 +630,7 @@ async fn a_port_that_changes_hands_is_the_servers_or_refused() {
         assert_eq!(thief.act(&format!("switch {protocol} {port}")), OK);
         let mut started = 0;
         for start in 0..30 {
-            let Ok(kept) = KeptPorts::keep(tcp, udp, &one, true).await else {
+            let Ok(kept) = KeptPorts::keep(tcp, udp, &none, true).await else {
                 continue;
             };
             let handed = tokio::spawn(kept.look_after(process));
@@ -646,7 +646,12 @@ async fn a_port_that_changes_hands_is_the_servers_or_refused() {
                 .await
                 .unwrap()
                 .unwrap();
-            for address in ["127.0.0.2", "::1", &network_address()] {
+            let network = network_address();
+            // At 127.0.0.1 we keep only TCP.
+            let localhost = (protocol == "tcp").then_some("127.0.0.1");
+            for address in
+                ["127.0.0.2", "::1", &network].into_iter().chain(localhost)
+            {
                 let who =
                     server.act(&format!("ask {protocol} {address} {port}"));
                 assert_eq!(
