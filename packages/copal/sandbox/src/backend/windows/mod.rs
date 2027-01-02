@@ -501,7 +501,7 @@ impl SandboxChildOp for WindowsChild {
         }
 
         let process_handle = self.process()?;
-        let code = tokio::task::spawn_blocking(move || unsafe {
+        let code = super::on_a_thread_of_its_own(move || unsafe {
             let process_handle = HANDLE(process_handle.as_raw_handle());
             let wait = windows::Win32::System::Threading::WaitForSingleObject(
                 process_handle,

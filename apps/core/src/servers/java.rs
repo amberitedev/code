@@ -46,7 +46,7 @@ pub struct Launch {
 /// Why Java did not start. Ready to print.
 #[derive(Debug, thiserror::Error)]
 pub enum NotStarted {
-    #[error("servers only start in a sandbox. {0}")]
+    #[error("servers only start in a sandbox, and {0}")]
     NoSandbox(Problem),
     #[error(
         "{} is not in the folder of a Java, so a sandbox cannot run it. Choose the `java` in the `bin` folder of an installed Java, or let Amberite choose one",

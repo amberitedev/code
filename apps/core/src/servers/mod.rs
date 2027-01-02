@@ -735,10 +735,13 @@ impl Servers {
             Ok(java) => Ok(java),
             Err(error) => {
                 self.clean_up_sandbox(id).await;
-                let said = last_lines(&self.paths, id)
-                    .await
-                    .pop()
-                    .filter(|said| !said.starts_with(java::FROM_CORE));
+                let said = match error {
+                    java::NotStarted::Start(_) => last_lines(&self.paths, id)
+                        .await
+                        .pop()
+                        .filter(|said| !said.starts_with(java::FROM_CORE)),
+                    _ => None,
+                };
                 Err(ServerError::StartFailed(match said {
                     Some(said) => format!("{said} ({error})"),
                     None => error.to_string(),

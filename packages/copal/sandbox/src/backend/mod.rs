@@ -359,6 +359,18 @@ pub fn run_helper(args: impl IntoIterator<Item = OsString>) -> Result<bool> {
     }
 }
 
+/// For what takes as long as a sandbox runs. A thread of Tokio's would keep the program from ending for
+/// that long.
+pub(crate) fn on_a_thread_of_its_own<T: Send + 'static>(
+    run: impl FnOnce() -> T + Send + 'static,
+) -> tokio::sync::oneshot::Receiver<T> {
+    let (sender, receiver) = tokio::sync::oneshot::channel();
+    std::thread::spawn(move || {
+        _ = sender.send(run());
+    });
+    receiver
+}
+
 /// We use our own thread for spawning commands instead of tokio::spawn_blocking since
 /// tokio::spawn_blocking threads can die after inactivity which can trigger PR_SET_PDEATHSIG.
 /// On Windows the thread has COM initialized, so it is also used for shell calls like ShellExecuteExW.

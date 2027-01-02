@@ -62,7 +62,9 @@ pub struct Problem {
 impl fmt::Display for Problem {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "{}", self.what)?;
-        if let Some(output) = &self.output {
+        if let Some(output) = &self.output
+            && self.fix.is_empty()
+        {
             write!(f, ": {output}")?;
         }
         write!(f, ".")?;
