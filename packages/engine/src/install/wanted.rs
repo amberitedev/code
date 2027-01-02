@@ -40,8 +40,19 @@ impl Wanted {
 pub(crate) struct Replaces {
     /// Every file one of these placed.
     pub placed: Vec<ContentSourceKind>,
-    /// These files, which may be the person's own, as when an owner restores a share.
+    /// Only the content one of these placed. Its other files are the person's own from then on: an
+    /// owner who stops sharing a config keeps it.
+    pub content_of: Vec<ContentSourceKind>,
+    /// These files, which may be the person's own, as when an owner restores a share. One that
+    /// [`Wanted::files`] does name is replaced also where someone edited it.
     pub these: Vec<String>,
+}
+
+impl Replaces {
+    /// Whether content that `by` placed goes.
+    pub(crate) fn content(&self, by: ContentSourceKind) -> bool {
+        self.placed.contains(&by) || self.content_of.contains(&by)
+    }
 }
 
 #[derive(Debug, Clone)]

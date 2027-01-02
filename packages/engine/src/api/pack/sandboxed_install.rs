@@ -596,7 +596,7 @@ async fn install_server_pack(
             files,
             replaces: Replaces {
                 placed: PACKS.to_vec(),
-                these: Vec::new(),
+                ..Replaces::default()
             },
             details: EditInstance::default(),
             repair: install == Install::Repair,
@@ -628,7 +628,7 @@ pub(crate) async fn remove_server_pack(
         files: BTreeMap::new(),
         replaces: Replaces {
             placed: PACKS.to_vec(),
-            these: Vec::new(),
+            ..Replaces::default()
         },
         details: EditInstance::default(),
         repair: false,

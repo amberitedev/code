@@ -133,17 +133,13 @@ impl<'a> Planning<'a> {
             _ => None,
         });
         let has_world = current.is_there(&current.level_name);
-        let properties = match current.side {
-            Side::Server => texts.next_back().and_then(|theirs| {
-                let ours = current.properties.as_deref();
-                with_settings(ours.unwrap_or_default(), theirs, has_world)
-            }),
-            Side::Client => None,
-        };
-        let level_name = match &properties {
-            Some(text) if !has_world => server_files::level_name_in(text),
-            _ => current.level_name.clone(),
-        };
+        let theirs = texts.next_back().filter(|_| current.side == Side::Server);
+        let (properties, level_name) = with_pack_settings(
+            current.properties.as_deref().unwrap_or_default(),
+            theirs.map(Vec::as_slice).unwrap_or_default(),
+            &current.level_name,
+            has_world,
+        );
         let projects = comes().filter_map(|(_, want)| want.project.as_ref());
         Self {
             current,
@@ -343,7 +339,7 @@ impl<'a> Planning<'a> {
                 is_content
                     && is_content_path(path)
                     && placed.project_id.as_ref() == Some(project)
-                    && self.wanted.replaces.placed.contains(&placed.by)
+                    && self.wanted.replaces.content(placed.by)
                     && !self.named.contains(*key)
                     && !self.done.contains(*key)
                     && self.current.may_change(path)
@@ -394,7 +390,12 @@ impl<'a> Planning<'a> {
                     on,
                 });
             }
-        } else if is_here || is_edited && !is_new && !self.wanted.repair {
+        } else if is_here
+            || is_edited
+                && !is_new
+                && !self.wanted.repair
+                && !self.is_picked(path)
+        {
             return;
         } else {
             let target = place_on_disk(path, on);
@@ -407,6 +408,13 @@ impl<'a> Planning<'a> {
             });
         }
         self.record(path, Some(&was), want, on);
+    }
+
+    /// Whether `path` is among the files someone picked.
+    fn is_picked(&self, path: &str) -> bool {
+        let key = self.current.key(path);
+        let mut these = self.wanted.replaces.these.iter();
+        these.any(|picked| self.current.key(picked) == key)
     }
 
     /// Whether the file is on once it is there, which was at `path` before, and was `on` or not.
@@ -526,13 +534,19 @@ impl<'a> Planning<'a> {
             .placed
             .iter()
             .filter(|(key, (_, placed))| {
-                self.wanted.replaces.placed.contains(&placed.by)
+                self.wanted.replaces.content(placed.by)
                     && !self.named.contains(*key)
                     && !self.done.contains(*key)
             })
             .map(|(key, (path, placed))| (key.clone(), *path, *placed))
             .collect();
         for (key, path, placed) in placed {
+            if !is_content_path(path)
+                && !self.wanted.replaces.placed.contains(&placed.by)
+            {
+                self.forget(&key);
+                continue;
+            }
             // In a world, only a share takes back the data packs it placed.
             let is_ours = match self.current.world_of(path) {
                 Some(_) => {
@@ -635,7 +649,10 @@ impl<'a> Planning<'a> {
             }
             self.plan.worlds.push(NewWorld { folder, files });
         }
-        if self.is_server() && !self.wanted.replaces.placed.is_empty() {
+        let replaces = &self.wanted.replaces;
+        if self.is_server()
+            && !(replaces.placed.is_empty() && replaces.content_of.is_empty())
+        {
             self.plan.rows.skipped.get_or_insert_default();
         }
         self.plan.files.sort_by(|a, b| a.path().cmp(b.path()));
@@ -658,6 +675,23 @@ fn goes(path: &str, is_edited: bool) -> Old {
     } else {
         Old::Gone
     }
+}
+
+/// What `theirs`, the `server.properties` of a pack, makes of that of a server, `ours`: its new text
+/// when it gets any setting, and the world the server runs then. `has_world` says whether the one it
+/// runs now, `level_name`, is there.
+pub(crate) fn with_pack_settings(
+    ours: &[u8],
+    theirs: &[u8],
+    level_name: &str,
+    has_world: bool,
+) -> (Option<Vec<u8>>, String) {
+    let text = with_settings(ours, theirs, has_world);
+    let level_name = match &text {
+        Some(text) if !has_world => server_files::level_name_in(text),
+        _ => level_name.to_owned(),
+    };
+    (text, level_name)
 }
 
 /// `ours` with the [`PACK_SETTINGS`] of `theirs` that it does not have, or `None` when it has them
@@ -825,7 +859,7 @@ mod tests {
                 .collect(),
             replaces: Replaces {
                 placed: vec![PACK],
-                these: Vec::new(),
+                ..Replaces::default()
             },
             details: EditInstance::default(),
             repair: false,
@@ -1095,6 +1129,40 @@ mod tests {
         let one = plan(&current, &wanted, "aside");
         assert!(changes(&one).is_empty());
         assert_eq!(one.rows.moved["Config/A.toml"], "config/a.toml");
+    }
+
+    #[test]
+    fn only_the_content_of_a_source_goes_when_the_rest_is_the_persons() {
+        let current = has(
+            Side::Client,
+            &[("config/a.toml", "a1"), ("mods/b.jar", "b1")],
+            &[("config/a.toml", "a1"), ("mods/b.jar", "b1")],
+        );
+        let mut wanted = pack(&[]);
+        wanted.replaces.content_of =
+            std::mem::take(&mut wanted.replaces.placed);
+        let plan = plan(&current, &wanted, "old");
+        assert_eq!(changes(&plan), ["remove mods/b.jar"]);
+        assert_eq!(
+            placed(&plan),
+            [("config/a.toml", None), ("mods/b.jar", None)]
+        );
+    }
+
+    #[test]
+    fn an_edited_file_that_was_picked_is_replaced_by_what_was_there_before() {
+        let current = has(
+            Side::Client,
+            &[("config/a.toml", "a1"), ("config/b.toml", "b1")],
+            &[("config/a.toml", "mine"), ("config/b.toml", "mine")],
+        );
+        let mut wanted =
+            pack(&[("config/a.toml", "a1"), ("config/b.toml", "b1")]);
+        wanted.replaces.these = vec!["config/a.toml".into()];
+        assert_eq!(
+            changes(&plan(&current, &wanted, "old")),
+            ["config/a.toml to config/a.toml a1, theirs aside"]
+        );
     }
 
     #[test]

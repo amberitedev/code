@@ -35,7 +35,7 @@ const ICON: &str = "icon.png";
 const MAX_INDEX: u64 = 32 * 1024 * 1024;
 
 /// Whether paths that differ only in case are one file, as they are on most disks of this system.
-const IGNORES_CASE: bool = cfg!(any(windows, target_os = "macos"));
+pub(super) const IGNORES_CASE: bool = cfg!(any(windows, target_os = "macos"));
 
 /// What both of a pack's kinds of link place. An update can turn one into the other.
 pub(crate) const PLACED: [ContentSourceKind; 2] = [
@@ -139,7 +139,7 @@ pub(crate) async fn wanted(
         files: contents.files,
         replaces: Replaces {
             placed: PLACED.to_vec(),
-            these: Vec::new(),
+            ..Replaces::default()
         },
         repair,
     })
@@ -358,23 +358,27 @@ fn fold(path: &str, ignores_case: bool) -> String {
     }
 }
 
-/// The files of a pack. Two spellings of a path are one file where the file system ignores case, and
-/// the one that was added last stays.
-struct Files {
+/// The files of a pack or a share. Two spellings of a path are one file where the file system
+/// ignores case, and the one that was added last stays.
+pub(super) struct Files {
     by_folded: BTreeMap<String, (String, WantedFile)>,
     ignores_case: bool,
 }
 
 impl Files {
-    fn new(ignores_case: bool) -> Self {
+    pub(super) fn new(ignores_case: bool) -> Self {
         Self {
             by_folded: BTreeMap::new(),
             ignores_case,
         }
     }
 
+    pub(super) fn has(&self, path: &str) -> bool {
+        self.by_folded.contains_key(&fold(path, self.ignores_case))
+    }
+
     /// Adds the file at `path`. Content whose name says it is turned off is wanted off.
-    fn add(&mut self, path: &str, mut file: WantedFile) {
+    pub(super) fn add(&mut self, path: &str, mut file: WantedFile) {
         let mut path = path;
         if is_managed_content_path(path) {
             let on = path.trim_end_matches(".disabled");
@@ -387,7 +391,9 @@ impl Files {
             .insert(fold(path, self.ignores_case), (path.to_owned(), file));
     }
 
-    fn checked(self) -> Result<BTreeMap<String, WantedFile>, PackError> {
+    pub(super) fn checked(
+        self,
+    ) -> Result<BTreeMap<String, WantedFile>, PackError> {
         for folded in self.by_folded.keys() {
             for (end, _) in folded.match_indices('/') {
                 if let Some((path, _)) = self.by_folded.get(&folded[..end]) {
@@ -423,7 +429,7 @@ fn versions(
 }
 
 /// The version `wanted` of a loader for `game_version`, or its stable one when that does not exist.
-async fn loader_version(
+pub(super) async fn loader_version(
     state: &Engine,
     game_version: &str,
     loader: ModLoader,
