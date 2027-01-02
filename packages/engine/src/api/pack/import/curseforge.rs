@@ -6,7 +6,6 @@ use serde::{Deserialize, Serialize};
 use crate::{
     Engine, ErrorKind,
     install::{InstallPhaseDetails, InstallProgressReporter},
-    util::fetch::fetch,
 };
 use ::instances::{
     AppliedContentSetPatch, EditInstance, InstanceInstallStage, ModLoader, io,
@@ -110,15 +109,7 @@ pub async fn import_curseforge(
         thumbnail_url: Some(thumbnail_url),
     }) = minecraft_instance.installed_modpack.clone()
     {
-        let icon_bytes = fetch(
-            &thumbnail_url,
-            None,
-            None,
-            None,
-            &state.fetch_semaphore,
-            &state.sessions,
-        )
-        .await?;
+        let icon_bytes = state.downloads.bytes(&thumbnail_url).await?;
         icon = Some(state.icons.cache(icon_bytes).await?);
     }
 

@@ -25,9 +25,7 @@ use crate::install::{
     InstallProgress, InstallProgressSecondary, SharedInstanceExternalFileData,
 };
 use crate::util::disk_room;
-use crate::util::fetch::{
-    DownloadMeta, PackHash, fetch_file_mirrors_in, fetch_pack_file,
-};
+use crate::util::fetch::{DownloadMeta, PackHash, fetch_pack_file};
 use crate::{Engine, ErrorKind};
 
 /// The kind of owner that holds what an install got, by the instance's id. The install lets go of it
@@ -546,18 +544,17 @@ impl Downloads<'_> {
             Box::pin(std::future::ready(fits))
         };
         let urls: Vec<&str> = urls.iter().map(String::as_str).collect();
-        fetch_file_mirrors_in(
-            &urls,
-            Some(&file.sha1.to_ascii_lowercase()),
-            self.meta,
-            None,
-            &state.fetch_semaphore,
-            &state.sessions,
-            Some(&mut received),
-            Some(&store.staging()),
-        )
-        .await?
-        .into_temporary()
+        state
+            .downloads
+            .file_from(
+                &urls,
+                Some(&file.sha1.to_ascii_lowercase()),
+                self.meta,
+                &store.staging(),
+                Some(&mut received),
+            )
+            .await?
+            .into_temporary()
     }
 
     /// A server downloads only from the hosts a pack may name, and never from this network.

@@ -5,9 +5,7 @@ use crate::install::{
     InstallProgressReporter,
 };
 use crate::saved::Freshness;
-use crate::util::fetch::{
-    DownloadMeta, DownloadReason, FetchProgressFn, fetch,
-};
+use crate::util::fetch::{DownloadMeta, DownloadReason, FetchProgressFn};
 use crate::{Engine, ErrorKind};
 use ::instances::{
     AppliedContentSetPatch, ContentSourceKind, EditInstance,
@@ -428,15 +426,7 @@ pub(crate) async fn generate_pack_from_version_id_with_reporter(
 
     // When no icon URL is supplied, preserve the instance's existing icon.
     let icon = if let Some(icon_url) = icon_url {
-        let icon_bytes = fetch(
-            &icon_url,
-            None,
-            None,
-            None,
-            &state.fetch_semaphore,
-            &state.sessions,
-        )
-        .await?;
+        let icon_bytes = state.downloads.bytes(&icon_url).await?;
 
         Some(state.icons.cache(icon_bytes).await?)
     } else {

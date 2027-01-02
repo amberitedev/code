@@ -6,16 +6,13 @@ use ::instances::io::{self, IOError};
 use anyhow::{Context, bail};
 use tokio::{fs::File, io::AsyncWriteExt};
 
-use super::{
-    FETCH_ATTEMPTS, asked_to_wait, reqwest_client_builder_with_timeout,
-    wait_for_turn,
-};
+use super::{FETCH_ATTEMPTS, asked_to_wait, client_builder, wait_for_turn};
 use crate::ErrorKind;
 
 /// The client a server downloads pack content with: only allowed hosts, public
 /// addresses and checked redirects (`pack_hosts`).
 pub(crate) fn pack_client() -> reqwest::Result<reqwest::Client> {
-    crate::util::pack_hosts::client(reqwest_client_builder_with_timeout())
+    crate::util::pack_hosts::client(client_builder())
 }
 
 /// The hash a pack file is checked against.

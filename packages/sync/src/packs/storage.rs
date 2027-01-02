@@ -205,18 +205,18 @@ pub(super) async fn read_stored_file(
     state
         .content_store
         .require_staging_space(size.unwrap_or_default())?;
-    Ok(engine::util::fetch::download_to_store(
-        &state.content_store,
-        &[file.url.as_str()],
-        file.hashes.get("sha512").map(String::as_str),
-        size,
-        None,
-        &state.fetch_semaphore,
-        &state.sessions,
-        None,
-    )
-    .await?
-    .stored_file)
+    Ok(state
+        .downloads
+        .to_store(
+            &state.content_store,
+            &[file.url.as_str()],
+            file.hashes.get("sha512").map(String::as_str),
+            size,
+            None,
+            None,
+        )
+        .await?
+        .stored_file)
 }
 
 pub(crate) async fn reconcile_retention(

@@ -159,7 +159,7 @@ async fn send<R>(
 where
     R: Rpc<Kind = Unary> + Member<BackendRpcs>,
 {
-    let _permit = state.api_semaphore.0.acquire().await?;
+    let _permit = state.downloads.request_turn().await?;
     Ok(backend.call(payload).await)
 }
 
@@ -207,7 +207,7 @@ async fn read_any_share(
 ) -> crate::Result<SharedInstanceRemoteResponse<Arc<ReadShare>>> {
     let shares = share_backend(&state.sessions)?;
     let result = {
-        let _permit = state.api_semaphore.0.acquire().await?;
+        let _permit = state.downloads.request_turn().await?;
         state
             .shares
             .read(&shares, &account(state), shared_instance_id, age)
@@ -331,7 +331,7 @@ pub(super) async fn delete_remote_instance(
     state: &Engine,
 ) -> crate::Result<()> {
     let shares = share_backend(&state.sessions)?;
-    let _permit = state.api_semaphore.0.acquire().await?;
+    let _permit = state.downloads.request_turn().await?;
     delete_share(&shares, shared_instance_id)
         .await
         .map_err(backend_error)?;
@@ -397,7 +397,7 @@ pub(super) async fn update_remote_instance(
         matches!(icon, Some(ShareIcon::Image { .. })),
     )?;
     {
-        let _permit = state.api_semaphore.0.acquire().await?;
+        let _permit = state.downloads.request_turn().await?;
         shares
             .update(shared_instance_id, name.clone(), icon.clone())
             .await
@@ -521,7 +521,7 @@ where
 {
     let shares = share_backend(&state.sessions)?;
     let answer = {
-        let _permit = state.api_semaphore.0.acquire().await?;
+        let _permit = state.downloads.request_turn().await?;
         shares.backend.exchange(accept, None).await
     };
     let read = answer
@@ -649,7 +649,7 @@ async fn invite_preview(
     let preview = GetInvite {
         id: invite_id.to_owned(),
     };
-    let _permit = state.api_semaphore.0.acquire().await?;
+    let _permit = state.downloads.request_turn().await?;
     Ok(backend.exchange(preview, None).await)
 }
 

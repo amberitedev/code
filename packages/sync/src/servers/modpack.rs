@@ -8,7 +8,7 @@ use engine::ErrorKind;
 use engine::server_list::{
     MODPACK_SERVER_PATHS, read_servers, servers_from_bytes, write_servers,
 };
-use engine::util::fetch::{DownloadMeta, DownloadReason, fetch_mirrors};
+use engine::util::fetch::{DownloadMeta, DownloadReason};
 use instances::{InstanceLink, InstanceMetadata};
 use quartz_nbt::NbtCompound;
 use std::io::{Cursor, Read};
@@ -192,15 +192,14 @@ pub(super) async fn reconstruct_modpack_servers(
         loader: metadata.applied_content_set.loader.as_str().to_string(),
         dependent_on: Some(version_id.to_string()),
     };
-    let mrpack = fetch_mirrors(
-        &[&primary_file.url],
-        primary_file.hashes.get("sha1").map(String::as_str),
-        Some(&download_meta),
-        None,
-        &state.api_semaphore,
-        &state.sessions,
-    )
-    .await?;
+    let mrpack = state
+        .downloads
+        .requested_bytes(
+            &primary_file.url,
+            primary_file.hashes.get("sha1").map(String::as_str),
+            Some(&download_meta),
+        )
+        .await?;
     let servers = tokio::task::spawn_blocking(move || -> engine::Result<_> {
         let mut archive = zip::ZipArchive::new(Cursor::new(mrpack))?;
         let mut selected = None;

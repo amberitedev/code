@@ -2,13 +2,13 @@
 use crate::access::BoxFuture;
 use crate::api::metadata::GameVersions;
 use crate::feeds::Feeds;
-use crate::games::{Games, LimitedDownloads};
+use crate::games::Games;
 use crate::install::recovery::UpdateBackups;
 use crate::instances::diagnostics::{Diagnostics, NoSecrets, Secrets};
 use crate::instances::files::{Files, Uploads};
 use crate::instances::worlds::{LocalServerLists, ServerLists, Worlds};
 use crate::modrinth_content::{Installed, ModrinthContent};
-use crate::util::fetch::FetchSemaphore;
+use crate::util::fetch::Downloads;
 use ::instances::{
     InstanceLocks, Instances, SandboxMode,
     content::{ContentFiles, FileHashes},
@@ -258,13 +258,9 @@ pub struct Engine {
     pub content_store: Arc<content_store::ContentStore>,
     pub storage: Storage,
 
-    /// Semaphore used to limit concurrent network requests and avoid errors
-    pub fetch_semaphore: FetchSemaphore,
+    pub downloads: Downloads,
     /// Semaphore used to limit concurrent I/O and avoid errors
     pub io_semaphore: Arc<IoSemaphore>,
-    /// Semaphore to limit concurrent API requests. This is separate from the fetch semaphore
-    /// to keep API functionality while the app is performing intensive tasks.
-    pub api_semaphore: FetchSemaphore,
     pub(crate) installs: Arc<Installs>,
     pub(crate) workflows: crate::workflows::Workflows,
     pub(crate) instance_locks: Arc<InstanceLocks>,
@@ -373,12 +369,8 @@ impl Engine {
             content_store::ContentStore::lock_process(&directories.config_dir)
                 .await?;
 
-        let fetch_semaphore =
-            FetchSemaphore(Arc::new(Semaphore::new(max_concurrent_downloads)));
         let io_semaphore =
             Arc::new(IoSemaphore(Semaphore::new(max_concurrent_writes)));
-        let api_semaphore =
-            FetchSemaphore(Arc::new(Semaphore::new(max_concurrent_downloads)));
 
         let folders = directories.instance_folders();
         let content_store = Arc::new(
@@ -399,6 +391,8 @@ impl Engine {
 
         let hooks = hooks.unwrap_or_else(|| Arc::new(NoHooks));
         let sessions = Sessions::new(accounts);
+        let downloads =
+            Downloads::new(max_concurrent_downloads, sessions.clone());
         let saved =
             Persistence::new(BackingPersistence::sql(pool.clone()).await?);
         let modrinth = crate::modrinth::Modrinth::new(
@@ -412,15 +406,8 @@ impl Engine {
             directories: directories.clone(),
             store: Arc::clone(&content_store),
             feeds: feeds.clone(),
-            downloads: LimitedDownloads {
-                semaphore: fetch_semaphore.clone(),
-                sessions: sessions.clone(),
-            },
-            versions: GameVersions::new(
-                &saved,
-                api_semaphore.clone(),
-                sessions.clone(),
-            ),
+            downloads: downloads.clone(),
+            versions: GameVersions::new(&saved, downloads.clone()),
             host,
             hooks: Arc::clone(&hooks),
             sandbox_env: sandbox_env.clone(),
@@ -511,8 +498,7 @@ impl Engine {
             hooks: Arc::clone(&hooks),
             installed: Installed::new(&saved, &modrinth, pool.clone()),
             modrinth: modrinth.clone(),
-            sessions: sessions.clone(),
-            fetch_semaphore: fetch_semaphore.clone(),
+            downloads: downloads.clone(),
         };
         let state = Arc::new_cyclic(|engine| {
             hooks.bind(engine.clone());
@@ -521,9 +507,8 @@ impl Engine {
                 directories,
                 content_store,
                 storage,
-                fetch_semaphore,
+                downloads,
                 io_semaphore,
-                api_semaphore,
                 installs,
                 workflows,
                 instance_locks,

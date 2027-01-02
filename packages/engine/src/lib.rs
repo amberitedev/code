@@ -61,10 +61,7 @@ pub use state::{
     GameOptionsPackSource, Host, InstanceHooks, ModrinthSession, PackOverrides,
     PackServers, ProcessManager, Sessions,
 };
-pub use util::fetch::{
-    DownloadReason, FetchSemaphore, INSECURE_REQWEST_CLIENT, fetch_advanced,
-    fetch_json,
-};
+pub use util::fetch::{DownloadReason, Downloads, INSECURE_REQWEST_CLIENT};
 pub use util::{disk_room, pack_hosts};
 
 /// What the App and a Core speak over the `connect` crate: the Core's API, an HTTP connection per

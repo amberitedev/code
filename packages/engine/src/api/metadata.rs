@@ -4,15 +4,13 @@ use copal_install::loaders::loader_manifest_metadata;
 pub use copal_install::meta::fabriclike::Manifest;
 use copal_install::meta::minecraft::CURRENT_FORMAT_VERSION;
 pub use copal_install::meta::minecraft::Catalog as VersionManifest;
-use reqwest::Method;
 use rsfx::Never;
 use rsfx::persistence::{Persistable, Persistence, PrimaryKey};
 use serde::de::DeserializeOwned;
 
 use crate::ErrorKind;
 use crate::saved::{Dated, Freshness, Saved};
-use crate::state::Sessions;
-use crate::util::fetch::{FetchSemaphore, fetch_json};
+use crate::util::fetch::Downloads;
 
 const FRESH_FOR: Duration = Duration::from_secs(30 * 60);
 
@@ -24,19 +22,14 @@ pub(crate) struct GameVersions {
 }
 
 impl GameVersions {
-    pub fn new(
-        persistence: &Persistence,
-        semaphore: FetchSemaphore,
-        sessions: Sessions,
-    ) -> Self {
+    pub fn new(persistence: &Persistence, downloads: Downloads) -> Self {
         Self {
             minecraft: list(
                 persistence,
                 "minecraft_versions",
-                semaphore.clone(),
-                sessions.clone(),
+                downloads.clone(),
             ),
-            loaders: list(persistence, "loader_versions", semaphore, sessions),
+            loaders: list(persistence, "loader_versions", downloads),
         }
     }
 
@@ -55,8 +48,7 @@ impl GameVersions {
         let store = rsfx::persistence::BackingPersistence::sql(db.clone());
         Self::new(
             &Persistence::new(store.await.unwrap()),
-            FetchSemaphore(std::sync::Arc::new(tokio::sync::Semaphore::new(1))),
-            Sessions::new(None),
+            Downloads::new(1, crate::state::Sessions::new(None)),
         )
         .save_minecraft(versions)
         .await;
@@ -143,8 +135,7 @@ impl List for LoaderVersions {
 fn list<K, T>(
     persistence: &Persistence,
     store_id: &str,
-    semaphore: FetchSemaphore,
-    sessions: Sessions,
+    downloads: Downloads,
 ) -> Saved<K, T>
 where
     K: List
@@ -161,7 +152,7 @@ where
         FRESH_FOR,
         |_| None,
         move |lists| {
-            let (semaphore, sessions) = (semaphore.clone(), sessions.clone());
+            let downloads = downloads.clone();
             async move {
                 futures::future::try_join_all(lists.iter().map(
                     async |list: &K| {
@@ -170,16 +161,7 @@ where
                             env!("MODRINTH_LAUNCHER_META_URL"),
                             list.path()
                         );
-                        fetch_json(
-                            Method::GET,
-                            &url,
-                            None,
-                            None,
-                            None,
-                            &semaphore,
-                            &sessions,
-                        )
-                        .await
+                        downloads.json(&url).await
                     },
                 ))
                 .await

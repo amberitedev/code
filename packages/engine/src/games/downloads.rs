@@ -5,7 +5,7 @@ use std::path::Path;
 use std::pin::Pin;
 
 use anyhow::bail;
-use copal_install::download::{DownloadError, Downloads, Hash, Source};
+use copal_install::download::{DownloadError, Hash, Source};
 use sha2::{Digest, Sha256};
 use tempfile::TempPath;
 use tokio::fs::File;
@@ -13,15 +13,9 @@ use tokio::io::{BufReader, copy_buf};
 use tokio_util::io::InspectReader;
 
 use crate::ErrorKind;
-use crate::state::Sessions;
-use crate::util::fetch::{FetchSemaphore, fetch_file};
+use crate::util::fetch::Downloads;
 
-pub(crate) struct LimitedDownloads {
-    pub semaphore: FetchSemaphore,
-    pub sessions: Sessions,
-}
-
-impl Downloads for LimitedDownloads {
+impl copal_install::download::Downloads for Downloads {
     async fn fetch(
         &self,
         source: &Source,
@@ -35,7 +29,7 @@ impl Downloads for LimitedDownloads {
 }
 
 async fn fetch(
-    downloads: &LimitedDownloads,
+    downloads: &Downloads,
     source: &Source,
     folder: &Path,
     progress: &(dyn Fn(u64) + Send + Sync),
@@ -60,18 +54,10 @@ async fn fetch(
                 too_large.map_or(Ok(()), |error| Err(error.into())),
             ))
         };
-    let file = fetch_file(
-        &source.url,
-        sha1.as_deref(),
-        None,
-        None,
-        &downloads.semaphore,
-        &downloads.sessions,
-        Some(&mut received),
-        folder,
-    )
-    .await?
-    .into_temporary()?;
+    let file = downloads
+        .file(&source.url, sha1.as_deref(), folder, Some(&mut received))
+        .await?
+        .into_temporary()?;
     if let Hash::Sha256(expected) = source.hash {
         let mut hasher = Sha256::new();
         let reader = InspectReader::new(File::open(&file).await?, |bytes| {
@@ -129,13 +115,12 @@ fn download_error(
 
 #[cfg(test)]
 mod tests {
-    use std::sync::Arc;
-
+    use copal_install::download::Downloads as _;
     use copal_install::meta::util::Sha1;
     use tokio::io::{AsyncBufReadExt, AsyncWriteExt};
-    use tokio::sync::Semaphore;
 
     use super::*;
+    use crate::state::Sessions;
 
     const BODY: &[u8] = b"paper";
 
@@ -173,10 +158,7 @@ mod tests {
     async fn a_download_is_checked_or_says_what_went_wrong() {
         crate::install_crypto_provider();
         let dir = tempfile::tempdir().unwrap();
-        let downloads = LimitedDownloads {
-            semaphore: FetchSemaphore(Arc::new(Semaphore::new(1))),
-            sessions: Sessions::new(None),
-        };
+        let downloads = Downloads::new(1, Sessions::new(None));
         let folder = dir.path().join("files");
         std::fs::create_dir(&folder).unwrap();
         let url = serve().await;

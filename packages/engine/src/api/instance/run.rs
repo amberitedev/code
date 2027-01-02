@@ -258,20 +258,20 @@ pub async fn launch(
 
         match join_result {
             Ok(resp) if resp.status().is_success() => {
-                let result = fetch::post_json(
-                    concat!(
-                        env!("MODRINTH_API_BASE_URL"),
-                        "analytics/minecraft-server-play"
-                    ),
-                    json!({
-                        "project_id": project_id,
-                        "username": &credentials.username,
-                        "server_id": &server_id,
-                    }),
-                    &state.api_semaphore,
-                    &state.sessions,
-                )
-                .await;
+                let result = state
+                    .downloads
+                    .post_json(
+                        concat!(
+                            env!("MODRINTH_API_BASE_URL"),
+                            "analytics/minecraft-server-play"
+                        ),
+                        json!({
+                            "project_id": project_id,
+                            "username": &credentials.username,
+                            "server_id": &server_id,
+                        }),
+                    )
+                    .await;
 
                 match result {
                     Ok(()) => {
@@ -373,13 +373,16 @@ pub async fn try_update_playtime_by_instance_id(
         if hashmap.is_empty() {
             Ok(())
         } else {
-            fetch::post_json(
-                concat!(env!("MODRINTH_API_BASE_URL"), "analytics/playtime"),
-                serde_json::to_value(hashmap)?,
-                &state.api_semaphore,
-                &state.sessions,
-            )
-            .await
+            state
+                .downloads
+                .post_json(
+                    concat!(
+                        env!("MODRINTH_API_BASE_URL"),
+                        "analytics/playtime"
+                    ),
+                    serde_json::to_value(hashmap)?,
+                )
+                .await
         }
     } else {
         Ok(())

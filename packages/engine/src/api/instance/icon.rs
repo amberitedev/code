@@ -1,5 +1,4 @@
 use crate::state::Engine;
-use crate::util::fetch;
 use ::instances::{EditInstance, RecordError, adapters::sqlite::instance_rows};
 use bytes::Bytes;
 use std::path::Path;
@@ -85,15 +84,7 @@ pub(crate) async fn resolve_icon_path(
 
     let file = if icon.starts_with("https://") || icon.starts_with("http://") {
         let cached = async {
-            let bytes = fetch::fetch(
-                icon,
-                None,
-                None,
-                None,
-                &state.fetch_semaphore,
-                &state.sessions,
-            )
-            .await?;
+            let bytes = state.downloads.bytes(icon).await?;
             Ok(state.icons.cache(bytes).await?)
         }
         .await;

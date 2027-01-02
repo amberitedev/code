@@ -17,13 +17,13 @@ use copal_sandbox::SandboxEnv;
 use rsfx::sql_sqlite::SqliteClient;
 use shared::Side;
 
-pub(crate) use self::downloads::LimitedDownloads;
 pub use self::java::JavaProgress;
 use crate::ErrorKind;
 use crate::api::metadata::GameVersions;
 use crate::feeds::Feeds;
 use crate::saved::Freshness;
 use crate::state::{DirectoryInfo, Host, InstanceHooks};
+use crate::util::fetch::Downloads;
 use ::instances::{
     ContentSet, InstanceInstallStage, ModLoader, content_store::ContentStore,
 };
@@ -53,7 +53,7 @@ pub struct Games {
     /// Its `runtime_cache_lock` keeps the clean-up away from files that are being installed.
     pub(crate) store: Arc<ContentStore>,
     pub(crate) feeds: Feeds,
-    pub(crate) downloads: LimitedDownloads,
+    pub(crate) downloads: Downloads,
     pub(crate) versions: GameVersions,
     pub(crate) host: Host,
     pub(crate) hooks: Arc<dyn InstanceHooks>,

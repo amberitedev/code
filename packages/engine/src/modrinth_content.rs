@@ -22,10 +22,9 @@ pub(crate) use self::list::{
 };
 use crate::Host;
 use crate::modrinth::Modrinth;
-use crate::state::{InstanceHooks, Sessions};
+use crate::state::InstanceHooks;
 use crate::util::fetch::{
-    DownloadMeta, DownloadedFile, FetchProgressFn, FetchSemaphore,
-    download_to_store,
+    DownloadMeta, DownloadedFile, Downloads, FetchProgressFn,
 };
 use ::instances::{content::ContentFiles, content_store::ContentStore};
 
@@ -39,8 +38,7 @@ pub struct ModrinthContent {
     pub(crate) hooks: Arc<dyn InstanceHooks>,
     pub(crate) modrinth: Modrinth,
     pub(crate) installed: Arc<Installed>,
-    pub(crate) sessions: Sessions,
-    pub(crate) fetch_semaphore: FetchSemaphore,
+    pub(crate) downloads: Downloads,
 }
 
 impl ModrinthContent {
@@ -60,17 +58,17 @@ impl ModrinthContent {
         meta: Option<&DownloadMeta>,
         progress: Option<&mut FetchProgressFn<'_>>,
     ) -> crate::Result<DownloadedFile> {
-        let file = download_to_store(
-            &self.content_store,
-            mirrors,
-            sha512,
-            size,
-            meta,
-            &self.fetch_semaphore,
-            &self.sessions,
-            progress,
-        )
-        .await?;
+        let file = self
+            .downloads
+            .to_store(
+                &self.content_store,
+                mirrors,
+                sha512,
+                size,
+                meta,
+                progress,
+            )
+            .await?;
         Ok(DownloadedFile::from_stored_file(
             file.stored_file,
             file.reused,
