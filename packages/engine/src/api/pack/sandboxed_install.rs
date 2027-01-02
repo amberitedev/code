@@ -527,6 +527,8 @@ pub(crate) async fn repair_server_pack(
     state: &Engine,
     instance_id: &str,
 ) -> crate::Result<()> {
+    // Before the wait: an install may be waiting for the server to stop.
+    state.unless_running(instance_id, || {})?;
     // An install may change which pack this is.
     crate::workflows::between(state, instance_id, async {
         if state.workflows.runs.paused(instance_id) {

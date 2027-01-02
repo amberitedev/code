@@ -563,7 +563,17 @@ impl Servers {
             let server = server_rows::get(&self.db, &self.engine, id)
                 .await?
                 .ok_or_else(|| ServerError::NotFound(id.into()))?;
+            let mut live = self.live();
+            let installing = live.get(id) == Some(&Phase::Installing);
+            if installing && again.is_some()
+                || !installing && self.is_copying(id)
+            {
+                continue;
+            }
+            // Under the lock that an install is listed under (see `ServerRuns`), so none begins
+            // between this and `Starting`.
             if self.engine_installing(id) {
+                drop(live);
                 if again.is_some() {
                     // An update came first: wait for how it ends. One that an earlier Core began
                     // does not hold the server.
@@ -579,18 +589,6 @@ impl Servers {
                     }
                 }
                 return Err(ServerError::Installing);
-            }
-            let mut live = self.live();
-            let installing = live.get(id) == Some(&Phase::Installing);
-            if installing && again.is_some()
-                || !installing && self.is_copying(id)
-            {
-                continue;
-            }
-            // One that began since is waited for, or refuses this, as above. None begins once this
-            // start is in `live` (see `ServerRuns`).
-            if self.engine_installing(id) {
-                continue;
             }
             // Under the lock owner actions take, so one that came first wins.
             match again {
@@ -1052,6 +1050,11 @@ impl Servers {
             return Ok(());
         }
         if updates.rows_affected() == 0 {
+            // One may have begun, or gone on, as soon as the server was off.
+            engine::install::idle(&self.engine, id).await;
+            if self.owner_stops(id) != stops {
+                return Ok(());
+            }
             return self.start(id).await;
         }
         // The update may have given up just before it was told to start the server.
@@ -1444,6 +1447,27 @@ mod tests {
         install::cancel(&servers.engine, &install).await;
         // The EULA stops the start, so it tried.
         assert!(matches!(servers.start(&id).await, Err(ServerError::Eula)));
+    }
+
+    #[tokio::test]
+    async fn a_restart_waits_for_an_install_that_began_once_the_server_was_off()
+    {
+        use engine::install::{self, stub};
+
+        let (_dir, servers) = servers().await;
+        let id = servers.create("A").await.unwrap().id;
+        stub::installs(&id, [stub::Install::Hang]);
+        let install =
+            install::install_existing_instance(&servers.engine, &id, false)
+                .await
+                .unwrap();
+        servers.restarting().insert(id.clone());
+        let (restarted, ()) = tokio::join!(
+            servers.start_once_stopped(&id),
+            install::cancel(&servers.engine, &install)
+        );
+        // The EULA stops the start, so it tried.
+        assert!(matches!(restarted, Err(ServerError::Eula)));
     }
 
     #[tokio::test]

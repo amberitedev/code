@@ -1524,6 +1524,13 @@ async fn an_install_left_from_before_waits_for_a_server_that_runs() {
     // By then the first would be done too.
     done(&left[1]).await;
     assert_eq!(stub::left(&core.server), 1);
+    let repair = RepairContent {
+        instance_id: core.server.clone(),
+    };
+    refused!(
+        client.call(repair).await,
+        RepairContentError::InstanceRunning
+    );
 
     servers.pretend_ended(&core.server);
     done(&left[0]).await;
