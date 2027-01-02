@@ -1084,7 +1084,7 @@ function savedLoginPath(): string {
 				? NodePath.join(NodeOS.homedir(), 'Library', 'Application Support')
 				: process.env.XDG_DATA_HOME
 	const folder = data || NodePath.join(NodeOS.homedir(), '.local', 'share')
-	return NodePath.join(folder, 'amberite-dev', 'minecraft-login')
+	return NodePath.join(folder, 'amberite-dev-login', 'minecraft-login')
 }
 
 /** Numbered by place in the stack, so the same folder serves whatever a fixture names its App. */

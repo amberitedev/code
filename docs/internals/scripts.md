@@ -94,7 +94,7 @@ checkout's `target/dev` like every start does.
 
 With windows shown, the first App also plays as your own Minecraft account. It stays signed in to
 Amberite as the fixture's account, which yours is linked to, so the fixture's data is the same either
-way. Sign in to Minecraft once in that App. The login is then kept in `amberite-dev` in your user data
+way. Sign in to Minecraft once in that App. The login is then kept in `amberite-dev-login` in your user data
 folder, encrypted with a key in the system's secure store, and every checkout uses it, also after a
 fixture. `vp run forget-login` deletes it, which signs it out of every checkout at once: an App's
 database only notes that an account is this one, never its tokens.
