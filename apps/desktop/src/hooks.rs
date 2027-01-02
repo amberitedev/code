@@ -409,18 +409,19 @@ pub(crate) mod tests {
     }
 
     pub(crate) async fn create(engine: &Desktop) -> InstanceMetadata {
-        create_as(engine, InstanceKind::Client(ClientConfig {})).await
+        create_as(engine, InstanceKind::Client(ClientConfig {}), "1.21.1").await
     }
 
     async fn create_as(
         engine: &Desktop,
         kind: InstanceKind,
+        game_version: &str,
     ) -> InstanceMetadata {
         instance::create(
             engine,
             kind,
             "Followed".to_string(),
-            "1.21.1".to_string(),
+            game_version.to_string(),
             ModLoader::Vanilla,
             None,
             None,
@@ -431,6 +432,28 @@ pub(crate) mod tests {
         )
         .await
         .unwrap()
+    }
+
+    /// The Minecraft versions `engine` knows, each as its ID, kind and release day.
+    async fn known_versions(engine: &Desktop, versions: &[[&str; 3]]) {
+        let versions: Vec<_> = versions
+            .iter()
+            .map(|[id, kind, released]| {
+                let released = format!("{released}T00:00:00Z");
+                serde_json::json!({
+                    "id": id, "type": kind, "url": "http://127.0.0.1:1/",
+                    "time": released, "releaseTime": released,
+                    "sha1": "0".repeat(40), "complianceLevel": 1,
+                })
+            })
+            .collect();
+        let latest = &versions[0]["id"];
+        let versions = serde_json::from_value(serde_json::json!({
+            "latest": { "release": latest, "snapshot": latest },
+            "versions": versions,
+        }))
+        .unwrap();
+        engine::install::stub::minecraft_versions(engine, versions).await;
     }
 
     #[tokio::test(flavor = "multi_thread")]
@@ -480,9 +503,12 @@ pub(crate) mod tests {
         let dir = tempfile::tempdir().unwrap();
         let engine = offline_engine(dir.path()).await;
         let player = create(&engine).await;
-        let server =
-            create_as(&engine, InstanceKind::Server(ServerConfig::new(25565)))
-                .await;
+        let server = create_as(
+            &engine,
+            InstanceKind::Server(ServerConfig::new(25565)),
+            "1.21.1",
+        )
+        .await;
         let id = server.instance.id.as_str();
         let synced = sync::state::list_instances(engine.synced_options())
             .await
@@ -575,27 +601,106 @@ pub(crate) mod tests {
         assert_eq!(std::fs::read_to_string(&options).unwrap(), "fov:0.75\n");
     }
 
+    /// What a launch makes of `file`, the `options.txt` of a `game_version` instance, when everyone's
+    /// settings came from `shared`.
+    async fn options_after_launch(
+        shared: &str,
+        game_version: &str,
+        file: &str,
+    ) -> String {
+        let dir = tempfile::tempdir().unwrap();
+        let engine = offline_engine(dir.path()).await;
+        let synced = engine.synced_options();
+        known_versions(
+            &engine,
+            &[
+                ["1.20.1", "release", "2023-06-12"],
+                ["1.13.2", "release", "2018-10-22"],
+            ],
+        )
+        .await;
+        let add = async |game_version: &str, file: &str| {
+            let kind = InstanceKind::Client(ClientConfig {});
+            let id = create_as(&engine, kind, game_version).await.instance.id;
+            crate::db::reconcile_instances(&engine).await.unwrap();
+            let folder = instance::get_full_path(&engine, &id).await.unwrap();
+            let path = folder.join("options.txt");
+            std::fs::write(&path, file).unwrap();
+            (id, path)
+        };
+        let (source, _) = add("1.13.2", shared).await;
+        sync::set_global_synced_option(
+            synced,
+            InstanceSyncedOption::GameOptions,
+            true,
+            Some(&source),
+        )
+        .await
+        .unwrap();
+
+        let (id, path) = add(game_version, file).await;
+        sync::sync_game_options_before_launch(synced, &id)
+            .await
+            .unwrap();
+        std::fs::read_to_string(path).unwrap()
+    }
+
+    const SHARED: &str = "version:1631\nkey_key.forward:key.keyboard.up\n";
+
+    // 1.13.2 writes version 1631 and 1.12.2 writes 1343. Minecraft's own conversion of key numbers
+    // fails on the names, and the player then starts with default settings.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn an_older_options_file_gets_shared_settings_with_its_new_version() {
+        let file = "version:1343\nkey_key.forward:17\nkey_key.left:30\n\
+            key_key.some_mod:33\n";
+        assert_eq!(
+            options_after_launch(SHARED, "1.13.2", file).await,
+            "version:1631\nkey_key.forward:key.keyboard.up\n\
+            key_key.left:key.keyboard.a\nkey_key.some_mod:key.keyboard.f\n"
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn an_older_options_file_that_sync_leaves_alone_stays_for_minecraft()
+    {
+        let file = "version:1343\nkey_key.left:30\nrenderDistance:9\n";
+        let shared = "version:1631\nrenderDistance:9\n";
+        assert_eq!(options_after_launch(shared, "1.13.2", file).await, file);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_newer_options_file_keeps_its_version() {
+        assert_eq!(
+            options_after_launch(
+                SHARED,
+                "1.13.2",
+                "version:3465\nkey_key.forward:key.keyboard.w\n"
+            )
+            .await,
+            "version:3465\nkey_key.forward:key.keyboard.up\n"
+        );
+    }
+
+    // Nothing says which version 1.20.1 writes until Minecraft is downloaded.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn an_options_file_waits_while_its_new_version_is_unknown() {
+        let file = "version:1343\nkey_key.forward:17\n";
+        assert_eq!(options_after_launch(SHARED, "1.20.1", file).await, file);
+    }
+
     #[tokio::test(flavor = "multi_thread")]
     async fn a_copied_server_list_adds_nothing_to_everyones() {
         let dir = tempfile::tempdir().unwrap();
         let engine = offline_engine(dir.path()).await;
         let synced = engine.synced_options();
-        let version = |id: &str, kind: &str, released: &str| {
-            serde_json::json!({
-                "id": id, "type": kind, "url": "http://127.0.0.1:1/",
-                "time": released, "releaseTime": released,
-                "sha1": "0".repeat(40), "complianceLevel": 1,
-            })
-        };
-        let versions = serde_json::from_value(serde_json::json!({
-            "latest": { "release": "1.21.1", "snapshot": "1.21.1" },
-            "versions": [
-                version("1.21.1", "release", "2024-08-08T00:00:00Z"),
-                version("b1.8", "old_beta", "2011-09-14T00:00:00Z"),
+        known_versions(
+            &engine,
+            &[
+                ["1.21.1", "release", "2024-08-08"],
+                ["b1.8", "old_beta", "2011-09-14"],
             ],
-        }))
-        .unwrap();
-        engine::install::stub::minecraft_versions(&engine, versions).await;
+        )
+        .await;
         sync::set_global_synced_option(
             synced,
             InstanceSyncedOption::MultiplayerServers,

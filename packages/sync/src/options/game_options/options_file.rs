@@ -96,8 +96,20 @@ impl GameOptionsDocument {
         Ok(Some(document))
     }
 
-    /// Gives a file without a version the one of `new`, from [`Self::for_instance`]. Minecraft reads
-    /// such a file as its oldest format, and starts with default settings when that fails.
+    /// Whether Minecraft converts this file before it reads it, when `new` has the version it
+    /// writes itself. It takes a file without a version for its oldest format.
+    pub(super) fn is_older_than(&self, new: &Self) -> bool {
+        let version = |document: &Self| {
+            document
+                .value("version")
+                .and_then(|version| version.parse::<i32>().ok())
+                .unwrap_or(0)
+        };
+        version(self) < version(new)
+    }
+
+    /// Gives an older file the version of `new`, from [`Self::for_instance`]. Minecraft's own
+    /// conversion fails on the modern values sync wrote, and then starts with default settings.
     /// Minecraft before 1.10 has no versions, so nothing changes there.
     pub(super) fn take_version(
         &mut self,
@@ -453,6 +465,32 @@ mod tests {
                 format!("{file}graphicsPreset:\"custom\"\nversion:4671\n")
             );
         }
+    }
+
+    #[test]
+    fn a_menu_blur_from_1_20_6_keeps_its_strength() {
+        for (old, new) in [("0.5", "5"), ("1.0", "10"), ("0.34", "3")] {
+            assert_eq!(
+                with_version(
+                    &format!("menuBackgroundBlurriness:{old}\n"),
+                    "1.21.1",
+                    "3955"
+                ),
+                format!("menuBackgroundBlurriness:{new}\nversion:3955\n")
+            );
+        }
+    }
+
+    #[test]
+    fn programmer_art_stays_on_through_its_new_name() {
+        assert_eq!(
+            with_version(
+                "resourcePacks:[\"vanilla\",\"programer_art\"]\n",
+                "1.20.1",
+                "3465"
+            ),
+            "resourcePacks:[\"vanilla\",\"programmer_art\"]\nversion:3465\n"
+        );
     }
 
     #[test]

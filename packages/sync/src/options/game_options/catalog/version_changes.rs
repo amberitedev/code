@@ -416,11 +416,17 @@ pub(crate) fn decode_value(
         ValueEncoding::GuiScale => {
             raw.parse::<i64>().ok().map(CanonicalValue::Integer)
         }
-        ValueEncoding::MenuBackgroundBlur => raw
+        // 1.20.5 and 1.20.6 write 0.0 to 1.0, later versions 0 to 10.
+        ValueEncoding::MenuBackgroundBlur if raw.contains('.') => raw
             .parse::<f64>()
             .ok()
-            .filter(|value| value.is_finite() && value.fract() == 0.0)
-            .map(|value| CanonicalValue::Integer(value as i64)),
+            .filter(|value| (0.0..=1.0).contains(value))
+            .map(
+                |value| CanonicalValue::Integer((value * 10.0).round() as i64),
+            ),
+        ValueEncoding::MenuBackgroundBlur => {
+            raw.parse::<i64>().ok().map(CanonicalValue::Integer)
+        }
         ValueEncoding::Graphics => {
             let raw = decode_string_token(raw)?;
             let value = match physical_key {
@@ -566,7 +572,7 @@ pub(crate) fn encode_value(
             {
                 Some(value.to_string())
             } else {
-                Some(format!("{value}.0"))
+                Some(format!("{:.1}", *value as f64 / 10.0))
             }
         }
         (ValueEncoding::Graphics, CanonicalValue::Enum(value)) => {
@@ -930,11 +936,10 @@ pub(crate) fn physical_representation_supported_for_target(
             raw.parse::<i64>()
                 .is_ok_and(|value| (0..=10).contains(&value))
         } else {
-            raw.parse::<f64>().is_ok_and(|value| {
-                value.is_finite()
-                    && value.fract() == 0.0
-                    && (0.0..=10.0).contains(&value)
-            })
+            raw.contains('.')
+                && raw
+                    .parse::<f64>()
+                    .is_ok_and(|value| (0.0..=1.0).contains(&value))
         };
     }
     if matches!(definition.encoding, ValueEncoding::Clouds) {
@@ -962,8 +967,8 @@ pub(crate) fn physical_representation_supported_for_target(
     })
 }
 
-/// Puts what `document` still says the old way into `game_version`'s format, for a file without its
-/// own version. Minecraft would do that itself, but fails on the values already in the new format.
+/// Puts what `document` still says the old way into `game_version`'s format, for a file older than
+/// that. Minecraft would do that itself, but fails on the values already in the new format.
 pub(crate) fn convert_to_version(
     document: &mut GameOptionsDocument,
     game_version: &str,
@@ -1035,6 +1040,17 @@ pub(crate) fn convert_to_version(
         && let Some(lang) = document.value("lang").map(str::to_lowercase)
     {
         document.set("lang", &lang, false)?;
+    }
+    if release_version(game_version)
+        .is_some_and(|version| version >= (1, 19, 3))
+    {
+        for key in ["resourcePacks", "incompatibleResourcePacks"] {
+            if let Some(packs) = document.value(key) {
+                let packs =
+                    packs.replace("\"programer_art\"", "\"programmer_art\"");
+                document.set(key, &packs, false)?;
+            }
+        }
     }
     Ok(())
 }
