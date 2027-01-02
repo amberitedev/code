@@ -379,10 +379,7 @@ impl Disk {
                 Ok(None) => {}
                 // The last holder removed `HOME` between two steps. When it stays like this, the
                 // folder itself is gone.
-                Err(error)
-                    if error.kind() == io::ErrorKind::NotFound
-                        && tries < 1000 =>
-                {
+                Err(error) if may_be_going(&error) && tries < 1000 => {
                     tries += 1;
                 }
                 Err(error) => return Err(error),
@@ -485,6 +482,16 @@ impl Touched {
         self.dirs.values().try_for_each(sync_dir)?;
         Ok(())
     }
+}
+
+/// Whether `error` may come from a folder that is being removed. macOS says "invalid argument" for
+/// making it, or a file in it, at that very moment, and "not found" from then on.
+fn may_be_going(error: &io::Error) -> bool {
+    #[cfg(target_os = "macos")]
+    if error.raw_os_error() == Some(rustix::io::Errno::INVAL.raw_os_error()) {
+        return true;
+    }
+    error.kind() == io::ErrorKind::NotFound
 }
 
 /// Whether trying again soon may work. A virus scanner or an indexer opens a new file for a moment,
