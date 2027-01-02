@@ -128,14 +128,9 @@ async fn start_in_sandbox(
     command.working_directory = Some(launch.dir.clone());
     command.read_write_paths = vec![launch.dir.clone(), own.clone()];
     let meta = dunce::canonicalize(paths.meta()).map_err(StartError::Io)?;
-    command.shared_read_only_paths = vec![meta];
-    // A mod can write links in the server's folder, so a Java in there has no others.
-    let owned = |folder: &Path| {
-        dunce::canonicalize(folder).is_ok_and(|folder| home.starts_with(folder))
-    };
-    if !owned(&launch.dir) && !owned(&own) {
-        command.shared_read_only_paths.extend(java_folders(&home));
-    }
+    command.shared_read_only_paths =
+        java_folders(&home, &command.read_write_paths);
+    command.shared_read_only_paths.push(meta);
     command.rules.never_listen = launch.never_listen;
     // Before the owner's own flags, which win that way.
     let mut args = for_the_sandbox(&mut command, &own);

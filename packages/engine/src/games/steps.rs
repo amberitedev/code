@@ -131,11 +131,12 @@ impl StepRunner {
         let mut command = SandboxCommand::default();
         command.executable = self.java.clone();
         command.args = step.args.into_iter().map(Into::into).collect();
-        command.shared_read_only_paths = step.reads;
-        command
-            .shared_read_only_paths
-            .extend(java_folders(java_home(&self.java)?));
         command.read_write_paths = vec![step.folder.clone()];
+        command.shared_read_only_paths = step.reads;
+        command.shared_read_only_paths.extend(java_folders(
+            java_home(&self.java)?,
+            &command.read_write_paths,
+        ));
         // A new name each time, so that no step prepares it for the next one.
         command.private_dir =
             step.folder.join(format!("private-{}", Uuid::new_v4()));
