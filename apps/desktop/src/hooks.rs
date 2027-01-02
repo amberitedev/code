@@ -614,25 +614,29 @@ pub(crate) mod tests {
         known_versions(
             &engine,
             &[
-                ["26.4", "release", "2026-12-01"],
+                ["26.5", "release", "2027-03-01"],
+                ["26.4.1", "release", "2026-12-15"],
                 ["1.21.11", "release", "2025-12-09"],
                 ["1.20.1", "release", "2023-06-12"],
                 ["1.13.2", "release", "2018-10-22"],
             ],
         )
         .await;
-        let folder = engine.directories.version_dir("1.21.11");
-        std::fs::create_dir_all(&folder).unwrap();
-        let jar = std::fs::File::create(folder.join("1.21.11.jar")).unwrap();
-        let mut jar = zip::ZipWriter::new(jar);
-        jar.start_file(
-            "version.json",
-            zip::write::SimpleFileOptions::default(),
-        )
-        .unwrap();
-        std::io::Write::write_all(&mut jar, br#"{"world_version":4671}"#)
+        for (version, data) in [("1.21.11", 4671), ("26.4.1", 5141)] {
+            let folder = engine.directories.version_dir(version);
+            std::fs::create_dir_all(&folder).unwrap();
+            let jar = folder.join(format!("{version}.jar"));
+            let mut jar =
+                zip::ZipWriter::new(std::fs::File::create(jar).unwrap());
+            jar.start_file(
+                "version.json",
+                zip::write::SimpleFileOptions::default(),
+            )
             .unwrap();
-        jar.finish().unwrap();
+            let json = format!(r#"{{"world_version":{data}}}"#);
+            std::io::Write::write_all(&mut jar, json.as_bytes()).unwrap();
+            jar.finish().unwrap();
+        }
         let add = async |game_version: &str, file: &str| {
             let kind = InstanceKind::Client(ClientConfig {});
             let id = create_as(&engine, kind, game_version).await.instance.id;
@@ -722,18 +726,32 @@ pub(crate) mod tests {
         }
     }
 
-    // We do not know 26.4's settings, and Minecraft converts a file that has key names already.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn an_options_file_of_a_hotfix_gets_what_its_release_does() {
+        let file = "version:5023\nkey_key.forward:key.keyboard.w\n\
+            key_key.socialInteractions:key.keyboard.o\n";
+        let launched = options_after_launch(SHARED, "26.4.1", file).await;
+        for line in [
+            "version:5141",
+            "key_key.forward:key.keyboard.up",
+            "key_key.otherPlayers:key.keyboard.o",
+        ] {
+            assert!(launched.lines().any(|l| l == line), "{launched}");
+        }
+    }
+
+    // We do not know 26.5's settings, and Minecraft converts a file that has key names already.
     #[tokio::test(flavor = "multi_thread")]
     async fn an_options_file_of_an_unknown_minecraft_still_gets_the_keys_of_mods()
      {
         let shared = "version:1631\nkey_key.some_mod:key.keyboard.z\n";
         let file = "version:3465\n";
         assert_eq!(
-            options_after_launch(shared, "26.4", file).await,
+            options_after_launch(shared, "26.5", file).await,
             "version:3465\nkey_key.some_mod:key.keyboard.z\n"
         );
         let old = "version:1343\nkey_key.forward:17\n";
-        assert_eq!(options_after_launch(shared, "26.4", old).await, old);
+        assert_eq!(options_after_launch(shared, "26.5", old).await, old);
     }
 
     // Nothing says which version 1.20.1 writes until Minecraft is downloaded.

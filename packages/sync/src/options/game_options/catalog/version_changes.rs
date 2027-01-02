@@ -217,6 +217,8 @@ pub(crate) const OTHER_PLAYERS_KEYS: &[VersionedKey] = &[
     },
 ];
 
+/// The numbers of a release. From Minecraft 26, the third one only counts hotfixes, which have the
+/// settings of the release they fix, so it is 0.
 pub(crate) fn release_version(version: &str) -> Option<(u32, u32, u32)> {
     let components = version
         .split('.')
@@ -225,6 +227,7 @@ pub(crate) fn release_version(version: &str) -> Option<(u32, u32, u32)> {
         .ok()?;
     match components.as_slice() {
         [major, minor] => Some((*major, *minor, 0)),
+        [major, minor, _] if *major >= 26 => Some((*major, *minor, 0)),
         [major, minor, patch] => Some((*major, *minor, *patch)),
         _ => None,
     }
@@ -359,7 +362,7 @@ pub(crate) fn supported_settings_cover_game_version(version: &str) -> bool {
     match components.as_slice() {
         [1, minor] => *minor <= 21,
         [1, minor, patch] => *minor < 21 || (*minor == 21 && *patch <= 11),
-        [26, minor] | [26, minor, _] => (1..=3).contains(minor),
+        [26, minor] | [26, minor, _] => (1..=4).contains(minor),
         _ => false,
     }
 }
