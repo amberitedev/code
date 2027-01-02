@@ -82,12 +82,6 @@ pub(crate) fn merge(
         if before == Some(value) || now == Some(value) {
             continue;
         }
-        // You emptied it: what was in it is missing, which the loop below names.
-        if value.is_empty_section()
-            && (is_filled(setting, old) || is_filled(setting, new))
-        {
-            continue;
-        }
         let is_yours = !is_own_version(setting, value, old, new)
             && match (before, now) {
                 (Some(_), Some(_)) => true,
@@ -129,10 +123,11 @@ pub(crate) fn merge(
     merged
 }
 
-/// Whether a setting only you have can be added to the new file: nothing else is in its place, and
-/// the pack did not remove the section it was in.
+/// Whether a setting only you have can be added to the new file: nothing else is or was in its place,
+/// and the pack did not remove the section it was in.
 fn has_room(setting: &Setting, old: &Values, new: &Values) -> bool {
-    !is_filled(setting, new)
+    !is_filled(setting, old)
+        && !is_filled(setting, new)
         && setting.sections().all(|section| {
             let in_new = is_section(&section, new);
             in_new || !new.contains_key(&section) && !is_section(&section, old)

@@ -41,7 +41,7 @@ fn cases() {
 /// Each `{` can hold a name of many parts, so a few kB would be thousands of levels.
 #[test]
 fn a_file_too_deep_to_read_is_no_crash() {
-    let open = format!("{} = {{", ["a"; 79].join(".")).repeat(40);
+    let open = format!("{} = {{", ["a"; 78].join(".") + ".\"}\"").repeat(40);
     let toml = format!("{open}{}", "}".repeat(40));
     let json = format!("{}1{}", r#"{"a":"#.repeat(9000), "}".repeat(9000));
     for (format, old, deep) in
@@ -231,7 +231,18 @@ const CASES: &[Case] = &[
         new: r#"{"s": {"a": 1}, "z": 2}"#,
         want: Some((
             r#"{"s": {"a": 1}, "z": 2}"#,
-            &["pack: s.a = 1, not nothing"],
+            &["pack: s = nothing, not {}", "pack: s.a = 1, not nothing"],
+        )),
+    },
+    Case {
+        what: "a section you emptied, which the pack filled with something else",
+        file: "a.json",
+        old: r#"{"s": {"a": 1}, "t": 1}"#,
+        yours: r#"{"s": {}, "t": {}}"#,
+        new: r#"{"s": {"b": 1}, "t": {"c": 1}}"#,
+        want: Some((
+            r#"{"s": {"b": 1}, "t": {"c": 1}}"#,
+            &["pack: s = nothing, not {}", "pack: t = nothing, not {}"],
         )),
     },
     Case {
@@ -271,6 +282,14 @@ const CASES: &[Case] = &[
             "z = 2\n\n# why\n[mine]\n",
             &["you: mine = {}, not nothing"],
         )),
+    },
+    Case {
+        what: "TOML: a name as only version 1.1 writes it",
+        file: "a.toml",
+        old: "z = 1\n",
+        yours: "z = 1\n\"\\x6d\" = 1\n",
+        new: "z = 2\n",
+        want: None,
     },
     Case {
         what: "TOML of version 1.1, which mods cannot read",

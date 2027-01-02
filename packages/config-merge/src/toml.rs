@@ -7,6 +7,8 @@ use toml_edit::{
     Datetime, Decor, DocumentMut, Formatted, InlineTable, Item, RawString,
     Table, TableLike,
 };
+use toml_parser::Source;
+use toml_parser::lexer::TokenKind;
 
 pub(crate) fn read(text: &str) -> Option<Values> {
     let document = parse(text)?;
@@ -83,14 +85,14 @@ fn parse(text: &str) -> Option<DocumentMut> {
 }
 
 /// `toml_edit` lets each `{` hold a name of 80 parts, so a made-up file of a few kB could use up the
-/// stack. Counts braces in text and comments too, which real files have in pairs.
+/// stack.
 fn nests_deep(text: &str) -> bool {
     const MOST: usize = 12;
     let mut depth = 0_usize;
-    text.bytes().any(|byte| {
-        match byte {
-            b'{' => depth += 1,
-            b'}' => depth = depth.saturating_sub(1),
+    Source::new(text).lex().any(|token| {
+        match token.kind() {
+            TokenKind::LeftCurlyBracket => depth += 1,
+            TokenKind::RightCurlyBracket => depth = depth.saturating_sub(1),
             _ => {}
         }
         depth > MOST
@@ -119,19 +121,35 @@ impl<'doc> Visit<'doc> for Newer {
         visit::visit_inline_table(self, table);
     }
 
+    fn visit_table_like(&mut self, table: &'doc dyn TableLike) {
+        self.0 |= table.iter().any(|(name, _)| {
+            table
+                .key(name)
+                .is_some_and(|key| has_newer_escape(&key.display_repr()))
+        });
+        visit::visit_table_like(self, table);
+    }
+
     fn visit_string(&mut self, text: &'doc Formatted<String>) {
-        let raw = text.display_repr();
-        let mut chars = raw.chars();
-        while raw.starts_with('"')
-            && let Some(char) = chars.next()
-        {
-            self.0 |= char == '\\' && matches!(chars.next(), Some('e' | 'x'));
-        }
+        self.0 |= has_newer_escape(&text.display_repr());
     }
 
     fn visit_datetime(&mut self, date: &'doc Formatted<Datetime>) {
         self.0 |= date.value().time.is_some_and(|time| time.second.is_none());
     }
+}
+
+/// Whether a text or name as written has `\e` or `\x`. In `' '` a `\` is only a `\`.
+fn has_newer_escape(raw: &str) -> bool {
+    let mut chars = raw.chars();
+    while raw.starts_with('"')
+        && let Some(char) = chars.next()
+    {
+        if char == '\\' && matches!(chars.next(), Some('e' | 'x')) {
+            return true;
+        }
+    }
+    false
 }
 
 /// `new` with the settings in `take` as `yours` has them.

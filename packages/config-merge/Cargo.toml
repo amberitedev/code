@@ -9,6 +9,7 @@ description = "Put the settings a person changed into the new version of a confi
 serde = { workspace = true }
 serde_json = { workspace = true, features = ["raw_value"] }
 toml_edit = "0.25.17"
+toml_parser = "1.1.5"
 
 [lints]
 workspace = true
