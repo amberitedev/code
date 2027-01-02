@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, bail};
 use copal_install::download::BoxError;
 use copal_install::processor::{Ended, RunsSteps, StepProgram};
+use copal_sandbox::minecraft::java_folders;
 use copal_sandbox::{SandboxCommand, SandboxEnv, SandboxRules, SandboxStdio};
 use uuid::Uuid;
 
@@ -79,18 +80,21 @@ fn allow_without_sandbox(
     loader: ModLoader,
     reason: &str,
 ) -> crate::Result<()> {
-    let loader = loader.display_name();
-    let allowed = match host {
-        // A Core runs its servers without a sandbox too. Once it gives them one, this is as in the App.
-        Host::Core => true,
-        Host::App => mode == SandboxMode::Never,
+    let (computer, what_to_do) = match host {
+        Host::App if mode == SandboxMode::Never => return Ok(()),
+        Host::App => (
+            "this computer",
+            "You can turn off sandboxing to install it without.",
+        ),
+        Host::Core => (
+            "the computer of the Core",
+            "Run \"core-cli doctor\" there to see what to do.",
+        ),
     };
-    if !allowed {
-        bail!(ErrorKind::LauncherError(format!(
-            "{loader} can't be installed, because its installer has to run in the sandbox and that does not work on this computer. You can turn off sandboxing to install it without. What went wrong: {reason}"
-        )));
-    }
-    Ok(())
+    let loader = loader.display_name();
+    bail!(ErrorKind::LauncherError(format!(
+        "{loader} can't be installed, because its installer has to run in the sandbox and that does not work on {computer}. {what_to_do} What went wrong: {reason}"
+    )))
 }
 
 impl StepRunner {
@@ -127,11 +131,12 @@ impl StepRunner {
         let mut command = SandboxCommand::default();
         command.executable = self.java.clone();
         command.args = step.args.into_iter().map(Into::into).collect();
-        command.shared_read_only_paths = step.reads;
-        command
-            .shared_read_only_paths
-            .extend(java_folders(&self.java)?);
         command.read_write_paths = vec![step.folder.clone()];
+        command.shared_read_only_paths = step.reads;
+        command.shared_read_only_paths.extend(java_folders(
+            java_home(&self.java)?,
+            &command.read_write_paths,
+        ));
         // A new name each time, so that no step prepares it for the next one.
         command.private_dir =
             step.folder.join(format!("private-{}", Uuid::new_v4()));
@@ -168,22 +173,10 @@ impl RunsSteps for StepRunner {
     }
 }
 
-/// The folder of `java`, and what links in there lead to: some Linux systems keep parts of Java,
-/// such as `conf`, elsewhere.
-fn java_folders(java: &Path) -> crate::Result<Vec<PathBuf>> {
-    let home = java
-        .parent()
+fn java_home(java: &Path) -> anyhow::Result<&Path> {
+    java.parent()
         .and_then(Path::parent)
-        .with_context(|| format!("{} is in no folder", java.display()))?;
-    let mut folders = vec![home.to_owned()];
-    for entry in std::fs::read_dir(home)? {
-        if let Ok(real) = dunce::canonicalize(entry?.path())
-            && !real.starts_with(home)
-        {
-            folders.push(real);
-        }
-    }
-    Ok(folders)
+        .with_context(|| format!("{} is in no folder", java.display()))
 }
 
 fn read_end(mut errors: File) -> io::Result<String> {
@@ -200,14 +193,18 @@ mod tests {
     use super::*;
 
     #[test]
-    fn only_a_core_or_a_person_who_wants_no_sandbox_installs_without_one() {
+    fn only_a_person_who_wants_no_sandbox_installs_without_one() {
         let allowed = |host, mode| {
             allow_without_sandbox(host, mode, ModLoader::Forge, "no bwrap")
         };
         allowed(Host::App, SandboxMode::Never).unwrap();
-        allowed(Host::Core, SandboxMode::Always).unwrap();
-        for mode in [SandboxMode::Always, SandboxMode::Unrecognized] {
-            let error = allowed(Host::App, mode).unwrap_err().to_string();
+        for (host, mode) in [
+            (Host::App, SandboxMode::Always),
+            (Host::App, SandboxMode::Unrecognized),
+            (Host::Core, SandboxMode::Always),
+            (Host::Core, SandboxMode::Never),
+        ] {
+            let error = allowed(host, mode).unwrap_err().to_string();
             assert!(error.contains("Forge can't be installed"), "{error}");
             assert!(error.contains("no bwrap"), "{error}");
         }

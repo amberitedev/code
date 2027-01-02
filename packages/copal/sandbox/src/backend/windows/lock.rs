@@ -224,7 +224,7 @@ pub(super) fn processes() -> Result<Vec<u32>> {
 }
 
 /// `None` for one that has ended, and one that we may not end.
-fn open(process: u32) -> Option<OwnedHandle> {
+pub(super) fn open(process: u32) -> Option<OwnedHandle> {
     let process = unsafe {
         OpenProcess(
             PROCESS_QUERY_LIMITED_INFORMATION

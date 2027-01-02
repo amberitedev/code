@@ -7,12 +7,15 @@
 //! forwarding. Every change to where servers are in their runs wakes [`Servers::changes`]
 //! receivers, so power is announced and waited on without polling.
 
+#[cfg(windows)]
+mod here;
 pub mod java;
 pub mod launch;
 pub mod memory;
 pub mod platform;
 mod player_files;
 pub mod players;
+mod ports;
 pub mod properties;
 pub mod restarts;
 pub mod server_rows;
@@ -38,13 +41,10 @@ use sqlx::SqlitePool;
 use tokio::sync::{broadcast, watch as notify};
 use tracing::{info, warn};
 
-use self::{
-    java::RunAs,
-    server_rows::{Ended, Outcome},
-};
+use self::server_rows::{Ended, Outcome};
 use crate::{
     access::{activity::Recorder, now},
-    daemon::paths::Paths,
+    daemon::{paths::Paths, sandbox::Sandboxes},
     util::if_present,
 };
 
@@ -160,8 +160,11 @@ pub struct Servers {
     db: SqlitePool,
     /// Each server is the engine instance with its id, which holds its content.
     engine: Arc<Engine>,
+    /// See `Config::port`.
+    core_port: u16,
     /// See `Config::local_only`.
     local_only: Option<IpAddr>,
+    sandboxes: Sandboxes,
     live: Mutex<HashMap<String, Phase>>,
     /// Servers held for deletion, which never start again. Only taken while `live` is held.
     deleted: Mutex<HashSet<String>>,
@@ -181,6 +184,8 @@ pub struct Servers {
     insight: Mutex<HashMap<String, watch::Watched>>,
     /// Servers that crashed too often to start again. Cleared by the next start.
     gave_up: Mutex<HashSet<String>>,
+    #[cfg(windows)]
+    doorways: Mutex<HashMap<String, here::Doorway>>,
     /// Crash restarts waiting to start: server to the run that crashed and the owner-action
     /// generation it was queued under. See `watch`.
     retries: Mutex<HashMap<String, (String, u64)>>,
@@ -241,13 +246,16 @@ impl Servers {
         paths: Paths,
         db: SqlitePool,
         engine: Arc<Engine>,
+        core_port: u16,
         local_only: Option<IpAddr>,
     ) -> Result<Arc<Self>> {
         let recorder = Recorder::new(db.clone());
         let servers = Arc::new_cyclic(|me| Self {
+            sandboxes: Sandboxes::new(paths.clone()),
             paths,
             db,
             engine,
+            core_port,
             local_only,
             live: Mutex::new(HashMap::new()),
             deleted: Mutex::default(),
@@ -259,6 +267,8 @@ impl Servers {
             events: broadcast::channel(64).0,
             insight: Mutex::default(),
             gave_up: Mutex::default(),
+            #[cfg(windows)]
+            doorways: Mutex::default(),
             retries: Mutex::default(),
             owner_actions: Mutex::default(),
             owner_stops: Mutex::default(),
@@ -360,6 +370,10 @@ impl Servers {
         &self.paths
     }
 
+    pub fn sandboxes(&self) -> &Sandboxes {
+        &self.sandboxes
+    }
+
     pub fn engine(&self) -> &Engine {
         &self.engine
     }
@@ -425,6 +439,9 @@ impl Servers {
             self.on_running(id, run_id, server, true);
             return Ok(());
         }
+        if !open.is_empty() {
+            self.clean_up_sandbox(id).await;
+        }
         for run_id in open {
             // Without a run it did not get as far as starting Java.
             let end = Server::ended(&self.paths.minecraft(id))
@@ -437,6 +454,14 @@ impl Servers {
         }
         self.resume_crash_restart(id).await;
         Ok(())
+    }
+
+    /// Before the next run of a server that no longer runs.
+    async fn clean_up_sandbox(&self, id: &str) {
+        let saved = self.paths.saved_sandbox(id);
+        if let Err(error) = java::clean_up(saved).await {
+            warn!(server = %id, "could not clean up the server's sandbox: {error:#}");
+        }
     }
 
     /// Record how run `run_id` of a server ended, at unix seconds `at`. `error` is why Java could
@@ -687,7 +712,7 @@ impl Servers {
         if let Err(error) = self.settle_players(id).await {
             tracing::warn!(server = %id, %error, "could not bring the lists of players up to date");
         }
-        let launch = launch::prepare(
+        let mut launch = launch::prepare(
             &self.paths,
             &self.engine,
             server,
@@ -701,20 +726,36 @@ impl Servers {
                 Err(error) => ServerError::Other(error),
             }
         })?;
-        self.open_meta().await?;
-        let run_as = RunAs::load(&self.paths)?;
+        launch.never_listen = self.closed_ports(id).await?;
+        #[cfg(windows)]
+        {
+            launch.ports = self.ports_to_keep(server).await?;
+        }
         let run_folder = self.paths.minecraft(id);
         // Its console is still being written.
         if Server::find(&run_folder).await?.is_some() {
             return Err(ServerError::AlreadyRunning);
         }
+        #[cfg(windows)]
+        let doorway = self.take_doorway(server).await?;
         // What an earlier run printed must not be mistaken for why this one fails.
         if_present(std::fs::remove_file(Output::file(&run_folder)))?;
         server_rows::start_run(&self.db, id, run_id, now()).await?;
-        match java::start(launch, &run_folder, run_as).await {
-            Ok(java) => Ok(java),
+        match java::start(launch, &self.sandboxes).await {
+            Ok(java) => {
+                #[cfg(windows)]
+                self.doorways().insert(id.to_owned(), doorway);
+                Ok(java)
+            }
             Err(error) => {
-                let said = last_lines(&self.paths, id).await.pop();
+                self.clean_up_sandbox(id).await;
+                let said = match error {
+                    java::NotStarted::Start(_) => last_lines(&self.paths, id)
+                        .await
+                        .pop()
+                        .filter(|said| !said.starts_with(java::FROM_CORE)),
+                    _ => None,
+                };
                 Err(ServerError::StartFailed(match said {
                     Some(said) => format!("{said} ({error})"),
                     None => error.to_string(),
@@ -768,31 +809,6 @@ impl Servers {
                 asked => return Ok(asked?),
             }
         }
-    }
-
-    /// Let Core read every file the server's account wrote in its folder, such as the 0600
-    /// `level.dat` Minecraft writes (see `java::share_with_core`). Nothing to do in
-    /// development, where servers run as Core's own account. Blocks.
-    pub fn share_with_core(&self, id: &str) -> Result<(), ServerError> {
-        if crate::daemon::install::InstallRecord::load(&self.paths)?.is_some() {
-            java::share_with_core(&self.paths.server(id))?;
-        }
-        Ok(())
-    }
-
-    /// Let servers read and run the engine's game files in `meta/` (see
-    /// `daemon::folders::open_to_servers`). Nothing to do in development.
-    async fn open_meta(&self) -> Result<(), ServerError> {
-        if crate::daemon::install::InstallRecord::load(&self.paths)?.is_none() {
-            return Ok(());
-        }
-        let meta = self.paths.meta();
-        tokio::task::spawn_blocking(move || {
-            crate::daemon::folders::open_to_servers(&meta)
-        })
-        .await
-        .map_err(std::io::Error::other)??;
-        Ok(())
     }
 
     /// Take a server for a backup's copy that does not hold it stopped (see [`Copying`]).
@@ -903,7 +919,7 @@ impl Servers {
         self.killed.lock().expect("not poisoned").insert(id.into());
         let killed = async {
             let java = self.minecraft(id)?;
-            Ok(java::kill(&java, RunAs::load(&self.paths)?).await?)
+            Ok(java::kill(&java, self.paths.saved_sandbox(id)).await?)
         };
         match killed.await {
             Err(error) => {
@@ -1081,7 +1097,6 @@ impl Servers {
     }
 
     async fn create_as(&self, id: &str, name: &str) -> Result<(), ServerError> {
-        // The engine makes the folder; Core then gives it the server account's rights.
         {
             let _creating = self.creating.lock().await;
             let port = server_rows::next_port(&self.engine, |port| {
@@ -1095,7 +1110,7 @@ impl Servers {
                     ServerError::Other(color_eyre::eyre::eyre!("{error:#}"))
                 })?;
         }
-        crate::daemon::folders::create_server_folder(&self.paths.server(id))?;
+        std::fs::create_dir_all(self.paths.server(id))?;
         // Bots find an open server within hours, so only the invited get in by default.
         players::invite_only(&self.paths.server(id))?;
         server_rows::create(&self.db, id).await?;
@@ -1127,10 +1142,15 @@ impl Servers {
         self.deleted.lock().expect("not poisoned").remove(id);
     }
 
-    /// Remove a held server's run files, backups, world and engine instance, once its row is gone.
+    /// Remove a held server's run files, backups, sandbox, world and engine instance, once its row is
+    /// gone.
     /// What cannot go now goes at the next start.
     pub async fn delete_folders(&self, id: &str) -> Result<(), ServerError> {
-        for folder in [self.paths.run(id), self.paths.backups().join(id)] {
+        for folder in [
+            self.paths.run(id),
+            self.paths.backups().join(id),
+            self.paths.sandbox(id),
+        ] {
             // Backups can be gigabytes; tokio removes them on a blocking thread.
             if_present(tokio::fs::remove_dir_all(&folder).await)?;
         }
@@ -1185,6 +1205,9 @@ impl Servers {
 }
 
 #[cfg(test)]
+pub const CORE_PORT: u16 = 16662;
+
+#[cfg(test)]
 impl Servers {
     /// A Core's servers in `paths`, on loopback, with an engine of their own.
     pub async fn open_for_test(paths: Paths, db: SqlitePool) -> Arc<Self> {
@@ -1197,6 +1220,7 @@ impl Servers {
             paths,
             db,
             engine,
+            CORE_PORT,
             Some(std::net::Ipv4Addr::LOCALHOST.into()),
         )
         .await
@@ -1326,48 +1350,6 @@ mod tests {
             .unwrap();
     }
 
-    #[cfg(unix)]
-    #[tokio::test]
-    async fn a_link_planted_in_a_server_folder_is_not_followed() {
-        use std::os::unix::fs::PermissionsExt;
-
-        let (_dir, servers) = servers().await;
-        let server = servers.create("A").await.unwrap();
-        platform::set(
-            &servers.engine,
-            &server.id,
-            &platform::Platform {
-                loader: instances::ModLoader::Vanilla,
-                game_version: "1.21.1".into(),
-                loader_version: None,
-            },
-        )
-        .await
-        .unwrap();
-        crate::api::eula::accept(&servers.db).await.unwrap();
-        // A mod points `tmp` at a store it may only read.
-        let store = servers.paths().meta();
-        std::fs::set_permissions(
-            &store,
-            std::fs::Permissions::from_mode(0o750),
-        )
-        .unwrap();
-        std::os::unix::fs::symlink(
-            &store,
-            servers.paths().server(&server.id).join("tmp"),
-        )
-        .unwrap();
-
-        let error = servers.start(&server.id).await.unwrap_err();
-        assert!(
-            error.to_string().contains("is a link or not a folder"),
-            "{error}"
-        );
-        let mode = std::fs::metadata(&store).unwrap().permissions().mode();
-        assert_eq!(mode & 0o7777, 0o750);
-        assert_eq!(servers.phase(&server.id), None);
-    }
-
     #[tokio::test]
     async fn a_server_held_for_deletion_never_starts() {
         let (_dir, servers) = servers().await;
@@ -1437,6 +1419,7 @@ mod tests {
             servers.paths.clone(),
             servers.db.clone(),
             Arc::clone(&servers.engine),
+            CORE_PORT,
             None,
         )
         .await

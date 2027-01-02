@@ -669,12 +669,7 @@ impl Backups {
             };
             Ok(deadline)
         };
-        let share = {
-            let (servers, id) =
-                (Arc::clone(&self.servers), server_id.to_owned());
-            move || Ok(servers.share_with_core(&id)?)
-        };
-        let result = copy(folder, destination, progress, save, share).await;
+        let result = copy(folder, destination, progress, save).await;
         let Some(server) = hot else {
             return result;
         };
@@ -1199,25 +1194,21 @@ fn walk(
     Ok(())
 }
 
-/// Flush the server with `save`, which gives the time a hot copy must end by, let Core read what
-/// that wrote with `share`, then list its files, check the space, and zip them into `destination`. Once this returns the zip is on disk, so an
+/// Flush the server with `save`, which gives the time a hot copy must end by, then list its files,
+/// check the space, and zip them into `destination`. Once this returns the zip is on disk, so an
 /// older backup may go. Leaves nothing behind when it fails.
 async fn copy(
     folder: Arc<Folder>,
     destination: &Path,
     progress: impl Fn(f64) + Send + 'static,
     save: impl Future<Output = Result<Option<Instant>, Error>>,
-    share: impl Fn() -> Result<(), Error> + Send + 'static,
 ) -> Result<u64, Error> {
     let deadline = save.await?;
-    let (listing, share) = {
+    let listing = {
         let folder = Arc::clone(&folder);
-        tokio::task::spawn_blocking(move || {
-            share()?;
-            Ok::<_, Error>((files(&folder)?, share))
-        })
-        .await
-        .map_err(io::Error::other)??
+        tokio::task::spawn_blocking(move || files(&folder))
+            .await
+            .map_err(io::Error::other)??
     };
     let total: u64 = listing.files.iter().map(|(_, size)| size).sum();
     let parent = destination.parent().expect("backups are in a folder");
@@ -1227,7 +1218,7 @@ async fn copy(
     let result = {
         let (staged, destination) = (staged.clone(), destination.to_owned());
         tokio::task::spawn_blocking(move || {
-            write_zip(&folder, &listing, &staged, deadline, &progress, &share)?;
+            write_zip(&folder, &listing, &staged, deadline, &progress)?;
             std::fs::rename(&staged, &destination)?;
             // The folder above too: a server's first backup makes its folder.
             for folder in destination.ancestors().skip(1).take(2) {
@@ -1261,7 +1252,6 @@ fn write_zip(
     path: &Path,
     deadline: Option<Instant>,
     progress: &dyn Fn(f64),
-    share: &dyn Fn() -> Result<(), Error>,
 ) -> Result<(), Error> {
     use zip::{CompressionMethod, write::SimpleFileOptions};
     let late = || {
@@ -1285,15 +1275,9 @@ fn write_zip(
     let mut done = 0u64;
     let mut buffer = vec![0; 256 * 1024];
     for (name, size) in &listing.files {
-        let file = match folder.open_file(name) {
-            // Minecraft wrote it again as 0600, as it does with a player who leaves.
-            Err(error) if error.kind() == io::ErrorKind::PermissionDenied => {
-                share()?;
-                folder.open_file(name)?
-            }
-            file => file?,
+        let Some(file) = folder.open_file(name)? else {
+            continue;
         };
-        let Some(file) = file else { continue };
         let compressed = name.ends_with(".mca") || name.ends_with(".mcc");
         let options = SimpleFileOptions::default()
             .compression_method(if compressed {
