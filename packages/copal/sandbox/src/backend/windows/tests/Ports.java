@@ -5,10 +5,12 @@ import java.net.DatagramSocket;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.Socket;
+import java.net.SocketAddress;
 import java.net.StandardSocketOptions;
 import java.nio.ByteBuffer;
 import java.nio.channels.DatagramChannel;
 import java.nio.channels.NetworkChannel;
+import java.nio.channels.SelectableChannel;
 import java.nio.channels.ServerSocketChannel;
 import java.nio.channels.SocketChannel;
 import java.util.ArrayList;
@@ -57,6 +59,7 @@ public class Ports {
                 channel.setOption(StandardSocketOptions.SO_REUSEADDR, true);
             }
             channel.bind(at);
+            ((SelectableChannel) channel).configureBlocking(false);
         } catch (Exception e) {
             channel.close();
             throw e;
@@ -74,12 +77,18 @@ public class Ports {
             while (true) {
                 if (channel instanceof ServerSocketChannel) {
                     try (SocketChannel player = ((ServerSocketChannel) channel).accept()) {
-                        player.write(ByteBuffer.wrap(name));
+                        if (player != null) {
+                            player.write(ByteBuffer.wrap(name));
+                        }
                     }
                 } else {
                     DatagramChannel udp = (DatagramChannel) channel;
-                    udp.send(ByteBuffer.wrap(name), udp.receive(ByteBuffer.allocate(100)));
+                    SocketAddress player = udp.receive(ByteBuffer.allocate(100));
+                    if (player != null) {
+                        udp.send(ByteBuffer.wrap(name), player);
+                    }
                 }
+                Thread.sleep(5);
             }
         } catch (Exception e) {
             // Closed
