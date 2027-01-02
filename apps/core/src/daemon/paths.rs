@@ -3,8 +3,8 @@
 //! what its run folder has for it, and the game files in `meta/` (see `servers::java`). So nothing
 //! that Core trusts may be in a folder that a sandbox can write.
 //!
-//! Others can only list the data folder itself. Besides the folders it holds `config.toml` and, on
-//! Linux and macOS, `core.sock`, the local socket, and on Linux `bwrap` (see `daemon::sandbox`).
+//! Besides the folders it holds `config.toml` and, on Linux, `bwrap` (see `daemon::sandbox`). On Linux
+//! and macOS others can list it, to reach the local socket in it, `core.sock`.
 
 use std::path::{Path, PathBuf};
 
