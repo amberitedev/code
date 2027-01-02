@@ -61,7 +61,7 @@
 		"typescript": "^5.9.3",
 		"vite": "npm:@voidzero-dev/vite-plus-core@8.4.4001",
 		"vite-plus": "1.11.1",
-		"vitest": "5.1.2",
+		"vitest": "5.2.0-beta.3",
 		"yaml": "^2.9.1"
 	},
 	"engines": {

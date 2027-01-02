@@ -70,6 +70,9 @@ export default defineConfig({
 					],
 					hookTimeout: 60_000,
 					testTimeout: 60_000,
+					// Files share a worker's modules, so a test that replaces a global puts it back. Loading
+					// Effect again for every file was most of a run.
+					isolate: false,
 				},
 			},
 			{

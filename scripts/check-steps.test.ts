@@ -1,7 +1,7 @@
 import * as Deferred from 'effect/Deferred'
 import * as Effect from 'effect/Effect'
 import { it } from '@effect/vitest'
-import { describe, expect, vi } from 'vite-plus/test'
+import { afterEach, describe, expect, vi } from 'vite-plus/test'
 
 import { heavyStepsAtOnce, runAll, summarize } from './check-steps.ts'
 
@@ -35,6 +35,8 @@ describe('summarize', () => {
 })
 
 describe('runAll', () => {
+	afterEach(() => vi.restoreAllMocks())
+
 	it.effect('counts a step that throws as failed, and still reports the others', () =>
 		Effect.gen(function* () {
 			vi.spyOn(console, 'log').mockImplementation(() => {})
