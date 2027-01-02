@@ -397,7 +397,7 @@ export const InstallationSettings = Html.component({
 							t(
 								!isServer
 									? messages.repairInstanceDescription
-									: pack !== null && pack.kind !== 'instance'
+									: pack !== null
 										? messages.repairServerPackDescription
 										: messages.repairServerDescription,
 							),

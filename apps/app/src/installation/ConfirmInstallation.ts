@@ -218,7 +218,7 @@ export const ConfirmInstallation = Html.component({
 									t(
 										!isServer
 											? messages.repairInstance
-											: packTitle !== null && !followsInstance
+											: packTitle !== null
 												? messages.repairServerPack
 												: messages.repairServer,
 									),
