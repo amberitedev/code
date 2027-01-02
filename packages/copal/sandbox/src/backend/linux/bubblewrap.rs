@@ -322,6 +322,9 @@ impl BubblewrapCommandBuilder {
         }
     }
 
+    /// Nothing comes inside of a folder that the sandbox can write to. Before 0.12.0, Bubblewrap follows
+    /// a link that a program left there, and makes files outside (CVE-2026-87766). We do not look at its
+    /// version: Ubuntu has no fix at all, and this way none is needed.
     pub fn finish(mut self) -> (Vec<SandboxArg>, ReadWritePathSet) {
         let mut read_write_path_set = ReadWritePathSet::default();
 
@@ -1515,6 +1518,48 @@ mod tests {
     use std::{fs, os::unix::fs::PermissionsExt};
 
     use super::*;
+
+    #[test]
+    fn bubblewrap_makes_nothing_where_a_game_can_write() {
+        let root = tempfile::tempdir().unwrap();
+        let root = root.path().canonicalize().unwrap();
+        let [game, other] = ["game", "other"].map(|name| root.join(name));
+        for folder in ["game/mods", "game/saves", "other/inside"] {
+            fs::create_dir_all(root.join(folder)).unwrap();
+        }
+        std::os::unix::fs::symlink(&other, game.join("link")).unwrap();
+
+        let mut builder = BubblewrapCommandBuilder::default();
+        // Before and after the folder they are in
+        builder.bind_if_exists(
+            BindBehaviour::FollowRead,
+            &game.join("link/inside"),
+        );
+        builder
+            .bind_if_exists(BindBehaviour::NoFollowWrite, &game.join("saves"));
+        builder.bind_if_exists(BindBehaviour::NoFollowWrite, &game);
+        builder.bind_if_exists(BindBehaviour::FollowRead, &game.join("mods"));
+        builder.bind_if_exists(BindBehaviour::NoFollowRead, &game.join("link"));
+
+        let (arguments, _) = builder.finish();
+        let arguments: Vec<_> = arguments
+            .into_iter()
+            .map(SandboxArg::into_os_string)
+            .collect();
+        let made: Vec<_> = arguments
+            .chunks_exact(3)
+            .map(|it| (it[0].to_str().unwrap(), PathBuf::from(&it[2])))
+            .collect();
+        let last = made.last().unwrap();
+        assert_eq!(*last, ("--bind-try", game.clone()), "{made:?}");
+        let inside = made
+            .iter()
+            .filter(|(_, path)| path.starts_with(&game) && *path != game);
+        // In memory, as the folder itself comes after them
+        assert!(inside.clone().all(|(how, _)| *how == "--ro-bind-try"));
+        let writable = made.iter().filter(|(how, _)| *how == "--bind-try");
+        assert_eq!(writable.count(), 1, "{made:?}");
+    }
 
     #[test]
     fn a_game_gets_no_keyboard_that_the_player_can_read() {
