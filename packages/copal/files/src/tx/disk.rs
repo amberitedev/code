@@ -15,7 +15,7 @@ use sha2::{Digest, Sha256};
 use super::HOME;
 #[cfg(unix)]
 use crate::folder::sync_dir;
-use crate::{Folder, folder::shared, is_held_elsewhere};
+use crate::{Folder, is_held_elsewhere};
 
 type OnConflict = Box<dyn Fn(&str) -> io::Result<()> + Send + Sync>;
 
@@ -233,9 +233,7 @@ impl Disk {
             let (dir, name) = self.folder.parent(path)?;
             let mut options = OpenOptions::new();
             options.write(true).create_new(true);
-            let file = dir.open_with(name, &options)?;
-            shared(&dir, name.as_ref(), false)?;
-            Ok(file)
+            dir.open_with(name, &options)
         })?;
         let sha256 = copy_hashed(reader, &mut file)?;
         let file = file.into_std();
@@ -251,8 +249,7 @@ impl Disk {
     pub fn create_dir(&self, path: &str) -> io::Result<()> {
         self.change("create_dir", path, || {
             let (dir, name) = self.folder.parent(path)?;
-            dir.create_dir(name)?;
-            shared(&dir, name.as_ref(), true)
+            dir.create_dir(name)
         })
     }
 
@@ -398,8 +395,6 @@ impl Disk {
         options.read(true).write(true).create(true);
         options.follow(cap_fs_ext::FollowSymlinks::No);
         let file = home.open_with(LOCK, &options)?;
-        // Only its owner can do this, and did.
-        let _ = shared(&home, LOCK.as_ref(), false);
         let ours = file.metadata()?;
         let file = file.into_std();
         file.lock()?;

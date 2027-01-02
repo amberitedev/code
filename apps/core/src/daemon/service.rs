@@ -85,7 +85,7 @@ mod platform {
 
     use super::{NAME, State};
     use crate::daemon::{
-        accounts::CORE,
+        account::CORE,
         win::{SecurityDescriptor, check},
     };
 
@@ -301,7 +301,7 @@ mod platform {
     use color_eyre::eyre::Result;
 
     use super::{NAME, State};
-    use crate::{daemon::accounts::CORE, util::write_whole};
+    use crate::{daemon::account::CORE, util::write_whole};
 
     const UNIT: &str = "/etc/systemd/system/amberite-core.service";
 
@@ -413,7 +413,7 @@ mod platform {
     use color_eyre::eyre::Result;
 
     use super::State;
-    use crate::{daemon::accounts::CORE, util::write_whole};
+    use crate::{daemon::account::CORE, util::write_whole};
 
     const LABEL: &str = "dev.amberite.core";
     const PLIST: &str = "/Library/LaunchDaemons/dev.amberite.core.plist";
@@ -445,7 +445,8 @@ mod platform {
         _core_password: Option<&str>,
     ) -> Result<String> {
         stop()?;
-        // AbandonProcessGroup: launchd leaves the servers alone when Core exits.
+        // AbandonProcessGroup: launchd leaves the servers alone when Core exits. HOME: launchd sets
+        // none, and the sandbox asks for it. This is the account's own.
         let plist = format!(
             r#"<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -455,6 +456,8 @@ mod platform {
   <key>UserName</key><string>{CORE}</string>
   <key>ProgramArguments</key>
   <array><string>{}</string><string>run</string></array>
+  <key>EnvironmentVariables</key>
+  <dict><key>HOME</key><string>/var/empty</string></dict>
   <key>RunAtLoad</key><true/>
   <key>KeepAlive</key><true/>
   <key>AbandonProcessGroup</key><true/>

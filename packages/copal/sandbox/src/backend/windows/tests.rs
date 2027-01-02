@@ -1,6 +1,7 @@
 //! Real sandboxes, started from this test program, that say what Windows let them do.
 
 use std::{
+    collections::BTreeSet,
     ffi::OsStr,
     io::{BufReader, PipeReader, PipeWriter, Read, Write},
     net::{Ipv4Addr, SocketAddr, SocketAddrV4, TcpListener, UdpSocket},
@@ -10,12 +11,14 @@ use std::{
     },
     panic::{AssertUnwindSafe, resume_unwind},
     path::{Path, PathBuf},
+    pin::pin,
     process::{Command, Stdio},
     time::Duration,
 };
 
 use copal_run::{End, Event, Server, Start, State, ping::Ping};
 use futures::FutureExt;
+use tokio::time::timeout;
 use windows::{
     Win32::{
         Foundation::{
@@ -76,13 +79,14 @@ use super::{
     sid::{Sid, wide},
 };
 use crate::{
-    LocalPrograms, SandboxChild, SandboxCommand, SandboxEnv, SandboxRules,
-    SandboxStdio, SavedSandbox,
+    KeptPorts, LocalPrograms, SandboxChild, SandboxCommand, SandboxEnv,
+    SandboxRules, SandboxStdio, SavedSandbox,
     api::service::tests::{request_that_says_nothing, service},
     backend::tests::{
         ACTIONS, DENIED, Fixture, INSIDE, LONG, OK, action, local_program,
         next_result, read, write,
     },
+    take_tcp, take_udp,
 };
 
 /// What Windows knows about a [`Fixture`].
@@ -473,6 +477,239 @@ impl Asking {
     }
 }
 
+impl Asking {
+    /// A Java that shares its ports and does what `tests/Ports.java` says, called `label`.
+    async fn ports(fixture: &Fixture, label: &'static str) -> Self {
+        let java = PathBuf::from(std::env::var_os("JAVA_HOME").unwrap());
+        let folder = fixture.folder(label);
+        let program = folder.join("Ports.java");
+        std::fs::write(&program, include_str!("tests/Ports.java")).unwrap();
+        let mut command = fixture.command(label, &[]);
+        command.is_jvm = true;
+        command.executable = java.join("bin").join("java.exe");
+        command.args =
+            vec!["-Dsun.net.useExclusiveBind=false".into(), program.into()];
+        command.shared_read_only_paths.push(java);
+        command.read_write_paths.push(folder);
+        command.extra_environment = [("NAME".into(), label.into())].into();
+        command.rules = SandboxRules::server();
+        command.helper_dir = fixture.dir.path().join("helper");
+        command.die_with_parent = false;
+        let env = SandboxEnv::with_helper(helper_command).await.unwrap();
+        let mut child = env.spawn(command).await.unwrap();
+        let mut asking = Self {
+            input: child.stdin.take().unwrap(),
+            output: BufReader::new(child.stdout.take().unwrap()),
+            child: Some(child),
+        };
+        assert_eq!(next_result(&mut asking.output), "ready");
+        asking
+    }
+
+    fn act(&mut self, line: &str) -> String {
+        writeln!(self.input, "{line}").unwrap();
+        next_result(&mut self.output)
+    }
+}
+
+/// Without [`KeptPorts`] a server that is stopped or starts loses its players to another one.
+#[cfg_attr(
+    windows,
+    ignore = "needs a firewall that does not ask about listening at every address"
+)]
+#[tokio::test(flavor = "multi_thread")]
+async fn no_sandbox_takes_a_port_that_is_kept_for_another() {
+    let fixture = Fixture::new();
+    let mut server = Asking::ports(&fixture, "server").await;
+    let mut thief = Asking::ports(&fixture, "thief").await;
+    let process = server.child.as_ref().unwrap().id().unwrap();
+    let network = network_address();
+
+    for protocol in ["tcp", "udp"] {
+        let none = BTreeSet::new();
+        let keep = async |port| {
+            let port = BTreeSet::from([port]);
+            let (tcp, udp) = match protocol {
+                "tcp" => (&port, &none),
+                _ => (&none, &port),
+            };
+            KeptPorts::keep(tcp, udp, true).await
+        };
+        for address in ["127.0.0.2", "::1", &network] {
+            for how in ["plain", "reuse"] {
+                let port = free_port();
+                let listen = format!("open {protocol} 0.0.0.0 {port} plain");
+                let steal = format!("open {protocol} {address} {port} {how}");
+
+                let kept = keep(port).await.unwrap();
+                let mut handed = pin!(kept.hand_over(process));
+                let looks =
+                    timeout(Duration::from_millis(500), &mut handed).await;
+                assert!(looks.is_err(), "{steal}: let go before it listens");
+                assert_ne!(thief.act(&steal), OK, "{steal}, while it is kept");
+                assert_eq!(server.act(&listen), OK, "{steal}");
+                timeout(Duration::from_secs(5), handed).await.unwrap();
+                assert_ne!(thief.act(&steal), OK, "{steal}, after the server");
+                let who =
+                    server.act(&format!("ask {protocol} {address} {port}"));
+                assert_eq!(who, "server", "{steal}");
+                server.act("close");
+
+                assert_eq!(thief.act(&steal), OK, "{steal}, when it is free");
+                let taken = keep(port).await.unwrap_err();
+                assert_eq!(taken.0.ip().to_string(), address);
+                thief.act("close");
+            }
+        }
+
+        let port = free_port();
+        let everywhere = format!("open {protocol} 0.0.0.0 {port} plain");
+        assert_eq!(thief.act(&everywhere), OK);
+        let taken = keep(port).await.unwrap_err();
+        assert!(taken.0.ip().is_unspecified(), "{everywhere}");
+        thief.act("close");
+    }
+
+    let port = free_port();
+    let ports = BTreeSet::from([port]);
+    let kept = KeptPorts::keep(&ports, &ports, true).await.unwrap();
+    let steal = format!("open tcp 127.0.0.2 {port} plain");
+    assert_ne!(thief.act(&steal), OK, "{steal}, while it is kept");
+    let handed = tokio::spawn(kept.hand_over(process));
+    server.child.take().unwrap().kill().await.unwrap();
+    timeout(Duration::from_secs(5), handed)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(thief.act(&steal), OK, "{steal}, when the server has ended");
+    thief.child.take().unwrap().kill().await.unwrap();
+}
+
+/// Whatever another one does before and during a start, either the server gets everybody or the start
+/// fails.
+#[cfg_attr(
+    windows,
+    ignore = "needs a firewall that does not ask about listening at every address"
+)]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_port_that_changes_hands_is_the_servers_or_refused() {
+    let fixture = Fixture::new();
+    let mut server = Asking::ports(&fixture, "server").await;
+    let mut thief = Asking::ports(&fixture, "thief").await;
+    let process = server.child.as_ref().unwrap().id().unwrap();
+    for protocol in ["tcp", "udp"] {
+        let port = free_port();
+        let (none, one) = (BTreeSet::new(), BTreeSet::from([port]));
+        let (tcp, udp) = match protocol {
+            "tcp" => (&one, &none),
+            _ => (&none, &one),
+        };
+        assert_eq!(thief.act(&format!("switch {protocol} {port}")), OK);
+        let mut started = 0;
+        for start in 0..30 {
+            let Ok(kept) = KeptPorts::keep(tcp, udp, true).await else {
+                continue;
+            };
+            let handed = tokio::spawn(kept.hand_over(process));
+            // Each time at another moment of the thief's.
+            server.act(&format!("start {}", start * 7));
+            let listen = format!("open {protocol} 0.0.0.0 {port} plain");
+            if server.act(&listen) != OK {
+                handed.abort();
+                _ = handed.await;
+                continue;
+            }
+            timeout(Duration::from_secs(5), handed)
+                .await
+                .unwrap()
+                .unwrap();
+            for address in ["127.0.0.2", "::1", &network_address()] {
+                let who =
+                    server.act(&format!("ask {protocol} {address} {port}"));
+                assert_eq!(
+                    who, "server",
+                    "{protocol} {address}, start {start}"
+                );
+            }
+            server.act("close");
+            started += 1;
+        }
+        assert!(started > 0, "{protocol}");
+        thief.act("close");
+    }
+    for mut program in [server, thief] {
+        program.child.take().unwrap().kill().await.unwrap();
+    }
+}
+
+fn free_port() -> u16 {
+    let free = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    free.local_addr().unwrap().port()
+}
+
+/// Where other computers reach this one.
+fn network_address() -> String {
+    let udp = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).unwrap();
+    udp.connect("192.0.2.1:9").unwrap();
+    udp.local_addr().unwrap().ip().to_string()
+}
+
+/// For a server that listens everywhere, and for one that only listens at 127.0.0.2, which leaves
+/// 127.0.0.1 open to anybody.
+#[cfg_attr(
+    windows,
+    ignore = "needs a firewall that does not ask about listening at every address"
+)]
+#[tokio::test(flavor = "multi_thread")]
+async fn no_sandbox_takes_127_0_0_1_from_us() {
+    let fixture = Fixture::new();
+    let mut server = Asking::ports(&fixture, "server").await;
+    let mut thief = Asking::ports(&fixture, "thief").await;
+    for protocol in ["tcp", "udp"] {
+        let take = async |port| {
+            let address = (Ipv4Addr::LOCALHOST, port).into();
+            match protocol {
+                "tcp" => take_tcp(address)
+                    .await
+                    .map(|it| Box::new(it.unwrap()) as Box<dyn std::any::Any>),
+                _ => take_udp(address)
+                    .await
+                    .map(|it| Box::new(it.unwrap()) as Box<dyn std::any::Any>),
+            }
+        };
+        for address in ["0.0.0.0", "127.0.0.2"] {
+            for how in ["plain", "reuse"] {
+                let port = free_port();
+                let listen = format!("open {protocol} {address} {port} plain");
+                let steal = format!("open {protocol} 127.0.0.1 {port} {how}");
+
+                let ours = take(port).await.unwrap();
+                assert_ne!(thief.act(&steal), OK, "{steal}, before {address}");
+                assert_eq!(server.act(&listen), OK, "{listen}");
+                assert_ne!(thief.act(&steal), OK, "{steal}, after {address}");
+                let who =
+                    server.act(&format!("ask {protocol} 127.0.0.2 {port}"));
+                assert_eq!(who, "server", "{listen}");
+                server.act("close");
+                drop(ours);
+
+                assert_eq!(thief.act(&steal), OK, "{steal}, when it is free");
+                assert!(take(port).await.is_err(), "{steal}");
+                thief.act("close");
+
+                // Java itself is refused where another one listens at just its address.
+                let steal = format!("open {protocol} {address} {port} {how}");
+                assert_eq!(thief.act(&steal), OK, "{steal}");
+                assert_ne!(server.act(&listen), OK, "{listen}, after {steal}");
+                thief.act("close");
+            }
+        }
+    }
+    for mut program in [server, thief] {
+        program.child.take().unwrap().kill().await.unwrap();
+    }
+}
+
 /// Says everything back over UDP.
 fn local_udp_program(port: u16) -> SocketAddr {
     let program = UdpSocket::bind((Ipv4Addr::LOCALHOST, port)).unwrap();
@@ -787,7 +1024,7 @@ async fn minecraft_server(folder: &Path) {
     let mut child = child.recv().unwrap();
 
     let plays = plays_and_stops(&server, SocketAddrV4::new(here, port));
-    let plays = tokio::time::timeout(Duration::from_mins(5), plays);
+    let plays = timeout(Duration::from_mins(5), plays);
     let played = AssertUnwindSafe(plays).catch_unwind().await;
     if !matches!(played, Ok(Ok(()))) {
         child.kill().await.unwrap();

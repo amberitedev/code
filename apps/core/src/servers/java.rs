@@ -1,79 +1,291 @@
-//! Starting a server's Java for copal-run, and what only its account may do to it.
+//! Starting and ending a server's Java, in a sandbox of its own.
 //!
-//! Where `core-cli setup` ran, Java runs as `amberite-servers`. Linux and macOS: through `sudo` and the
-//! one helper the sudoers file allows (see `daemon::install::HELPER`), which tells its pid before
-//! it becomes Java, because our child is `sudo`. Windows: a batch logon, then
-//! `CreateProcessAsUser`. Anywhere else, such as in development, it runs as Core's own account.
-//!
-//! On Windows every server also runs in a job that caps its memory.
+//! Java runs as the same account as Core, so the sandbox alone keeps it from everything else. It may
+//! write the server's folder, its own folder in `sandbox/`, and what copal-run has it write, and read
+//! Java, the game files in `meta/` and copal-run's agent. A server that cannot have a sandbox does not
+//! start.
 
 use std::{
-    io,
+    collections::BTreeSet,
+    io::{self, Write},
     path::{Path, PathBuf},
+    sync::{Arc, Mutex},
     time::Duration,
 };
 
-use color_eyre::eyre::Result;
 use copal_run::{Server, Start, StartError};
+#[cfg(windows)]
+use copal_sandbox::{KeptPorts, PortTaken};
+use copal_sandbox::{
+    SandboxCommand, SandboxError, SandboxStdio, SavedSandbox,
+    minecraft::java_folders,
+};
+use tracing::warn;
 
-use crate::daemon::{install::InstallRecord, paths::Paths};
-
-pub use platform::share_with_core;
+use crate::daemon::sandbox::{Problem, Sandboxes};
 
 /// The most a run's output takes up is twice this.
 const MAX_OUTPUT: u64 = 16 * 1024 * 1024;
 
-/// Whose account Java runs as.
-pub enum RunAs {
-    Core,
-    Servers {
-        /// `amberite-servers`' password, which setup stored to log on with.
-        #[cfg(windows)]
-        password: String,
-    },
-}
-
-impl RunAs {
-    pub fn load(paths: &Paths) -> Result<Self> {
-        Ok(match InstallRecord::load(paths)? {
-            None => Self::Core,
-            #[cfg(windows)]
-            Some(record) => Self::Servers {
-                password: record.servers_password.ok_or_else(|| {
-                    color_eyre::eyre::eyre!(
-                        "install.toml has no password for amberite-servers"
-                    )
-                })?,
-            },
-            #[cfg(unix)]
-            Some(_) => Self::Servers {},
-        })
-    }
-}
+/// What a line in a server's console starts with that Core wrote.
+pub const FROM_CORE: &str = "[Amberite] ";
 
 /// What a server runs.
 pub struct Launch {
+    pub id: String,
     pub java: PathBuf,
     pub args: Vec<String>,
     /// The server folder, Java's working directory.
     pub dir: PathBuf,
-    /// Windows: the cap of the server's job.
+    /// Windows: the most memory it gets.
     pub memory_limit_mb: u64,
+    /// macOS: see `copal_sandbox::SandboxRules::never_listen`.
+    pub never_listen: BTreeSet<u16>,
+    #[cfg(windows)]
+    pub ports: super::here::Ports,
+    /// What its owner should know, for the start of its console.
+    pub warnings: Vec<String>,
 }
 
-/// Start Java, with `run_folder` for what copal-run keeps about it. It outlives Core.
+/// Why Java did not start. Ready to print.
+#[derive(Debug, thiserror::Error)]
+pub enum NotStarted {
+    #[error("{0}")]
+    NoSandbox(Problem),
+    #[error(
+        "{} is not in the folder of a Java, so a sandbox cannot run it. Choose the `java` in the `bin` folder of an installed Java, or let Amberite choose one",
+        .0.display()
+    )]
+    NotAJava(PathBuf),
+    #[error(
+        "the Java at {} is gone. Choose another one, or let Amberite choose",
+        .0.display()
+    )]
+    NoJava(PathBuf),
+    #[error(
+        "Windows lets only an administrator give a sandbox access to {}. Let Amberite choose the Java, or choose one in Program Files",
+        .0.display()
+    )]
+    ClosedJava(PathBuf),
+    #[error(
+        "Windows lets only an administrator give a sandbox access to {}. Give the account that runs Amberite Core full control of that folder",
+        .0.display()
+    )]
+    ClosedFolder(PathBuf),
+    #[cfg(windows)]
+    #[error(
+        "Another program or server has port {} at {}, or Windows keeps it for itself. End it, or {}",
+        .at.port(),
+        .at.ip(),
+        if *.is_minecrafts {
+            "give this server another port"
+        } else {
+            "choose another port for the server's query or voice chat"
+        }
+    )]
+    PortTaken {
+        at: std::net::SocketAddr,
+        is_minecrafts: bool,
+    },
+    #[error("{0:#}")]
+    Sandbox(anyhow::Error),
+    #[error(transparent)]
+    Start(#[from] StartError),
+}
+
+impl From<anyhow::Error> for NotStarted {
+    fn from(error: anyhow::Error) -> Self {
+        Self::Sandbox(error)
+    }
+}
+
+/// Why there is no sandbox for the Java in `home`.
+fn no_sandbox(error: anyhow::Error, home: &Path) -> NotStarted {
+    match error.downcast_ref() {
+        Some(SandboxError::ElevationNeeded(path)) if path.starts_with(home) => {
+            NotStarted::ClosedJava(path.clone())
+        }
+        Some(SandboxError::ElevationNeeded(path)) => {
+            NotStarted::ClosedFolder(path.clone())
+        }
+        _ => NotStarted::Sandbox(error),
+    }
+}
+
+/// Start Java. It outlives Core.
 pub async fn start(
     launch: Launch,
-    run_folder: &Path,
-    run_as: RunAs,
-) -> Result<Server, StartError> {
-    platform::create_run_folder(run_folder, &run_as)?;
-    let start = Start::new(launch.java, launch.dir, run_folder)
-        .args(launch.args)
-        // It keeps running while Core is gone, also for days.
-        .idle_stop(Duration::ZERO)
-        .output_limit(MAX_OUTPUT);
-    platform::start(start, run_as, launch.memory_limit_mb).await
+    sandboxes: &Sandboxes,
+) -> Result<Server, NotStarted> {
+    match start_in_sandbox(launch, sandboxes).await {
+        Err(error @ (NotStarted::Sandbox(_) | NotStarted::Start(_))) => {
+            Err(match sandboxes.check().await {
+                Ok(()) => error,
+                Err(problem) => NotStarted::NoSandbox(problem),
+            })
+        }
+        started => started,
+    }
+}
+
+async fn start_in_sandbox(
+    launch: Launch,
+    sandboxes: &Sandboxes,
+) -> Result<Server, NotStarted> {
+    let paths = sandboxes.paths();
+    let env = sandboxes.env().await?.clone();
+    let (java, home) = installed(&launch.java)?;
+    let own = paths.sandbox(&launch.id);
+    // An earlier run could write there, and a sandbox gets what a link leads to.
+    if own.is_symlink() {
+        return Err(StartError::Link(own).into());
+    }
+    let mut command = sandboxes.command(&launch.id);
+    command.is_jvm = true;
+    command.die_with_parent = false;
+    command.memory_limit = Some(launch.memory_limit_mb * 1024 * 1024);
+    command.working_directory = Some(launch.dir.clone());
+    command.read_write_paths = vec![launch.dir.clone(), own.clone()];
+    let meta = dunce::canonicalize(paths.meta()).map_err(StartError::Io)?;
+    command.shared_read_only_paths =
+        java_folders(&home, &command.read_write_paths);
+    command.shared_read_only_paths.push(meta);
+    command.rules.never_listen = launch.never_listen;
+    // Before the owner's own flags, which win that way.
+    let mut args = for_the_sandbox(&mut command, &own);
+    args.extend(launch.args);
+
+    let start =
+        Start::new(java, launch.dir.clone(), paths.minecraft(&launch.id))
+            .args(args)
+            // It keeps running while Core is gone, also for days.
+            .idle_stop(Duration::ZERO)
+            .output_limit(MAX_OUTPUT);
+    #[cfg(windows)]
+    let start = start.sandbox(command.sid()?);
+    #[cfg(windows)]
+    let kept = {
+        let ports = &launch.ports;
+        KeptPorts::keep(&ports.tcp, &ports.udp, ports.networks)
+            .await
+            .map_err(|PortTaken(at)| NotStarted::PortTaken {
+                at,
+                is_minecrafts: ports.tcp.contains(&at.port()),
+            })?
+    };
+
+    let spawned = Arc::new(Mutex::new(None));
+    let started = {
+        let spawned = Arc::clone(&spawned);
+        let runtime = tokio::runtime::Handle::current();
+        let file = paths.saved_sandbox(&launch.id);
+        start
+            .start_with(move |start| {
+                let mut output = start.output;
+                for warning in launch.warnings {
+                    writeln!(output, "{FROM_CORE}{warning}")?;
+                }
+                command.executable = start.java;
+                command.args = start.args.into_iter().map(Into::into).collect();
+                command.keep_access = vec![
+                    launch.dir,
+                    own,
+                    start.agent_folder.clone(),
+                    start.java_folder.clone(),
+                ];
+                command.read_only_paths.push(start.agent_folder);
+                command.read_write_paths.push(start.java_folder);
+                command.stdout = SandboxStdio::File(output.try_clone()?);
+                command.stderr = SandboxStdio::File(output);
+                let child = match runtime.block_on(env.spawn(command)) {
+                    Ok(child) => child,
+                    Err(error) => {
+                        *spawned.lock().expect("not poisoned") =
+                            Some(Err(error));
+                        return Err(io::Error::other("there is no sandbox"));
+                    }
+                };
+                let pid = child.id();
+                // Without it nothing could end or clean up this sandbox later.
+                let saved =
+                    child.saved().map_or(Ok(()), |saved| saved.save(&file));
+                *spawned.lock().expect("not poisoned") = Some(Ok(child));
+                saved.map_err(io::Error::other)?;
+                pid.ok_or_else(|| io::Error::other("Java ended at once"))
+            })
+            .await
+    };
+    let child = spawned.lock().expect("not poisoned").take();
+    match (started, child) {
+        (_, Some(Err(error))) => Err(no_sandbox(error, &home)),
+        (Ok(server), child) => {
+            #[cfg(windows)]
+            tokio::spawn(kept.hand_over(server.pid()));
+            if let Some(Ok(mut child)) = child {
+                tokio::spawn(async move {
+                    let _ = child.wait().await;
+                });
+            }
+            Ok(server)
+        }
+        (Err(error), child) => {
+            if let Some(Ok(mut child)) = child {
+                let _ = child.kill().await;
+                let _ = child.wait().await;
+            }
+            Err(error.into())
+        }
+    }
+}
+
+/// Java's home and temporary files go into the server's `own` folder, where Windows and macOS already
+/// have their temporary ones. The arguments it needs for its sandbox.
+fn for_the_sandbox(command: &mut SandboxCommand, own: &Path) -> Vec<String> {
+    #[cfg(unix)]
+    {
+        let mut folder = |name: &str, variable: &'static str| {
+            let folder = own.join(name);
+            command
+                .extra_environment
+                .insert(variable.into(), folder.clone().into());
+            command.ensure_dirs_exist.push(folder.clone());
+            folder
+        };
+        let home = folder("home", "HOME");
+        let mut args = vec![format!("-Duser.home={}", home.display())];
+        if cfg!(target_os = "linux") {
+            // Its own `/tmp` is in memory.
+            let temporary = folder("tmp", "TMPDIR");
+            args.push(format!("-Djava.io.tmpdir={}", temporary.display()));
+        }
+        args
+    }
+    #[cfg(windows)]
+    {
+        let _ = (command, own);
+        // `here` listens on 127.0.0.1 with the same port. So can others: see `KeptPorts`.
+        vec!["-Dsun.net.useExclusiveBind=false".to_owned()]
+    }
+}
+
+/// Where the `java` really is, and the folder of the Java that it is from.
+fn installed(java: &Path) -> Result<(PathBuf, PathBuf), NotStarted> {
+    let not_a_java = || NotStarted::NotAJava(java.to_owned());
+    let real = dunce::canonicalize(java)
+        .map_err(|_| NotStarted::NoJava(java.to_owned()))?;
+    // The sandbox may read the whole folder, so it has to be a Java and not, say, `/usr`.
+    let home = real
+        .parent()
+        .filter(|folder| folder.ends_with("bin"))
+        .and_then(Path::parent)
+        .filter(|home| {
+            ["lib/modules", "lib/rt.jar", "jre/lib/rt.jar"]
+                .iter()
+                .any(|file| home.join(file).is_file())
+        })
+        .ok_or_else(not_a_java)?
+        .to_owned();
+    Ok((real, home))
 }
 
 /// Also when the system does not say, as nothing may touch its world then.
@@ -81,521 +293,64 @@ pub fn may_run(server: &Server) -> bool {
     server.is_running().unwrap_or(true)
 }
 
-/// End the server's Java now, without saving.
-pub async fn kill(server: &Server, run_as: RunAs) -> io::Result<()> {
-    match run_as {
-        // `amberite-core` may not signal a process of `amberite-servers`.
-        #[cfg(unix)]
-        RunAs::Servers {} => {
-            // Its pid may be a stranger's by now.
-            if !server.is_running().map_err(io::Error::other)? {
-                return Ok(());
-            }
-            let pid = server.pid();
-            tokio::task::spawn_blocking(move || platform::kill(pid))
-                .await
-                .map_err(io::Error::other)?
+/// End the server's Java and everything it started now, without saving. `saved` is its
+/// `Paths::saved_sandbox`.
+pub async fn kill(server: &Server, saved: PathBuf) -> io::Result<()> {
+    // Only this way ends one that closed its process to us on Windows.
+    let ended = tokio::task::spawn_blocking(move || {
+        SavedSandbox::load(&saved)?.map_or(Ok(false), |saved| saved.kill())
+    })
+    .await
+    .map_err(io::Error::other)?;
+    match ended {
+        Ok(true) => Ok(()),
+        Ok(false) => server.kill().await,
+        Err(error) => {
+            warn!("could not end a sandbox as a whole: {error:#}");
+            server.kill().await
         }
-        _ => server.kill().await,
     }
 }
 
-#[cfg(unix)]
-mod platform {
-    use std::{
-        fs::{self, Permissions},
-        io::{self, BufRead, BufReader},
-        os::unix::{fs::PermissionsExt, process::CommandExt},
-        path::Path,
-        process::{Command, Stdio},
-    };
-
-    use copal_run::{Launch, Output, Server, Start, StartError};
-
-    use super::RunAs;
-    use crate::daemon::{accounts::SERVERS, install::HELPER};
-
-    /// `sudo` without a prompt, as `amberite-servers`, through the helper. The program's output
-    /// goes to its stderr, and its stdout only has its pid.
-    fn as_servers() -> Command {
-        let mut command = Command::new("sudo");
-        command.args(["-n", "-u", SERVERS, "--", HELPER]);
-        command.stdin(Stdio::null());
-        command
-    }
-
-    /// Runs a small program as `amberite-servers` to its end. `what` it was for, for the error.
-    fn run_as_servers(mut command: Command, what: &str) -> io::Result<()> {
-        let output = command.output()?;
-        if output.status.success() {
-            return Ok(());
-        }
-        Err(io::Error::other(format!(
-            "could not {what}: {}",
-            String::from_utf8_lossy(&output.stderr).trim()
-        )))
-    }
-
-    /// Let Core read what a server wrote in `dir`: every file and folder `amberite-servers` owns
-    /// there gets group read, and folders group search. Minecraft writes `level.dat` as 0600,
-    /// which Core, reading servers' files through the group, cannot back up otherwise. Only the
-    /// owner may change a mode, so this runs as `amberite-servers`; links are left alone. Nothing
-    /// becomes readable that the server's own account could not already hand Core.
-    pub fn share_with_core(dir: &Path) -> io::Result<()> {
-        run_as_servers(
-            share_command(dir),
-            &format!("let Core read {}", dir.display()),
-        )
-    }
-
-    fn share_command(dir: &Path) -> Command {
-        let mut command = as_servers();
-        command
-            .arg("find")
-            .arg(dir)
-            .args(["-user", SERVERS, "!", "-type", "l"])
-            .args(["-exec", "chmod", "g+rX", "{}", "+"]);
-        command
-    }
-
-    pub fn kill(pid: u32) -> io::Result<()> {
-        let mut command = as_servers();
-        command.args(["kill", "-KILL", &pid.to_string()]);
-        run_as_servers(command, "end Java")
-    }
-
-    /// `amberite-servers` may list its own run folder.
-    pub fn create_run_folder(path: &Path, run_as: &RunAs) -> io::Result<()> {
-        fs::create_dir_all(path)?;
-        match run_as {
-            RunAs::Core => Ok(()),
-            // `runs/` has the setgid bit, so both belong to the group of `amberite-servers`.
-            RunAs::Servers {} => {
-                if let Some(parent) = path.parent() {
-                    fs::set_permissions(
-                        parent,
-                        Permissions::from_mode(0o2750),
-                    )?;
-                }
-                fs::set_permissions(path, Permissions::from_mode(0o2750))
+/// Clean up after the sandbox of a server that has ended.
+pub async fn clean_up(saved: PathBuf) -> anyhow::Result<()> {
+    tokio::task::spawn_blocking(move || {
+        match SavedSandbox::load(&saved) {
+            Ok(None) => return Ok(()),
+            Ok(Some(sandbox)) => sandbox.clean_up()?,
+            Err(error) => {
+                warn!("could not read {}: {error:#}", saved.display());
             }
         }
-    }
+        Ok(std::fs::remove_file(&saved)?)
+    })
+    .await?
+}
 
-    pub async fn start(
-        start: Start,
-        run_as: RunAs,
-        _memory_limit_mb: u64,
-    ) -> Result<Server, StartError> {
-        match run_as {
-            RunAs::Core => start.start().await,
-            RunAs::Servers {} => start.start_with(spawn).await,
-        }
-    }
+#[cfg(test)]
+mod tests {
+    use super::*;
 
-    fn spawn(launch: Launch) -> io::Result<u32> {
-        for file in fs::read_dir(&launch.agent_folder)? {
-            fs::set_permissions(file?.path(), Permissions::from_mode(0o640))?;
-        }
-        for (path, mode) in [
-            (launch.agent_folder, 0o2750),
-            // Sticky, so Java can add files but not replace the output.
-            (launch.java_folder, 0o3770),
-            // It starts over when it gets too big.
-            (Output::file(&launch.run_folder), 0o660),
-        ] {
-            fs::set_permissions(path, Permissions::from_mode(mode))?;
-        }
-        let mut child = as_servers()
-            .arg(&launch.java)
-            .args(&launch.args)
-            .current_dir(&launch.folder)
-            .stdout(Stdio::piped())
-            .stderr(launch.output)
-            // So a Ctrl+C for Core does not reach it.
-            .process_group(0)
-            .spawn()?;
-        let mut pid = String::new();
-        BufReader::new(child.stdout.take().expect("piped"))
-            .read_line(&mut pid)?;
-        let Ok(pid) = pid.trim().parse() else {
-            child.wait()?;
-            return Err(io::Error::other(format!(
-                "could not start Java as {SERVERS}"
-            )));
-        };
-        // `sudo` ends with Java, and stays listed until somebody asks.
-        std::thread::spawn(move || child.wait());
-        Ok(pid)
-    }
-
-    #[cfg(test)]
     #[test]
-    fn sharing_changes_only_what_the_servers_account_owns_and_never_a_link() {
-        let command = share_command(Path::new("/srv/amberite-core/servers/a"));
-        let args: Vec<_> = command
-            .get_args()
-            .map(|arg| arg.to_string_lossy().into_owned())
-            .collect();
-        assert_eq!(command.get_program(), "sudo");
-        assert_eq!(
-            args,
-            [
-                "-n",
-                "-u",
-                SERVERS,
-                "--",
-                HELPER,
-                "find",
-                "/srv/amberite-core/servers/a",
-                "-user",
-                SERVERS,
-                "!",
-                "-type",
-                "l",
-                "-exec",
-                "chmod",
-                "g+rX",
-                "{}",
-                "+",
-            ]
-        );
-    }
-}
+    fn only_the_java_of_an_installed_java_runs() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dunce::canonicalize(dir.path()).unwrap();
+        let java = root.join("usr/bin/java");
+        std::fs::create_dir_all(root.join("usr/bin")).unwrap();
+        std::fs::create_dir_all(root.join("usr/lib")).unwrap();
+        std::fs::write(&java, "").unwrap();
+        assert!(matches!(installed(&java), Err(NotStarted::NotAJava(_))));
+        assert!(installed(&root.join("nothing")).is_err());
 
-#[cfg(windows)]
-mod platform {
-    use std::{
-        ffi::OsString,
-        fs::File,
-        io,
-        os::windows::io::{AsRawHandle, RawHandle},
-        path::Path,
-        ptr,
-    };
+        std::fs::write(root.join("usr/lib/modules"), "").unwrap();
+        let (real, home) = installed(&java).unwrap();
+        assert_eq!((&real, home), (&java, root.join("usr")));
 
-    use copal_run::{Launch, Output, Server, Start, StartError};
-    use windows_sys::Win32::{
-        Foundation::{
-            ERROR_ACCESS_DENIED, HANDLE, HANDLE_FLAG_INHERIT,
-            SetHandleInformation,
-        },
-        Security::{LOGON32_LOGON_BATCH, LOGON32_PROVIDER_DEFAULT, LogonUserW},
-        System::{
-            JobObjects::{
-                AssignProcessToJobObject, CreateJobObjectW,
-                JOB_OBJECT_LIMIT_JOB_MEMORY,
-                JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
-                JobObjectExtendedLimitInformation, SetInformationJobObject,
-            },
-            Threading::{
-                CREATE_BREAKAWAY_FROM_JOB, CREATE_NEW_PROCESS_GROUP,
-                CREATE_NO_WINDOW, CREATE_SUSPENDED, CREATE_UNICODE_ENVIRONMENT,
-                CreateProcessAsUserW, CreateProcessW,
-                DeleteProcThreadAttributeList, EXTENDED_STARTUPINFO_PRESENT,
-                InitializeProcThreadAttributeList,
-                PROC_THREAD_ATTRIBUTE_HANDLE_LIST, PROCESS_ALL_ACCESS,
-                PROCESS_INFORMATION, ResumeThread, STARTF_USESTDHANDLES,
-                STARTUPINFOEXW, STARTUPINFOW, TerminateProcess,
-                UpdateProcThreadAttribute,
-            },
-        },
-    };
-
-    use super::RunAs;
-    use crate::daemon::{
-        accounts::SERVERS,
-        folders,
-        win::{
-            self, Handle, SecurityDescriptor, check, enable_privileges, wide,
-        },
-    };
-
-    /// Nothing to do on Windows: what a server writes inherits its folder's permissions, which
-    /// let Core read it.
-    pub fn share_with_core(_dir: &Path) -> io::Result<()> {
-        Ok(())
-    }
-
-    /// `amberite-servers` may list its own run folder.
-    pub fn create_run_folder(path: &Path, run_as: &RunAs) -> io::Result<()> {
-        std::fs::create_dir_all(path)?;
-        match run_as {
-            RunAs::Core => Ok(()),
-            RunAs::Servers { .. } => folders::close_run_folder(path),
+        #[cfg(unix)]
+        {
+            let link = root.join("java");
+            std::os::unix::fs::symlink(&java, &link).unwrap();
+            assert_eq!(installed(&link).unwrap(), (java, root.join("usr")));
         }
-    }
-
-    pub async fn start(
-        start: Start,
-        run_as: RunAs,
-        memory_limit_mb: u64,
-    ) -> Result<Server, StartError> {
-        start
-            .start_with(move |launch| spawn(launch, &run_as, memory_limit_mb))
-            .await
-    }
-
-    fn spawn(
-        launch: Launch,
-        run_as: &RunAs,
-        memory_limit_mb: u64,
-    ) -> io::Result<u32> {
-        let job = job(memory_limit_mb)?;
-        let nothing = File::open("NUL")?;
-        let inherited =
-            [nothing.as_raw_handle(), launch.output.as_raw_handle()];
-        for handle in inherited {
-            // SAFETY: a valid handle; only its inherit flag changes.
-            check(unsafe {
-                SetHandleInformation(
-                    handle,
-                    HANDLE_FLAG_INHERIT,
-                    HANDLE_FLAG_INHERIT,
-                )
-            })?;
-        }
-        let only_those = HandleList::new(&inherited)?;
-        let startup = STARTUPINFOEXW {
-            StartupInfo: STARTUPINFOW {
-                cb: size_of::<STARTUPINFOEXW>() as u32,
-                dwFlags: STARTF_USESTDHANDLES,
-                hStdInput: nothing.as_raw_handle(),
-                hStdOutput: launch.output.as_raw_handle(),
-                hStdError: launch.output.as_raw_handle(),
-                ..Default::default()
-            },
-            lpAttributeList: only_those.as_ptr(),
-        };
-        let line = std::iter::once(launch.java.into_os_string())
-            .chain(launch.args)
-            .map(OsString::into_string)
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(|arg| {
-                io::Error::other(format!("Java cannot read {}", arg.display()))
-            })?;
-        let mut command = wide(win::command_line(&line));
-        let environment = environment(&launch.folder);
-        let dir = wide(&launch.folder);
-        let flags = CREATE_SUSPENDED
-            | CREATE_UNICODE_ENVIRONMENT
-            | CREATE_NO_WINDOW
-            | CREATE_NEW_PROCESS_GROUP
-            | EXTENDED_STARTUPINFO_PRESENT;
-        let mut info = PROCESS_INFORMATION::default();
-        match run_as {
-            RunAs::Core => {
-                let mut create = |flags| {
-                    // SAFETY: every pointer is valid for the call; `command` is writable as
-                    // required.
-                    check(unsafe {
-                        CreateProcessW(
-                            ptr::null(),
-                            command.as_mut_ptr(),
-                            ptr::null(),
-                            ptr::null(),
-                            1,
-                            flags,
-                            environment.as_ptr().cast(),
-                            dir.as_ptr(),
-                            (&raw const startup).cast(),
-                            &raw mut info,
-                        )
-                    })
-                };
-                // Leave any job Core runs in, so the server does not end with it. A job that
-                // forbids that refuses.
-                match create(flags | CREATE_BREAKAWAY_FROM_JOB) {
-                    Err(error)
-                        if error.raw_os_error()
-                            == Some(ERROR_ACCESS_DENIED as i32) =>
-                    {
-                        tracing::warn!(
-                            "Core runs in a job that keeps its children; servers stop when it does"
-                        );
-                        create(flags)?;
-                    }
-                    created => created?,
-                }
-            }
-            RunAs::Servers { password } => {
-                folders::show_agent_folder(&launch.agent_folder)?;
-                folders::open_java_folder(&launch.java_folder)?;
-                folders::open_output(&Output::file(&launch.run_folder))?;
-                let token = logon(SERVERS, password)?;
-                enable_privileges(&[
-                    "SeAssignPrimaryTokenPrivilege",
-                    "SeIncreaseQuotaPrivilege",
-                ])?;
-                // Only its own account may see or end it by default, and Core has to.
-                let security = SecurityDescriptor::from_sddl(&format!(
-                    "D:(A;;{PROCESS_ALL_ACCESS:#x};;;SY)(A;;{PROCESS_ALL_ACCESS:#x};;;{})(A;;{PROCESS_ALL_ACCESS:#x};;;{})",
-                    win::current_sid()?,
-                    win::account_sid(SERVERS)?,
-                ))?;
-                let security = security.attributes();
-                // An empty desktop name gives the new logon session a window station of its
-                // own, which its token can use. Java does not start in one it may not open.
-                let mut desktop = wide("");
-                let mut startup = startup;
-                startup.StartupInfo.lpDesktop = desktop.as_mut_ptr();
-                // SAFETY: as above, with a primary token for `amberite-servers`.
-                check(unsafe {
-                    CreateProcessAsUserW(
-                        token.0,
-                        ptr::null(),
-                        command.as_mut_ptr(),
-                        &raw const security,
-                        ptr::null(),
-                        1,
-                        flags,
-                        environment.as_ptr().cast(),
-                        dir.as_ptr(),
-                        (&raw const startup).cast(),
-                        &raw mut info,
-                    )
-                })?;
-            }
-        }
-        let process = Handle(info.hProcess);
-        let thread = Handle(info.hThread);
-        // SAFETY: valid job, process and thread handles; the process has not run yet.
-        let running =
-            check(unsafe { AssignProcessToJobObject(job.0, process.0) })
-                .and_then(|()| {
-                    if unsafe { ResumeThread(thread.0) } == u32::MAX {
-                        return Err(io::Error::last_os_error());
-                    }
-                    Ok(())
-                });
-        if let Err(error) = running {
-            // SAFETY: a valid process handle.
-            unsafe { TerminateProcess(process.0, 1) };
-            return Err(error);
-        }
-        Ok(info.dwProcessId)
-    }
-
-    /// The only handles a new process inherits, however many others can be. Core has files open
-    /// that a server must not reach.
-    struct HandleList {
-        list: Vec<usize>,
-        // The list only points at these.
-        _handles: Box<[RawHandle]>,
-    }
-
-    impl HandleList {
-        fn new(handles: &[RawHandle]) -> io::Result<Self> {
-            let handles: Box<[RawHandle]> = handles.into();
-            let mut size = 0;
-            // SAFETY: a size query with a null list, which always reports an error.
-            unsafe {
-                InitializeProcThreadAttributeList(
-                    ptr::null_mut(),
-                    1,
-                    0,
-                    &raw mut size,
-                );
-            }
-            let mut list = vec![0usize; size.div_ceil(size_of::<usize>())];
-            // SAFETY: `list` is `size` bytes.
-            check(unsafe {
-                InitializeProcThreadAttributeList(
-                    list.as_mut_ptr().cast(),
-                    1,
-                    0,
-                    &raw mut size,
-                )
-            })?;
-            let mut this = Self {
-                list,
-                _handles: handles,
-            };
-            // SAFETY: the list was made above, and the handles live as long as it.
-            check(unsafe {
-                UpdateProcThreadAttribute(
-                    this.list.as_mut_ptr().cast(),
-                    0,
-                    PROC_THREAD_ATTRIBUTE_HANDLE_LIST as usize,
-                    this._handles.as_ptr().cast(),
-                    size_of_val(&*this._handles),
-                    ptr::null_mut(),
-                    ptr::null(),
-                )
-            })?;
-            Ok(this)
-        }
-
-        fn as_ptr(&self) -> *mut core::ffi::c_void {
-            self.list.as_ptr().cast_mut().cast()
-        }
-    }
-
-    impl Drop for HandleList {
-        fn drop(&mut self) {
-            // SAFETY: made by InitializeProcThreadAttributeList.
-            unsafe { DeleteProcThreadAttributeList(self.as_ptr()) };
-        }
-    }
-
-    fn logon(user: &str, password: &str) -> io::Result<Handle> {
-        let mut token: HANDLE = ptr::null_mut();
-        // SAFETY: NUL-terminated strings; the token is owned by `Handle`.
-        check(unsafe {
-            LogonUserW(
-                wide(user).as_ptr(),
-                wide(".").as_ptr(),
-                wide(password).as_ptr(),
-                LOGON32_LOGON_BATCH,
-                LOGON32_PROVIDER_DEFAULT,
-                &raw mut token,
-            )
-        })?;
-        Ok(Handle(token))
-    }
-
-    /// A job that caps the memory of everything in it. Not killed when its last handle closes, so
-    /// the server outlives Core.
-    fn job(memory_limit_mb: u64) -> io::Result<Handle> {
-        // SAFETY: an unnamed job with default security.
-        let job = Handle(unsafe { CreateJobObjectW(ptr::null(), ptr::null()) });
-        if job.0.is_null() {
-            return Err(io::Error::last_os_error());
-        }
-        let mut limits = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
-        limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_JOB_MEMORY;
-        limits.JobMemoryLimit = (memory_limit_mb * 1024 * 1024) as usize;
-        // SAFETY: `limits` is the struct the class names.
-        check(unsafe {
-            SetInformationJobObject(
-                job.0,
-                JobObjectExtendedLimitInformation,
-                (&raw const limits).cast(),
-                size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
-            )
-        })?;
-        Ok(job)
-    }
-
-    /// The few variables Java needs. An account without a loaded profile has no usable
-    /// `%TEMP%`, so Java's temp folder is inside the server folder.
-    fn environment(dir: &Path) -> Vec<u16> {
-        let system_root = std::env::var("SystemRoot")
-            .unwrap_or_else(|_| r"C:\Windows".into());
-        let temp = dir.join("tmp").to_string_lossy().into_owned();
-        let mut variables = [
-            ("PATH", format!(r"{system_root}\System32;{system_root}")),
-            ("SystemRoot", system_root.clone()),
-            ("TEMP", temp.clone()),
-            ("TMP", temp),
-            ("windir", system_root),
-        ];
-        variables.sort_by_key(|(name, _)| name.to_ascii_uppercase());
-        let mut block: Vec<u16> = variables
-            .iter()
-            .flat_map(|(name, value)| wide(format!("{name}={value}")))
-            .collect();
-        block.push(0);
-        block
     }
 }
