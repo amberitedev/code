@@ -11,10 +11,11 @@ use zip::result::ZipError;
 use super::install_from::{CreatePack, CreatePackDescription};
 use super::install_mrpack::record_modpack_files;
 use super::sandboxed_install::{
-    PackFile, aside, change, hold_pack_file, instance_dir, instance_metadata,
+    PackFile, hold_pack_file, instance_dir, instance_metadata,
 };
 use crate::Engine;
 use crate::api::server_list::MODPACK_SERVER_PATHS;
+use crate::install::change::{aside, change};
 use crate::install::new_worlds::NewWorlds;
 use crate::install::ready::OWNER_KIND;
 use crate::install::wanted::pack::{PLACED, read, wanted};
@@ -269,7 +270,7 @@ mod tests {
 
     use super::*;
     use crate::api::pack::install_from::CreatePackFile;
-    use crate::api::pack::sandboxed_install::REPLACED_FILES;
+    use crate::install::change::REPLACED_FILES;
     use crate::state::tests::{add_instance, engine};
 
     type Entries<'a> = &'a [(&'a str, &'a str)];
