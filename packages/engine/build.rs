@@ -82,6 +82,7 @@ fn build_java_jars() {
     .collect();
     fs::create_dir_all(out_dir.join("java/libs")).unwrap();
     if kept.iter().any(|kept| fs::copy(kept, &jar).is_ok()) {
+        keep_jar(&jar, &kept);
         return;
     }
 
@@ -112,15 +113,8 @@ fn build_java_jars() {
         exit(exit_status.code().unwrap_or(1));
     }
     // An input edited while Gradle ran may not be in the JAR.
-    if java_inputs_hash() != inputs {
-        return;
-    }
-    for kept in kept {
-        if let Err(error) = keep_jar(&jar, &kept) {
-            println!(
-                "cargo::warning=The next build may run Gradle again: {error}"
-            );
-        }
+    if java_inputs_hash() == inputs {
+        keep_jar(&jar, &kept);
     }
 }
 
@@ -130,12 +124,20 @@ fn gradle_home() -> Option<PathBuf> {
         .or_else(|| Some(env::home_dir()?.join(".gradle")))
 }
 
-/// Renamed into place, as other builds can read and write it at the same time.
-fn keep_jar(jar: &Path, kept: &Path) -> std::io::Result<()> {
-    fs::create_dir_all(kept.parent().unwrap())?;
-    let partial = kept.with_extension(std::process::id().to_string());
-    fs::copy(jar, &partial)?;
-    fs::rename(partial, kept)
+/// Puts the JAR in each of the places that doesn't have it. Renamed into place, as other builds can
+/// read and write it at the same time.
+fn keep_jar(jar: &Path, places: &[PathBuf]) {
+    for place in places.iter().filter(|place| !place.exists()) {
+        let partial = place.with_extension(std::process::id().to_string());
+        if let Err(error) = fs::create_dir_all(place.parent().unwrap())
+            .and_then(|()| fs::copy(jar, &partial))
+            .and_then(|_| fs::rename(&partial, place))
+        {
+            println!(
+                "cargo::warning=The next build may run Gradle again: {error}"
+            );
+        }
+    }
 }
 
 /// The content of everything Gradle reads, as the rerun-if-changed lines above name it.
