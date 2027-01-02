@@ -374,12 +374,9 @@ impl Disk {
                     });
                 }
                 Ok(None) => {}
-                // The last holder removed `HOME` between two steps. When it stays like this, the
-                // folder itself is gone.
-                Err(error)
-                    if error.kind() == io::ErrorKind::NotFound
-                        && tries < 1000 =>
-                {
+                // The last holder removed `HOME` between two steps. An error that stays is another
+                // one, such as "not found" when the folder itself is gone.
+                Err(error) if may_be_going(&error) && tries < 1000 => {
                     tries += 1;
                 }
                 Err(error) => return Err(error),
@@ -480,6 +477,17 @@ impl Touched {
         self.dirs.values().try_for_each(sync_dir)?;
         Ok(())
     }
+}
+
+/// Whether `error` may come from a folder that is removed meanwhile. Opening or making something in
+/// it says "not found", but macOS says "invalid argument" while the removal still runs, also for
+/// making the folder itself again.
+fn may_be_going(error: &io::Error) -> bool {
+    #[cfg(target_os = "macos")]
+    if error.raw_os_error() == Some(rustix::io::Errno::INVAL.raw_os_error()) {
+        return true;
+    }
+    error.kind() == io::ErrorKind::NotFound
 }
 
 /// Whether trying again soon may work. A virus scanner or an indexer opens a new file for a moment,

@@ -2345,6 +2345,9 @@
   "installation-settings.repair.server-description": {
     "defaultMessage": "Reinstalls the loader and Minecraft dependencies without deleting your content. This may resolve issues if your server is not starting correctly."
   },
+  "installation-settings.repair.server-following-description": {
+    "defaultMessage": "Reinstalls the loader and Minecraft dependencies. If the instance has a modpack, this puts all of the modpack's files back, even the ones you edited. Mods and files you added stay."
+  },
   "installation-settings.repair.server-pack-description": {
     "defaultMessage": "Puts all of the modpack's files back, also the ones you edited. Mods and files you added stay."
   },
@@ -2422,6 +2425,9 @@
   },
   "instance.confirm-repair.body.server": {
     "defaultMessage": "Repairing reinstalls the loader and Minecraft dependencies without deleting your content. This may resolve issues if your server is not starting correctly."
+  },
+  "instance.confirm-repair.body.server-following": {
+    "defaultMessage": "Reinstalls the loader and Minecraft dependencies. If the instance has a modpack, this puts all of the modpack's files back, even the ones you edited. Mods and files you added stay."
   },
   "instance.confirm-repair.body.server-pack": {
     "defaultMessage": "Puts all of the modpack's files back, also the ones you edited. Mods and files you added stay."

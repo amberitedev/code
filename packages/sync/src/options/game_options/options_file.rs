@@ -1,7 +1,9 @@
 //! Reads and edits `options.txt` without changing unrelated lines or file formatting.
 
 use super::super as synced_options;
-use super::catalog::{LEGACY_DATA_VERSIONS, release_version};
+use super::catalog::{
+    LEGACY_DATA_VERSIONS, convert_to_version, release_version,
+};
 use super::{
     MAX_KEY_BYTES, MAX_OPTIONS_BYTES, MAX_OPTIONS_LINES, MAX_VALUE_BYTES,
     OPTIONS_FILE,
@@ -92,6 +94,21 @@ impl GameOptionsDocument {
             document.set("version", &data_version.to_string(), true)?;
         }
         Ok(Some(document))
+    }
+
+    /// Gives a file without a version the one of `new`, from [`Self::for_instance`]. Minecraft reads
+    /// such a file as its oldest format, and starts with default settings when that fails.
+    /// Minecraft before 1.10 has no versions, so nothing changes there.
+    pub(super) fn take_version(
+        &mut self,
+        new: &Self,
+        game_version: &str,
+    ) -> engine::Result<()> {
+        if let Some(data_version) = new.value("version") {
+            convert_to_version(self, game_version)?;
+            self.set("version", data_version, true)?;
+        }
+        Ok(())
     }
 
     pub(super) fn parse(bytes: &[u8]) -> engine::Result<Self> {
@@ -368,4 +385,92 @@ pub(super) async fn read_document(
     let bytes = io::read(path).await?;
     let document = GameOptionsDocument::parse(&bytes)?;
     Ok((document, bytes))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `file` once it took the version of a new file.
+    fn with_version(
+        file: &str,
+        game_version: &str,
+        data_version: &str,
+    ) -> String {
+        let mut new = GameOptionsDocument::empty();
+        new.set("version", data_version, true).unwrap();
+        let mut document = GameOptionsDocument::parse(file.as_bytes()).unwrap();
+        document.take_version(&new, game_version).unwrap();
+        String::from_utf8(document.serialize().unwrap()).unwrap()
+    }
+
+    #[test]
+    fn a_modern_file_without_a_version_only_gets_the_line() {
+        let file = "key_key.forward:key.keyboard.w\nao:true\nlang:de_de\n";
+        assert_eq!(
+            with_version(file, "1.20.1", "3465"),
+            format!("{file}version:3465\n")
+        );
+    }
+
+    // One number left in a file with a modern version makes Minecraft drop all of it.
+    #[test]
+    fn old_values_are_converted_before_the_file_says_a_modern_version() {
+        let file = "key_key.forward:key.keyboard.up\n\
+            key_key.left:30\n\
+            key_key.attack:-100\n\
+            key_key.swapHands:33\n\
+            key_key.some_mod:9999\n\
+            key_key.macro:103\n\
+            fancyGraphics:false\n\
+            lang:de_DE\n\
+            unknown:30\n";
+        let result = with_version(file, "1.20.1", "3465");
+        let document = GameOptionsDocument::parse(result.as_bytes()).unwrap();
+        for (key, value) in [
+            ("key_key.forward", "key.keyboard.up"),
+            ("key_key.left", "key.keyboard.a"),
+            ("key_key.attack", "key.mouse.left"),
+            ("key_key.swapOffhand", "key.keyboard.f"),
+            ("key_key.some_mod", "key.keyboard.unknown"),
+            ("key_key.macro", "key.keyboard.f16"),
+            ("graphicsMode", "0"),
+            ("lang", "de_de"),
+            ("unknown", "30"),
+            ("version", "3465"),
+        ] {
+            assert_eq!(document.value(key), Some(value), "{key}");
+        }
+    }
+
+    // Minecraft applies any other preset at every start, over the player's own render distance.
+    #[test]
+    fn an_old_graphics_mode_does_not_become_a_preset() {
+        for old in ["fancyGraphics:true\n", "graphicsMode:1\n", ""] {
+            let file = format!("{old}renderDistance:20\n");
+            assert_eq!(
+                with_version(&file, "1.21.11", "4671"),
+                format!("{file}graphicsPreset:\"custom\"\nversion:4671\n")
+            );
+        }
+    }
+
+    #[test]
+    fn a_game_before_1_10_gets_no_version() {
+        let file = "key_key.forward:17\nlang:en_US\n";
+        let mut document = GameOptionsDocument::parse(file.as_bytes()).unwrap();
+        document
+            .take_version(&GameOptionsDocument::empty(), "1.8.9")
+            .unwrap();
+        assert_eq!(document.serialize().unwrap(), file.as_bytes());
+    }
+
+    #[test]
+    fn a_game_before_1_13_keeps_its_key_numbers() {
+        let file = "key_key.forward:17\n";
+        assert_eq!(
+            with_version(file, "1.12.2", "1343"),
+            format!("{file}version:1343\n")
+        );
+    }
 }
