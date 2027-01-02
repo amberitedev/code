@@ -4,7 +4,7 @@ use super::super::api_types::canonical_values_equal;
 use super::super::options_file::{GameOptionsDocument, validate_raw_key_value};
 use super::{
     GameOptionMappingKind, LEGACY_KEY_BINDINGS, SettingEditor,
-    SupportedSetting, ValueEncoding, VersionedKey,
+    SupportedSetting, ValueEncoding, VersionedKey, all_supported_settings,
     setting_available_for_version,
 };
 use crate::state::{CanonicalValue, StoredOption};
@@ -217,6 +217,8 @@ pub(crate) const OTHER_PLAYERS_KEYS: &[VersionedKey] = &[
     },
 ];
 
+/// The numbers of a release. From Minecraft 26, the third one only counts hotfixes, which have the
+/// settings of the release they fix, so it is 0.
 pub(crate) fn release_version(version: &str) -> Option<(u32, u32, u32)> {
     let components = version
         .split('.')
@@ -225,6 +227,7 @@ pub(crate) fn release_version(version: &str) -> Option<(u32, u32, u32)> {
         .ok()?;
     match components.as_slice() {
         [major, minor] => Some((*major, *minor, 0)),
+        [major, minor, _] if *major >= 26 => Some((*major, *minor, 0)),
         [major, minor, patch] => Some((*major, *minor, *patch)),
         _ => None,
     }
@@ -359,7 +362,7 @@ pub(crate) fn supported_settings_cover_game_version(version: &str) -> bool {
     match components.as_slice() {
         [1, minor] => *minor <= 21,
         [1, minor, patch] => *minor < 21 || (*minor == 21 && *patch <= 11),
-        [26, minor] | [26, minor, _] => (1..=3).contains(minor),
+        [26, minor] | [26, minor, _] => (1..=4).contains(minor),
         _ => false,
     }
 }
@@ -416,11 +419,17 @@ pub(crate) fn decode_value(
         ValueEncoding::GuiScale => {
             raw.parse::<i64>().ok().map(CanonicalValue::Integer)
         }
-        ValueEncoding::MenuBackgroundBlur => raw
+        // 1.20.5 and 1.20.6 write 0.0 to 1.0, later versions 0 to 10.
+        ValueEncoding::MenuBackgroundBlur if raw.contains('.') => raw
             .parse::<f64>()
             .ok()
-            .filter(|value| value.is_finite() && value.fract() == 0.0)
-            .map(|value| CanonicalValue::Integer(value as i64)),
+            .filter(|value| (0.0..=1.0).contains(value))
+            .map(
+                |value| CanonicalValue::Integer((value * 10.0).round() as i64),
+            ),
+        ValueEncoding::MenuBackgroundBlur => {
+            raw.parse::<i64>().ok().map(CanonicalValue::Integer)
+        }
         ValueEncoding::Graphics => {
             let raw = decode_string_token(raw)?;
             let value = match physical_key {
@@ -566,7 +575,7 @@ pub(crate) fn encode_value(
             {
                 Some(value.to_string())
             } else {
-                Some(format!("{value}.0"))
+                Some(format!("{:.1}", *value as f64 / 10.0))
             }
         }
         (ValueEncoding::Graphics, CanonicalValue::Enum(value)) => {
@@ -930,11 +939,10 @@ pub(crate) fn physical_representation_supported_for_target(
             raw.parse::<i64>()
                 .is_ok_and(|value| (0..=10).contains(&value))
         } else {
-            raw.parse::<f64>().is_ok_and(|value| {
-                value.is_finite()
-                    && value.fract() == 0.0
-                    && (0.0..=10.0).contains(&value)
-            })
+            raw.contains('.')
+                && raw
+                    .parse::<f64>()
+                    .is_ok_and(|value| (0.0..=1.0).contains(&value))
         };
     }
     if matches!(definition.encoding, ValueEncoding::Clouds) {
@@ -960,6 +968,138 @@ pub(crate) fn physical_representation_supported_for_target(
             && release_version(variant.until)
                 .is_some_and(|until| target_version <= until)
     })
+}
+
+/// Puts what `document` still says the old way into `game_version`'s format, for a file older than
+/// that. Minecraft would do that itself, but fails on the values already in the new format.
+pub(crate) fn convert_to_version(
+    document: &mut GameOptionsDocument,
+    game_version: &str,
+) -> engine::Result<()> {
+    let version = release_version(game_version);
+    let since = |release| version.is_some_and(|version| version >= release);
+    for definition in all_supported_settings() {
+        let Some(key) =
+            observed_physical_key(definition, document, game_version)
+        else {
+            continue;
+        };
+        let target = physical_variant_for_version(definition, game_version)
+            .map_or(key.as_str(), |variant| variant.key);
+        let Some(raw) = document.value(&key) else {
+            continue;
+        };
+        if key != target && target == "graphicsPreset" {
+            let mode = decode_value(definition, &key, raw);
+            split_graphics_mode(document, mode.as_ref())?;
+            continue;
+        }
+        if key == target
+            && physical_representation_supported_for_target(
+                definition,
+                &key,
+                raw,
+                game_version,
+            )
+        {
+            continue;
+        }
+        let converted = decode_value(definition, &key, raw).and_then(|value| {
+            encode_value(definition, target, &value, game_version, None)
+        });
+        if let Some(converted) = converted {
+            document.set(target, &converted, true)?;
+        }
+    }
+    if since((1, 21, 11)) {
+        split_graphics_mode(document, None)?;
+    }
+    if since((1, 19, 4)) && document.value("onboardAccessibility").is_none() {
+        document.set("onboardAccessibility", "false", true)?;
+    }
+    if since((1, 14, 0))
+        && document.value("textBackgroundOpacity").is_none()
+        && let Some(chat) = document
+            .value("chatOpacity")
+            .and_then(|opacity| opacity.parse::<f64>().ok())
+    {
+        let background = format_decimal((chat * 0.9 + 0.1) / 2.0);
+        document.set("textBackgroundOpacity", &background, true)?;
+    }
+    if uses_modern_key_tokens(game_version) {
+        // Mods' keys too: one number left makes Minecraft give up on the whole file.
+        let numbers: Vec<_> = document
+            .effective_entries()
+            .into_keys()
+            .filter(|key| key.starts_with("key_"))
+            .filter_map(|key| {
+                let (number, modifier) =
+                    split_key_binding(document.value(key)?);
+                number.parse::<i32>().ok()?;
+                let token = legacy_key_binding_to_token(document.value(key)?)
+                    .unwrap_or_else(|| {
+                        append_key_modifier(
+                            "key.keyboard.unknown".to_string(),
+                            modifier,
+                        )
+                    });
+                Some((key.to_string(), token))
+            })
+            .collect();
+        for (key, token) in numbers {
+            document.set(&key, &token, false)?;
+        }
+    }
+    if since((1, 11, 0))
+        && let Some(lang) = document.value("lang").map(str::to_lowercase)
+    {
+        document.set("lang", &lang, false)?;
+    }
+    if since((1, 19, 3)) {
+        for key in ["resourcePacks", "incompatibleResourcePacks"] {
+            if let Some(packs) = document.value(key) {
+                let packs =
+                    packs.replace("\"programer_art\"", "\"programmer_art\"");
+                document.set(key, &packs, false)?;
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Whether shared graphics came from a Minecraft before 1.21.11, which had modes, not presets.
+pub(crate) fn is_graphics_mode(graphics: &StoredOption) -> bool {
+    graphics
+        .source_game_version
+        .as_deref()
+        .and_then(release_version)
+        .is_some_and(|version| version < (1, 21, 11))
+}
+
+/// Gives a file for 1.21.11 or later what Minecraft splits the older graphics `mode` into. The mode
+/// does not become a preset: those replace the render distance and more at every start.
+pub(crate) fn split_graphics_mode(
+    document: &mut GameOptionsDocument,
+    mode: Option<&CanonicalValue>,
+) -> engine::Result<()> {
+    let mut absent = |key: &str, value: &str| {
+        if document.value(key).is_none() {
+            document.set(key, value, true)?;
+        }
+        engine::Result::Ok(())
+    };
+    absent("graphicsPreset", "\"custom\"")?;
+    let Some(CanonicalValue::Enum(mode)) = mode else {
+        return Ok(());
+    };
+    let fast = mode == "fast";
+    absent("cutoutLeaves", if fast { "false" } else { "true" })?;
+    absent("weatherRadius", if fast { "5" } else { "10" })?;
+    absent("vignette", if fast { "false" } else { "true" })?;
+    absent(
+        "improvedTransparency",
+        if mode == "fabulous" { "true" } else { "false" },
+    )
 }
 
 pub(crate) fn format_decimal(value: f64) -> String {

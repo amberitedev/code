@@ -520,6 +520,7 @@ pub fn error_code(error: &Error) -> &'static str {
         record_error_code(error)
     } else if error.chain().any(|cause| file_error(cause).is_some())
         || matches!(error.downcast_ref(), Some(IconError::Files(_)))
+        || matches!(error.downcast_ref(), Some(ContentError::Transaction(_)))
     {
         "filesystem_error"
     } else if let Some(error) = servers {
@@ -529,6 +530,7 @@ pub fn error_code(error: &Error) -> &'static str {
             _ => "internal_error",
         }
     } else if error.is::<ZipError>()
+        || matches!(error.downcast_ref(), Some(ContentError::Archive(_)))
         || matches!(
             error.chain().find_map(project_type_error),
             Some(ProjectTypeError::Archive(_))

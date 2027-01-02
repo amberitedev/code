@@ -3,10 +3,11 @@ use crate::content_store::adapters::instance_place::InstancePlace;
 use crate::content_store::{
     ContentStore, GetFileResult, StoreError, StoredFileHandle,
 };
-use copal_files::can_be_hashed;
+use copal_files::{Folder, can_be_hashed};
 use copal_library::{LibraryError, Sha512};
 use std::io::{Cursor, Read};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use tempfile::TempPath;
 use tokio::fs::File;
 use tokio::io::{AsyncReadExt, AsyncSeekExt};
@@ -77,6 +78,18 @@ impl ContentStore {
         let size = file.metadata()?.len();
         can_be_hashed(size, &place.path)?;
         self.store_open_file(File::from_std(file), size).await
+    }
+
+    /// Like [`store_file`](Self::store_file), for the file at `path` in the open `folder` of an
+    /// instance.
+    pub(crate) async fn store_file_in(
+        &self,
+        folder: &Arc<Folder>,
+        path: &str,
+    ) -> Result<StoredFileHandle, StoreError> {
+        let (folder, path) = (Arc::clone(folder), path.to_owned());
+        self.store_instance_file(&InstancePlace { folder, path })
+            .await
     }
 
     async fn store_open_file(

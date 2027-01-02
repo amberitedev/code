@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "\n\t\tSELECT option_id, kind, raw_key, canonical_value_json,\n\t\t\tseeded AS \"seeded!: bool\", revision AS \"revision!: i64\"\n\t\tFROM synced_game_option_values\n\t\t",
+  "query": "\n\t\tSELECT option_id, kind, raw_key, canonical_value_json,\n\t\t\tseeded AS \"seeded!: bool\", revision AS \"revision!: i64\",\n\t\t\tsource_game_version\n\t\tFROM synced_game_option_values\n\t\t",
   "describe": {
     "columns": [
       {
@@ -68,6 +68,17 @@
             "name": "revision"
           }
         }
+      },
+      {
+        "name": "source_game_version",
+        "ordinal": 6,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "synced_game_option_values",
+            "name": "source_game_version"
+          }
+        }
       }
     ],
     "parameters": {
@@ -79,8 +90,9 @@
       true,
       true,
       false,
-      false
+      false,
+      true
     ]
   },
-  "hash": "083e4766729cc70fd43bcc2b920165d10b9a34a68eb4e85b7380eee167db92b0"
+  "hash": "73aee9e767eac20c9ce30693686843c472769160c2bfe7e9686b552aa671891c"
 }

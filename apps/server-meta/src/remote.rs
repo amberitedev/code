@@ -91,7 +91,8 @@ impl Remote {
             .and_then(|range| range.to_str().ok())
             .and_then(|range| range.rsplit_once('/'))
             .and_then(|(_, len)| len.parse().ok())
-            .with_context(|| format!("{url} cannot be read in ranges"))?;
+            .or_else(|| response.content_length())
+            .with_context(|| format!("{url} does not say its size"))?;
         let file = RemoteFile {
             remote: self,
             url: url.to_owned(),
@@ -141,7 +142,7 @@ impl RemoteFile<'_> {
             let end = (start + CHUNK).min(self.len) - 1;
             // A dropped connection mid-body is retried like a failed request.
             let mut attempt = 0;
-            let bytes = loop {
+            let read = loop {
                 attempt += 1;
                 let read = self
                     .remote
@@ -153,24 +154,33 @@ impl RemoteFile<'_> {
                     .and_then(|response| {
                         let response =
                             response.context("the file disappeared")?;
-                        if response.status() != StatusCode::PARTIAL_CONTENT {
-                            bail!("the host ignored the range");
+                        // Forge's maven often ignores the range and sends the whole file.
+                        let whole =
+                            response.status() != StatusCode::PARTIAL_CONTENT;
+                        let bytes = response.bytes()?;
+                        let expected =
+                            if whole { self.len } else { end - start + 1 };
+                        if bytes.len() as u64 != expected {
+                            bail!("the host sent a short answer");
                         }
-                        let bytes = response.bytes()?.to_vec();
-                        if bytes.len() as u64 != end - start + 1 {
-                            bail!("the host sent a short range");
-                        }
-                        Ok(bytes)
+                        Ok(if whole {
+                            (0..)
+                                .zip(bytes.chunks(CHUNK as usize))
+                                .map(|(index, chunk)| (index, chunk.to_vec()))
+                                .collect()
+                        } else {
+                            vec![(index, bytes.to_vec())]
+                        })
                     });
                 match read {
-                    Ok(bytes) => break bytes,
+                    Ok(chunks) => break chunks,
                     Err(error) if attempt >= 4 => {
                         return Err(io::Error::other(error));
                     }
                     Err(_) => std::thread::sleep(Duration::from_secs(attempt)),
                 }
             };
-            self.chunks.insert(index, bytes);
+            self.chunks.extend(read);
         }
         Ok(&self.chunks[&index])
     }

@@ -7,6 +7,8 @@ use std::{
 use anyhow::{Context, Result, anyhow, ensure};
 use async_trait::async_trait;
 use uuid::Uuid;
+#[cfg(windows)]
+use windows::Win32::System::Threading::CREATE_NO_WINDOW;
 
 use crate::{
     SandboxCommand, SandboxExitStatus, SandboxStdio,
@@ -64,6 +66,9 @@ async fn spawn(mut command: SandboxCommand) -> Result<crate::SandboxChild> {
     builder.env_clear();
     #[cfg(unix)]
     builder.process_group(0);
+    // Or `java.exe` would open a window for its output.
+    #[cfg(windows)]
+    builder.creation_flags(CREATE_NO_WINDOW.0);
     builder.envs(
         environment
             .iter()

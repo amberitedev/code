@@ -11,7 +11,6 @@ use std::{
     },
     panic::{AssertUnwindSafe, resume_unwind},
     path::{Path, PathBuf},
-    pin::pin,
     process::{Command, Stdio},
     time::Duration,
 };
@@ -480,6 +479,15 @@ impl Asking {
 impl Asking {
     /// A Java that shares its ports and does what `tests/Ports.java` says, called `label`.
     async fn ports(fixture: &Fixture, label: &'static str) -> Self {
+        Self::ports_with(fixture, label, []).await
+    }
+
+    /// With more Java arguments.
+    async fn ports_with<const N: usize>(
+        fixture: &Fixture,
+        label: &'static str,
+        arguments: [&'static str; N],
+    ) -> Self {
         let java = PathBuf::from(std::env::var_os("JAVA_HOME").unwrap());
         let folder = fixture.folder(label);
         let program = folder.join("Ports.java");
@@ -487,8 +495,12 @@ impl Asking {
         let mut command = fixture.command(label, &[]);
         command.is_jvm = true;
         command.executable = java.join("bin").join("java.exe");
-        command.args =
-            vec!["-Dsun.net.useExclusiveBind=false".into(), program.into()];
+        command.args = ["-Dsun.net.useExclusiveBind=false"]
+            .into_iter()
+            .chain(arguments)
+            .map(Into::into)
+            .chain([program.into()])
+            .collect();
         command.shared_read_only_paths.push(java);
         command.read_write_paths.push(folder);
         command.extra_environment = [("NAME".into(), label.into())].into();
@@ -533,22 +545,33 @@ async fn no_sandbox_takes_a_port_that_is_kept_for_another() {
                 "tcp" => (&port, &none),
                 _ => (&none, &port),
             };
-            KeptPorts::keep(tcp, udp, true).await
+            KeptPorts::keep(tcp, udp, &none, true).await
         };
-        for address in ["127.0.0.2", "::1", &network] {
+        // At 127.0.0.1 we listen ourselves for all of UDP.
+        let localhost = (protocol == "tcp").then_some("127.0.0.1");
+        for address in
+            ["127.0.0.2", "::1", &network].into_iter().chain(localhost)
+        {
             for how in ["plain", "reuse"] {
                 let port = free_port();
                 let listen = format!("open {protocol} 0.0.0.0 {port} plain");
                 let steal = format!("open {protocol} {address} {port} {how}");
 
                 let kept = keep(port).await.unwrap();
-                let mut handed = pin!(kept.hand_over(process));
-                let looks =
-                    timeout(Duration::from_millis(500), &mut handed).await;
-                assert!(looks.is_err(), "{steal}: let go before it listens");
-                assert_ne!(thief.act(&steal), OK, "{steal}, while it is kept");
+                let handed = tokio::spawn(kept.hand_over(process));
+                for _ in 0..TRIES {
+                    assert_ne!(
+                        thief.act(&steal),
+                        OK,
+                        "{steal}, while it is kept"
+                    );
+                }
+                assert!(!handed.is_finished(), "{steal}");
                 assert_eq!(server.act(&listen), OK, "{steal}");
-                timeout(Duration::from_secs(5), handed).await.unwrap();
+                timeout(Duration::from_secs(5), handed)
+                    .await
+                    .unwrap()
+                    .unwrap();
                 assert_ne!(thief.act(&steal), OK, "{steal}, after the server");
                 let who =
                     server.act(&format!("ask {protocol} {address} {port}"));
@@ -572,7 +595,7 @@ async fn no_sandbox_takes_a_port_that_is_kept_for_another() {
 
     let port = free_port();
     let ports = BTreeSet::from([port]);
-    let kept = KeptPorts::keep(&ports, &ports, true).await.unwrap();
+    let kept = KeptPorts::keep(&ports, &ports, &ports, true).await.unwrap();
     let steal = format!("open tcp 127.0.0.2 {port} plain");
     assert_ne!(thief.act(&steal), OK, "{steal}, while it is kept");
     let handed = tokio::spawn(kept.hand_over(process));
@@ -607,7 +630,7 @@ async fn a_port_that_changes_hands_is_the_servers_or_refused() {
         assert_eq!(thief.act(&format!("switch {protocol} {port}")), OK);
         let mut started = 0;
         for start in 0..30 {
-            let Ok(kept) = KeptPorts::keep(tcp, udp, true).await else {
+            let Ok(kept) = KeptPorts::keep(tcp, udp, &one, true).await else {
                 continue;
             };
             let handed = tokio::spawn(kept.hand_over(process));
@@ -641,6 +664,48 @@ async fn a_port_that_changes_hands_is_the_servers_or_refused() {
         program.child.take().unwrap().kill().await.unwrap();
     }
 }
+
+/// Some packs start Java like that.
+#[cfg_attr(
+    windows,
+    ignore = "needs a firewall that does not ask about listening at every address"
+)]
+#[tokio::test(flavor = "multi_thread")]
+async fn nobody_takes_ipv6_from_a_server_without_it() {
+    let fixture = Fixture::new();
+    let only_ipv4 = ["-Djava.net.preferIPv4Stack=true"];
+    let mut server = Asking::ports_with(&fixture, "server", only_ipv4).await;
+    let mut thief = Asking::ports(&fixture, "thief").await;
+    let process = server.child.as_ref().unwrap().id().unwrap();
+    let port = free_port();
+    let one = BTreeSet::from([port]);
+    let kept = KeptPorts::keep(&one, &one, &one, true).await.unwrap();
+    let handed = tokio::spawn(kept.hand_over(process));
+    for protocol in ["tcp", "udp"] {
+        let listen = format!("open {protocol} 0.0.0.0 {port} plain");
+        assert_eq!(server.act(&listen), OK);
+    }
+    for protocol in ["tcp", "udp"] {
+        for address in ["127.0.0.2", "::1"] {
+            let steal = format!("open {protocol} {address} {port} plain");
+            for _ in 0..TRIES {
+                assert_ne!(thief.act(&steal), OK, "{steal}");
+            }
+        }
+        let who = server.act(&format!("ask {protocol} 127.0.0.2 {port}"));
+        assert_eq!(who, "server", "{protocol}");
+    }
+    server.child.take().unwrap().kill().await.unwrap();
+    timeout(Duration::from_secs(5), handed)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(thief.act(&format!("open tcp ::1 {port} plain")), OK);
+    thief.child.take().unwrap().kill().await.unwrap();
+}
+
+/// Enough for us to look more than once in the meantime.
+const TRIES: usize = 300;
 
 fn free_port() -> u16 {
     let free = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();

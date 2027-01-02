@@ -693,6 +693,25 @@ async fn a_start_that_fails_leaves_nothing() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_start_with_a_wrong_java_argument_says_which_one() {
+    let dir = tempfile::tempdir().unwrap();
+    let engine = engine(dir.path().to_owned()).await;
+    add_instance(&engine, "local:a", "a").await;
+    let wrong = |command: &mut MinecraftCommand| {
+        command.jvm_args.push("--no-such-option".into());
+    };
+    let start = start_named(&engine, "a", false, wrong, async |_, _| Ok(()));
+    let failed = tokio::time::timeout(Duration::from_secs(60), start)
+        .await
+        .expect("Java waits for somebody")
+        .unwrap_err();
+    assert!(failed.to_string().contains("--no-such-option"), "{failed}");
+    assert!(!engine.process_manager.is_running("local:a"));
+    let secrets = secrets_dir(dir.path());
+    assert_eq!(std::fs::read_dir(secrets).unwrap().count(), 0);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_launch_goes_on_when_nobody_waits_for_it() {
     let dir = tempfile::tempdir().unwrap();
     let engine = engine(dir.path().to_owned()).await;

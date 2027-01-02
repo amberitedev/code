@@ -422,7 +422,24 @@ async fn copy_dotminecraft_with_reporter_inner(
 ) -> crate::Result<()> {
     let _lease = state.content_store.lease().await;
     let dotminecraft = tokio::fs::canonicalize(&dotminecraft).await?;
-    let subfiles = get_all_subfiles(&dotminecraft, false).await?;
+    let profiles =
+        tokio::fs::canonicalize(state.directories.instances_dir()).await?;
+    let source_instance = if let Ok(path) = dotminecraft.strip_prefix(&profiles)
+    {
+        ::instances::adapters::sqlite::instance_rows::get_instance_by_path(
+            &path.to_string_lossy(),
+            &state.pool,
+        )
+        .await?
+    } else {
+        None
+    };
+    if let Some(source) = &source_instance {
+        crate::install::settle_files(state, &source.id).await?;
+    }
+    let mut subfiles = get_all_subfiles(&dotminecraft, false).await?;
+    let changes = dotminecraft.join(copal_files::TX_FOLDER);
+    subfiles.retain(|path| !path.starts_with(&changes));
     let mut content_paths = std::collections::HashSet::new();
     let mut duplicate_content_paths = std::collections::HashSet::new();
     for source in &subfiles {
@@ -439,18 +456,6 @@ async fn copy_dotminecraft_with_reporter_inner(
             }
         }
     }
-    let profiles =
-        tokio::fs::canonicalize(state.directories.instances_dir()).await?;
-    let source_instance = if let Ok(path) = dotminecraft.strip_prefix(&profiles)
-    {
-        ::instances::adapters::sqlite::instance_rows::get_instance_by_path(
-            &path.to_string_lossy(),
-            &state.pool,
-        )
-        .await?
-    } else {
-        None
-    };
     let mut managed_paths = std::collections::HashSet::new();
     if let Some(source) = &source_instance {
         if state.process_manager.is_running(&source.id) {

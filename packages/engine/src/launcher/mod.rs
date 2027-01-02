@@ -65,18 +65,7 @@ pub async fn read_game_version_metadata_from_jar(
 
         let mut zip =
             zip::ZipArchive::new(BufReader::new(std::fs::File::open(path)?))?;
-        let mut selected = None;
-        for index in 0..zip.len() {
-            if zip
-                .by_index_raw(index)?
-                .name()
-                .is_ok_and(|name| name == "version.json")
-            {
-                selected = Some(index);
-                break;
-            }
-        }
-        let Some(index) = selected else {
+        let Some(index) = zip.index_for_name("version.json") else {
             return Ok(None);
         };
         let mut data = Vec::new();
@@ -354,8 +343,8 @@ pub async fn launch_minecraft(
         #[cfg(windows)]
         repair::undo_unfinished(&state.directories).await?;
         state
-            .content_store
-            .recover(Some(&instance.id))
+            .content_files
+            .settle(&instance.id)
             .await
             .context("recovering interrupted content changes")?;
         if state.process_manager.is_running(&instance.id) {

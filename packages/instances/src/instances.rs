@@ -15,6 +15,7 @@ pub use self::edit::{
     AppliedContentSetPatch, EditInstance, InstanceLaunchOverridesPatch,
     ServerConfigPatch,
 };
+pub(crate) use self::edit::{check_edit, write_edit};
 pub use self::error::InstanceError;
 use crate::content_store::ContentStore;
 use crate::instance_locks::InstanceLocks;

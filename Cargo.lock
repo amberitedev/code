@@ -2499,6 +2499,7 @@ dependencies = [
  "bytes",
  "cap-std",
  "chrono",
+ "config-merge",
  "connect",
  "copal-files",
  "copal-install",

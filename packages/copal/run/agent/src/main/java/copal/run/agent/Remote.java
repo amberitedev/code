@@ -76,6 +76,7 @@ final class Remote {
         }
         // Asked twice, or it stops by itself. Exiting would get in the way of the last save.
         if (!stops && !Minecraft.stopping()) {
+            GameExit.STOPS.set(true);
             end("exit", 0);
         }
     }

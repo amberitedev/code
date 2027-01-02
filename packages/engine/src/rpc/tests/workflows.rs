@@ -1869,6 +1869,7 @@ impl PackFollower {
         let two = pack(&[
             ("overrides/config/both.txt", "two"),
             ("overrides/kubejs/new.js", "two"),
+            ("overrides/server.properties", "motd=two\npvp=false\n"),
         ]);
         has_packs(&modrinth, &api, [("one", one), ("two", two)]);
         add_server(&engine, id, "follower", 25565).await;
@@ -1948,7 +1949,8 @@ impl PackFollower {
         std::fs::write(path, text).unwrap();
     }
 
-    /// The server has these files with these texts, and no others.
+    /// The server has these files with these texts, and no others. The folder each update puts the
+    /// replaced files in is left out of their names.
     fn has(&self, files: &[(&str, &str)]) {
         let mut found = BTreeMap::new();
         let mut folders = vec![self.instance.clone()];
@@ -1960,10 +1962,12 @@ impl PackFollower {
                     continue;
                 }
                 let name = path.strip_prefix(&self.instance).unwrap();
-                found.insert(
-                    name.to_string_lossy().replace('\\', "/"),
-                    std::fs::read_to_string(&path).unwrap(),
-                );
+                let mut name = name.to_string_lossy().replace('\\', "/");
+                if let Some(kept) = name.strip_prefix("replaced-files/") {
+                    let (_update, kept) = kept.split_once('/').unwrap();
+                    name = format!("replaced-files/{kept}");
+                }
+                found.insert(name, std::fs::read_to_string(&path).unwrap());
             }
         }
         let files = files
@@ -2023,6 +2027,7 @@ async fn a_server_on_a_pack_share_is_whole_after_a_failed_update_and_its_cancel(
  {
     let server = PackFollower::new("pack-share-cancel").await;
     server.take(Some("one")).await.unwrap();
+    server.write("server.properties", "motd=mine\n");
     let (engine, id) = (&server.engine, server.id);
     let link = ::instances::InstanceLink::SharedInstance {
         modpack_project_id: Some("p".into()),
@@ -2049,6 +2054,8 @@ async fn a_server_on_a_pack_share_is_whole_after_a_failed_update_and_its_cancel(
         ("datapacks/tweaks.zip", "tweaks"),
         ("kubejs/new.js", "two"),
         ("mods/helper.jar", "server helper"),
+        ("replaced-files/config/both.txt", "mine"),
+        ("server.properties", "motd=mine\npvp=false\n"),
         ("world/level.dat", "played"),
     ];
     watch_until(&client, failed).await;
@@ -2079,6 +2086,8 @@ async fn a_server_on_a_pack_share_is_whole_after_a_failed_update_and_its_cancel(
         ("kubejs/old.js", "one"),
         ("mods/added.jar", "added"),
         ("mods/helper.jar", "server helper"),
+        ("replaced-files/config/both.txt", "mine"),
+        ("server.properties", "motd=mine\n"),
         ("world/level.dat", "played"),
     ]);
     assert_eq!(rows().await.unwrap(), before);

@@ -11,7 +11,10 @@ use crate::{
     adapters::sqlite::{content_rows, instance_rows},
 };
 use chrono::{DateTime, Utc};
+use rsfx::sql::Transaction;
+use rsfx::sql_sqlite::SqliteClient;
 use serde::{Deserialize, Serialize};
+use sqlx::Sqlite;
 
 rsfx::import!({ IconConfig } from "@amberite/contracts/icons");
 
@@ -164,129 +167,129 @@ impl Instances {
         patch: EditInstance,
     ) -> Result<Instance, InstanceError> {
         let pool = &self.pool;
-        let _runtime_lease = if patch.launch_overrides.is_some()
-            || patch.content_set_patch.is_some()
-        {
+        let _runtime_lease = if patch.changes_runtime() {
             Some(self.store.runtime_cache_lock.read().await)
         } else {
             None
         };
-        let modifies_content =
-            patch.link.is_some() || patch.content_set_patch.is_some();
-        let should_mark_shared_instance_stale = patch.link.is_some()
-            || patch.content_set_patch.as_ref().is_some_and(|patch| {
+        check_edit(pool, instance_id, &patch).await?;
+        let marks_share_stale = patch.changes_what_is_shared();
+        let instance = pool
+            .with_transaction(async |tx| {
+                write_edit(&mut *tx, instance_id, patch).await
+            })
+            .await?;
+        if marks_share_stale {
+            crate::commands::mark_shared_instance_stale(instance_id, pool)
+                .await?;
+        }
+        Ok(instance)
+    }
+}
+
+impl EditInstance {
+    /// Whether it changes what a game starts with, so a cleanup of that waits for it.
+    pub(crate) fn changes_runtime(&self) -> bool {
+        self.launch_overrides.is_some() || self.content_set_patch.is_some()
+    }
+
+    /// Whether the friends it is shared with get something else once this is done.
+    pub(crate) fn changes_what_is_shared(&self) -> bool {
+        self.link.is_some()
+            || self.content_set_patch.as_ref().is_some_and(|patch| {
                 patch.source_kind.is_some()
                     || patch.game_version.is_some()
                     || patch.loader.is_some()
                     || patch.loader_version.is_some()
-            });
-        if modifies_content
-            && crate::get_instance(instance_id, pool)
-                .await?
-                .is_some_and(|metadata| metadata.content_locked)
-        {
-            return Err(ContentProblem::Quarantined.into());
-        }
-        let now = Utc::now();
-
-        // Reads what it changes in the same transaction: two edits at once must both stay.
-        let instance = pool
-            .with_transaction(async |tx| {
-                let mut instance =
-                    instance_rows::get_instance_by_id(instance_id, &mut *tx)
-                        .await?
-                        .ok_or(RecordError::NoInstance)?;
-                apply_instance_patch(&mut instance, &patch, now);
-                instance_rows::update_instance(&instance, &mut *tx).await?;
-
-                match (patch.server, &mut instance.kind) {
-                    (None, _) => {}
-                    (Some(server), InstanceKind::Server(config)) => {
-                        apply_server_patch(config, server);
-                        instance_rows::update_server(
-                            instance_id,
-                            config,
-                            &mut *tx,
-                        )
-                        .await?;
-                    }
-                    (Some(_), InstanceKind::Client(_)) => {
-                        return Err(InstanceError::NotAServer);
-                    }
-                }
-
-                if let Some(content_set_patch) = patch.content_set_patch {
-                    let current = content_rows::get_applied_content_set(
-                        instance_id,
-                        &mut *tx,
-                    )
-                    .await?
-                    .ok_or_else(|| {
-                        RecordError::Stored(format!(
-                            "instance {instance_id} has no applied content set"
-                        ))
-                    })?;
-                    let changed = apply_content_set_patch(
-                        current,
-                        content_set_patch,
-                        now,
-                    );
-                    content_rows::update_content_set(&changed, &mut *tx)
-                        .await?;
-                }
-
-                if let Some(link) = &patch.link {
-                    instance_rows::upsert_instance_link(
-                        instance_id,
-                        link,
-                        &mut *tx,
-                    )
-                    .await?;
-                }
-
-                if let Some(launch_patch) = patch.launch_overrides {
-                    let current = instance_rows::get_instance_launch_overrides(
-                        instance_id,
-                        &mut *tx,
-                    )
-                    .await?
-                    .unwrap_or_else(|| {
-                        InstanceLaunchOverrides::empty(instance_id.to_owned())
-                    });
-                    instance_rows::upsert_instance_launch_overrides(
-                        &apply_launch_overrides_patch(current, launch_patch),
-                        &mut *tx,
-                    )
-                    .await?;
-                }
-
-                if let Some(icon_config) = &patch.icon_config {
-                    instance_rows::update_instance_icon_config(
-                        instance_id,
-                        icon_config.as_ref(),
-                        &mut *tx,
-                    )
-                    .await?;
-                } else if patch.icon_path.is_some() {
-                    instance_rows::update_instance_icon_config(
-                        instance_id,
-                        None,
-                        &mut *tx,
-                    )
-                    .await?;
-                }
-
-                Ok(instance)
             })
-            .await?;
-
-        if should_mark_shared_instance_stale {
-            crate::commands::mark_shared_instance_stale(instance_id, pool)
-                .await?;
-        }
-
-        Ok(instance)
     }
+}
+
+/// Refuses an edit of what a quarantined instance has in it.
+pub(crate) async fn check_edit(
+    pool: &SqliteClient,
+    instance_id: &str,
+    patch: &EditInstance,
+) -> Result<(), InstanceError> {
+    if (patch.link.is_some() || patch.content_set_patch.is_some())
+        && crate::get_instance(instance_id, pool)
+            .await?
+            .is_some_and(|metadata| metadata.content_locked)
+    {
+        return Err(ContentProblem::Quarantined.into());
+    }
+    Ok(())
+}
+
+/// Reads what it changes in the same transaction: two edits at once must both stay.
+pub(crate) async fn write_edit(
+    tx: &mut Transaction<Sqlite>,
+    instance_id: &str,
+    patch: EditInstance,
+) -> Result<Instance, InstanceError> {
+    let now = Utc::now();
+    let mut instance = instance_rows::get_instance_by_id(instance_id, &mut *tx)
+        .await?
+        .ok_or(RecordError::NoInstance)?;
+    apply_instance_patch(&mut instance, &patch, now);
+    instance_rows::update_instance(&instance, &mut *tx).await?;
+
+    match (patch.server, &mut instance.kind) {
+        (None, _) => {}
+        (Some(server), InstanceKind::Server(config)) => {
+            apply_server_patch(config, server);
+            instance_rows::update_server(instance_id, config, &mut *tx).await?;
+        }
+        (Some(_), InstanceKind::Client(_)) => {
+            return Err(InstanceError::NotAServer);
+        }
+    }
+
+    if let Some(content_set_patch) = patch.content_set_patch {
+        let current =
+            content_rows::get_applied_content_set(instance_id, &mut *tx)
+                .await?
+                .ok_or_else(|| {
+                    RecordError::Stored(format!(
+                        "instance {instance_id} has no applied content set"
+                    ))
+                })?;
+        let changed = apply_content_set_patch(current, content_set_patch, now);
+        content_rows::update_content_set(&changed, &mut *tx).await?;
+    }
+
+    if let Some(link) = &patch.link {
+        instance_rows::upsert_instance_link(instance_id, link, &mut *tx)
+            .await?;
+    }
+
+    if let Some(launch_patch) = patch.launch_overrides {
+        let current =
+            instance_rows::get_instance_launch_overrides(instance_id, &mut *tx)
+                .await?
+                .unwrap_or_else(|| {
+                    InstanceLaunchOverrides::empty(instance_id.to_owned())
+                });
+        instance_rows::upsert_instance_launch_overrides(
+            &apply_launch_overrides_patch(current, launch_patch),
+            &mut *tx,
+        )
+        .await?;
+    }
+
+    if let Some(icon_config) = &patch.icon_config {
+        instance_rows::update_instance_icon_config(
+            instance_id,
+            icon_config.as_ref(),
+            &mut *tx,
+        )
+        .await?;
+    } else if patch.icon_path.is_some() {
+        instance_rows::update_instance_icon_config(instance_id, None, &mut *tx)
+            .await?;
+    }
+
+    Ok(instance)
 }
 
 fn apply_instance_patch(

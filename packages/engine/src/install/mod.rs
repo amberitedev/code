@@ -7,16 +7,22 @@
 
 #![deny(clippy::large_futures)]
 
+pub(crate) mod configs;
 pub(crate) mod control;
 pub(crate) mod diagnostics;
 pub mod events;
 pub mod model;
 pub(crate) mod new_worlds;
 pub(crate) mod plan;
+pub(crate) mod ready;
 pub(crate) mod recovery;
 mod remote_icon;
 pub(crate) mod runner;
 pub(crate) mod shared_instance;
+pub(crate) mod wanted;
+
+#[cfg(test)]
+mod apply_tests;
 
 #[cfg(any(test, feature = "testing"))]
 pub use crate::workflows::stub;
@@ -33,4 +39,5 @@ pub use model::{
     SharedInstanceInstallData, SharedInstanceInstallModpack,
     SharedInstanceRemovedConfig,
 };
+pub use recovery::settle_files;
 pub(crate) use shared_instance::instance_has_shared_file;
