@@ -14,6 +14,8 @@ use std::{
 };
 
 use copal_run::{Server, Start, StartError};
+#[cfg(windows)]
+use copal_sandbox::{KeptPorts, PortTaken};
 use copal_sandbox::{
     SandboxCommand, SandboxError, SandboxStdio, SavedSandbox,
     minecraft::java_folders,
@@ -39,6 +41,8 @@ pub struct Launch {
     pub memory_limit_mb: u64,
     /// macOS: see `copal_sandbox::SandboxRules::never_listen`.
     pub never_listen: BTreeSet<u16>,
+    #[cfg(windows)]
+    pub ports: super::here::Ports,
     /// What its owner should know, for the start of its console.
     pub warnings: Vec<String>,
 }
@@ -68,6 +72,21 @@ pub enum NotStarted {
         .0.display()
     )]
     ClosedFolder(PathBuf),
+    #[cfg(windows)]
+    #[error(
+        "Another program has port {} at {}, or Windows keeps it for itself. End that program, or {}",
+        .at.port(),
+        .at.ip(),
+        if *.is_minecrafts {
+            "give this server another port"
+        } else {
+            "choose another port for the server's query or voice chat"
+        }
+    )]
+    PortTaken {
+        at: std::net::SocketAddr,
+        is_minecrafts: bool,
+    },
     #[error("{0:#}")]
     Sandbox(anyhow::Error),
     #[error(transparent)]
@@ -144,6 +163,16 @@ async fn start_in_sandbox(
             .output_limit(MAX_OUTPUT);
     #[cfg(windows)]
     let start = start.sandbox(command.sid()?);
+    #[cfg(windows)]
+    let kept = {
+        let ports = &launch.ports;
+        KeptPorts::keep(&ports.tcp, &ports.udp, ports.networks)
+            .await
+            .map_err(|PortTaken(at)| NotStarted::PortTaken {
+                at,
+                is_minecrafts: ports.tcp.contains(&at.port()),
+            })?
+    };
 
     let spawned = Arc::new(Mutex::new(None));
     let started = {
@@ -190,6 +219,8 @@ async fn start_in_sandbox(
     match (started, child) {
         (_, Some(Err(error))) => Err(no_sandbox(error, &home)),
         (Ok(server), child) => {
+            #[cfg(windows)]
+            tokio::spawn(kept.hand_over(server.pid()));
             if let Some(Ok(mut child)) = child {
                 tokio::spawn(async move {
                     let _ = child.wait().await;
@@ -232,7 +263,7 @@ fn for_the_sandbox(command: &mut SandboxCommand, own: &Path) -> Vec<String> {
     #[cfg(windows)]
     {
         let _ = (command, own);
-        // `here` listens on 127.0.0.1 with the same port.
+        // `here` listens on 127.0.0.1 with the same port. So can others: see `KeptPorts`.
         vec!["-Dsun.net.useExclusiveBind=false".to_owned()]
     }
 }

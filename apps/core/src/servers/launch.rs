@@ -47,7 +47,7 @@ pub async fn prepare(
         .await
         .map_err(|error| eyre!("{error:#}"))?;
     let java = java_for(engine, server, &command).await?;
-    Ok(launch(server, java, command, warnings(&dir, server.port)))
+    Ok(launch(server, java, command, warnings(&dir)))
 }
 
 /// What the server runs: `java`, Core's flags, then the engine's arguments, in the engine's
@@ -65,12 +65,14 @@ fn launch(
         dir: command.cwd,
         memory_limit_mb: memory_limit(server.memory_mb),
         never_listen: BTreeSet::new(),
+        #[cfg(windows)]
+        ports: super::here::Ports::default(),
         warnings,
     }
 }
 
 /// What will not work once the server in `dir` runs, for its console.
-fn warnings(dir: &Path, port: i64) -> Vec<String> {
+fn warnings(dir: &Path) -> Vec<String> {
     let mut warnings = Vec::new();
     for (name, folder) in worlds_elsewhere(dir) {
         warnings.push(format!(
@@ -78,14 +80,6 @@ fn warnings(dir: &Path, port: i64) -> Vec<String> {
             folder.display()
         ));
     }
-    #[cfg(windows)]
-    if u16::try_from(port).is_ok_and(|port| !super::here::is_free(port)) {
-        warnings.push(format!(
-            "Another program uses 127.0.0.1:{port}, so nobody on this computer can join until it ends. Others can."
-        ));
-    }
-    #[cfg(not(windows))]
-    let _ = port;
     warnings
 }
 

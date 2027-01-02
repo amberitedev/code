@@ -5,7 +5,7 @@
 //! or to another server.
 
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeMap, BTreeSet},
     io::{self, Read},
     path::Path,
 };
@@ -21,6 +21,10 @@ const VOICE_PORT: u16 = 24454;
 
 /// The port of Simple Voice Chat in the server folder `dir`, if it is there. Over UDP.
 pub fn voice(dir: &Path, game: u16) -> Option<u16> {
+    voice_port(&voice_settings(dir)?, game)
+}
+
+fn voice_settings(dir: &Path) -> Option<BTreeMap<String, String>> {
     let folder = Folder::open(dir).ok()?;
     let text = [
         "config/voicechat/voicechat-server.properties",
@@ -28,8 +32,12 @@ pub fn voice(dir: &Path, game: u16) -> Option<u16> {
     ]
     .iter()
     .find_map(|file| read(&folder, file).ok().flatten())?;
-    let port = properties::values(&text)
-        .remove("port")
+    Some(properties::values(&text))
+}
+
+fn voice_port(settings: &BTreeMap<String, String>, game: u16) -> Option<u16> {
+    let port = settings
+        .get("port")
         .and_then(|port| port.parse::<i32>().ok());
     match port {
         None => Some(VOICE_PORT),
@@ -37,6 +45,34 @@ pub fn voice(dir: &Path, game: u16) -> Option<u16> {
         Some(-1) => Some(game),
         Some(port) => u16::try_from(port).ok().filter(|port| *port != 0),
     }
+}
+
+/// Where the server in `dir` listens on every address: over TCP, and over UDP.
+#[cfg(windows)]
+pub fn everywhere(dir: &Path, game: u16) -> (BTreeSet<u16>, BTreeSet<u16>) {
+    let is_everywhere = |ip: &str| {
+        ip.parse::<std::net::IpAddr>()
+            .is_ok_and(|ip| ip.is_unspecified())
+    };
+    let server_ip = properties::read(dir)
+        .ok()
+        .and_then(|mut all| all.remove("server-ip"))
+        .unwrap_or_default();
+    let server_ip = server_ip.trim();
+    let server = server_ip.is_empty() || is_everywhere(server_ip);
+    let voice = voice_settings(dir).filter(|settings| {
+        match settings.get("bind_address").map_or("", |ip| ip.trim()) {
+            // The same as Minecraft.
+            "" => server,
+            ip => ip == "*" || is_everywhere(ip),
+        }
+    });
+    let voice = voice.and_then(|settings| voice_port(&settings, game));
+    let query = server.then(|| query(dir)).flatten();
+    (
+        server.then_some(game).into_iter().collect(),
+        [voice, query].into_iter().flatten().collect(),
+    )
 }
 
 /// Written by mods, so at most 1 MB of it.
@@ -172,6 +208,37 @@ mod tests {
             assert!(closed.contains(&port), "{port}");
         }
         assert!(!closed.contains(&8123));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn ports_at_one_address_are_not_everywhere() {
+        let dir = tempfile::tempdir().unwrap();
+        let voice = dir.path().join("config/voicechat");
+        std::fs::create_dir_all(&voice).unwrap();
+        for (server_ip, voice_ip, tcp, udp) in [
+            ("", "", vec![25565], vec![24454, 25570]),
+            ("0.0.0.0", "", vec![25565], vec![24454, 25570]),
+            ("127.0.0.2", "", vec![], vec![]),
+            ("127.0.0.2", "*", vec![], vec![24454]),
+            ("", "192.168.1.5", vec![25565], vec![25570]),
+        ] {
+            let properties = format!(
+                "server-ip={server_ip}\nenable-query=true\nquery.port=25570\n"
+            );
+            std::fs::write(dir.path().join("server.properties"), properties)
+                .unwrap();
+            std::fs::write(
+                voice.join("voicechat-server.properties"),
+                format!("port=24454\nbind_address={voice_ip}\n"),
+            )
+            .unwrap();
+            assert_eq!(
+                everywhere(dir.path(), 25565),
+                (tcp.into_iter().collect(), udp.into_iter().collect()),
+                "{server_ip} {voice_ip}"
+            );
+        }
     }
 
     #[test]
