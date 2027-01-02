@@ -32,7 +32,6 @@ import { minecraftAuthErrors } from '../minecraft-sign-in-errors.ts'
 import { minecraftHead } from './MinecraftHead.ts'
 
 const messages = defineMessages({
-	notSignedIn: { id: 'minecraft-account.not-signed-in', defaultMessage: 'Not signed in' },
 	addAccount: { id: 'minecraft-account.add-account', defaultMessage: 'Add account' },
 	removeAccount: { id: 'minecraft-account.remove-account', defaultMessage: 'Remove account' },
 	selectAccount: { id: 'minecraft-account.select-account', defaultMessage: 'Select account' },
@@ -222,6 +221,9 @@ export const MinecraftSignInErrorModal = Html.component({
 const ITEM =
 	'flex min-h-10 w-full min-w-0 cursor-pointer items-center gap-2 rounded-md border-none bg-transparent px-3 py-2 text-left text-base leading-5 font-semibold hover:bg-surface-4 focus-visible:bg-surface-4 disabled:cursor-not-allowed disabled:opacity-50'
 
+const ACCOUNT_ROW =
+	'group/account flex w-full cursor-pointer items-center gap-2 rounded-lg border border-solid border-surface-5 bg-surface-3 px-3 py-2 text-left font-semibold transition-colors hover:bg-surface-4 focus-visible:bg-surface-4 aria-expanded:bg-surface-4'
+
 const Message = UiSchema.TaggedEnum({
 	ClickedSignIn: {},
 	SignedIn: {},
@@ -294,51 +296,54 @@ export const MinecraftAccountsCardNoDeps = Html.component({
 				SignInAgain: () => Message.ClickedSignIn(),
 			},
 		})
+		const headAndLines = (name: string, detail?: string) =>
+			[
+				Avatar(h, {
+					key: 'active',
+					props: {
+						size: '36px',
+						src:
+							active === undefined
+								? 'https://launcher-files.modrinth.com/assets/steve_head.png'
+								: minecraftHead(active.id),
+					},
+				}),
+				h.span
+					.class('flex w-full min-w-0 flex-col items-start')
+					.children(
+						h.span.class('w-full truncate text-contrast').children(name),
+						detail !== undefined &&
+							h.span.class('text-xs font-normal text-secondary').children(detail),
+					),
+			] as const
 		if (accounts.length === 0)
-			return h.div
-				.class(
-					'flex flex-col gap-3 rounded-xl border border-solid border-surface-5 bg-surface-3 p-3',
-				)
-				.children(
-					h.span.children(intl.formatMessage(messages.notSignedIn)),
-					Button(h, { type: 'colored', color: 'brand', disabled: model.signingIn })
-						.on('click', Message.ClickedSignIn())
-						.children(
-							(model.signingIn ? SpinnerIcon : LogInIcon)(h),
-							intl.formatMessage(messages.signInToMinecraft),
-						),
-					errorModal,
-				)
+			return h.div.class('contents').children(
+				h.button
+					.attr('type', 'button')
+					.disabled(model.signingIn)
+					.class(ACCOUNT_ROW, 'disabled:cursor-not-allowed disabled:opacity-50')
+					.on('click', Message.ClickedSignIn())
+					.children(
+						...headAndLines(intl.formatMessage(messages.signInToMinecraft)),
+						(model.signingIn ? SpinnerIcon : LogInIcon)(h)
+							.class('ml-auto size-5 shrink-0 text-secondary')
+							.attr('aria-hidden', 'true'),
+					),
+				errorModal,
+			)
 		return h.div.class('contents').children(
 			FloatingMenu(h, {
 				props: {
 					closeOnClick: true,
-					class:
-						'group/account flex w-full cursor-pointer items-center gap-2 rounded-lg border border-solid border-surface-5 bg-surface-3 px-3 py-2 text-left font-semibold transition-colors hover:bg-surface-4 focus-visible:bg-surface-4 aria-expanded:bg-surface-4',
+					class: ACCOUNT_ROW,
 					panelClass: 'flex !w-(--anchor-width) flex-col p-2',
 				},
 				slots: {
 					default: [
-						Avatar(h, {
-							key: 'active',
-							props: {
-								size: '36px',
-								src:
-									active === undefined
-										? 'https://launcher-files.modrinth.com/assets/steve_head.png'
-										: minecraftHead(active.id),
-							},
-						}),
-						h.span
-							.class('flex w-full min-w-0 flex-col items-start')
-							.children(
-								h.span
-									.class('w-full truncate text-contrast')
-									.children(active?.name ?? intl.formatMessage(messages.selectAccount)),
-								h.span
-									.class('text-xs font-normal text-secondary')
-									.children(intl.formatMessage(messages.minecraftAccount)),
-							),
+						...headAndLines(
+							active?.name ?? intl.formatMessage(messages.selectAccount),
+							intl.formatMessage(messages.minecraftAccount),
+						),
 						ChevronDownIcon(h)
 							.class(
 								'ml-auto size-5 shrink-0 text-secondary transition-transform duration-150 group-aria-expanded/account:rotate-180',
