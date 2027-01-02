@@ -34,6 +34,11 @@ use crate::{
 const DEFAULT_SESSION_JOIN: &str =
     "https://sessionserver.mojang.com/session/minecraft/join";
 
+/// How every token starts that stands for a real one in a game.
+const STAND_IN: &str = "SandboxAccessToken_";
+/// Each game has an address of its own below these, which no other one knows.
+const ACCOUNT_SERVICES: [&str; 2] = ["/sandboxauth/", "/sandboxrealms/"];
+
 const MAX_CONNECTIONS: usize = 64;
 
 const UPSTREAM_CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
@@ -94,6 +99,7 @@ pub struct SandboxApiChild(Arc<SandboxApiChildInner>);
 #[derive(Clone, Deserialize, Serialize)]
 pub(crate) struct SavedApiChild {
     dummy_access_token: Arc<str>,
+    account_key: Arc<str>,
     secret: Arc<str>,
     /// Of the service then. The sandbox still knows the launcher by it.
     pub(crate) port: u16,
@@ -103,6 +109,7 @@ pub(crate) struct SavedApiChild {
 
 struct SandboxApiChildInner {
     dummy_access_token: Arc<str>,
+    account_key: Arc<str>,
     secret: Arc<str>,
     port: u16,
     notify: Arc<tokio::sync::Notify>,
@@ -132,10 +139,10 @@ impl SandboxApiChild {
     pub(crate) fn save(&self) -> Option<SavedApiChild> {
         let inner = self.0.inner.lock();
         let child = inner.children_by_secret.get(&self.0.secret)?;
-        let account =
-            *inner.dummy_access_tokens.get(&self.0.dummy_access_token)?;
+        let account = inner.stand_ins.get(&self.0.account_key)?.account;
         Some(SavedApiChild {
             dummy_access_token: self.0.dummy_access_token.clone(),
+            account_key: self.0.account_key.clone(),
             secret: self.0.secret.clone(),
             port: self.0.port,
             account,
@@ -144,7 +151,8 @@ impl SandboxApiChild {
     }
 
     /// Arguments which make the game use the sandbox api, when running it with the
-    /// sandbox agent. `address` is the one it has inside of the sandbox.
+    /// sandbox agent and the [secret ones](Self::get_secret_jvm_arguments). `address` is the one it has
+    /// inside of the sandbox.
     pub fn get_jvm_arguments(&self, address: SocketAddr) -> Vec<String> {
         let requests = self
             .0
@@ -155,7 +163,6 @@ impl SandboxApiChild {
             .map(|child| child.requests.clone())
             .unwrap_or_default();
         let mut args = vec![
-            format!("-Dmodrinth.sandboxagent.secret={}", self.0.secret),
             format!("-Dmodrinth.sandboxagent.address={address}"),
             "-Dmodrinth.sandboxagent.transform.auth=true".to_owned(),
             "-Dmodrinth.sandboxagent.transform.openuri=true".to_owned(),
@@ -174,20 +181,35 @@ impl SandboxApiChild {
         args.extend([
             "-Drealms.environment=local".to_owned(),
             "-Dminecraft.api.env=sandboxauth".to_owned(),
-            // used in 26.3 (authlib 10)+
-            format!("-Dminecraft.api.discovery.host=http://{address}/sandboxauth/discovery"),
-            // used in 1.16 (authlib 2) - 26.2 (authlib 9)
-            format!("-Dminecraft.api.session.host=http://{address}/sandboxauth/session"),
-            // used in 1.16 (authlib 2) - 26.2 (authlib 9)
-            format!("-Dminecraft.api.services.host=http://{address}/sandboxauth/services"),
             // used in 1.21.9 (authlib 7) - 26.2 (authlib 9)
             "-Dminecraft.api.profiles.host=https://api.mojang.com".to_owned(),
             // used in 1.16 (authlib 2) - 1.20.3 (authlib 5)
             "-Dminecraft.api.account.host=https://api.mojang.com".to_owned(),
             // used in 1.16 (authlib 2) - 1.20.2 (authlib 4)
-            "-Dminecraft.api.auth.host=https://authserver.mojang.com".to_owned(),
+            "-Dminecraft.api.auth.host=https://authserver.mojang.com"
+                .to_owned(),
         ]);
         args
+    }
+
+    /// The ones that let whoever knows them act as this game. They belong in
+    /// [`SandboxCommand::secret_options`](crate::SandboxCommand::secret_options).
+    pub fn get_secret_jvm_arguments(&self, address: SocketAddr) -> Vec<String> {
+        let Self(child) = self;
+        let auth =
+            format!("http://{address}/sandboxauth/{}", child.account_key);
+        let realms =
+            format!("http://{address}/sandboxrealms/{}", child.account_key);
+        vec![
+            format!("-Dmodrinth.sandboxagent.secret={}", child.secret),
+            format!("-Dmodrinth.sandboxagent.realms={realms}"),
+            // used in 26.3 (authlib 10)+
+            format!("-Dminecraft.api.discovery.host={auth}/discovery"),
+            // used in 1.16 (authlib 2) - 26.2 (authlib 9)
+            format!("-Dminecraft.api.session.host={auth}/session"),
+            // used in 1.16 (authlib 2) - 26.2 (authlib 9)
+            format!("-Dminecraft.api.services.host={auth}/services"),
+        ]
     }
 
     /// What the game can ask for, which is nothing until this is called. Its JVM arguments depend on
@@ -222,7 +244,7 @@ impl Drop for SandboxApiChildInner {
         {
             let mut inner = self.inner.lock();
             inner.children_by_secret.remove(&self.secret);
-            inner.dummy_access_tokens.remove(&self.dummy_access_token);
+            inner.stand_ins.remove(&self.account_key);
         }
 
         self.notify.notify_waiters();
@@ -245,12 +267,20 @@ struct ServiceChildState {
     disallow_request_access: Arc<AtomicBool>,
 }
 
+/// What one game signs in with.
+#[derive(Clone)]
+struct StandIn {
+    token: Arc<str>,
+    account: Uuid,
+}
+
 #[derive(Default)]
 struct SandboxApiServiceInner {
     reuse_buffer: Option<Vec<u8>>,
     discovered_endpoints: DiscoveredEndpoints,
     children_by_secret: HashMap<Arc<str>, ServiceChildState>,
-    dummy_access_tokens: HashMap<Arc<str>, Uuid>,
+    /// By the key in the address of the game.
+    stand_ins: HashMap<Arc<str>, StandIn>,
     /// Where the server listens, while there are children.
     port: Option<u16>,
 }
@@ -281,28 +311,17 @@ impl SandboxApiService {
     /// Fails when there is no port to listen on. The game must not start then, because it would tell
     /// its secrets to whoever has the address.
     pub fn start(self, account_uuid: Uuid) -> std::io::Result<SandboxApiChild> {
-        // Create dummy access token
-        let mut dummy_access_token = String::from("SandboxAccessToken_");
-        for c in rand::rng()
-            .sample_iter(Alphanumeric)
-            .take(32)
-            .map(char::from)
-        {
-            dummy_access_token.push(c);
-        }
-        let dummy_access_token: Arc<str> = dummy_access_token.into();
-
-        // Create secret
-        let secret = rand::rng()
-            .sample_iter(Alphanumeric)
-            .take(32)
-            .map(char::from)
-            .collect::<String>();
-        let secret: Arc<str> = secret.into();
-
+        let random = || {
+            rand::rng()
+                .sample_iter(Alphanumeric)
+                .take(32)
+                .map(char::from)
+                .collect::<String>()
+        };
         self.register(SavedApiChild {
-            dummy_access_token,
-            secret,
+            dummy_access_token: format!("{STAND_IN}{}", random()).into(),
+            account_key: random().into(),
+            secret: random().into(),
             port: 0,
             account: account_uuid,
             requests: Requests::default(),
@@ -325,6 +344,7 @@ impl SandboxApiService {
     ) -> std::io::Result<SandboxApiChild> {
         let SavedApiChild {
             dummy_access_token,
+            account_key,
             secret,
             port: _,
             account,
@@ -355,14 +375,19 @@ impl SandboxApiService {
                     ..Default::default()
                 },
             );
-            inner
-                .dummy_access_tokens
-                .insert(dummy_access_token.clone(), account);
+            inner.stand_ins.insert(
+                account_key.clone(),
+                StandIn {
+                    token: dummy_access_token.clone(),
+                    account,
+                },
+            );
             port
         };
 
         Ok(SandboxApiChild(Arc::new(SandboxApiChildInner {
             dummy_access_token,
+            account_key,
             secret,
             port,
             notify: self.notify.clone(),
@@ -522,6 +547,27 @@ impl SandboxApiService {
             Some(params)
         };
 
+        // A token can get out, such as when a mod starts Minecraft again and puts it on a command line.
+        // So it only counts at the address of its own game.
+        let account_service = ACCOUNT_SERVICES.iter().find_map(|service| {
+            let (key, rest) = path.strip_prefix(service)?.split_once('/')?;
+            Some((key, format!("{service}{rest}")))
+        });
+        let (key, path) = match &account_service {
+            Some((key, path)) => (*key, path.as_str()),
+            None => ("", path),
+        };
+        let stand_in = self.inner.lock().stand_ins.get(key).cloned();
+        if stand_in.is_none()
+            && ACCOUNT_SERVICES
+                .iter()
+                .any(|service| path.starts_with(service))
+        {
+            RequestStatus::Forbidden.write(stream).await;
+            return;
+        }
+        let stand_in = stand_in.as_ref();
+
         // We check for this authorization header in order to prevent other applications
         // on the system from interacting with our API. This isn't strictly necessary, but
         // is good practice
@@ -548,6 +594,7 @@ impl SandboxApiService {
                 url.set_query(params_or_none);
                 self.proxy_with_replacement(
                     &request,
+                    stand_in,
                     body.to_vec(),
                     url,
                     stream,
@@ -624,25 +671,17 @@ impl SandboxApiService {
                     return;
                 };
 
-                let real_uuid = self
-                    .inner
-                    .lock()
-                    .dummy_access_tokens
-                    .get(&join_request.access_token)
-                    .copied();
-                if let Some(real_uuid) = real_uuid {
-                    if real_uuid != join_request.selected_profile {
-                        RequestStatus::Unauthorized.write(stream).await;
+                let own = stand_in
+                    .filter(|own| own.account == join_request.selected_profile);
+                match self.real_token(own, &join_request.access_token).await {
+                    Ok(Some(real_token)) => {
+                        join_request.access_token = real_token;
+                    }
+                    Ok(None) => {}
+                    Err(error_status) => {
+                        error_status.write(stream).await;
                         return;
                     }
-
-                    let (sender, receiver) = tokio::sync::oneshot::channel();
-                    self.launcher_api.login(real_uuid, sender);
-                    let Ok(real_token) = receiver.await else {
-                        RequestStatus::Unauthorized.write(stream).await;
-                        return;
-                    };
-                    join_request.access_token = real_token;
                 }
 
                 let Ok(new_body) = serde_json::to_vec(&join_request) else {
@@ -665,8 +704,10 @@ impl SandboxApiService {
                 };
 
                 to.set_query(params_or_none);
-                self.proxy_with_replacement(&request, new_body, to, stream)
-                    .await;
+                self.proxy_with_replacement(
+                    &request, stand_in, new_body, to, stream,
+                )
+                .await;
             }
             "/sandboxauth/discovery" => {
                 // The one the game reached us at, which can differ from ours in a sandbox.
@@ -679,7 +720,8 @@ impl SandboxApiService {
                     RequestStatus::BadRequest.write(stream).await;
                     return;
                 };
-                let discovery_result = match self.discover(address).await {
+                let here = format!("http://{address}/sandboxauth/{key}");
+                let discovery_result = match self.discover(&here).await {
                     Ok(discovery_result) => discovery_result,
                     Err(error_status) => {
                         error_status.write(stream).await;
@@ -708,6 +750,7 @@ impl SandboxApiService {
                     to.set_query(params_or_none);
                     self.proxy_with_replacement(
                         &request,
+                        stand_in,
                         body.to_vec(),
                         to,
                         stream,
@@ -727,6 +770,7 @@ impl SandboxApiService {
                     to.set_query(params_or_none);
                     self.proxy_with_replacement(
                         &request,
+                        stand_in,
                         body.to_vec(),
                         to,
                         stream,
@@ -747,6 +791,7 @@ impl SandboxApiService {
                         to.set_query(params_or_none);
                         self.proxy_with_replacement(
                             &request,
+                            stand_in,
                             body.to_vec(),
                             to,
                             stream,
@@ -760,11 +805,11 @@ impl SandboxApiService {
         }
     }
 
-    /// Where Minecraft's services are, as the game that reaches us at `address` should see it. Requests
-    /// to those are passed on to the real ones from then on.
+    /// Where Minecraft's services are, as the game that reaches us at `here` should see it. Requests to
+    /// those are passed on to the real ones from then on.
     async fn discover(
         &self,
-        address: &str,
+        here: &str,
     ) -> Result<MinecraftDiscoveryResult, RequestStatus> {
         let discovery = self
             .http_client
@@ -818,15 +863,17 @@ impl SandboxApiService {
 
                     // Override join with our custom endpoint
                     *endpoint = MinecraftEndpoint {
-                        uri: Some(format!("http://{address}/sandboxauth/session/session/minecraft/join").into()),
+                        uri: Some(
+                            format!("{here}/session/session/minecraft/join")
+                                .into(),
+                        ),
                         valid_uris: None,
-                        other_values: HashMap::default()
+                        other_values: HashMap::default(),
                     };
                 } else {
                     // Create new endpoint string
                     let new_endpoint_path: Arc<str> = format!("/sandboxauth/discovered-service/{service_name}/{endpoint_name}").into();
-                    let new_endpoint: Arc<str> =
-                        format!("http://{address}{new_endpoint_path}").into();
+                    let new_endpoint: Arc<str> = format!("{here}/discovered-service/{service_name}/{endpoint_name}").into();
 
                     self.inner
                         .lock()
@@ -860,14 +907,40 @@ impl SandboxApiService {
         }
     }
 
+    /// The real token for the one that stands for it in the game that asks, and `None` for what is not
+    /// ours. Refuses the one of another game.
+    async fn real_token(
+        &self,
+        stand_in: Option<&StandIn>,
+        token: &str,
+    ) -> Result<Option<Arc<str>>, RequestStatus> {
+        if let Some(own) = stand_in
+            && *own.token == *token
+        {
+            let (sender, receiver) = tokio::sync::oneshot::channel();
+            self.launcher_api.login(own.account, sender);
+            return receiver
+                .await
+                .map(Some)
+                .map_err(|_| RequestStatus::Unauthorized);
+        }
+        if token.starts_with(STAND_IN) {
+            return Err(RequestStatus::Unauthorized);
+        }
+        Ok(None)
+    }
+
     async fn proxy_with_replacement(
         self,
         request: &httparse::Request<'_, '_>,
+        stand_in: Option<&StandIn>,
         body: Vec<u8>,
         to: Url,
         mut stream: TcpStream,
     ) {
-        let headers = match self.create_headers_with_replacement(request).await
+        let headers = match self
+            .create_headers_with_replacement(request, stand_in)
+            .await
         {
             Ok(headers) => headers,
             Err(status) => {
@@ -973,6 +1046,7 @@ impl SandboxApiService {
     async fn create_headers_with_replacement(
         &self,
         request: &httparse::Request<'_, '_>,
+        stand_in: Option<&StandIn>,
     ) -> Result<HeaderMap, RequestStatus> {
         let mut headers = HeaderMap::new();
 
@@ -993,20 +1067,9 @@ impl SandboxApiService {
                 && let Ok(bearer) = str::from_utf8(bearer)
             {
                 let access_token = bearer.trim_ascii_start();
-                let real_uuid = self
-                    .inner
-                    .lock()
-                    .dummy_access_tokens
-                    .get(access_token)
-                    .copied();
-
-                if let Some(real_uuid) = real_uuid {
-                    let (sender, receiver) = tokio::sync::oneshot::channel();
-                    self.launcher_api.login(real_uuid, sender);
-                    let Ok(real_token) = receiver.await else {
-                        return Err(RequestStatus::Unauthorized);
-                    };
-
+                if let Some(real_token) =
+                    self.real_token(stand_in, access_token).await?
+                {
                     if let Ok(header_value) =
                         HeaderValue::from_str(&format!("Bearer {real_token}"))
                     {
@@ -1035,22 +1098,10 @@ impl SandboxApiService {
                         && let Some((token, uuid_str)) = right.split_once(':')
                         && let Ok(uuid) = Uuid::from_str(uuid_str)
                     {
-                        let real_uuid = self
-                            .inner
-                            .lock()
-                            .dummy_access_tokens
-                            .get(token)
-                            .copied();
-                        if let Some(real_uuid) = real_uuid
-                            && real_uuid == uuid
+                        let own = stand_in.filter(|own| own.account == uuid);
+                        if let Some(real_token) =
+                            self.real_token(own, token).await?
                         {
-                            let (sender, receiver) =
-                                tokio::sync::oneshot::channel();
-                            self.launcher_api.login(real_uuid, sender);
-                            let Ok(real_token) = receiver.await else {
-                                return Err(RequestStatus::Unauthorized);
-                            };
-
                             new_cookie.push_str("sid=token:");
                             new_cookie.push_str(&real_token);
                             new_cookie.push(':');
@@ -1625,6 +1676,76 @@ pub(crate) mod tests {
         SandboxApiService::new(Arc::new(NoAccounts))
     }
 
+    /// Says which accounts it was asked for, and signs in to none.
+    #[derive(Default)]
+    struct Asked(Mutex<Vec<Uuid>>);
+
+    impl SandboxApiLauncher for Asked {
+        fn login(
+            &self,
+            uuid: Uuid,
+            _token: tokio::sync::oneshot::Sender<Arc<str>>,
+        ) {
+            self.0.lock().push(uuid);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_token_only_counts_at_the_address_of_its_own_game() {
+        _ = rustls::crypto::ring::default_provider().install_default();
+        let asked = Arc::new(Asked::default());
+        let service = SandboxApiService::new(asked.clone());
+        let accounts = [1, 2].map(Uuid::from_u128);
+        let [own, other] = accounts.map(|account| {
+            service.clone().start(account).unwrap().save().unwrap()
+        });
+        // Kept, or the service forgets them.
+        let children = [&own, &other]
+            .map(|saved| service.clone().register(saved.clone()).unwrap());
+        let address = children[0].get_address();
+
+        let token = &own.dummy_access_token;
+        let account = own.account;
+        for (key, login) in [
+            (&own.account_key, Some(account)),
+            (&other.account_key, None),
+        ] {
+            let join = format!(
+                r#"{{"accessToken":"{token}","selectedProfile":"{account}","serverId":"a"}}"#
+            );
+            for request in [
+                format!(
+                    "POST /sandboxauth/{key}/session/session/minecraft/join HTTP/1.1\r\nContent-Length: {}\r\n\r\n{join}",
+                    join.len()
+                ),
+                format!(
+                    "GET /sandboxauth/{key}/services/privileges HTTP/1.1\r\nAuthorization: Bearer {token}\r\n\r\n"
+                ),
+                format!(
+                    "GET /sandboxrealms/{key}/worlds HTTP/1.1\r\nCookie: sid=token:{token}:{account}\r\n\r\n"
+                ),
+            ] {
+                let answer = answer(address, &request).await;
+                assert!(answer.starts_with("HTTP/1.1 401"), "{answer}");
+                let logins = std::mem::take(&mut *asked.0.lock());
+                assert_eq!(logins, Vec::from_iter(login), "{request}");
+            }
+        }
+        for path in ["/sandboxauth/services/a", "/sandboxrealms/a/worlds"] {
+            let request = format!("GET {path} HTTP/1.1\r\n\r\n");
+            let answer = answer(address, &request).await;
+            assert!(answer.starts_with("HTTP/1.1 403"), "{answer}");
+        }
+    }
+
+    async fn answer(address: SocketAddr, request: &str) -> String {
+        let mut stream = TcpStream::connect(address).await.unwrap();
+        stream.write_all(request.as_bytes()).await.unwrap();
+        let mut answer = String::new();
+        stream.read_to_string(&mut answer).await.unwrap();
+        answer
+    }
+
     /// Which the service only understands from a child it knows, and answers with 400.
     pub(crate) fn request_that_says_nothing(child: &SavedApiChild) -> String {
         format!(
@@ -1635,11 +1756,7 @@ pub(crate) mod tests {
 
     /// Whether the service at `address` knows the child: it does not refuse its request.
     async fn knows(address: SocketAddr, child: &SavedApiChild) -> bool {
-        let mut stream = TcpStream::connect(address).await.unwrap();
-        let request = request_that_says_nothing(child);
-        stream.write_all(request.as_bytes()).await.unwrap();
-        let mut answer = String::new();
-        stream.read_to_string(&mut answer).await.unwrap();
+        let answer = answer(address, &request_that_says_nothing(child)).await;
         let knows = answer.starts_with("HTTP/1.1 400");
         assert!(knows || answer.starts_with("HTTP/1.1 403"), "{answer}");
         knows

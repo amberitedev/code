@@ -115,7 +115,16 @@ A sandbox often can't connect to a program outside of it on the same computer: n
 
 On Linux and macOS the pipes are named pipes in a folder, and not Unix sockets, which Java 8 can't open. The sandbox can't change the folder, and only asks the launcher for new ones.
 
-Every program on macOS can read the command line of each other one, also from a sandbox, and no rule changes that. So with `local_programs`, the secrets of a game are in that folder too: every option that starts with `-Dmodrinth.`, the main class and what it gets. What a game puts on the command line of a program that it starts itself is not hidden.
+Another sandbox can learn the token that stands for the player's real one in a game, such as when a mod starts Minecraft again. So the service takes it only at the address of that game, which has a key of its own in it. Minecraft writes that address in its log, but it opens nothing without the token.
+
+# Secrets are never on a command line
+
+Other programs can read the command line of a game, on macOS even from a sandbox, and no rule changes that. Java also writes it down when it crashes. So `secret_options`, the main class and what that gets are in a file, which our class `CommandLine` reads before it starts the real main class:
+
+- In a sandbox, which needs `local_programs` for this on Linux and macOS, it is where only that sandbox can read: with the pipes on Linux and macOS, and in `private_dir` on Windows and in a Flatpak. It stays until the sandbox ends, because a mod can start the game again with the same options.
+- Without a sandbox the player's real token is in there. It is then in `secrets_dir`, where only this person and no sandbox can read, and `CommandLine` deletes it as soon as it has read it. Call `minecraft::forget_secrets` when your launcher starts, for games that never got that far.
+
+What a game puts on the command line of a program that it starts itself is not hidden.
 
 On Windows, with `SandboxRules::this_computer`, Java in a sandbox reaches every other program on the computer too, over TCP and UDP. Our agent changes the places in Java that connections and packets go through, and asks a process of ours beside the sandbox about each connection to this computer, over such a pipe too. A program that Java talks to over UDP has an address inside of the sandbox that stands for it, and Java still hears the real one. That process:
 

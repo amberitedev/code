@@ -37,7 +37,7 @@ pub struct SavedRelay {
     token: String,
 }
 
-/// Runs for as long as what it returns is kept. The options are for Java.
+/// Runs for as long as what it returns is kept. The options are for Java, which needs the token too.
 pub(super) fn start(
     run: &str,
     programs: &LocalPrograms,
@@ -49,10 +49,10 @@ pub(super) fn start(
         .map(|program| program.inside.to_string())
         .collect::<Vec<_>>()
         .join(",");
-    let mut options = Vec::from(saved.options("relay"));
-    options.push(
+    let options = vec![
+        saved.pipe_option("relay"),
         format!("-Dmodrinth.sandboxagent.relay.addresses={addresses}").into(),
-    );
+    ];
 
     let first = saved.listen(run).context("making a pipe for the sandbox")?;
     let relay = Relay {
@@ -105,10 +105,13 @@ impl SavedRelay {
     }
 
     /// For Java. `kind` is which part of the agent uses it.
-    pub(super) fn options(&self, kind: &str) -> [OsString; 2] {
-        [("pipe", &self.name), ("token", &self.token)].map(|(what, value)| {
-            format!("-Dmodrinth.sandboxagent.{kind}.{what}={value}").into()
-        })
+    pub(super) fn pipe_option(&self, kind: &str) -> OsString {
+        format!("-Dmodrinth.sandboxagent.{kind}.pipe={}", self.name).into()
+    }
+
+    /// The secret one.
+    pub(super) fn token_option(&self, kind: &str) -> OsString {
+        format!("-Dmodrinth.sandboxagent.{kind}.token={}", self.token).into()
     }
 }
 
