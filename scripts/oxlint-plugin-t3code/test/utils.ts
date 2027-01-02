@@ -22,12 +22,22 @@ interface RuleHarnessOptions {
 	readonly ruleOptions?: ReadonlyArray<unknown>
 }
 
-/** Lints `source` as a file with only `ruleName` on and returns oxlint's exit code and output. */
-function lint(ruleName: string, source: string, options: RuleHarnessOptions) {
+interface Diagnostic {
+	readonly code?: string
+	readonly filename: string
+	readonly help?: string
+	readonly message: string
+	readonly severity: string
+}
+
+/**
+ * Lints every source as a file of its own with only `ruleName` on, in one oxlint process, because
+ * starting oxlint and loading the plugin is nearly all of a run. Returns each one's errors as text.
+ */
+function lint(ruleName: string, sources: ReadonlyArray<string>, options: RuleHarnessOptions) {
 	const folder = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), 't3code-oxlint-'))
 	try {
 		const config = NodePath.join(folder, '.oxlintrc.json')
-		const file = NodePath.join(folder, options.filename ?? 'fixture.ts')
 		NodeFS.writeFileSync(
 			config,
 			JSON.stringify({
@@ -35,18 +45,35 @@ function lint(ruleName: string, source: string, options: RuleHarnessOptions) {
 				rules: { [ruleName]: ['error', ...(options.ruleOptions ?? [])] },
 			}),
 		)
-		NodeFS.mkdirSync(NodePath.dirname(file), { recursive: true })
-		NodeFS.writeFileSync(file, source)
+		for (const [index, source] of sources.entries()) {
+			const file = NodePath.join(folder, `case-${index}`, options.filename ?? 'fixture.ts')
+			NodeFS.mkdirSync(NodePath.dirname(file), { recursive: true })
+			NodeFS.writeFileSync(file, source)
+		}
 		// Run through the current Node binary: oxlint's bin is an extensionless shebang script,
 		// which Windows cannot spawn directly.
 		const result = NodeChildProcess.spawnSync(
 			process.execPath,
-			[oxlintBin, '--config', config, file],
-			{
-				encoding: 'utf8',
-			},
+			[oxlintBin, '--config', config, '--format', 'json', folder],
+			{ encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 },
 		)
-		return { exitCode: result.status, output: `${result.stdout}${result.stderr}` }
+		const output = `${result.stdout}${result.stderr}`
+		assert.match(result.stdout, /^\s*\{/, output)
+		const report = JSON.parse(result.stdout) as {
+			readonly diagnostics: ReadonlyArray<Diagnostic>
+			readonly number_of_files: number
+		}
+		// A file oxlint skipped would pass as valid.
+		assert.strictEqual(report.number_of_files, sources.length, output)
+		return sources.map((_, index) =>
+			report.diagnostics
+				.filter(
+					({ filename, severity }) =>
+						severity === 'error' && filename.replaceAll('\\', '/').includes(`/case-${index}/`),
+				)
+				.map(({ code, help, message }) => [code, message, help].filter(Boolean).join('\n'))
+				.join('\n'),
+		)
 	} finally {
 		NodeFS.rmSync(folder, { recursive: true, force: true })
 	}
@@ -56,18 +83,23 @@ function lint(ruleName: string, source: string, options: RuleHarnessOptions) {
 export const createOxlintRuleHarness = (ruleName: string, options: RuleHarnessOptions = {}) => {
 	const [pluginName, shortRuleName] = ruleName.split('/')
 	const diagnostic = new RegExp(`${pluginName}[(]${shortRuleName}[)]`)
+	const sources: string[] = []
+	let linted: ReadonlyArray<string> | undefined
+	/** Every case is registered before the first one runs, which lints them all. */
+	const errorsOf = (source: string) => {
+		const index = sources.push(source) - 1
+		return () => (linted ??= lint(ruleName, sources, options))[index]!
+	}
 	return {
 		valid(name: string, source: string) {
-			test(name, () => {
-				const { exitCode, output } = lint(ruleName, source, options)
-				assert.strictEqual(exitCode, 0, output)
-			})
+			const errors = errorsOf(source)
+			test(name, () => assert.strictEqual(errors(), ''))
 		},
 		invalid(name: string, source: string, assertion?: (output: string) => void) {
+			const errors = errorsOf(source)
 			test(name, () => {
-				const { exitCode, output } = lint(ruleName, source, options)
-				assert.notStrictEqual(exitCode, 0, `Expected ${ruleName} to report a failure`)
-				assert.match(output, diagnostic)
+				const output = errors()
+				assert.match(output, diagnostic, `Expected ${ruleName} to report a failure`)
 				assertion?.(output)
 			})
 		},

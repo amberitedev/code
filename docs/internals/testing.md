@@ -15,10 +15,13 @@ Rules for writing tests, and for asking for them in review.
 
 ## Which tests run
 
-`check:changed` and CI on a pull request run the unit tests that import a changed file, however far away, with `vitest --changed`. Pushes to `main` run them all.
+CI on a pull request runs the unit tests that import a changed file, however far away, with `vitest --changed`. Pushes to `main` run them all.
+
+`check:changed` uses `vitest --since-last-run` instead: it runs each test that loaded a file that changed since the test last passed here, whichever branch or commit changed it. A test with no record runs. A new worktree starts from the records of the last worktree that passed, as far as its files have the same content (`scripts/unit-test-records.ts`). CI has no records and does not use them, because without them that flag runs every test.
 
 - A test that starts a script as a process, or reads a repository file from disk, does not import it, so a change there would not run the test. Import the file for its place in the graph, as `import './script.ts?raw'`.
-- What reaches tests with no import at all, such as `pnpm-lock.yaml` and the rsfx submodule, is in `forceRerunTriggers` in `vite.config.ts`, and a change to it runs every test.
+- What reaches tests with no import at all, such as `pnpm-lock.yaml` and the rsfx submodule, is in `forceRerunTriggers` in `vite.config.ts` for CI, and in `unitTestSetup` in `scripts/check-inputs.ts` for `check:changed`, because Vitest checks its list only against files it recorded. A change to it runs every test.
+- Test files share a worker, its modules and its globals (`isolate: false`). A test that replaces a global or spies on one puts it back, and module state must not decide a result.
 
 ## Waiting for work
 

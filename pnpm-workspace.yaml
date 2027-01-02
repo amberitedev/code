@@ -8,6 +8,16 @@ packages:
   - 'packages/effect-rs/packages/vitest'
   - 'packages/effect-rs/packages/platform/tauri'
 overrides:
+  vitest: 5.2.0-beta.3
+  '@vitest/spy': 5.2.0-beta.3
+  '@vitest/utils': 5.2.0-beta.3
+  '@vitest/mocker': 5.2.0-beta.3
+  '@vitest/browser': 5.2.0-beta.3
+  '@vitest/snapshot': 5.2.0-beta.3
+  '@vitest/pretty-format': 5.2.0-beta.3
+  '@vitest/browser-preview': 5.2.0-beta.3
+  '@vitest/runner': 5.2.0-beta.3
+  '@vitest/expect': 5.2.0-beta.3
   vite: npm:@voidzero-dev/vite-plus-core@8.4.4001
 minimumReleaseAge: 1440 # 1 day
 minimumReleaseAgeExclude:

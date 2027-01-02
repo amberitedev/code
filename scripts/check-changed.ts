@@ -6,7 +6,6 @@
 // `vp run check:changed [ref]` compares against the merge base with origin/main or <ref>.
 
 import * as NodeChildProcess from 'node:child_process'
-import * as NodeCrypto from 'node:crypto'
 import * as NodeFS from 'node:fs'
 import * as NodeOS from 'node:os'
 import * as NodePath from 'node:path'
@@ -16,9 +15,21 @@ import * as Effect from 'effect/Effect'
 import { ChildProcess, CommandLine } from 'effect/process'
 import * as Stream from 'effect/Stream'
 
+import {
+	environment,
+	hashInputs,
+	knipReads,
+	lintReads,
+	packageFolders,
+	type Reads,
+	testReads,
+	typecheckReads,
+	unitTestSetup,
+} from './check-inputs.ts'
 import { heavyStepsAtOnce, runAll, summarize } from './check-steps.ts'
 import { importedPackages, inputContents, submodules } from './checkout.ts'
 import { sameCode } from './rust-source.ts'
+import { readJson, unitTestRecords, writeJson } from './unit-test-records.ts'
 
 const root = git(['rev-parse', '--show-toplevel'])
 const base = git(['merge-base', 'HEAD', process.argv[2] ?? 'origin/main'])
@@ -35,65 +46,21 @@ const under = (...folders: ReadonlyArray<string>) =>
 	touched.some((file) => folders.some((folder) => file.startsWith(`${folder}/`)))
 const matching = (pattern: RegExp) => changed.filter((file) => pattern.test(file))
 
-// The packages CI typechecks and tests (ci.yml, js job), their folder, and what reaches each.
+// The packages CI typechecks (ci.yml, js job).
 const PACKAGES = [
-	{
-		name: '@amberite/backend',
-		folder: 'apps/backend',
-		test: true,
-		reachedBy: ['apps/backend', 'packages/contracts', 'packages/shared'],
-	},
-	{
-		name: '@amberite/shared',
-		folder: 'packages/shared',
-		test: false,
-		reachedBy: ['packages/shared', 'packages/contracts'],
-	},
+	'apps/backend',
+	'packages/shared',
 	// Its typecheck holds the hand-written schemas to the types generated from Rust.
-	{
-		name: '@amberite/contracts',
-		folder: 'packages/contracts',
-		test: false,
-		reachedBy: ['packages/contracts'],
-	},
-	// A fixture helper calls the generated endpoints, so a changed contract shows up here.
-	{
-		name: '@amberite/fixtures',
-		folder: 'packages/fixtures',
-		test: false,
-		reachedBy: ['packages/fixtures', 'packages/contracts'],
-	},
-	{
-		name: '@amberite/modrinth-ui-dev',
-		folder: 'packages/modrinth-ui-dev',
-		test: false,
-		reachedBy: ['packages/modrinth-ui-dev'],
-	},
-	{
-		name: '@amberite/ui',
-		folder: 'packages/ui',
-		test: false,
-		reachedBy: ['packages/ui', 'packages/assets', 'packages/contracts'],
-	},
-	{
-		name: '@amberite/client-runtime',
-		folder: 'packages/client-runtime',
-		test: false,
-		reachedBy: ['packages/client-runtime', 'packages/contracts'],
-	},
-	{
-		name: '@amberite/app',
-		folder: 'apps/app',
-		test: false,
-		reachedBy: [
-			'apps/app',
-			'packages/ui',
-			'packages/assets',
-			'packages/contracts',
-			'packages/shared',
-		],
-	},
-] as const
+	'packages/contracts',
+	'packages/fixtures',
+	'packages/modrinth-ui-dev',
+	'packages/ui',
+	'packages/client-runtime',
+	'apps/app',
+]
+// The backend's tests run on their own, and check a ticket that a Core test wrote.
+const BACKEND = 'apps/backend'
+const SIGNED_TICKET = 'apps/core/src/access/session-ticket.json'
 
 type Step = {
 	readonly name: string
@@ -103,20 +70,45 @@ type Step = {
 	readonly heavy?: boolean
 	/** Added after `args`, over as many runs as it takes to keep each command line short. */
 	readonly files?: ReadonlyArray<string>
-	/** TypeScript's incremental state, which it reads and writes as `--tsBuildInfoFile`. */
-	readonly buildInfo?: string
+	/** What it reads. A pass holds until one of these files changes. Without it, it always runs. */
+	readonly reads?: () => Reads
+	/** `began` is the checkout as the step starts on it. */
+	readonly prepare?: (began: Contents) => void
+	/** `passed` only when nothing it reads was edited while it ran. */
+	readonly finish?: (passed: boolean, began: Contents) => void
 }
+type Contents = ReadonlyMap<string, string>
+// As it was when a step last ended. Steps add what was edited since.
+let contents: Contents = inputContents(root, ['.'])
+const tools = environment(root)
+// Git lists a submodule as one path, so a moved one counts as all of its files.
+const moved = submodules(root).filter((folder) => touched.includes(folder))
+const touchedFiles = [
+	...touched,
+	...[...contents.keys()].filter((file) => moved.some((folder) => file.startsWith(`${folder}/`))),
+]
+const shared = NodePath.join(
+	git(['worktree', 'list', '--porcelain']).split(/\r?\n/)[0]!.slice('worktree '.length),
+	'target',
+	'dev-shared',
+)
 const steps: Step[] = []
 const skipped: string[] = []
 const failed: string[] = []
 
 const scripts = matching(/\.[cm]?[jt]s$/)
 if (scripts.length > 0) {
-	steps.push({ name: 'lint', command: 'vp', args: ['lint', '--deny-warnings'], files: scripts })
+	steps.push({
+		name: 'lint',
+		command: 'vp',
+		args: ['lint', '--deny-warnings'],
+		files: scripts,
+		reads: () => lintReads,
+	})
 }
 // Any code or manifest change can leave a file, export or dependency unused, so knip reads it all.
 if (touched.some((file) => /\.[cm]?[jt]s$|(?:^|\/)package\.json$|^knip\.jsonc$/.test(file))) {
-	steps.push({ name: 'knip', command: 'vp', args: ['run', 'knip'] })
+	steps.push({ name: 'knip', command: 'vp', args: ['run', 'knip'], reads: () => knipReads })
 }
 // Excluded files stay excluded when named, as in CI's run over the whole repo.
 if (onPath('typos')) {
@@ -129,32 +121,46 @@ if (toml.length > 0) {
 		steps.push({ name: 'tombi fmt', command: 'tombi', args: ['fmt', '--check'], files: toml })
 	} else skipped.push('tombi (not installed)')
 }
-for (const pack of PACKAGES) {
-	if (!under(...pack.reachedBy)) continue
-	steps.push({
-		name: `typecheck ${pack.name}`,
-		command: 'vp',
-		args: ['run', '--filter', pack.name, 'typecheck'],
-		heavy: true,
-		// Where the package's typecheck script keeps it.
-		buildInfo: `${pack.folder}/node_modules/.cache/typecheck.tsbuildinfo`,
-	})
-	if (pack.test) {
+for (const folder of PACKAGES) {
+	const folders = packageFolders(root, contents.keys(), folder)
+	// Where the package's typecheck script keeps TypeScript's incremental state.
+	const buildInfo = `${folder}/node_modules/.cache/typecheck.tsbuildinfo`
+	seedBuildInfo(buildInfo)
+	if (touchedFiles.some(typecheckReads(root, folders, buildInfo))) {
 		steps.push({
-			name: `test ${pack.name}`,
+			name: `typecheck ${folder}`,
 			command: 'vp',
-			args: ['run', '--filter', pack.name, 'test'],
+			args: ['run', '--filter', `./${folder}`, 'typecheck'],
+			heavy: true,
+			reads: () => typecheckReads(root, folders, buildInfo),
+			finish: (passed) => {
+				if (passed) shareBuildInfo(buildInfo)
+			},
+		})
+	}
+	const reads = testReads(folders, [SIGNED_TICKET])
+	if (folder === BACKEND && touchedFiles.some(reads)) {
+		steps.push({
+			name: `test ${folder}`,
+			command: 'vp',
+			args: ['run', '--filter', `./${folder}`, 'test'],
+			reads: () => reads,
 		})
 	}
 }
 // The root test run (vite.config.ts): scripts/ and the unit tests of every package but the backend.
-// Vitest runs each test that imports a changed file, however far away. No test reads these types.
-if (touched.some((file) => !/\.(?:rs|md)$|^Cargo\.lock$/.test(file))) {
+// Vitest runs each test that loaded a file changed since the test last ran, or that failed then.
+const records = unitTestRecords(root, NodePath.join(shared, 'unit-tests.json'))
+if (touched.some(records.reads())) {
+	const setup = (began: Contents) => hashInputs(began, unitTestSetup, tools)
 	steps.push({
 		name: 'unit tests',
 		command: 'vp',
-		args: ['test', 'run', '--project', 'unit', '--changed', base],
+		args: ['test', 'run', '--project', 'unit', '--since-last-run'],
 		heavy: true,
+		reads: records.reads,
+		prepare: (began) => records.prepare(setup(began), began),
+		finish: (passed, began) => records.finish(setup(began), began, passed),
 	})
 }
 const rust = matching(/\.rs$/)
@@ -210,8 +216,7 @@ else {
 
 console.log(`[check] ${changed.length} changed files since ${base.slice(0, 9)}`)
 const passedFile = NodePath.join(root, '.data', 'check-passed.json')
-const passed = readPassed()
-const checkout = checkoutHash()
+const passed = readJson<Record<string, string>>(passedFile) ?? {}
 /** Whether the command succeeded, and what it printed. */
 const run = Effect.fn('check.run')(
 	function* (command: string, args: ReadonlyArray<string>) {
@@ -238,112 +243,79 @@ const run = Effect.fn('check.run')(
 // says which test or type failed.
 const failures: string[] = []
 const runStep = Effect.fn('check.step')(function* (step: Step) {
-	// vp steps read only the checkout and its installed packages, which `checkout` covers. Cargo
-	// skips what it already checked.
-	const key = step.command === 'vp' ? stepKey(step, checkout) : undefined
-	if (key && passed[step.name] === key) {
-		console.log(`\n[check] ${step.name}\npassed already on these files`)
-		return { name: step.name, ok: true, reused: true }
+	const started = performance.now()
+	const seconds = () => (performance.now() - started) / 1000
+	// Another step that ends meanwhile replaces `contents`.
+	const began = contents
+	const key = (reads: Reads, now: Contents) =>
+		hashInputs(now, reads, tools, step.command, step.args, step.files)
+	if (step.reads && passed[step.name] === key(step.reads(), began)) {
+		return { name: step.name, ok: true, reused: true, seconds: 0 }
 	}
 	let ok = true
 	let output = ''
-	if (step.buildInfo) shareBuildInfo(step.buildInfo, 'in')
+	step.prepare?.(began)
 	for (const files of batches(step.files ?? [])) {
 		const result = yield* run(step.command, [...step.args, ...files])
 		ok &&= result.ok
 		output += result.output
 	}
-	if (ok && step.buildInfo) shareBuildInfo(step.buildInfo, 'out')
 	const report = `\n[check] ${step.name}\n${output.trimEnd()}`
 	if (ok) console.log(report)
 	else {
 		console.log(`\n[check] ${step.name} failed, its output is at the end`)
 		failures.push(report)
 	}
-	if (key) delete passed[step.name]
-	if (key && ok) passed[step.name] = key
-	return { name: step.name, ok, reused: false }
+	if (step.reads) {
+		// Asked again, because a typecheck lists what it read. A file edited while the step ran may have
+		// been read before or after the edit, so then it has not passed.
+		const reads = step.reads()
+		contents = inputContents(root, ['.'])
+		const now = key(reads, contents)
+		const holds = ok && now === key(reads, began)
+		step.finish?.(holds, began)
+		delete passed[step.name]
+		if (holds) passed[step.name] = now
+		// Written now, so a run that is stopped keeps the steps that passed.
+		writeJson(passedFile, passed)
+	}
+	return { name: step.name, ok, reused: false, seconds: seconds() }
 })
-const results = await runAll(steps, runStep, heavyStepsAtOnce(NodeOS.freemem())).pipe(
+const results = await runAll(steps, runStep, () => heavyStepsAtOnce(NodeOS.freemem())).pipe(
 	Effect.provide(NodeServices.layer),
 	Effect.runPromise,
 )
-// A file edited while the steps ran may have been read by one, so no pass is kept then.
-if (checkoutHash() === checkout) writePassed(passed)
 for (const failure of failures) console.log(failure)
 const report = summarize(results, failed, skipped)
 console.log(report.lines.join('\n'))
 process.exitCode = report.exitCode
 
 /**
- * A typecheck's incremental state, shared by every checkout, so a new worktree checks only what
- * differs from the last check anywhere. `in` seeds a checkout that has none of its own; `out` shares
- * a passing check's state.
+ * A typecheck's incremental state is shared by every checkout, so a new worktree checks only what
+ * differs from the last check anywhere. This gives it to a checkout that has none of its own.
  */
-function shareBuildInfo(file: string, direction: 'in' | 'out'): void {
-	const primary = git(['worktree', 'list', '--porcelain'])
-		.split(/\r?\n/)[0]!
-		.slice('worktree '.length)
-	const shared = NodePath.join(
-		primary,
-		'target',
-		'dev-shared',
-		'typecheck',
-		file.replaceAll('/', '_'),
-	)
+function seedBuildInfo(file: string): void {
 	const local = NodePath.join(root, file)
+	const from = NodePath.join(shared, 'typecheck', file.replaceAll('/', '_'))
+	if (NodeFS.existsSync(local) || !NodeFS.existsSync(from)) return
 	try {
-		if (direction === 'in') {
-			if (!NodeFS.existsSync(local) && NodeFS.existsSync(shared)) {
-				NodeFS.mkdirSync(NodePath.dirname(local), { recursive: true })
-				NodeFS.copyFileSync(shared, local)
-			}
-		} else if (NodeFS.existsSync(local)) {
-			NodeFS.mkdirSync(NodePath.dirname(shared), { recursive: true })
-			const partial = `${shared}.${process.pid}.partial`
-			NodeFS.copyFileSync(local, partial)
-			NodeFS.renameSync(partial, shared)
-		}
+		NodeFS.mkdirSync(NodePath.dirname(local), { recursive: true })
+		NodeFS.copyFileSync(from, local)
 	} catch {
-		// Another checkout is sharing its own at this moment; this one's check is no slower.
+		// Another checkout is sharing its own at this moment; this one's check is only slower.
 	}
 }
 
-/**
- * Every file in the checkout as Git would store it, tracked or not, edited or not, plus what is
- * installed in `node_modules` and the environment the steps inherit.
- */
-function checkoutHash(): string {
-	const hash = NodeCrypto.createHash('sha256')
-	for (const [file, blob] of inputContents(root, ['.'])) hash.update(`${file}\0${blob}\0`)
-	const installed = NodePath.join(root, 'node_modules', '.pnpm', 'lock.yaml')
-	hash.update(NodeFS.existsSync(installed) ? NodeFS.readFileSync(installed) : 'none').update('\0')
-	// How many jobs a build queue allowed this run changes no result.
-	const env = Object.entries(process.env).filter(([name]) => name !== 'CARGO_BUILD_JOBS')
-	hash.update(JSON.stringify(env.sort(([a], [b]) => (a < b ? -1 : 1))))
-	return hash.digest('hex')
-}
-
-function stepKey(step: Step, checkout: string): string {
-	return NodeCrypto.createHash('sha256')
-		.update(JSON.stringify([step.command, step.args, step.files ?? [], checkout]))
-		.digest('hex')
-}
-
-/** Each vp step's key from when it last passed in this checkout. */
-function readPassed(): Record<string, string> {
+function shareBuildInfo(file: string): void {
+	const to = NodePath.join(shared, 'typecheck', file.replaceAll('/', '_'))
+	const partial = `${to}.${process.pid}.partial`
 	try {
-		return JSON.parse(NodeFS.readFileSync(passedFile, 'utf8'))
+		NodeFS.mkdirSync(NodePath.dirname(to), { recursive: true })
+		NodeFS.copyFileSync(NodePath.join(root, file), partial)
+		NodeFS.renameSync(partial, to)
 	} catch {
-		return {}
+		// Another checkout is reading or sharing its own at this moment.
 	}
-}
-
-function writePassed(record: Record<string, string>): void {
-	NodeFS.mkdirSync(NodePath.dirname(passedFile), { recursive: true })
-	const partial = `${passedFile}.${process.pid}.partial`
-	NodeFS.writeFileSync(partial, JSON.stringify(record, null, '\t'))
-	NodeFS.renameSync(partial, passedFile)
 }
 
 /** Whether a Rust file compiles to what it did at `base`. A new or deleted one does not. */
@@ -401,9 +373,12 @@ function batches(files: ReadonlyArray<string>): ReadonlyArray<ReadonlyArray<stri
 	return groups
 }
 
+/** Looked up here, because on a busy computer `where` takes half a second. */
 function onPath(command: string): boolean {
-	const finder = process.platform === 'win32' ? 'where' : 'which'
-	return NodeChildProcess.spawnSync(finder, [command], { stdio: 'ignore' }).status === 0
+	const names = process.platform === 'win32' ? [`${command}.exe`, `${command}.cmd`] : [command]
+	return (process.env.PATH ?? '')
+		.split(NodePath.delimiter)
+		.some((folder) => names.some((name) => NodeFS.existsSync(NodePath.join(folder, name))))
 }
 
 function git(args: ReadonlyArray<string>, input?: string): string {
