@@ -519,6 +519,7 @@ pub(super) async fn install_pack(
         state,
         &instance_metadata(state, &instance_id).await?,
         worlds,
+        false,
     )
     .await?;
     state.games.install_for(&instance_id, reporter).await?;
@@ -566,7 +567,7 @@ pub(crate) async fn repair_server_pack(
             .instance_locks
             .content(instance_id, async {
                 let worlds = NewWorlds::of(state, instance_id).await?;
-                install_kept_pack(state, &metadata, &worlds).await?;
+                install_kept_pack(state, &metadata, &worlds, true).await?;
                 worlds.move_in(state).await
             })
             .await
@@ -578,6 +579,7 @@ async fn install_kept_pack(
     state: &Engine,
     metadata: &InstanceMetadata,
     worlds: &NewWorlds,
+    repair: bool,
 ) -> crate::Result<()> {
     let id = metadata.instance.id.as_str();
     let set_id = metadata.applied_content_set.id.as_str();
@@ -591,7 +593,8 @@ async fn install_kept_pack(
             turned_on,
         },
     ) = read_kept_pack(state, metadata, &folder, &server_on).await?;
-    let plan = plan_files(state, metadata, &folder, worlds, files).await?;
+    let plan =
+        plan_files(state, metadata, &folder, worlds, files, repair).await?;
     // What is replaced is still counted, so an update asks for a little more than it needs.
     check_room(&plan, disk_room::room(&instance_dir(state, metadata))?)?;
     let staging = pack_staging(state, id);
@@ -616,6 +619,7 @@ async fn plan_files(
     folder: &Arc<Folder>,
     worlds: &NewWorlds,
     files: BTreeMap<String, WantedFile>,
+    repair: bool,
 ) -> crate::Result<Plan> {
     let rows: Vec<TrackedFile> =
         content_rows::tracked_files(&state.pool, &metadata.instance.id)
@@ -627,6 +631,7 @@ async fn plan_files(
         files,
         by: pack_kind(&metadata.link),
         shared: matches!(metadata.link, InstanceLink::SharedInstance { .. }),
+        repair,
     };
     let (folder, worlds) = (Arc::clone(folder), worlds.clone());
     Ok(tokio::task::spawn_blocking(move || {
@@ -649,7 +654,8 @@ pub(crate) async fn remove_server_pack(
     let id = metadata.instance.id.as_str();
     let folder = open_folder(&instance_dir(state, metadata)).await?;
     let plan =
-        plan_files(state, metadata, &folder, worlds, BTreeMap::new()).await?;
+        plan_files(state, metadata, &folder, worlds, BTreeMap::new(), false)
+            .await?;
     apply(state, metadata, &folder, worlds, plan, &HashMap::new()).await?;
     content_rows::set_skipped_files(
         &state.pool,
@@ -1114,6 +1120,7 @@ mod server_pack_tests {
         ContentSide, get_linked_modpack_content, repair_content,
         set_content_side, toggle_disable_project,
     };
+    use crate::install::new_worlds::NewWorlds;
     use crate::modrinth_content::DownloadedProjectVersion;
     use crate::saved::Freshness;
     use crate::state::tests::{add_server, config};
@@ -1199,6 +1206,23 @@ mod server_pack_tests {
         /// Make the pack with index `files` and archive `entries` the one the server follows,
         /// and install it.
         async fn install(&self, files: &str, entries: &[(&str, &[u8])]) {
+            self.follow(files, entries);
+            repair_content(&self.state, ID).await.unwrap();
+        }
+
+        /// As [`Self::install`], the way a pack is installed or updated and not repaired.
+        async fn update(&self, files: &str, entries: &[(&str, &[u8])]) {
+            self.follow(files, entries);
+            let metadata =
+                super::instance_metadata(&self.state, ID).await.unwrap();
+            let worlds = NewWorlds::of(&self.state, ID).await.unwrap();
+            super::install_kept_pack(&self.state, &metadata, &worlds, false)
+                .await
+                .unwrap();
+            worlds.move_in(&self.state).await.unwrap();
+        }
+
+        fn follow(&self, files: &str, entries: &[(&str, &[u8])]) {
             let kept = self
                 .state
                 .directories
@@ -1207,7 +1231,6 @@ mod server_pack_tests {
                 .join(format!("{ID}.mrpack"));
             std::fs::create_dir_all(kept.parent().unwrap()).unwrap();
             std::fs::write(kept, pack(files, entries)).unwrap();
-            repair_content(&self.state, ID).await.unwrap();
         }
 
         fn read(&self, path: &str) -> Option<String> {
@@ -1561,6 +1584,27 @@ mod server_pack_tests {
             !dropped.by_pack(),
             "an edit the pack dropped is the owner's"
         );
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_pack_installed_again_leaves_an_edited_file_and_a_repair_puts_it_back()
+     {
+        let server = server().await;
+        let one = [("overrides/config/a.toml", b"one" as &[u8])];
+        server.update("", &one).await;
+        server.write("config/a.toml", "mine");
+
+        server.update("", &one).await;
+        assert_eq!(server.read("config/a.toml").as_deref(), Some("mine"));
+        // It is still the pack's: a version of the pack that changes it brings it.
+        server
+            .update("", &[("overrides/config/a.toml", b"two")])
+            .await;
+        assert_eq!(server.read("config/a.toml").as_deref(), Some("two"));
+
+        server.write("config/a.toml", "mine");
+        repair_content(&server.state, ID).await.unwrap();
+        assert_eq!(server.read("config/a.toml").as_deref(), Some("two"));
     }
 
     #[tokio::test(flavor = "multi_thread")]
