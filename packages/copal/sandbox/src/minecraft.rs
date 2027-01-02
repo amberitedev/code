@@ -179,16 +179,30 @@ const PERSISTENT_ENVIRONMENT: &[(&str, &str)] = &[
 /// to play for.
 const MAX_LAUNCHER_JAR_AGE: Duration = Duration::from_secs(7 * 24 * 60 * 60);
 
-/// Every folder that the Java in `home` needs to read. Some installations have links to folders
-/// elsewhere, such as Arch for `conf`, `legal` and `man`.
+/// Everything that the Java in `home` needs to read. Some installations have links to elsewhere: Arch for
+/// whole folders, such as `conf`, and Debian for single files in them.
 pub fn java_folders(home: &Path) -> Vec<PathBuf> {
-    let linked = [
-        "bin", "conf", "demo", "include", "jmods", "legal", "lib", "man",
-    ]
-    .into_iter()
-    .filter_map(|folder| home.join(folder).canonicalize().ok())
-    .filter(|folder| !folder.starts_with(home));
-    std::iter::once(home.to_owned()).chain(linked).collect()
+    let mut found = vec![home.to_owned()];
+    let mut folders = vec![home.to_owned()];
+    while let Some(folder) = folders.pop() {
+        for entry in std::fs::read_dir(folder).into_iter().flatten().flatten() {
+            let Ok(kind) = entry.file_type() else {
+                continue;
+            };
+            if kind.is_dir() {
+                folders.push(entry.path());
+            } else if kind.is_symlink()
+                && let Ok(real) = dunce::canonicalize(entry.path())
+                && !found.iter().any(|known| real.starts_with(known))
+            {
+                if real.is_dir() {
+                    folders.push(real.clone());
+                }
+                found.push(real);
+            }
+        }
+    }
+    found
 }
 
 pub async fn setup_minecraft_command(
@@ -584,4 +598,34 @@ fn replace_path_placeholder(argument: &str, path: &Path) -> OsString {
     result.push(path);
     result.push(suffix);
     result
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use std::os::unix::fs::symlink;
+
+    use super::*;
+
+    #[test]
+    fn a_java_has_what_it_links_to() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        let (java, etc) = (root.join("java"), root.join("etc"));
+        std::fs::create_dir_all(java.join("lib/security")).unwrap();
+        std::fs::create_dir_all(etc.join("conf")).unwrap();
+        let [settings, certificates] =
+            ["java.security", "cacerts"].map(|file| etc.join(file));
+        for file in [&settings, &certificates, &java.join("LICENSE")] {
+            std::fs::write(file, "").unwrap();
+        }
+        symlink(etc.join("conf"), java.join("conf")).unwrap();
+        symlink(&settings, etc.join("conf/java.security")).unwrap();
+        symlink(&certificates, java.join("lib/security/cacerts")).unwrap();
+        symlink(java.join("LICENSE"), java.join("lib/LICENSE")).unwrap();
+        symlink(root.join("gone"), java.join("lib/gone")).unwrap();
+
+        let mut found = java_folders(&java);
+        found.sort();
+        assert_eq!(found, [certificates, etc.join("conf"), settings, java]);
+    }
 }

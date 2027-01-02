@@ -423,9 +423,15 @@ pub fn uninstall(ui: &Ui, removal: Removal) -> Result<Done> {
         }
     } else {
         // Copies of the program, which the next install makes again.
-        crate::util::if_present(std::fs::remove_dir_all(
-            paths.sandbox_helper(),
-        ))?;
+        let helper = paths.sandbox_helper();
+        if let Err(error) =
+            crate::util::if_present(std::fs::remove_dir_all(&helper))
+        {
+            ui.say(
+                Mark::Warning,
+                format!("Could not delete {}: {error}", helper.display()),
+            );
+        }
         ui.say(
             Mark::Info,
             format!(

@@ -1,8 +1,8 @@
 use std::{
     collections::BTreeSet,
-    ffi::{CString, OsString},
+    ffi::{CStr, CString, OsString},
     fmt::Write as _,
-    os::unix::ffi::OsStringExt,
+    os::unix::ffi::{OsStrExt, OsStringExt},
     path::{Path, PathBuf},
     sync::Arc,
 };
@@ -103,6 +103,8 @@ fn spawn(
         let mut java_temp_argument = OsString::from("-Djava.io.tmpdir=");
         java_temp_argument.push(&temp_path);
         command.args.insert(0, java_temp_argument.into());
+        // Else every Java has a file in one folder, and whoever may write there can end the others.
+        command.args.insert(0, "-XX:+PerfDisableSharedMem".into());
         if !internet {
             // Java says `::ffff:127.0.0.1` otherwise, which `localhost` in a rule is not.
             command
@@ -134,12 +136,7 @@ fn spawn(
     }
     sandbox_profile.push(&closed_ports(&never_listen));
 
-    if command.is_jvm {
-        sandbox_profile.push("(allow file-write* file-read* (prefix ");
-        sandbox_profile
-            .push_path(temp_root.join("hsperfdata_").into_os_string());
-        sandbox_profile.push("))\n");
-
+    if command.is_jvm && desktop {
         let cache_root = confstr(libc::_CS_DARWIN_USER_CACHE_DIR)
             .map(OsString::from_vec)
             .map(PathBuf::from)
@@ -164,6 +161,9 @@ fn spawn(
     }
     for path in path_set.iter_read_write() {
         sandbox_profile.allow_read_write(path);
+    }
+    for path in path_set.iter_read_write() {
+        sandbox_profile.keep_folder(path);
     }
 
     sandbox_profile.push(PROTECT);
@@ -345,6 +345,18 @@ impl SandboxProfile {
         }
         self.push_path(path.into_os_string());
         self.push("))\n");
+    }
+
+    /// Keeps a link from taking the place of the folder, as the next sandbox would get what it leads to.
+    /// Comes after everything that the sandbox may write.
+    fn keep_folder(&mut self, path: &Path) {
+        if let Ok(path) = path.canonicalize()
+            && path.is_dir()
+        {
+            self.push("(deny file-write-unlink file-write-create (literal ");
+            self.push_path(path.into_os_string());
+            self.push("))\n");
+        }
     }
 
     fn finish(self) -> Result<(CString, RawStringVec)> {
@@ -551,10 +563,10 @@ fn network(
     profile
 }
 
-/// Comes after [`network`], as the last rule that matches counts. `network-bind` alone is not enough:
-/// `connectx` and a bind to port 0 get a port without that check. `network-inbound` then keeps them
-/// from listening or receiving there, and `network-outbound` from connecting a UDP socket first, which
-/// receives without a check.
+/// Comes after [`network`], as the last rule that matches counts. `network-bind` alone is not enough: a
+/// bind to port 0 gets a port without that check. `network-inbound` then keeps it from listening or
+/// receiving there, and `network-outbound` from connecting a UDP socket first, which receives without a
+/// check. `connectx` gives a socket its port after every check, and Java does not use it.
 fn closed_ports(ports: &BTreeSet<u16>) -> String {
     let mut profile = String::new();
     for port in ports {
@@ -563,7 +575,101 @@ fn closed_ports(ports: &BTreeSet<u16>) -> String {
             "(deny network-bind network-inbound network-outbound (local ip \"*:{port}\"))"
         );
     }
+    if !ports.is_empty() {
+        _ = writeln!(
+            profile,
+            "(deny syscall-unix (syscall-number {}))",
+            libc::SYS_connectx
+        );
+    }
     profile
+}
+
+/// Ends everything that still runs in the sandbox with the temporary folder `own`. A program leaves the
+/// process group of its sandbox when it wants to.
+pub(crate) fn end_all(own: &Path) -> Result<()> {
+    let path = |path: &Path| CString::new(path.as_os_str().as_bytes());
+    let other = path(&own.with_added_extension("other"))?;
+    let own = path(own)?;
+    // One can start another while we look.
+    for _ in 0..200 {
+        let mut ended = false;
+        for pid in processes()? {
+            // Programs of Apple have sandboxes too, and some may write in every temporary folder.
+            if is_sandboxed(pid)
+                && may_write(pid, &own)
+                && !may_write(pid, &other)
+            {
+                // SAFETY: takes no pointers.
+                ended |= unsafe { libc::kill(pid, libc::SIGKILL) } == 0;
+            }
+        }
+        if !ended {
+            return Ok(());
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    anyhow::bail!("it starts programs faster than they can be ended")
+}
+
+/// Those of this account.
+fn processes() -> Result<Vec<libc::pid_t>> {
+    const PROC_UID_ONLY: u32 = 4;
+    let mut pids: Vec<libc::pid_t> = vec![0; 1024];
+    loop {
+        let size = size_of_val(pids.as_slice());
+        // SAFETY: it writes at most `size` bytes.
+        let filled = unsafe {
+            libc::proc_listpids(
+                PROC_UID_ONLY,
+                libc::geteuid(),
+                pids.as_mut_ptr().cast(),
+                size as libc::c_int,
+            )
+        };
+        anyhow::ensure!(
+            filled > 0,
+            "listing processes: {}",
+            std::io::Error::last_os_error()
+        );
+        let filled = filled as usize;
+        if filled < size {
+            pids.truncate(filled / size_of::<libc::pid_t>());
+            pids.retain(|pid| *pid > 0);
+            return Ok(pids);
+        }
+        pids.resize(pids.len() * 2, 0);
+    }
+}
+
+fn is_sandboxed(pid: libc::pid_t) -> bool {
+    // SAFETY: without an operation it reads no other argument.
+    unsafe { sandbox_check(pid, std::ptr::null(), 0) == 1 }
+}
+
+fn may_write(pid: libc::pid_t, path: &CStr) -> bool {
+    const SANDBOX_FILTER_PATH: libc::c_int = 1;
+    // SAFETY: both are C strings, and a filter for a path reads one.
+    unsafe {
+        sandbox_check(
+            pid,
+            c"file-write-data".as_ptr(),
+            SANDBOX_FILTER_PATH | SANDBOX_CHECK_NO_REPORT,
+            path.as_ptr(),
+        ) == 0
+    }
+}
+
+unsafe extern "C" {
+    static SANDBOX_CHECK_NO_REPORT: libc::c_int;
+
+    /// 0 when the process may do it, 1 when its sandbox forbids it.
+    fn sandbox_check(
+        pid: libc::pid_t,
+        operation: *const libc::c_char,
+        filter: libc::c_int,
+        ...
+    ) -> libc::c_int;
 }
 
 static THIS_COMPUTER: &str = r#"

@@ -147,7 +147,10 @@ fn explain(error: &anyhow::Error, paths: &Paths) -> Problem {
         ),
         Some(SandboxError::NoBubblewrap) => problem(
             "Bubblewrap is not installed, and servers need it to run in a sandbox",
-            vec!["Install the package bubblewrap.".into()],
+            vec![
+                "Install the package bubblewrap, then restart Amberite Core."
+                    .into(),
+            ],
             None,
         ),
         Some(SandboxError::Forbidden { by, output }) => {
@@ -167,7 +170,7 @@ fn explain(error: &anyhow::Error, paths: &Paths) -> Problem {
                     in_a_container(paths),
                 ),
                 ForbiddenBy::System => (
-                    "this computer does not let programs make a sandbox",
+                    "this computer does not let Amberite Core run servers in a sandbox",
                     vec![
                         "A sandbox needs \"user namespaces\", which are probably off here. On most systems this turns them on until the next restart: sudo sysctl -w user.max_user_namespaces=10000".into(),
                         "On an older Debian: sudo sysctl -w kernel.unprivileged_userns_clone=1".into(),
@@ -177,7 +180,9 @@ fn explain(error: &anyhow::Error, paths: &Paths) -> Problem {
             problem(what, fix, Some(output))
         }
         Some(SandboxError::ProgramFailed { status, output }) => problem(
-            &format!("a program did not start in the sandbox ({status})"),
+            &format!(
+                "a program did not start in the sandbox that servers need ({status})"
+            ),
             vec![],
             Some(output),
         ),

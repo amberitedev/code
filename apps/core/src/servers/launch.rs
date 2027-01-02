@@ -5,7 +5,7 @@ use std::{
     collections::BTreeSet,
     io::{self, Read},
     net::IpAddr,
-    path::{Path, PathBuf},
+    path::{Component, Path, PathBuf},
 };
 
 use color_eyre::eyre::{Result, eyre};
@@ -90,22 +90,19 @@ fn warnings(dir: &Path, port: i64) -> Vec<String> {
 }
 
 /// The worlds of the server in `dir` that are a link to somewhere else, such as a bigger disk, and
-/// where they are.
+/// where they lead. Only the links are read: a mod can make one to anything.
 fn worlds_elsewhere(dir: &Path) -> Vec<(String, PathBuf)> {
-    let level = super::properties::read(dir)
-        .ok()
-        .and_then(|mut properties| properties.remove("level-name"))
-        .filter(|level| !level.trim().is_empty())
-        .unwrap_or_else(|| "world".to_owned());
-    let Ok(own) = dunce::canonicalize(dir) else {
-        return Vec::new();
-    };
+    let level = instances::server_files::level_name_at(dir);
     ["", "_nether", "_the_end"]
         .into_iter()
         .filter_map(|dimension| {
             let name = format!("{level}{dimension}");
-            let folder = dunce::canonicalize(dir.join(&name)).ok()?;
-            (!folder.starts_with(&own)).then_some((name, folder))
+            let target = std::fs::read_link(dir.join(&name)).ok()?;
+            let inside = dir.join(&target).starts_with(dir)
+                && !target
+                    .components()
+                    .any(|part| part == Component::ParentDir);
+            (!inside).then_some((name, target))
         })
         .collect()
 }
@@ -198,15 +195,13 @@ fn set_address(
     };
     #[cfg(windows)]
     let local_only = {
-        let owners = super::properties::values(&text)
-            .remove("server-ip")
-            .and_then(|ip| ip.trim().parse().ok());
-        local_only.or(owners).filter(|ip| {
-            local_only.is_some()
-                || *ip == IpAddr::V4(std::net::Ipv4Addr::LOCALHOST)
-        })
-    }
-    .map(|_| IpAddr::V4(super::here::MINECRAFT));
+        let owners = super::properties::values(&text).remove("server-ip");
+        let here = owners.is_some_and(|ip| {
+            ["127.0.0.1", "localhost", "::1"].contains(&ip.trim())
+        });
+        (here || local_only.is_some())
+            .then_some(IpAddr::V4(super::here::MINECRAFT))
+    };
     let ours = |key: &str| {
         key == "server-port" || (key == "server-ip" && local_only.is_some())
     };
@@ -336,7 +331,7 @@ mod tests {
         let local = format!("motd=Hi\nserver-port=25570\nserver-ip={ip}\n");
         assert_eq!(std::fs::read_to_string(&path).unwrap(), local);
         // As an owner can write it on a Core for everybody.
-        let owners = "motd=Hi\nserver-ip=127.0.0.1\nserver-port=25570\n";
+        let owners = "motd=Hi\nserver-ip=localhost\nserver-port=25570\n";
         std::fs::write(&path, owners).unwrap();
         set_address(dir.path(), 25570, None).unwrap();
         assert_eq!(

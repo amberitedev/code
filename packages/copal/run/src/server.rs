@@ -75,6 +75,8 @@ pub enum StartError {
         .0.display()
     )]
     UnreadableFolder(PathBuf),
+    #[error("{} is a link to another folder. Delete it, and start again", .0.display())]
+    Link(PathBuf),
     #[error("another program does not let go of {}", .0.display())]
     Locked(PathBuf),
     /// Whether the last one still runs, or the one that just started. That one does not: a Java that
@@ -280,6 +282,10 @@ impl Start {
         let java_folder = run_folder.join(JAVA_FOLDER);
         if Server::find_now(&run_folder)?.is_some() {
             return Err(StartError::AlreadyRunning);
+        }
+        // An earlier Java could write there.
+        if java_folder.is_symlink() {
+            return Err(StartError::Link(java_folder));
         }
         // First, so that a server nobody could find no longer notes here how it ended.
         remove_notes(&agent_folder)?;

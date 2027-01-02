@@ -25,6 +25,8 @@ use crate::{
 mod linux;
 #[cfg(all(target_os = "macos", feature = "os-sandbox"))]
 mod macos;
+#[cfg(all(target_os = "macos", feature = "os-sandbox"))]
+pub(crate) use macos::end_all;
 pub mod noop;
 pub(super) mod pathset;
 #[cfg(unix)]

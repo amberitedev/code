@@ -185,18 +185,21 @@ impl Servers {
             .await?
             .ok_or_else(|| eyre!("it is gone"))?;
         let game = u16::try_from(row.port)?;
-        let closed = self.closed_ports(id).await?;
-        // A mod writes the voice chat's file, and Core listens on what is in there.
-        let voice = ports::voice(&dir, game)
-            .filter(|port| *port >= 1024 && !closed.contains(port));
+        let claimed = self.claimed_ports(id).await?;
+        // A mod writes these files, and Core listens on what is in there.
+        let udp = [ports::voice(&dir, game), ports::query(&dir)]
+            .into_iter()
+            .flatten()
+            .filter(|port| *port >= 1024 && !claimed.contains(port))
+            .chain([game])
+            .collect::<BTreeSet<_>>();
         let door = Door {
             id: id.to_owned(),
             java: Arc::clone(java),
             at,
             key: key(&self.paths.relay_key(id))?,
         };
-        Ok(door
-            .open(game, BTreeSet::from_iter(voice.into_iter().chain([game]))))
+        Ok(door.open(game, udp))
     }
 }
 

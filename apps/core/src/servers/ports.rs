@@ -49,35 +49,43 @@ fn read(folder: &Folder, file: &str) -> io::Result<Option<String>> {
     Ok(Some(launch::server_file_text(bytes)))
 }
 
+/// The port that `server.properties` in the server folder `dir` names in `port`, if it turns that on with
+/// `enabled`.
+fn turned_on(dir: &Path, enabled: &str, port: &str) -> Option<u16> {
+    let properties = properties::read(dir).ok()?;
+    (properties.get(enabled)?.trim() == "true")
+        .then(|| properties.get(port)?.trim().parse().ok())?
+}
+
+/// Where the server in `dir` tells other programs about itself. Over UDP.
+pub fn query(dir: &Path) -> Option<u16> {
+    turned_on(dir, "enable-query", "query.port")
+}
+
 /// What the files in the server folder `dir` have it listen on, besides `game`.
 fn extra(dir: &Path, game: u16) -> BTreeSet<u16> {
-    let properties = properties::read(dir).unwrap_or_default();
-    let on = |enabled: &str, port: &str| {
-        (properties.get(enabled)?.trim() == "true")
-            .then(|| properties.get(port)?.trim().parse().ok())?
-    };
-    [
-        on("enable-rcon", "rcon.port"),
-        on("enable-query", "query.port"),
-        voice(dir, game),
-    ]
-    .into_iter()
-    .flatten()
-    .filter(|port| *port != game)
-    .collect()
+    let rcon = turned_on(dir, "enable-rcon", "rcon.port");
+    [rcon, query(dir), voice(dir, game)]
+        .into_iter()
+        .flatten()
+        .filter(|port| *port != game)
+        .collect()
 }
 
 /// What a server on `game` may not listen on. `extra` is what else it has, `claimed` what Core and the
-/// other servers have, and `running` what else those that run have.
+/// other servers have, `running` what else those that run have, and `stopped` those that don't.
 fn closed(
     game: u16,
     extra: &BTreeSet<u16>,
     claimed: &BTreeSet<u16>,
     running: &BTreeSet<u16>,
+    stopped: &BTreeSet<u16>,
 ) -> BTreeSet<u16> {
-    // A server that is made while this one runs gets one of these.
-    let later = SERVER_PORTS.filter(|port| !extra.contains(port));
-    let mut closed: BTreeSet<u16> = later.collect();
+    // A server that is made or started while this one runs gets one of these.
+    let mut closed: BTreeSet<u16> = SERVER_PORTS
+        .chain(stopped.iter().copied())
+        .filter(|port| !extra.contains(port))
+        .collect();
     closed.extend(claimed);
     closed.extend(running);
     closed.remove(&game);
@@ -85,12 +93,27 @@ fn closed(
 }
 
 impl Servers {
+    /// Core's port, and the one for Minecraft of every server but `id`.
+    pub(super) async fn claimed_ports(
+        &self,
+        id: &str,
+    ) -> Result<BTreeSet<u16>> {
+        let servers = server_rows::list(&self.db, &self.engine).await?;
+        Ok(servers
+            .iter()
+            .filter(|server| server.id != id)
+            .filter_map(|server| u16::try_from(server.port).ok())
+            .chain([self.core_port])
+            .collect())
+    }
+
     /// Every port that the server `id` may not listen on, as it starts.
     pub(super) async fn closed_ports(&self, id: &str) -> Result<BTreeSet<u16>> {
         let servers = server_rows::list(&self.db, &self.engine).await?;
         let live: Vec<String> = self.live().keys().cloned().collect();
-        let mut claimed = BTreeSet::from([self.core_port]);
+        let claimed = self.claimed_ports(id).await?;
         let mut running = BTreeSet::new();
+        let mut stopped = BTreeSet::new();
         let mut own = (0, BTreeSet::new());
         for server in servers {
             let Ok(game) = u16::try_from(server.port) else {
@@ -101,12 +124,13 @@ impl Servers {
                 own = (game, extra());
                 continue;
             }
-            claimed.insert(game);
             if live.contains(&server.id) {
                 running.extend(extra());
+            } else {
+                stopped.extend(extra());
             }
         }
-        Ok(closed(own.0, &own.1, &claimed, &running))
+        Ok(closed(own.0, &own.1, &claimed, &running, &stopped))
     }
 }
 
@@ -125,11 +149,13 @@ mod tests {
             &ports([25575, 25566, 24454]),
             &ports([16662, 25566]),
             &ports([24454]),
+            &ports([25575, 25580, 8100]),
         );
-        // Its own, and its remote console.
+        // Its own, and its remote console, which a stopped server has too.
         assert!(!closed.contains(&25565) && !closed.contains(&25575));
-        // Core's, another server's, one for a server to come, and a voice chat that runs already.
-        for port in [16662, 25566, 25570, 24454] {
+        // Core's, another server's, one for a server to come, a voice chat that runs already, and what a
+        // stopped server has.
+        for port in [16662, 25566, 25570, 24454, 8100] {
             assert!(closed.contains(&port), "{port}");
         }
         assert!(!closed.contains(&8123));
