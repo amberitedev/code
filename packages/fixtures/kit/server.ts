@@ -8,7 +8,8 @@ import * as Stream from 'effect/Stream'
 import { rpc } from '../src/backend.ts'
 import { type App, type Core, FixtureError, step } from '../src/context.ts'
 import { engine, onCore, onCoreFiles } from '../src/engine.ts'
-import { ICON, expectIcon, finished } from './instance.ts'
+import { expectIcon, ICON, installed } from './instance.ts'
+import { pinnedVersion } from './mods.ts'
 
 export interface Server {
 	readonly kind: 'server'
@@ -33,6 +34,8 @@ export async function server(
 		readonly loader?: ModLoader
 		/** The newest when left out. */
 		readonly loaderVersion?: string
+		/** Names from `mods.ts`, or Modrinth version ids. */
+		readonly mods?: ReadonlyArray<string>
 		readonly players?: ReadonlyArray<App>
 		readonly running?: boolean
 		readonly pack?: string | URL
@@ -53,6 +56,15 @@ export async function server(
 			}),
 		),
 	)
+	for (const mod of spec.mods ?? [])
+		await engine(core, (rpc) =>
+			rpc.AddProjectFromVersion({
+				instanceId: id,
+				versionId: pinnedVersion(mod, spec.loader ?? 'vanilla', spec.gameVersion),
+				reason: 'standalone',
+				dependentOnVersionId: null,
+			}),
+		)
 	const players = spec.players ?? []
 	const share = players.length > 0 ? await invite(core, id, spec.name, players) : null
 	if (spec.pack) {
@@ -136,21 +148,19 @@ async function invite(core: Core, id: string, name: string, players: ReadonlyArr
 		await engine(player, (rpc) =>
 			rpc.AcceptPendingSharedInstanceInvite({ sharedInstanceId: share }),
 		)
-		await step(`${player.name} joins "${name}"`, async () =>
-			finished(
-				player,
-				await engine(player, (rpc) =>
-					rpc.CreateSharedInstanceDiscard({
-						instanceId: `local:${crypto.randomUUID()}`,
-						sharedInstanceId: share,
-						name,
-						managerId: null,
-						serverManagerName: name,
-						serverManagerIconUrl: null,
-						instanceIconUrl: null,
-						instanceIconConfig: ICON.config,
-					}),
-				),
+		const joined = `local:${crypto.randomUUID()}`
+		await step(`${player.name} joins "${name}"`, () =>
+			installed(player, joined, (rpc) =>
+				rpc.CreateSharedInstance({
+					instanceId: joined,
+					sharedInstanceId: share,
+					name,
+					managerId: null,
+					serverManagerName: name,
+					serverManagerIconUrl: null,
+					instanceIconUrl: null,
+					instanceIconConfig: ICON.config,
+				}),
 			),
 		)
 	}

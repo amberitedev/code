@@ -11,6 +11,8 @@ extend-exclude = [
   "packages/effect-rs/",
   # ticket public keys, which are base64
   "apps/backend/public*/core/keys.json",
+  # Modrinth version ids
+  "packages/fixtures/kit/contents.ts",
 ]
 
 [default]

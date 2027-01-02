@@ -7,7 +7,7 @@ import * as NodeCrypto from 'node:crypto'
 import * as NodeFS from 'node:fs'
 import * as NodePath from 'node:path'
 
-import { finished } from '../kit/instance.ts'
+import { installed } from '../kit/instance.ts'
 
 const {
 	alice,
@@ -49,21 +49,19 @@ await Promise.all(
 const pack = (await (
 	await fetch('https://api.modrinth.com/v2/project/fabulously-optimized')
 ).json()) as { icon_url: string }
-await finished(
-	alice,
-	await engine(alice, (rpc) =>
-		rpc.CreateModpackInstanceDiscard({
-			instanceId: `local:${NodeCrypto.randomUUID()}`,
-			location: {
-				_tag: 'FromVersionId',
-				projectId: '1KVo5zza',
-				versionId: 'N276l2ON',
-				title: 'Fabulously Optimized',
-				iconUrl: pack.icon_url,
-			},
-			link: null,
-		}),
-	),
+const packId = `local:${NodeCrypto.randomUUID()}`
+await installed(alice, packId, (rpc) =>
+	rpc.CreateModpackInstance({
+		instanceId: packId,
+		location: {
+			_tag: 'FromVersionId',
+			projectId: '1KVo5zza',
+			versionId: 'N276l2ON',
+			title: 'Fabulously Optimized',
+			iconUrl: pack.icon_url,
+		},
+		link: null,
+	}),
 )
 
 // One share of each kind for Alice's Cloud tab: Bob's, and one of hers. Bob's own Cloud is empty.
@@ -91,17 +89,9 @@ const running = await server(machine, {
 	name: 'Running server',
 	loader: 'fabric',
 	gameVersion: '1.21.1',
+	// Lithium, Fabric API and FerriteCore.
+	mods: ['N08Z8wog', 'xAFIszFy', 'sOzRw3CG'],
 })
-// Lithium, Fabric API and FerriteCore.
-for (const versionId of ['N08Z8wog', 'xAFIszFy', 'sOzRw3CG'])
-	await engine(machine, (rpc) =>
-		rpc.AddProjectFromVersion({
-			instanceId: running.id,
-			versionId,
-			reason: 'standalone',
-			dependentOnVersionId: null,
-		}),
-	)
 await onCore(machine, (rpc) =>
 	rpc.CreateBackup({ serverId: running.id, name: 'Before the update' }),
 )

@@ -25,7 +25,7 @@ export async function sql(
 ): Promise<Row[]> {
 	if (store === 'backend') return [...(await backend(statement, values)).rows]
 	// `all` also runs a statement that returns no rows, so nothing here guesses which kind it is.
-	return local(store, (db) =>
+	return local(store, {}, (db) =>
 		db
 			.prepare(statement)
 			.all(...values)
@@ -37,8 +37,15 @@ export async function sql(
  * Changes columns of rows a program already wrote: `where` picks them, `values` is what they
  * become. A missing column or a `where` that matches nothing fails by name. Patch the program that
  * owns the data: a Core or an App restarts first, and state kept only in memory cannot be patched.
+ * With `live` it does not restart, for columns the program reads from its database every time.
  */
-export async function patch(store: Store, table: string, where: Row, values: Row): Promise<void> {
+export async function patch(
+	store: Store,
+	table: string,
+	where: Row,
+	values: Row,
+	options: { readonly live?: boolean } = {},
+): Promise<void> {
 	const set = Object.keys(values)
 	const match = Object.keys(where)
 	if (set.length === 0 || match.length === 0) {
@@ -56,7 +63,7 @@ export async function patch(store: Store, table: string, where: Row, values: Row
 		if (changes === 0) throw noRow('backend', table, where)
 		return
 	}
-	local(store, (db) => {
+	local(store, options, (db) => {
 		const columns = new Map(
 			db
 				.prepare(`PRAGMA table_info("${table}")`)
@@ -91,7 +98,11 @@ function label(store: App | Core): string {
 }
 
 /** Runs `work` in the first of the program's databases that knows the tables it names. */
-function local<T>(store: App | Core, work: (db: NodeSqlite.DatabaseSync) => T): T {
+function local<T>(
+	store: App | Core,
+	{ live = false }: { readonly live?: boolean },
+	work: (db: NodeSqlite.DatabaseSync) => T,
+): T {
 	const files =
 		store.kind === 'app'
 			? ['app.db', 'engine.db']
@@ -107,7 +118,7 @@ function local<T>(store: App | Core, work: (db: NodeSqlite.DatabaseSync) => T): 
 			const result = work(db)
 			// Whatever the statement looked like, this is whether it changed a row.
 			const { changed } = db.prepare('SELECT total_changes() AS changed').get()!
-			if (Number(changed) > 0) state.dirty.add(label(store))
+			if (!live && Number(changed) > 0) state.dirty.add(label(store))
 			return result
 		} catch (error) {
 			if (!(error instanceof Error) || !error.message.includes('no such table')) throw error

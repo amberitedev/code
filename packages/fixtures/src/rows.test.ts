@@ -5,7 +5,7 @@ import * as NodeSqlite from 'node:sqlite'
 import { describe, expect, it } from 'vite-plus/test'
 
 import { type App, state } from './context.ts'
-import { sql } from './rows.ts'
+import { patch, sql } from './rows.ts'
 
 describe('sql on a program', () => {
 	it('returns the rows of any statement, and knows a write by what it changed', async () => {
@@ -32,6 +32,10 @@ describe('sql on a program', () => {
 				{ id: 'one' },
 			])
 			// Reading leaves the App as it is.
+			expect([...state.dirty]).toEqual([])
+			// So does a write to rows the App reads every time.
+			await patch(app, 'instances', { id: 'one' }, { name: 'Live' }, { live: true })
+			expect(await sql(app, 'SELECT name FROM instances')).toEqual([{ name: 'Live' }])
 			expect([...state.dirty]).toEqual([])
 
 			expect(

@@ -6,7 +6,7 @@ import * as Option from 'effect/Option'
 import * as Stream from 'effect/Stream'
 import { expect } from 'e2e'
 
-import { finished } from '../kit/instance.ts'
+import { installed } from '../kit/instance.ts'
 import { engine, friends, instance, sql, stack, test, until } from './amberite.ts'
 
 const FILE = 'config/greeting.txt'
@@ -69,15 +69,12 @@ test('a share reaches its members, takes updates, and its replica pulls it', asy
 	await expect(screen.getByRole('button', { name: 'Play' })).toBeVisible()
 	await app.screenshot('member-sees-update')
 
-	await finished(
-		bob,
-		await engine(bob, (rpc) =>
-			rpc.ApplyShareDiscard({
-				runId: NodeCrypto.randomUUID(),
-				instanceId: bobs.id,
-				share: { _tag: 'Latest' },
-			}),
-		),
+	await installed(bob, bobs.id, (rpc) =>
+		rpc.ApplyShare({
+			runId: NodeCrypto.randomUUID(),
+			instanceId: bobs.id,
+			share: { _tag: 'Latest' },
+		}),
 	)
 	expect(NodeFS.readFileSync(bobs.file, 'utf8')).toBe('hello v2')
 	await amberite.open(bob, `/instance/${encodeURIComponent(bobs.id)}`)

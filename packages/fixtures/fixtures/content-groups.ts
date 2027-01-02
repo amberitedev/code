@@ -3,8 +3,7 @@
 
 import { type App, type Core, engine, instance, server, stack } from '@amberite/fixtures'
 
-// FerriteCore: its project, and the version `mods.ts` pins.
-const FERRITE_CORE = { key: 'project:uXXizFIs', version: 'zQSo4nxk' }
+const FERRITE_CORE = 'project:uXXizFIs'
 
 const {
 	alice,
@@ -18,22 +17,15 @@ const played = await instance(alice, {
 	mods: ['ferrite-core'],
 	files: { 'mods/minimap.jar': '1', 'mods/waypoints.jar': '2', 'mods/zoom.jar': '3' },
 })
-await group(alice, played.id, [FERRITE_CORE.key, 'file:minimap.jar'])
+await group(alice, played.id, [FERRITE_CORE, 'file:minimap.jar'])
 
 const served = await server(machine, {
 	name: 'Grouped server',
 	loader: 'fabric',
 	gameVersion: '1.21.1',
+	mods: ['ferrite-core'],
 })
-await engine(machine, (rpc) =>
-	rpc.AddProjectFromVersion({
-		instanceId: served.id,
-		versionId: FERRITE_CORE.version,
-		reason: 'standalone',
-		dependentOnVersionId: null,
-	}),
-)
-await group(machine, served.id, [FERRITE_CORE.key])
+await group(machine, served.id, [FERRITE_CORE])
 
 /** Puts the mods in a group, below an empty one. */
 async function group(who: App | Core, instanceId: string, itemKeys: ReadonlyArray<string>) {
