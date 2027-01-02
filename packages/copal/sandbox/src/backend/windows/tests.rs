@@ -552,9 +552,13 @@ async fn no_sandbox_takes_a_port_that_is_kept_for_another() {
                 "tcp" => (&port, &none),
                 _ => (&none, &port),
             };
-            KeptPorts::keep(tcp, udp, true).await
+            KeptPorts::keep(tcp, udp, &none, true).await
         };
-        for address in ["127.0.0.2", "::1", &network] {
+        // At 127.0.0.1 we listen ourselves for all of UDP.
+        let localhost = (protocol == "tcp").then_some("127.0.0.1");
+        for address in
+            ["127.0.0.2", "::1", &network].into_iter().chain(localhost)
+        {
             for how in ["plain", "reuse"] {
                 let port = free_port();
                 let listen = format!("open {protocol} 0.0.0.0 {port} plain");
@@ -598,7 +602,7 @@ async fn no_sandbox_takes_a_port_that_is_kept_for_another() {
 
     let port = free_port();
     let ports = BTreeSet::from([port]);
-    let kept = KeptPorts::keep(&ports, &ports, true).await.unwrap();
+    let kept = KeptPorts::keep(&ports, &ports, &ports, true).await.unwrap();
     let steal = format!("open tcp 127.0.0.2 {port} plain");
     assert_ne!(thief.act(&steal), OK, "{steal}, while it is kept");
     let handed = tokio::spawn(kept.hand_over(process));
@@ -633,7 +637,7 @@ async fn a_port_that_changes_hands_is_the_servers_or_refused() {
         assert_eq!(thief.act(&format!("switch {protocol} {port}")), OK);
         let mut started = 0;
         for start in 0..30 {
-            let Ok(kept) = KeptPorts::keep(tcp, udp, true).await else {
+            let Ok(kept) = KeptPorts::keep(tcp, udp, &one, true).await else {
                 continue;
             };
             let handed = tokio::spawn(kept.hand_over(process));
@@ -682,7 +686,7 @@ async fn nobody_takes_ipv6_from_a_server_without_it() {
     let process = server.child.as_ref().unwrap().id().unwrap();
     let port = free_port();
     let one = BTreeSet::from([port]);
-    let kept = KeptPorts::keep(&one, &one, true).await.unwrap();
+    let kept = KeptPorts::keep(&one, &one, &one, true).await.unwrap();
     let handed = tokio::spawn(kept.hand_over(process));
     for protocol in ["tcp", "udp"] {
         let listen = format!("open {protocol} 0.0.0.0 {port} plain");

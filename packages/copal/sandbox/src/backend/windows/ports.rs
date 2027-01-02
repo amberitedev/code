@@ -59,7 +59,8 @@ enum Socket {
 impl KeptPorts {
     /// (Windows only) Takes these ports for a program in a sandbox that will listen there on every
     /// address. Without `networks` only at the addresses for this computer alone, as Windows can ask the
-    /// person about others. Never at 127.0.0.1, where the caller listens itself: see [`take_tcp`].
+    /// person about others. Of 127.0.0.1 only the TCP ports that are not `ours`, because the caller
+    /// listens there itself at those and at all UDP ports: see [`take_tcp`].
     ///
     /// # Errors
     ///
@@ -67,6 +68,7 @@ impl KeptPorts {
     pub async fn keep(
         tcp: &BTreeSet<u16>,
         udp: &BTreeSet<u16>,
+        ours: &BTreeSet<u16>,
         networks: bool,
     ) -> Result<Self, PortTaken> {
         let mut addresses: Vec<SocketAddr> =
@@ -86,7 +88,13 @@ impl KeptPorts {
                 for address in &mut addresses {
                     address.set_port(*port);
                 }
-                kept.extend(keep_one(protocol, *port, &addresses).await?);
+                if protocol == Protocol::Tcp && !ours.contains(port) {
+                    let localhost = (Ipv4Addr::LOCALHOST, *port).into();
+                    let all = [&addresses[..], &[localhost]].concat();
+                    kept.extend(keep_one(protocol, *port, &all).await?);
+                } else {
+                    kept.extend(keep_one(protocol, *port, &addresses).await?);
+                }
             }
         }
         Ok(Self(kept))
