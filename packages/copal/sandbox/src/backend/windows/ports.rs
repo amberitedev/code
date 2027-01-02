@@ -7,7 +7,7 @@
 use std::{
     collections::BTreeSet,
     io::{self, ErrorKind},
-    net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, UdpSocket},
+    net::{Ipv4Addr, Ipv6Addr, SocketAddr, UdpSocket},
     os::windows::io::AsRawHandle,
     time::Duration,
 };
