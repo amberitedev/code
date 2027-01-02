@@ -83,12 +83,10 @@ pub(crate) async fn prepare_instance_update_backup(
             state
                 .content_store
                 .with_files(async {
-                    if state.process_manager.is_running(&metadata.instance.id) {
-                        bail!(ErrorKind::InputError(
-                    "stop this instance before backing it up for an update"
-                        .to_string(),
-                ));
-                    }
+                    state.process_manager.check_not_running(
+                        &metadata.instance.id,
+                        "stop this instance before backing it up for an update",
+                    )?;
                     let staging_dir =
                         instance_update_backup_dir(owner, &state.directories);
                     delete_backup(&staging_dir).await?;
@@ -744,11 +742,10 @@ pub(crate) async fn restore_instance_update(
         return Ok(());
     }
     let _lease = state.content_store.lease().await;
-    if state.process_manager.is_running(instance_id) {
-        bail!(ErrorKind::InputError(
-            "stop this instance before restoring its content".to_string(),
-        ));
-    }
+    state.process_manager.check_not_running(
+        instance_id,
+        "stop this instance before restoring its content",
+    )?;
     state.content_store.recover(Some(instance_id)).await?;
     let snapshot = serde_json::from_slice::<SharedInstanceUpdateRollback>(
         &::instances::io::read(staging_dir.join(SHARED_INSTANCE_ROLLBACK_FILE))

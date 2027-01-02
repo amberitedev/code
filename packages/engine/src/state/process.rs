@@ -1121,21 +1121,21 @@ impl ProcessManager {
                 .any(|process| process.metadata.instance_id == instance_id)
     }
 
-    /// Refuses what cannot be done while the instance runs, and says what helps.
+    /// Refuses what cannot be done while the instance runs, and says what helps: `running` when it does.
     pub(crate) fn check_not_running(
         &self,
         instance_id: &str,
+        running: &str,
     ) -> crate::Result<()> {
         if !self.is_running(instance_id) {
             return Ok(());
         }
-        bail!(ErrorKind::LauncherError(
-            if self.unsure.contains(instance_id) {
-                CANNOT_TELL.to_owned()
-            } else {
-                format!("instance {instance_id} is already running")
-            }
-        ))
+        let why = if self.unsure.contains(instance_id) {
+            CANNOT_TELL
+        } else {
+            running
+        };
+        bail!(ErrorKind::LauncherError(why.to_owned()))
     }
 
     /// Has the instance count as running, without a game.

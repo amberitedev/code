@@ -783,6 +783,10 @@ async fn never_runs_without_a_record(name: &'static str) {
 async fn never_runs_beside_another(name: &'static str) {
     let test = Test::new(name);
     let first = test.start(Duration::ZERO).await;
+    test.wait(&first, "take a connection", async |server| {
+        server.state().await.is_ok()
+    })
+    .await;
     test.wait_until_ready(&first).await;
     fs::remove_file(test.run_folder().join("process")).unwrap();
 

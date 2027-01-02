@@ -55,13 +55,12 @@ impl Process {
         }
     }
 
-    /// Ends with a line break, by which [`from_text`](Self::from_text) knows that all of it is there.
     pub fn to_text(&self) -> String {
-        format!("{} {}\n", self.pid, self.started)
+        format!("{} {}", self.pid, self.started)
     }
 
     pub fn from_text(text: &str) -> Option<Self> {
-        let (pid, started) = text.strip_suffix('\n')?.split_once(' ')?;
+        let (pid, started) = text.split_once(' ')?;
         Some(Self {
             pid: pid.parse().ok()?,
             started: started.to_owned(),

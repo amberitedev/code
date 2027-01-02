@@ -22,7 +22,9 @@ pub enum InstanceError {
     FolderInUse(String),
     #[error("only a server has these settings")]
     NotAServer,
-    #[error("Stop this instance before you delete it.")]
+    #[error(
+        "Stop this instance before you delete it. If no game is open, try again in a moment or restart the computer."
+    )]
     Running,
     #[error(transparent)]
     Store(#[from] StoreError),

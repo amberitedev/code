@@ -43,7 +43,7 @@ export class InstanceRunning extends Schema.TaggedError<InstanceRunning>()('Inst
 	instanceId: Schema.String,
 }) {
 	override get message(): string {
-		return 'Close the game before installing this instance.'
+		return 'Close the game before installing this instance. If no game is open, try again in a moment or restart the computer.'
 	}
 }
 

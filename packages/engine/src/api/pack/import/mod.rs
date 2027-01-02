@@ -453,11 +453,10 @@ async fn copy_dotminecraft_with_reporter_inner(
     };
     let mut managed_paths = std::collections::HashSet::new();
     if let Some(source) = &source_instance {
-        if state.process_manager.is_running(&source.id) {
-            bail!(ErrorKind::InputError(
-                "stop the source instance before duplicating it".to_string(),
-            ));
-        }
+        state.process_manager.check_not_running(
+            &source.id,
+            "stop the source instance before duplicating it",
+        )?;
         let files = state.content_files.sync_content_files(&source.id).await?;
         let entries = if let Some(content_set) = &source.applied_content_set_id
         {

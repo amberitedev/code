@@ -359,7 +359,7 @@ impl Start {
         let written = run_folder.join("process.new");
         let recorded = create_new(&written)
             .and_then(|mut file| {
-                file.write_all(process.to_text().as_bytes())?;
+                writeln!(file, "{}", process.to_text())?;
                 // Some disks say only now that they are full.
                 file.sync_all()
             })
@@ -439,8 +439,9 @@ impl Server {
     }
 
     fn find_now(run_folder: &Path) -> Result<Option<Self>, CannotTell> {
-        let process =
-            record(run_folder).and_then(|text| Process::from_text(&text));
+        // One that got cut off has no line break.
+        let process = record(run_folder)
+            .and_then(|text| Process::from_text(text.strip_suffix('\n')?));
         Ok(runs(run_folder, process.as_ref())?
             .then(|| Self::new(run_folder.to_owned(), process)))
     }

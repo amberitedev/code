@@ -116,6 +116,10 @@ pub fn create_held(path: &Path) -> io::Result<File> {
 /// Whether anybody still has this file of [`create_held`] open to write. The system lets go of it with
 /// the last program that has, however that one ended.
 pub fn has_writer(path: &Path) -> io::Result<bool> {
+    // What a mod may have put there instead is not that file, and must not be in the way forever.
+    if !found(fs::symlink_metadata(path))?.is_some_and(|it| it.is_file()) {
+        return Ok(false);
+    }
     #[cfg(windows)]
     {
         use std::os::windows::fs::OpenOptionsExt;

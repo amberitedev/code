@@ -1530,11 +1530,22 @@ mod tests {
         assert!(server_rows::open_runs(&db, "a").await.unwrap().is_empty());
     }
 
+    /// Puts a file where a folder goes, so that looking for the output of `a` fails. To Windows the
+    /// output is only not there then.
+    #[cfg(unix)]
+    fn nobody_can_tell(paths: &Paths) -> std::path::PathBuf {
+        let output = Output::file(&paths.minecraft("a"));
+        let folder = output.parent().unwrap();
+        std::fs::create_dir_all(folder.parent().unwrap()).unwrap();
+        std::fs::write(folder, "").unwrap();
+        folder.to_owned()
+    }
+
+    #[cfg(unix)]
     #[tokio::test]
     async fn core_looks_until_it_can_tell_whether_a_server_runs() {
         let (_dir, paths, db) = left_running().await;
-        let unreadable = Output::file(&paths.minecraft("a"));
-        std::fs::create_dir_all(&unreadable).unwrap();
+        let in_the_way = nobody_can_tell(&paths);
 
         let servers = Servers::open_for_test(paths, db.clone()).await;
         assert_eq!(servers.phase("a"), Some(Phase::Running));
@@ -1542,16 +1553,16 @@ mod tests {
             servers.stop("a").await,
             Err(ServerError::CannotTell)
         ));
-        std::fs::remove_dir(&unreadable).unwrap();
+        std::fs::remove_file(&in_the_way).unwrap();
         servers.until(|servers| servers.phase("a").is_none()).await;
         assert!(server_rows::open_runs(&db, "a").await.unwrap().is_empty());
     }
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn core_looks_again_after_its_database_failed() {
         let (_dir, paths, db) = left_running().await;
-        let unreadable = Output::file(&paths.minecraft("a"));
-        std::fs::create_dir_all(&unreadable).unwrap();
+        let in_the_way = nobody_can_tell(&paths);
         let servers = Servers::open_for_test(paths, db.clone()).await;
         let rename = |from, to| {
             let sql = format!("ALTER TABLE {from} RENAME TO {to}");
@@ -1564,7 +1575,7 @@ mod tests {
             }
         };
         rename("runs", "gone").await;
-        std::fs::remove_dir(&unreadable).unwrap();
+        std::fs::remove_file(&in_the_way).unwrap();
         assert!(!servers.look("a").await);
         assert_eq!(servers.phase("a"), Some(Phase::Running));
         rename("gone", "runs").await;

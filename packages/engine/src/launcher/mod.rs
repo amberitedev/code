@@ -206,7 +206,9 @@ pub async fn launch_minecraft(
     let env_args = Vec::from(env_args);
 
     // Check if instance has a running process, and reject running the command if it does
-    state.process_manager.check_not_running(&instance.id)?;
+    state
+        .process_manager
+        .check_not_running(&instance.id, "this instance is already running")?;
 
     let folders = state.directories.game_folders();
     let installed = Install {
@@ -353,7 +355,9 @@ pub async fn launch_minecraft(
             .recover(Some(&instance.id))
             .await
             .context("recovering interrupted content changes")?;
-        state.process_manager.check_not_running(&instance.id)?;
+        state
+            .process_manager
+            .check_not_running(&instance.id, "this instance is already running")?;
 
         let sandboxed = sandbox::should_sandbox(
             sandbox_settings,
