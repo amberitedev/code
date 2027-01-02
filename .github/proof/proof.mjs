@@ -196,7 +196,7 @@ const ready = async (id = serverId) => {
 	await until('the world to load', async () => {
 		const now = await power(id)
 		if (['crashed', 'stopped'].includes(now)) {
-			console.log(sh(core, ['logs', id === other ? 'Other' : 'Proof', '--problems']).out.slice(-5000))
+			console.log(sh(core, ['logs', id === other ? 'Other' : id === serverId ? 'Proof' : 'Forge', '--problems']).out.slice(-5000))
 			throw new Error(`it is ${now}`)
 		}
 		return now === 'running' && (await call('GetInsight', { serverId: id })).playersChecked
@@ -342,7 +342,9 @@ await part('hot backup', async () => {
 await part('the Core stops and comes back', async () => {
 	const java = javaOf(serverId)
 	service('stop')
-	await sleep(3000)
+	const from = Date.now()
+	while (corePids().length > 0 && Date.now() - from < 8000) await sleep(250)
+	console.log(`gone in ${Date.now() - from} ms`)
 	check('the Core is gone', corePids().length === 0, cores().join(' | '))
 	check('Java outlives the Core', javaOf(serverId)?.pid === java.pid)
 	service('start')
@@ -469,6 +471,21 @@ await part('a world on another disk', async () => {
 	sh('sudo', ['rm', world])
 })
 
+let forge
+await part('the installer of NeoForge', async () => {
+	await setPower('stop', other)
+	await until('it to stop', async () => (await power(other)) === 'stopped', 90)
+	const from = Date.now()
+	forge = await make('Forge', 'neoforge')
+	console.log(`installed in ${Date.now() - from} ms`)
+	ports[forge] = (await row(forge)).net.gamePort
+	await setPower('start', forge)
+	await ready(forge)
+	await joins('a player can join it', forge)
+	await setPower('stop', forge)
+	await until('it to stop', async () => (await power(forge)) === 'stopped', 90)
+})
+
 await part('no sandbox to be had', async () => {
 	if (windows || mac) return
 	console.log(sh('sudo', ['apparmor_parser', '--remove', '/etc/apparmor.d/amberite-core']))
@@ -477,6 +494,11 @@ await part('no sandbox to be had', async () => {
 	check('the start is refused, and says what to do', /sandbox/.test(refused) && /doctor fix/.test(refused), refused.slice(0, 600))
 	check('no Java runs', !javaOf(serverId))
 	console.log(sh(core, ['start', 'Proof']).out)
+	// Its steps run again only when what they made is gone.
+	for (const name of ['libraries', 'loader-installs']) console.log(name, list(path.join(dataDir, 'meta', name)).join(' '))
+	sh('sudo', ['rm', '-rf', path.join(dataDir, 'meta', 'libraries', 'net', 'neoforged'), path.join(dataDir, 'meta', 'libraries', 'net', 'minecraft')])
+	const noForge = await make('Forge again', 'neoforge').then(() => 'it was installed', String)
+	check('NeoForge is refused too, and says what to do', /core-cli doctor/.test(noForge), noForge.slice(0, 600))
 	const doctor = sh(core, ['doctor'])
 	console.log(doctor.out)
 	check('doctor says so too', doctor.code !== 0 && /sandbox/.test(doctor.out))
