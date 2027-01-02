@@ -200,6 +200,10 @@ fn put(
 /// Comments stay: behind a value, above its name, and above the first `[[name]]` of a list.
 fn replace(table: &mut Item, name: &str, item: &Item) -> Option<()> {
     let mut item = item.clone();
+    // What takes the place of a value is one too: an empty `[name]`, or anything inside `{ }`.
+    if item.is_table() || !table.is_table() {
+        item = Item::Value(item.into_value().ok()?);
+    }
     let here = table.as_table_like_mut()?.get_mut(name)?;
     if let (Item::Value(here), Item::Value(value)) = (&mut *here, &mut item) {
         *value.decor_mut() = here.decor().clone();
@@ -207,7 +211,7 @@ fn replace(table: &mut Item, name: &str, item: &Item) -> Option<()> {
         return Some(());
     }
 
-    // One of them is a list written as `[[name]]`, which cannot be inside `{ }`.
+    // One of them is a list written as `[[name]]`.
     let table = table.as_table_mut()?;
     let (key, here) = table.get_key_value(name)?;
     let (above, behind, position) = match here {
@@ -270,7 +274,7 @@ fn add(
         }
     } else {
         let table = table.as_inline_table_mut()?;
-        let mut value = item.as_value()?.clone();
+        let mut value = item.into_value().ok()?;
         value.decor_mut().clear();
         table.insert(name, value);
     }
