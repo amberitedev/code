@@ -68,17 +68,20 @@ fn build_java_jars() {
         out_dir.join("java/libs").display()
     );
 
-    // Every checkout on this computer shares the JAR for these inputs. Gradle takes 10-30 s even
-    // with nothing to do.
+    // Gradle takes 10-30 s even with nothing to do. Every checkout on this computer shares the JAR
+    // for these inputs, and the one in `target` is all that CI keeps for its next run.
     let inputs = java_inputs_hash();
     let jar = out_dir.join("java/libs/theseus.jar");
-    let shared = gradle_home()
-        .map(|home| home.join("amberite-engine").join(format!("{inputs}.jar")));
+    let kept: Vec<_> = [
+        Some(out_dir.join("java-kept")),
+        gradle_home().map(|home| home.join("amberite-engine")),
+    ]
+    .into_iter()
+    .flatten()
+    .map(|folder| folder.join(format!("{inputs}.jar")))
+    .collect();
     fs::create_dir_all(out_dir.join("java/libs")).unwrap();
-    if shared
-        .as_ref()
-        .is_some_and(|shared| fs::copy(shared, &jar).is_ok())
-    {
+    if kept.iter().any(|kept| fs::copy(kept, &jar).is_ok()) {
         return;
     }
 
@@ -109,11 +112,15 @@ fn build_java_jars() {
         exit(exit_status.code().unwrap_or(1));
     }
     // An input edited while Gradle ran may not be in the JAR.
-    if let Some(shared) = shared
-        && java_inputs_hash() == inputs
-        && let Err(error) = share_jar(&jar, &shared)
-    {
-        println!("cargo::warning=The next build runs Gradle again: {error}");
+    if java_inputs_hash() != inputs {
+        return;
+    }
+    for kept in kept {
+        if let Err(error) = keep_jar(&jar, &kept) {
+            println!(
+                "cargo::warning=The next build may run Gradle again: {error}"
+            );
+        }
     }
 }
 
@@ -124,11 +131,11 @@ fn gradle_home() -> Option<PathBuf> {
 }
 
 /// Renamed into place, as other builds can read and write it at the same time.
-fn share_jar(jar: &Path, shared: &Path) -> std::io::Result<()> {
-    fs::create_dir_all(shared.parent().unwrap())?;
-    let partial = shared.with_extension(std::process::id().to_string());
+fn keep_jar(jar: &Path, kept: &Path) -> std::io::Result<()> {
+    fs::create_dir_all(kept.parent().unwrap())?;
+    let partial = kept.with_extension(std::process::id().to_string());
     fs::copy(jar, &partial)?;
-    fs::rename(partial, shared)
+    fs::rename(partial, kept)
 }
 
 /// The content of everything Gradle reads, as the rerun-if-changed lines above name it.
