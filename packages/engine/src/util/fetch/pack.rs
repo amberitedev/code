@@ -3,10 +3,12 @@
 use std::path::Path;
 
 use ::instances::io::{self, IOError};
-use anyhow::{Context, bail};
+use anyhow::bail;
 use tokio::{fs::File, io::AsyncWriteExt};
 
-use super::{FETCH_ATTEMPTS, asked_to_wait, client_builder, wait_for_turn};
+use super::{
+    FETCH_ATTEMPTS, asked_to_wait, client_builder, fetch_error, wait_for_turn,
+};
 use crate::ErrorKind;
 
 /// The client a server downloads pack content with: only allowed hosts, public
@@ -52,13 +54,13 @@ pub(crate) async fn fetch_pack_file(
                 .get(url)
                 .send()
                 .await
-                .with_context(|| format!("failed to download {url}"))?;
+                .map_err(|error| fetch_error(url, &error))?;
             if let Some(retry_in) = asked_to_wait(&response) {
                 bail!(ErrorKind::RateLimited { retry_in });
             }
             let mut response = response
                 .error_for_status()
-                .with_context(|| format!("failed to download {url}"))?;
+                .map_err(|error| fetch_error(url, &error))?;
             let mut file = File::create(&staged)
                 .await
                 .map_err(|e| IOError::with_path(e, &staged))?;
@@ -68,7 +70,7 @@ pub(crate) async fn fetch_pack_file(
             while let Some(chunk) = response
                 .chunk()
                 .await
-                .with_context(|| format!("failed to read {url}"))?
+                .map_err(|error| fetch_error(url, &error))?
             {
                 written = written.saturating_add(chunk.len() as u64);
                 if written > limit {

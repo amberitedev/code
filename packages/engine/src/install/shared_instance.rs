@@ -19,7 +19,7 @@ use crate::api::pack::sandboxed_install::{
 };
 use crate::instances::files::InstanceFileWriter;
 use crate::state::Engine;
-use crate::util::fetch::{DownloadReason, REQWEST_CLIENT};
+use crate::util::fetch::{DownloadReason, REQWEST_CLIENT, fetch_error};
 use crate::workflows::RunProgress;
 use ::instances::{
     ContentSetSyncStatus, ContentSourceKind, InstanceLink, ProjectType,
@@ -1644,14 +1644,12 @@ async fn download_shared_instance_external_file(
     file: &SharedInstanceExternalFileData,
     downloaded: &DownloadedBytes,
 ) -> crate::Result<Vec<u8>> {
-    let response = REQWEST_CLIENT.get(&file.url).send().await?;
-
-    if !response.status().is_success() {
-        bail!(
-            "shared instance external file download failed with status {}",
-            response.status()
-        );
-    }
+    let response = REQWEST_CLIENT
+        .get(&file.url)
+        .send()
+        .await
+        .and_then(reqwest::Response::error_for_status)
+        .map_err(|error| fetch_error(&file.url, &error))?;
 
     if response
         .content_length()
@@ -1667,7 +1665,7 @@ async fn download_shared_instance_external_file(
     let mut bytes =
         Vec::with_capacity(shared_instance_initial_buffer_size(file)?);
     while let Some(chunk) = stream.next().await {
-        let chunk = chunk?;
+        let chunk = chunk.map_err(|error| fetch_error(&file.url, &error))?;
         let downloaded_size = (bytes.len() as u64)
             .checked_add(chunk.len() as u64)
             .ok_or(ErrorKind::InputError(format!(
@@ -1747,13 +1745,12 @@ async fn install_shared_instance_file(
         .await;
     }
 
-    let response = REQWEST_CLIENT.get(&file.url).send().await?;
-    if !response.status().is_success() {
-        bail!(
-            "shared instance file download failed with status {}",
-            response.status()
-        );
-    }
+    let response = REQWEST_CLIENT
+        .get(&file.url)
+        .send()
+        .await
+        .and_then(reqwest::Response::error_for_status)
+        .map_err(|error| fetch_error(&file.url, &error))?;
     if response
         .content_length()
         .is_some_and(|content_length| content_length != file.file_size)

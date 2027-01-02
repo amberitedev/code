@@ -1,4 +1,5 @@
 use crate::ErrorKind;
+use crate::util::fetch::{REQWEST_CLIENT, fetch_error};
 use ::instances::icons::Icons;
 use anyhow::bail;
 use bytes::Bytes;
@@ -41,12 +42,13 @@ async fn refresh(icons: &Icons, url: &str) -> crate::Result<PathBuf> {
 }
 
 async fn download(url: &str) -> crate::Result<Bytes> {
-    let mut response = crate::util::fetch::REQWEST_CLIENT
+    let mut response = REQWEST_CLIENT
         .get(url)
         .timeout(Duration::from_secs(15))
         .send()
-        .await?
-        .error_for_status()?;
+        .await
+        .and_then(reqwest::Response::error_for_status)
+        .map_err(|error| fetch_error(url, &error))?;
     let too_large = || {
         ErrorKind::InputError("remote icons must be at most 4 MiB".to_owned())
     };
@@ -57,7 +59,11 @@ async fn download(url: &str) -> crate::Result<Bytes> {
         bail!(too_large());
     }
     let mut bytes = Vec::new();
-    while let Some(chunk) = response.chunk().await? {
+    while let Some(chunk) = response
+        .chunk()
+        .await
+        .map_err(|error| fetch_error(url, &error))?
+    {
         if bytes.len() + chunk.len() > MAX_BYTES {
             bail!(too_large());
         }

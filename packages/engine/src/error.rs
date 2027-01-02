@@ -2,6 +2,7 @@
 use crate::instances::files::FilesError;
 use crate::instances::worlds::WorldsError;
 use crate::server_list::ServerListError;
+use crate::util::fetch::FetchError;
 use ::instances::{
     ContentProblem, InstanceError, ModLoader, RecordError,
     content::{ContentError, ProjectTypeError},
@@ -114,10 +115,13 @@ pub enum ErrorKind {
     #[error("launcher error: {0}")]
     LauncherError(String),
 
-    #[error("error fetching URL: {0}")]
-    FetchError(#[from] reqwest::Error),
+    #[error(transparent)]
+    FetchError(#[from] FetchError),
 
-    #[error("too many requests, retry in {}", format_duration(*.retry_in))]
+    #[error(
+        "Too many downloads in a short time. Try again in {}.",
+        format_duration(*.retry_in)
+    )]
     RateLimited { retry_in: Duration },
 
     #[error("websocket closed before {0} could be received")]

@@ -1,7 +1,9 @@
 //! Functions for fetching information from the Internet
 
+mod error;
 mod pack;
 
+pub use self::error::FetchError;
 pub(crate) use self::pack::{PackHash, fetch_pack_file, pack_client};
 use crate::state::Sessions;
 use crate::{ErrorKind, LabrinthError};
@@ -12,7 +14,7 @@ use ::instances::{
     content_store::{ContentStore, GetFileResult, StoreError},
     io::{self, IoSemaphore},
 };
-use anyhow::{Context, bail};
+use anyhow::bail;
 use bytes::Bytes;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -443,7 +445,7 @@ impl Downloads {
             let resp = match Box::pin(req.send()).await {
                 Ok(resp) => resp,
                 Err(_) if attempt <= FETCH_ATTEMPTS => continue,
-                Err(err) => return Err(err.into()),
+                Err(error) => bail!(fetch_error(url, &error)),
             };
 
             if let Some(retry_in) = asked_to_wait(&resp) {
@@ -464,7 +466,7 @@ impl Downloads {
                     error.url = Some(url.to_string());
                     return Err(error.into());
                 }
-                return Err(status_error.into());
+                bail!(fetch_error(url, &status_error));
             }
 
             let body = match get.folder {
@@ -476,10 +478,8 @@ impl Downloads {
                 None => resp
                     .bytes()
                     .await
-                    .with_context(|| {
-                        format!("failed to read response body from {url}")
-                    })
-                    .map(FetchBody::Memory),
+                    .map(FetchBody::Memory)
+                    .map_err(crate::Error::from),
             };
             let body = match body {
                 Ok(body) => body,
@@ -489,7 +489,10 @@ impl Downloads {
                 {
                     continue;
                 }
-                Err(error) => return Err(error),
+                Err(error) => match error.downcast_ref() {
+                    Some(lost) => bail!(fetch_error(url, lost)),
+                    None => return Err(error),
+                },
             };
 
             if let Some(sha1) = sha1 {
@@ -515,6 +518,11 @@ impl Downloads {
 
         unreachable!()
     }
+}
+
+/// What the player reads when getting `url` failed with `error`.
+pub(crate) fn fetch_error(url: &str, error: &reqwest::Error) -> ErrorKind {
+    FetchError::new(url, error).into()
 }
 
 async fn read_file_response(
@@ -610,7 +618,77 @@ pub async fn copy(
 
 #[cfg(test)]
 mod tests {
+    use tokio::io::{AsyncBufReadExt, BufReader};
+    use tokio::net::TcpListener;
+
     use super::*;
+
+    /// Answers one request with each of `answers`, a status line with headers, and then no more.
+    async fn serve(answers: &'static [&'static str]) -> String {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move {
+            for answer in answers {
+                let (stream, _) = listener.accept().await.unwrap();
+                let mut stream = BufReader::new(stream);
+                let mut line = String::new();
+                while stream.read_line(&mut line).await.unwrap() > 2 {
+                    line.clear();
+                }
+                let answer = format!(
+                    "HTTP/1.1 {answer}\r\nconnection: close\r\ncontent-length: 2\r\n\r\nok"
+                );
+                stream.write_all(answer.as_bytes()).await.unwrap();
+            }
+        });
+        url
+    }
+
+    async fn get(url: &str) -> crate::Result<Bytes> {
+        crate::install_crypto_provider();
+        Downloads::new(1, Sessions::new(None)).bytes(url).await
+    }
+
+    #[tokio::test]
+    async fn a_failed_download_says_what_failed_and_what_to_do() {
+        let closed = serve(&[]).await;
+        let gone = serve(&["404 Not Found"]).await;
+        let down = serve(&["500 Oops", "500 Oops", "500 Oops"]).await;
+        for (url, says) in [
+            (
+                format!("{closed}/a.jar"),
+                "Could not reach 127.0.0.1. Check the internet connection and try again.",
+            ),
+            (
+                format!("{gone}/mods/a.jar?key=secret"),
+                "127.0.0.1 does not give the file a.jar (error 404). It may be gone, so try another version.",
+            ),
+            (
+                format!("{down}/a.jar"),
+                "127.0.0.1 has a problem right now (error 500). Try again in a few minutes.",
+            ),
+        ] {
+            let error = get(&url).await.unwrap_err();
+            assert_eq!(format!("{error:#}"), says);
+            assert_eq!(crate::error_code(&error), "network_error");
+        }
+    }
+
+    #[tokio::test]
+    async fn too_many_requests_waits_as_long_as_the_answer_says() {
+        let busy = serve(&["429 Too Many\r\nretry-after: 1", "200 OK"]).await;
+        let started = std::time::Instant::now();
+        assert_eq!(get(&busy).await.unwrap(), "ok");
+        assert!(started.elapsed() >= Duration::from_secs(1));
+
+        let busy =
+            serve(&["429 Too Many\r\nretry-after: 3600", "200 OK"]).await;
+        assert!(matches!(
+            get(&busy).await.unwrap_err().downcast_ref(),
+            Some(ErrorKind::RateLimited { retry_in })
+                if *retry_in == Duration::from_secs(3600)
+        ));
+    }
 
     #[test]
     fn test_modrinth_cdn_url_matches_exact_domain() {

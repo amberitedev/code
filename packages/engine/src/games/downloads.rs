@@ -98,11 +98,9 @@ fn download_error(
     {
         return DownloadError::Stopped;
     }
-    // A broken connection has an `io::Error` in it too.
-    if !error.chain().any(|cause| cause.is::<reqwest::Error>())
-        && let Some(io) = error
-            .chain()
-            .find_map(|cause| cause.downcast_ref::<std::io::Error>())
+    if let Some(io) = error
+        .chain()
+        .find_map(|cause| cause.downcast_ref::<std::io::Error>())
     {
         let io = std::io::Error::new(io.kind(), format!("{error:#}"));
         return DownloadError::disk(folder, io);
