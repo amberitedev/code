@@ -64,6 +64,9 @@ pub async fn open(
         logs_dir: Some(settings_dir.join(LOGS_FOLDER)),
         metadata_dir: None,
         host: engine::Host::App,
+        sandbox_env: copal_sandbox::SandboxEnv::new()
+            .await
+            .map_err(|error| format!("{error:#}")),
         max_concurrent_downloads: settings.max_concurrent_downloads as usize,
         max_concurrent_writes: settings.max_concurrent_writes as usize,
         feeds,

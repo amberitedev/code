@@ -1,11 +1,8 @@
-//! `core-cli setup` and `core-cli uninstall`, each run once as admin. Setup creates the two
-//! accounts, the data folder with its permissions, the rights to start Java as `amberite-servers`,
-//! the firewall rules, and the service. Nothing runs as admin after that but
+//! `core-cli setup` and `core-cli uninstall`, each run once as admin. Setup creates the Core's
+//! account, the data folder with its permissions, the firewall rules, and the service. Nothing runs as admin after that but
 //! `core-cli doctor fix`, which repairs the firewall rules and the permission for the sandbox, and
 //! starts the service.
 
-#[cfg(unix)]
-use std::path::Path;
 use std::path::PathBuf;
 
 use color_eyre::eyre::{Result, WrapErr, bail};
@@ -13,7 +10,7 @@ use instances::io::sync_dir;
 use serde::{Deserialize, Serialize};
 
 use super::{
-    accounts::{self, Accounts, CORE, SERVERS},
+    account::{self, Account, CORE},
     config::Config,
     folders,
     paths::Paths,
@@ -29,23 +26,6 @@ use crate::{
     util::write_private,
 };
 
-/// The helper `amberite-core` runs through `sudo` to become `amberite-servers`, and the only program the
-/// sudoers file allows. It prints its pid, which the program it runs keeps, so Core knows which
-/// process is Java. What that program prints goes to stderr, which Core points at a file.
-#[cfg(unix)]
-pub const HELPER: &str = "/usr/local/lib/amberite-core/run-as-servers";
-
-#[cfg(unix)]
-const HELPER_SCRIPT: &str = "#!/bin/sh\n\
-# Installed by `core-cli setup`. sudoers lets the amberite-core account run this, only as
-# amberite-servers.\n\
-umask 007\n\
-echo $$\n\
-exec \"$@\" >&2\n";
-
-#[cfg(unix)]
-const SUDOERS: &str = "/etc/sudoers.d/amberite-core";
-
 /// What setup recorded, in `db/install.toml`. Only `amberite-core` and admins can read it.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct InstallRecord {
@@ -55,9 +35,6 @@ pub struct InstallRecord {
     pub owner: String,
     /// Core's port when setup opened the firewall, so uninstall closes the same rule.
     pub port: u16,
-    /// Windows: the password of `amberite-servers`, which Core needs to log on as it.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub servers_password: Option<String>,
 }
 
 impl InstallRecord {
@@ -87,10 +64,10 @@ impl InstallRecord {
         }
     }
 
-    fn save(&self, paths: &Paths, accounts: &Accounts) -> Result<()> {
+    fn save(&self, paths: &Paths, account: &Account) -> Result<()> {
         // Windows: `db/` lets only `amberite-core` and admins in, and the file inherits that.
         #[cfg(windows)]
-        let _ = accounts;
+        let _ = account;
         write_private(
             &paths.install_record(),
             toml::to_string(self)?.as_bytes(),
@@ -98,8 +75,8 @@ impl InstallRecord {
                 #[cfg(unix)]
                 std::os::unix::fs::fchown(
                     _file,
-                    Some(accounts.core.uid),
-                    Some(accounts.core.gid),
+                    Some(account.uid),
+                    Some(account.gid),
                 )?;
                 Ok(())
             },
@@ -124,7 +101,7 @@ pub fn setup(
         // Named, so the owner is this account whoever's rights the prompt is answered with.
         let owner = match owner {
             Some(owner) => owner.to_owned(),
-            None => accounts::current_id()?,
+            None => account::current_id()?,
         };
         let mut args = vec!["setup".to_owned(), "--owner".to_owned(), owner];
         if allow_downgrade {
@@ -150,7 +127,7 @@ pub fn setup(
         Err(error) => return Err(error),
     };
     // The owner is chosen once, by the first setup.
-    let asked = owner.map(accounts::id_of).transpose()?;
+    let asked = owner.map(account::id_of).transpose()?;
     let kept = record.map(|record| record.owner);
     let not_applied =
         matches!((&asked, &kept), (Some(asked), Some(kept)) if asked != kept);
@@ -162,12 +139,12 @@ pub fn setup(
             );
         }
     };
-    // Whole only with its accounts too: Core says to run setup again when they are missing. And
-    // only while the service runs: setup stops Core first, so one that stopped part way, with
-    // passwords the service does not have yet, runs again in full.
+    // Whole only with its account too: Core says to run setup again when it is missing. And only
+    // while the service runs: setup stops Core first, so one that stopped part way, with a
+    // password the service does not have yet, runs again in full.
     if service::state() == service::State::Running
         && kept.is_some()
-        && Accounts::find()?.is_some()
+        && Account::find()?.is_some()
     {
         ui.say(Mark::Done, "Already set up on this computer");
         warn_owner();
@@ -207,34 +184,21 @@ pub fn setup(
     // as new as that one (see `refuse_older_than_active`), unless the owner allowed the
     // downgrade.
     crate::update::versions::save(&paths, None)?;
-    let created = accounts::create()?;
+    let created = account::create()?;
     ui.say(
         Mark::Done,
-        format!(
-            "Users on this computer: {CORE}, {SERVERS}, which nobody can sign in to"
-        ),
+        format!("User on this computer: {CORE}, which nobody can sign in to"),
     );
     warn_owner();
     let owner = match kept.or(asked) {
         Some(owner) => owner,
-        None => accounts::current_id()?,
+        None => account::current_id()?,
     };
     ui.say(
         Mark::Done,
         format!("Owner: {owner} may use the core-cli command"),
     );
-    #[cfg(unix)]
-    {
-        install_sudoers()?;
-        ui.say(
-            Mark::Done,
-            format!(
-                "sudoers: {CORE} may run {HELPER} as {SERVERS}, nothing else"
-            ),
-        );
-    }
-
-    folders::create(&paths, Some(&created.accounts))?;
+    folders::create(&paths, Some(&created.account))?;
     ui.say(
         Mark::Done,
         format!("Data folder: {}", paths.root().display()),
@@ -242,12 +206,8 @@ pub fn setup(
     InstallRecord {
         owner,
         port: config.port,
-        #[cfg(windows)]
-        servers_password: Some(created.servers_password.clone()),
-        #[cfg(not(windows))]
-        servers_password: None,
     }
-    .save(&paths, &created.accounts)?;
+    .save(&paths, &created.account)?;
 
     match sandbox::allow(&paths) {
         Ok(true) => ui.say(
@@ -275,7 +235,7 @@ pub fn setup(
     );
 
     #[cfg(windows)]
-    let core_password = Some(created.core_password.as_str());
+    let core_password = Some(created.password.as_str());
     #[cfg(not(windows))]
     let core_password = None;
     match service::register(&exe, core_password) {
@@ -409,17 +369,6 @@ pub fn uninstall(ui: &Ui, removal: Removal) -> Result<Done> {
         ui.say(Mark::Done, "AppArmor: removed the profile");
     }
 
-    #[cfg(unix)]
-    {
-        for path in [SUDOERS, HELPER] {
-            crate::util::if_present(std::fs::remove_file(path))
-                .wrap_err_with(|| format!("could not remove {path}"))?;
-        }
-        ui.say(
-            Mark::Done,
-            format!("sudoers: removed {SUDOERS} and {HELPER}"),
-        );
-    }
     let program = program_path();
     if path {
         match path::remove(&program) {
@@ -449,11 +398,8 @@ pub fn uninstall(ui: &Ui, removal: Removal) -> Result<Done> {
         }
     }
 
-    accounts::remove()?;
-    ui.say(
-        Mark::Done,
-        format!("Users on this computer: removed {CORE}, {SERVERS}"),
-    );
+    account::remove()?;
+    ui.say(Mark::Done, format!("User on this computer: removed {CORE}"));
 
     let mut left = None;
     if remove_data {
@@ -476,6 +422,16 @@ pub fn uninstall(ui: &Ui, removal: Removal) -> Result<Done> {
             None => {}
         }
     } else {
+        // Copies of the program, which the next install makes again.
+        let helper = paths.sandbox_helper();
+        if let Err(error) =
+            crate::util::if_present(std::fs::remove_dir_all(&helper))
+        {
+            ui.say(
+                Mark::Warning,
+                format!("Could not delete {}: {error}", helper.display()),
+            );
+        }
         ui.say(
             Mark::Info,
             format!(
@@ -507,14 +463,12 @@ fn removes(remove_data: bool, port: u16, folder: &str, path: bool) -> String {
             firewall::SERVER_PORTS.start(),
             firewall::SERVER_PORTS.end()
         ),
-        format!("  Users on this computer: {CORE}, {SERVERS}"),
+        format!("  User on this computer: {CORE}"),
         format!("  Program: {}", program.display()),
     ];
     if path {
         lines.push(format!("  PATH: {on_path}"));
     }
-    #[cfg(unix)]
-    lines.push(format!("  sudoers: {SUDOERS} and its helper {HELPER}"));
     if sandbox::is_allowed() {
         lines.push("  AppArmor: the profile for the sandbox".to_owned());
     }
@@ -601,7 +555,7 @@ pub fn refuse_data_dir_override(command: &str) -> Result<()> {
     Ok(())
 }
 
-/// Stop Core, then refuse while any server runs: it runs as an account `command` changes.
+/// Stop Core, then refuse while any server runs: it runs as the account `command` changes.
 /// Servers outlive Core, so checking after the stop is exact, and no start can slip in between.
 /// When servers run, Core is started again so they can be stopped through it.
 fn stop_core_with_no_servers(paths: &Paths, command: &str) -> Result<()> {
@@ -777,40 +731,6 @@ fn install_binary() -> Result<PathBuf> {
         )?;
     }
     Ok(target)
-}
-
-#[cfg(unix)]
-fn install_sudoers() -> Result<()> {
-    use std::os::unix::fs::PermissionsExt;
-
-    let helper = Path::new(HELPER);
-    std::fs::create_dir_all(helper.parent().expect("the helper has a folder"))?;
-    // Before it has its name, as a running server may start it at any moment.
-    write_private(helper, HELPER_SCRIPT.as_bytes(), |file| {
-        file.set_permissions(std::fs::Permissions::from_mode(0o755))
-    })?;
-
-    // sudo skips files in sudoers.d with a dot in their name, so a half-written file is never
-    // read. A file visudo rejects would break sudo for everyone, so it is checked first.
-    let staged = format!("{SUDOERS}.new");
-    write_private(
-        Path::new(&staged),
-        format!("{CORE} ALL=({SERVERS}) NOPASSWD: {HELPER}\n").as_bytes(),
-        |file| file.set_permissions(std::fs::Permissions::from_mode(0o440)),
-    )?;
-    let checked = std::process::Command::new("visudo")
-        .args(["-cf", &staged])
-        .output()?;
-    if !checked.status.success() {
-        let _ = std::fs::remove_file(&staged);
-        bail!(
-            "visudo rejected the sudoers file: {}",
-            String::from_utf8_lossy(&checked.stderr).trim()
-        );
-    }
-    std::fs::rename(&staged, SUDOERS)?;
-    sync_dir(Path::new(SUDOERS).parent().expect("it is in a folder"))?;
-    Ok(())
 }
 
 /// `core-cli` on PATH: the program's folder on the system PATH on Windows, a link in

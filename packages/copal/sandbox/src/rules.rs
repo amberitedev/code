@@ -41,7 +41,8 @@ pub struct SandboxRules {
     /// that another server may get later: a running sandbox keeps the rules it started with.
     ///
     /// It can still hold such a port without listening. Visitors then reach nobody, and it can read what
-    /// they send over UDP.
+    /// they send over UDP. When nobody else had the port yet, it can answer them over UDP too. With a port
+    /// in here it can't receive multicasts.
     pub never_listen: BTreeSet<u16>,
     /// A window, the graphics card, sound, the microphone, controllers and the services of the
     /// desktop, such as notifications. Windows gives these to every sandbox.

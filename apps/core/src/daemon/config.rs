@@ -132,10 +132,12 @@ fn read_file(path: &Path) -> Result<File> {
 /// The data folder alone, without reading `config.toml`. The CLI uses this: the owner may
 /// reach the local socket but not read the data folder's files.
 pub fn data_dir() -> PathBuf {
-    std::env::var("CORE_DATA_DIR")
+    let folder = std::env::var("CORE_DATA_DIR")
         .ok()
         .filter(|value| !value.trim().is_empty())
-        .map_or_else(default_data_dir, PathBuf::from)
+        .map_or_else(default_data_dir, PathBuf::from);
+    // A sandbox only takes whole paths.
+    std::path::absolute(&folder).unwrap_or(folder)
 }
 
 /// Where a system service keeps its data on each OS. `core-cli setup` gives this folder to the

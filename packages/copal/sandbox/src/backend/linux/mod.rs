@@ -194,7 +194,7 @@ async fn ensure_exposable_path(path: &Path) -> Result<()> {
     let check = |path: &Path| {
         anyhow::ensure!(
             !path.starts_with("/tmp"),
-            "cannot expose {}: Flatpak's private /tmp cannot be exposed through the host portal; use a persistent or cache directory instead",
+            "a sandbox cannot use {}, as it has a /tmp of its own. Use a folder somewhere else",
             path.display()
         );
         Ok(())
