@@ -1,17 +1,8 @@
 //! Functions for fetching information from the Internet
 
-mod fence;
 mod pack;
-mod rate_limit;
 
 pub(crate) use self::pack::{PackHash, fetch_pack_file, pack_client};
-pub(crate) use self::rate_limit::wait_for_local_api_rate_limit;
-
-use self::fence::GLOBAL_FETCH_FENCE;
-use self::rate_limit::{
-    GLOBAL_API_RATE_LIMIT, LOCAL_API_RATE_LIMIT_WAIT,
-    WAIT_FOR_LOCAL_API_RATE_LIMIT,
-};
 use crate::feeds::LoadingBarId;
 use crate::feeds::emit_loading;
 use crate::state::Sessions;
@@ -32,7 +23,7 @@ use std::future::Future;
 use std::path::Path;
 use std::pin::Pin;
 use std::sync::{Arc, LazyLock};
-use std::time::{Duration, Instant, SystemTime};
+use std::time::{Duration, SystemTime};
 use tokio::io::AsyncWriteExt;
 use tokio::sync::Semaphore;
 use tracing::warn;
@@ -701,13 +692,6 @@ async fn fetch_advanced_with_target(
         !name.eq_ignore_ascii_case("authorization")
             || crate::self_hosted::accounts::may_send_credentials(sessions, url)
     });
-    let is_api_url = url.starts_with(env!("MODRINTH_API_URL"))
-        || url.starts_with(env!("MODRINTH_API_URL_V3"));
-    let fence_key = if is_api_url { uri_path } else { None };
-    let wait_for_local_rate_limit = is_api_url
-        && (crate::install::control::is_install()
-            || WAIT_FOR_LOCAL_API_RATE_LIMIT.try_with(|_| ()).is_ok());
-    let mut rate_limit_deadline = None;
 
     let creds = if header
         .as_ref()
@@ -722,50 +706,7 @@ async fn fetch_advanced_with_target(
         .map(|m| (DOWNLOAD_META_HEADER.to_string(), m.to_header_value()));
 
     for attempt in 1..=(FETCH_ATTEMPTS + 1) {
-        if let Some(fence_key) = fence_key
-            && GLOBAL_FETCH_FENCE.is_blocked(fence_key)
-        {
-            bail!(ErrorKind::ApiIsDownError(
-                GLOBAL_FETCH_FENCE.latest_block_minutes(),
-            ));
-        }
-
-        let permit = loop {
-            let permit = semaphore.0.acquire().await?;
-            if is_api_url && let Err(error) = GLOBAL_API_RATE_LIMIT.check() {
-                let retry_after =
-                    GLOBAL_API_RATE_LIMIT.retry_in().unwrap_or_default();
-                if wait_for_local_rate_limit {
-                    let deadline =
-                        rate_limit_deadline.get_or_insert_with(|| {
-                            Instant::now() + LOCAL_API_RATE_LIMIT_WAIT
-                        });
-                    if retry_after
-                        <= deadline.saturating_duration_since(Instant::now())
-                    {
-                        drop(permit);
-                        tokio::time::sleep(retry_after).await;
-                        continue;
-                    }
-                }
-                warn!(
-                    request_path = %url.split('?').next().unwrap_or(url),
-                    ?uri_path,
-                    attempt,
-                    error = %error,
-                    "Modrinth API request blocked by local rate limiter"
-                );
-                return Err(error);
-            }
-            if let Some(fence_key) = fence_key
-                && GLOBAL_FETCH_FENCE.is_blocked(fence_key)
-            {
-                bail!(ErrorKind::ApiIsDownError(
-                    GLOBAL_FETCH_FENCE.latest_block_minutes(),
-                ));
-            }
-            break permit;
-        };
+        let permit = semaphore.0.acquire().await?;
 
         let mut req = client.request(method.clone(), url);
 
@@ -788,34 +729,9 @@ async fn fetch_advanced_with_target(
             req = req.header(name.as_str(), value.as_str());
         }
 
-        let result = Box::pin(async {
-            if let Some(fence_key) = fence_key
-                && GLOBAL_FETCH_FENCE.is_blocked(fence_key)
-            {
-                bail!(ErrorKind::ApiIsDownError(
-                    GLOBAL_FETCH_FENCE.latest_block_minutes(),
-                ));
-            }
-            Ok::<_, crate::Error>(req.send().await)
-        })
-        .await?;
+        let result = Box::pin(req.send()).await;
         match result {
             Ok(resp) => {
-                if is_api_url
-                    && let Some(error) =
-                        GLOBAL_API_RATE_LIMIT.handle_response(&resp)
-                {
-                    warn!(
-                        request_path = %url.split('?').next().unwrap_or(url),
-                        ?uri_path,
-                        attempt,
-                        retry_after = ?resp.headers().get(reqwest::header::RETRY_AFTER),
-                        error = %error,
-                        "Modrinth API returned HTTP 429"
-                    );
-                    return Err(error.into());
-                }
-
                 if let Some(retry_in) = asked_to_wait(&resp) {
                     warn!(url, ?retry_in, "A server got too many requests");
                     drop((resp, permit));
@@ -824,10 +740,6 @@ async fn fetch_advanced_with_target(
                 }
 
                 if resp.status().is_server_error() {
-                    if let Some(fence_key) = fence_key {
-                        GLOBAL_FETCH_FENCE.record_fail(fence_key);
-                    }
-
                     if attempt <= FETCH_ATTEMPTS {
                         continue;
                     }
@@ -890,10 +802,6 @@ async fn fetch_advanced_with_target(
                     }
 
                     tracing::trace!("Done downloading URL {url}");
-
-                    if let Some(fence_key) = fence_key {
-                        GLOBAL_FETCH_FENCE.record_ok(fence_key);
-                    }
 
                     return Ok(bytes);
                 } else if attempt <= FETCH_ATTEMPTS

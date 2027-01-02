@@ -99,21 +99,6 @@ pub async fn get_shared_instance_install_preview(
     shared_instance_id: &str,
     name: String,
 ) -> crate::Result<SharedInstanceInstallPreview> {
-    crate::util::fetch::wait_for_local_api_rate_limit(
-        get_shared_instance_install_preview_inner(
-            state,
-            shared_instance_id,
-            name,
-        ),
-    )
-    .await
-}
-
-async fn get_shared_instance_install_preview_inner(
-    state: &Engine,
-    shared_instance_id: &str,
-    name: String,
-) -> crate::Result<SharedInstanceInstallPreview> {
     let read = available_share(shared_instance_id, Age::Current, state).await?;
     let version = latest_version(&read)?;
     shared_instance_install_preview_from_version(
@@ -257,16 +242,6 @@ pub(super) async fn shared_instance_install_preview_from_version(
 #[tracing::instrument(skip(state))]
 pub async fn get_shared_instance_update_preview(
     state: &crate::Engine,
-    instance_id: &str,
-) -> crate::Result<Option<SharedInstanceUpdatePreview>> {
-    crate::util::fetch::wait_for_local_api_rate_limit(
-        get_shared_instance_update_preview_inner(state, instance_id),
-    )
-    .await
-}
-
-async fn get_shared_instance_update_preview_inner(
-    state: &Engine,
     instance_id: &str,
 ) -> crate::Result<Option<SharedInstanceUpdatePreview>> {
     let metadata = ::instances::get_instance(instance_id, &state.pool)

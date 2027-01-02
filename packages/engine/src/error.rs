@@ -117,9 +117,6 @@ pub enum ErrorKind {
     #[error("error fetching URL: {0}")]
     FetchError(#[from] reqwest::Error),
 
-    #[error("too many API errors, try again in {0} minutes")]
-    ApiIsDownError(u32),
-
     #[error("too many requests, retry in {}", format_duration(*.retry_in))]
     RateLimited { retry_in: Duration },
 
@@ -372,7 +369,6 @@ impl ErrorKind {
             Self::LauncherError(_) => "launcher_error",
             Self::NoValueFor(_) | Self::MetadataError(_) => "metadata_error",
             Self::FetchError(_)
-            | Self::ApiIsDownError(_)
             | Self::WSClosedError(_)
             | Self::DNSError(_)
             | Self::RateLimited { .. } => "network_error",
@@ -669,7 +665,9 @@ mod tests {
             ErrorKind::NoMinecraftProfile,
             ErrorKind::LauncherError(String::new()),
             ErrorKind::NoValueFor(String::new()),
-            ErrorKind::ApiIsDownError(1),
+            ErrorKind::RateLimited {
+                retry_in: Duration::ZERO,
+            },
             ErrorKind::ZipError(ZipError::FileNotFound),
             ErrorKind::DeserializationError(serde::de::Error::custom("")),
             ErrorKind::FSError(String::new()),
@@ -711,7 +709,11 @@ mod tests {
     /// Our own errors hide what the host failed with, and a caller still needs it.
     #[test]
     fn the_hosts_failure_is_found_inside_our_own_errors() {
-        let offline = || Error::new(ErrorKind::ApiIsDownError(1));
+        let offline = || {
+            Error::new(ErrorKind::RateLimited {
+                retry_in: Duration::ZERO,
+            })
+        };
         for error in [
             Error::new(ServerListError::Host(offline())),
             Error::new(WorldsError::Servers(ServerListError::Host(offline())))
@@ -720,7 +722,7 @@ mod tests {
             assert_eq!(error_code(&error), "network_error", "{error:?}");
             assert!(
                 error_kinds(&error)
-                    .any(|kind| matches!(kind, ErrorKind::ApiIsDownError(_)))
+                    .any(|kind| matches!(kind, ErrorKind::RateLimited { .. }))
             );
         }
         let paused = Error::new(ServerListError::Host(offline()))
