@@ -4,6 +4,7 @@ permissions: { contents: read }
 env: { CARGO_TERM_COLOR: never, CARGO_INCREMENTAL: 0 }
 jobs:
   ports:
+    if: false
     strategy: { fail-fast: false, matrix: { os: [windows-2022, windows-2025, windows-11-arm] } }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 40
@@ -16,6 +17,7 @@ jobs:
       - if: ${{ !cancelled() }}
         run: cargo test -p copal-sandbox --all-features --locked measure_close -- --nocapture --include-ignored
   sandbox:
+    if: false
     runs-on: windows-latest
     timeout-minutes: 60
     steps:
@@ -29,6 +31,7 @@ jobs:
           echo "COPAL_RUN_SERVERS=$RUNNER_TEMP\\servers" >> "$GITHUB_ENV"
       - run: cargo test -p copal-sandbox --all-features --locked --no-fail-fast -- --include-ignored
   core:
+    if: false
     strategy: { fail-fast: false, matrix: { os: [windows-latest, ubuntu-latest], part: [lint, core] } }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 90
