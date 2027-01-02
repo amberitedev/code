@@ -1,4 +1,17 @@
 //! Functions for fetching information from the Internet
+
+mod fence;
+mod pack;
+mod rate_limit;
+
+pub(crate) use self::pack::{PackHash, fetch_pack_file, pack_client};
+pub(crate) use self::rate_limit::wait_for_local_api_rate_limit;
+
+use self::fence::GLOBAL_FETCH_FENCE;
+use self::rate_limit::{
+    GLOBAL_API_RATE_LIMIT, LOCAL_API_RATE_LIMIT_WAIT,
+    WAIT_FOR_LOCAL_API_RATE_LIMIT,
+};
 use crate::feeds::LoadingBarId;
 use crate::feeds::emit_loading;
 use crate::state::Sessions;
@@ -8,28 +21,21 @@ use ::instances::{
         ContentHasher, sha1_async, sha1_file_async, temporary_file,
     },
     content_store::{ContentStore, GetFileResult, StoreError},
-    io::{self, IOError, IoSemaphore},
+    io::{self, IoSemaphore},
 };
 use anyhow::{Context, bail};
 use bytes::Bytes;
-use chrono::{DateTime, TimeDelta, Utc};
-use governor::clock::{Clock, DefaultClock};
-use governor::{DefaultDirectRateLimiter, Quota, RateLimiter};
-use parking_lot::Mutex;
-use rand::RngExt;
 use reqwest::Method;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
-use std::collections::{HashMap, VecDeque};
 use std::future::Future;
-use std::num::NonZeroU32;
 use std::path::Path;
 use std::pin::Pin;
 use std::sync::{Arc, LazyLock};
-use std::time::{Duration, Instant, SystemTime};
+use std::time::{Duration, Instant};
+use tokio::io::AsyncWriteExt;
 use tokio::sync::Semaphore;
-use tokio::{fs::File, io::AsyncWriteExt};
-use tracing::{debug, info, warn};
+use tracing::warn;
 
 pub const DOWNLOAD_META_HEADER: &str = "modrinth-download-meta";
 
@@ -59,284 +65,6 @@ impl DownloadMeta {
 
 #[derive(Debug, Clone)]
 pub struct FetchSemaphore(pub Arc<Semaphore>);
-
-struct FetchFence {
-    inner: Mutex<HashMap<&'static str, FenceInner>>,
-}
-
-impl FetchFence {
-    pub fn is_blocked(&self, key: &'static str) -> bool {
-        self.inner
-            .lock()
-            .entry(key)
-            .or_insert_with(FenceInner::new)
-            .is_blocked()
-    }
-
-    pub fn record_ok(&self, key: &'static str) {
-        self.inner
-            .lock()
-            .entry(key)
-            .or_insert_with(FenceInner::new)
-            .record_ok()
-    }
-
-    pub fn record_fail(&self, key: &'static str) {
-        self.inner
-            .lock()
-            .entry(key)
-            .or_insert_with(FenceInner::new)
-            .record_fail()
-    }
-
-    pub fn latest_block_minutes(&self) -> u32 {
-        let now = Utc::now();
-
-        self.inner
-            .lock()
-            .values()
-            .filter_map(|fence| fence.block_until)
-            .filter(|until| *until > now)
-            .max()
-            .map(|until| {
-                let seconds = until.signed_duration_since(now).num_seconds();
-                (seconds.max(0) as u32).div_ceil(60).max(1)
-            })
-            .unwrap_or(1)
-    }
-}
-
-struct FenceInner {
-    failures: VecDeque<DateTime<Utc>>,
-    block_until: Option<DateTime<Utc>>,
-    block_factor: i32,
-}
-
-impl FenceInner {
-    const FAILURE_WINDOW: TimeDelta = TimeDelta::minutes(3);
-    const FAILURE_THRESHOLD: usize = 4;
-    const BLOCK_DURATION_MIN_BASE: TimeDelta = TimeDelta::minutes(2);
-    const BLOCK_DURATION_MAX_BASE: TimeDelta = TimeDelta::minutes(5);
-    const BLOCK_DURATION_MAX_FACTOR: i32 = 3;
-
-    pub fn new() -> Self {
-        Self {
-            failures: VecDeque::new(),
-            block_until: None,
-            block_factor: 0,
-        }
-    }
-
-    pub fn is_blocked(&mut self) -> bool {
-        if let Some(until) = self.block_until {
-            if until > Utc::now() {
-                return true;
-            } else {
-                self.block_until = None;
-            }
-        }
-
-        false
-    }
-
-    pub fn record_ok(&mut self) {
-        self.prune(Utc::now());
-    }
-
-    pub fn record_fail(&mut self) {
-        self.prune(Utc::now());
-        self.failures.push_back(Utc::now());
-
-        if self.failures.len() >= Self::FAILURE_THRESHOLD {
-            self.trigger_block();
-        }
-    }
-
-    /// Blocks further requests for a random duration between the min and max base durations, scaled by a factor
-    /// of how many blocks have been triggered in this session.
-    ///
-    /// As such, for the first block, the duration will be between 2 and 5 minutes.
-    /// - For the second block, between 4 and 10 minutes.
-    /// - For the third block and any further blocks, between 6 and 15 minutes.
-    fn trigger_block(&mut self) {
-        self.block_factor =
-            i32::min(self.block_factor + 1, Self::BLOCK_DURATION_MAX_FACTOR);
-
-        let min = Self::BLOCK_DURATION_MIN_BASE
-            .checked_mul(self.block_factor)
-            .unwrap_or(Self::BLOCK_DURATION_MIN_BASE);
-        let max = Self::BLOCK_DURATION_MAX_BASE
-            .checked_mul(self.block_factor)
-            .unwrap_or(Self::BLOCK_DURATION_MAX_BASE);
-
-        let delta_seconds =
-            (max - min).as_seconds_f64() * rand::rng().random_range(0.0..=1.0);
-        let duration =
-            min + TimeDelta::milliseconds((delta_seconds * 1000.0) as i64);
-
-        self.block_until = Some(Utc::now() + duration);
-    }
-
-    /// Removes all failure points older than the failure window
-    fn prune(&mut self, now: DateTime<Utc>) {
-        let cutoff = now - Self::FAILURE_WINDOW;
-
-        while let Some(&front) = self.failures.front() {
-            if front < cutoff {
-                self.failures.pop_front();
-            } else {
-                break;
-            }
-        }
-    }
-}
-
-static GLOBAL_FETCH_FENCE: LazyLock<FetchFence> =
-    LazyLock::new(|| FetchFence {
-        inner: Mutex::new(HashMap::new()),
-    });
-
-const API_RETRY_AFTER_FALLBACK: Duration = Duration::from_secs(60);
-const LOCAL_API_RATE_LIMIT_WAIT: Duration = Duration::from_secs(30);
-
-tokio::task_local! {
-    static WAIT_FOR_LOCAL_API_RATE_LIMIT: ();
-}
-
-pub(crate) async fn wait_for_local_api_rate_limit<F: Future>(
-    future: F,
-) -> F::Output {
-    WAIT_FOR_LOCAL_API_RATE_LIMIT.scope((), future).await
-}
-
-// This means the unit recovery time will be:
-// replenish one unit time in seconds = (60 / (units recovered per minute))
-// smooth recovery time = replenish one unit time in seconds * API_RATE_LIMIT_RECOVERY_SIZE.
-//
-// At 20 it means (60 / 120) * 20 = 10 seconds.
-const API_RATE_LIMIT_RECOVERY_SIZE: u32 = 20;
-
-/// Implements request-rate-limit handling as well as a local rate limiter of 120 RPM + 50 burst.
-struct ApiRateLimit {
-    block_until: Mutex<Option<Instant>>,
-    check_lock: Mutex<()>,
-    local: Arc<DefaultDirectRateLimiter>,
-    recovery_padding: Duration,
-}
-
-impl ApiRateLimit {
-    fn new() -> Self {
-        let quota = Quota::per_minute(NonZeroU32::new(120).unwrap())
-            .allow_burst(NonZeroU32::new(50).unwrap());
-        let recovery_size =
-            API_RATE_LIMIT_RECOVERY_SIZE.min(quota.burst_size().get());
-
-        Self {
-            block_until: Mutex::new(None),
-            check_lock: Mutex::new(()),
-            local: Arc::new(RateLimiter::direct(quota)),
-            recovery_padding: quota
-                .replenish_interval()
-                .saturating_mul(recovery_size.saturating_sub(1)),
-        }
-    }
-
-    fn check(&self) -> crate::Result<()> {
-        let _check_guard = self.check_lock.lock();
-        self.ensure_not_blocked()?;
-
-        if let Err(not_until) = self.local.check() {
-            // Adds hysteresis to the rate limiting system, ensuring recovery happens
-            // for longer but for more units, avoiding the "flapping" effect when running
-            // out of units.
-
-            let retry_after = not_until
-                .wait_time_from(DefaultClock::default().now())
-                .saturating_add(self.recovery_padding);
-            info!(
-                ?retry_after,
-                "Hit builtin rate limiter; waiting for recovery"
-            );
-            self.block_for(retry_after);
-
-            let retry_in = self.retry_in().unwrap_or(retry_after);
-
-            bail!(ErrorKind::RateLimited { retry_in });
-        }
-
-        self.ensure_not_blocked()
-    }
-
-    fn handle_response(
-        &self,
-        response: &reqwest::Response,
-    ) -> Option<ErrorKind> {
-        if response.status() != reqwest::StatusCode::TOO_MANY_REQUESTS {
-            return None;
-        }
-
-        debug!("Received 429 response; blocking");
-
-        let retry_after = response
-            .headers()
-            .get(reqwest::header::RETRY_AFTER)
-            .and_then(|value| value.to_str().ok())
-            .and_then(|value| parse_retry_after(value, SystemTime::now()))
-            .unwrap_or(API_RETRY_AFTER_FALLBACK);
-
-        self.block_for(retry_after);
-
-        Some(ErrorKind::RateLimited {
-            retry_in: self.retry_in().unwrap_or_default(),
-        })
-    }
-
-    fn ensure_not_blocked(&self) -> crate::Result<()> {
-        if let Some(retry_in) = self.retry_in() {
-            debug!("Hit builtin rate limiter; blocking");
-            bail!(ErrorKind::RateLimited { retry_in });
-        }
-
-        Ok(())
-    }
-
-    fn block_for(&self, duration: Duration) {
-        let Some(block_until) = Instant::now().checked_add(duration) else {
-            return;
-        };
-        let mut current_block = self.block_until.lock();
-
-        if current_block.is_none_or(|current| current < block_until) {
-            *current_block = Some(block_until);
-        }
-    }
-
-    fn retry_in(&self) -> Option<Duration> {
-        let mut block_until = self.block_until.lock();
-        let remaining = (*block_until)?.checked_duration_since(Instant::now());
-
-        if let Some(remaining) = remaining
-            && !remaining.is_zero()
-        {
-            return Some(remaining);
-        }
-
-        *block_until = None;
-        None
-    }
-}
-
-static GLOBAL_API_RATE_LIMIT: LazyLock<ApiRateLimit> =
-    LazyLock::new(ApiRateLimit::new);
-
-fn parse_retry_after(value: &str, now: SystemTime) -> Option<Duration> {
-    if let Ok(seconds) = value.parse::<u64>() {
-        return Some(Duration::from_secs(seconds));
-    }
-
-    let retry_at = httpdate::parse_http_date(value).ok()?;
-    Some(retry_at.duration_since(now).unwrap_or(Duration::ZERO))
-}
 
 fn reqwest_client_builder_with_timeout() -> reqwest::ClientBuilder {
     reqwest_client_builder().read_timeout(Duration::from_secs(30))
@@ -1218,136 +946,9 @@ pub async fn copy(
     Ok(())
 }
 
-/// The client a server downloads pack content with: only allowed hosts, public
-/// addresses and checked redirects (`pack_hosts`).
-pub(crate) fn pack_client() -> reqwest::Result<reqwest::Client> {
-    crate::util::pack_hosts::client(reqwest_client_builder_with_timeout())
-}
-
-/// The hash a pack file is checked against.
-#[derive(Clone, Copy)]
-pub(crate) enum PackHash<'a> {
-    Sha1(&'a str),
-    Sha512(&'a str),
-}
-
-/// Download `url` with a server's pack client into `path`, checked against `hash`, and cut
-/// off once it passes `limit` bytes. The file at `path` is only ever whole and checked.
-#[expect(
-    clippy::disallowed_methods,
-    reason = "it gets its name only once it is whole"
-)]
-pub(crate) async fn fetch_pack_file(
-    client: &reqwest::Client,
-    url: &str,
-    path: &Path,
-    hash: PackHash<'_>,
-    limit: u64,
-) -> crate::Result<()> {
-    use sha1::Digest;
-
-    let allowed = reqwest::Url::parse(url)
-        .is_ok_and(|parsed| crate::util::pack_hosts::allowed(&parsed, false));
-    if !allowed {
-        bail!(ErrorKind::InputError(format!(
-            "{url} is not on a host packs may download from"
-        )));
-    }
-    let staged = path.with_extension("part");
-    let mut last = None;
-    for _ in 0..=FETCH_ATTEMPTS {
-        let attempt = async {
-            let mut response = client
-                .get(url)
-                .send()
-                .await
-                .and_then(reqwest::Response::error_for_status)
-                .with_context(|| format!("failed to download {url}"))?;
-            let mut file = File::create(&staged)
-                .await
-                .map_err(|e| IOError::with_path(e, &staged))?;
-            let (mut sha1, mut sha512) =
-                (sha1::Sha1::new(), sha2::Sha512::new());
-            let mut written = 0u64;
-            while let Some(chunk) = response
-                .chunk()
-                .await
-                .with_context(|| format!("failed to read {url}"))?
-            {
-                written = written.saturating_add(chunk.len() as u64);
-                if written > limit {
-                    bail!(ErrorKind::InputError(format!(
-                        "{url} does not fit on the disk"
-                    )));
-                }
-                sha1.update(&chunk);
-                sha512.update(&chunk);
-                file.write_all(&chunk)
-                    .await
-                    .map_err(|e| IOError::with_path(e, &staged))?;
-            }
-            io::finish(&mut file)
-                .await
-                .map_err(|e| IOError::with_path(e, &staged))?;
-            let matches = match hash {
-                PackHash::Sha1(expected) => {
-                    hex::encode(sha1.finalize()).eq_ignore_ascii_case(expected)
-                }
-                PackHash::Sha512(expected) => hex::encode(sha512.finalize())
-                    .eq_ignore_ascii_case(expected),
-            };
-            if !matches {
-                bail!(ErrorKind::InputError(format!(
-                    "{url} does not have the hash the pack lists"
-                )));
-            }
-            tokio::fs::rename(&staged, path)
-                .await
-                .map_err(|e| IOError::with_path(e, path))?;
-            Ok(())
-        }
-        .await;
-        match attempt {
-            Ok(()) => return Ok(()),
-            Err(error) => {
-                let _ = tokio::fs::remove_file(&staged).await;
-                last = Some(error);
-            }
-        }
-    }
-    Err(last.unwrap_or_else(|| {
-        ErrorKind::InputError(format!("{url} was not downloaded")).into()
-    }))
-}
-
 #[cfg(test)]
 mod tests {
-    #[tokio::test]
-    async fn a_pack_url_on_a_private_address_is_refused() {
-        crate::install_crypto_provider();
-        let client = super::pack_client().unwrap();
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("a.jar");
-        for url in [
-            "https://127.0.0.1/a.jar",
-            "https://192.168.1.1/a.jar",
-            "https://localhost/a.jar",
-        ] {
-            let fetched = super::fetch_pack_file(
-                &client,
-                url,
-                &path,
-                super::PackHash::Sha1("aa"),
-                u64::MAX,
-            )
-            .await;
-            assert!(fetched.is_err(), "{url}");
-            assert!(!path.exists(), "{url}");
-        }
-    }
-
     use super::*;
-    use chrono::{TimeDelta, Utc};
 
     #[test]
     fn test_modrinth_cdn_url_matches_exact_domain() {
@@ -1366,156 +967,5 @@ mod tests {
         assert!(!is_modrinth_cdn_url("https://cdn.modrinth.comexample.com/"));
         assert!(!is_modrinth_cdn_url("http://cdn.modrinth.com/data/x"));
         assert!(!is_modrinth_cdn_url("not a url"));
-    }
-
-    #[test]
-    fn test_fence_block_after_4_fails() {
-        // Update tests if the FenceInner constants change
-
-        let mut fence = FenceInner::new();
-
-        fence.record_fail();
-        assert!(!fence.is_blocked());
-
-        fence.record_fail();
-        assert!(!fence.is_blocked());
-
-        fence.record_fail();
-        assert!(!fence.is_blocked());
-
-        fence.record_fail();
-        assert!(fence.is_blocked());
-    }
-
-    #[test]
-    fn test_fetch_fence_keys_are_independent() {
-        let fence = FetchFence {
-            inner: Mutex::new(HashMap::new()),
-        };
-
-        for _ in 0..FenceInner::FAILURE_THRESHOLD {
-            fence.record_fail("/v3/version_file/:sha1/update");
-        }
-
-        assert!(fence.is_blocked("/v3/version_file/:sha1/update"));
-        assert!(!fence.is_blocked("/v3/project/:id"));
-    }
-
-    #[test]
-    fn test_fetch_fence_latest_block_minutes() {
-        let fence = FetchFence {
-            inner: Mutex::new(HashMap::new()),
-        };
-
-        {
-            let mut inner = fence.inner.lock();
-            inner.insert("/expired", FenceInner::new());
-            inner.get_mut("/expired").unwrap().block_until =
-                Some(Utc::now() - TimeDelta::minutes(1));
-            inner.insert("/short", FenceInner::new());
-            inner.get_mut("/short").unwrap().block_until =
-                Some(Utc::now() + TimeDelta::seconds(61));
-            inner.insert("/long", FenceInner::new());
-            inner.get_mut("/long").unwrap().block_until =
-                Some(Utc::now() + TimeDelta::seconds(140));
-        }
-
-        assert_eq!(fence.latest_block_minutes(), 3);
-    }
-
-    #[test]
-    fn test_fence_block_after_4_fails_with_oks() {
-        // Update tests if the FenceInner constants change
-
-        let mut fence = FenceInner::new();
-
-        fence.record_fail();
-        assert!(!fence.is_blocked());
-
-        fence.record_fail();
-        assert!(!fence.is_blocked());
-
-        fence.record_ok();
-        assert!(!fence.is_blocked());
-
-        fence.record_fail();
-        assert!(!fence.is_blocked());
-
-        fence.record_fail();
-        assert!(fence.is_blocked());
-    }
-
-    #[test]
-    fn test_fence_not_blocked_after_fails_expire() {
-        // Update tests if the FenceInner constants change
-
-        let mut fence = FenceInner::new();
-
-        fence.record_fail();
-        assert!(!fence.is_blocked());
-
-        fence.record_fail();
-        assert!(!fence.is_blocked());
-
-        fence.prune(Utc::now() + TimeDelta::seconds(60 * 3 + 55)); // Should prune all failures
-
-        fence.record_fail();
-        assert!(!fence.is_blocked());
-
-        fence.record_fail();
-        assert!(!fence.is_blocked());
-
-        fence.record_fail();
-        assert!(!fence.is_blocked());
-
-        fence.record_fail();
-        assert!(fence.is_blocked());
-    }
-
-    #[test]
-    fn test_fence_trigger_block_windows() {
-        // brute force flukes
-        for i in 0..128 {
-            let mut fence = FenceInner::new();
-
-            fence.trigger_block();
-            assert!(fence.is_blocked(), "Should be blocked (attempt {i})");
-
-            let block_until = fence.block_until.unwrap();
-            assert!(
-                block_until > Utc::now() + TimeDelta::seconds(60 + 55),
-                "Should be more than 2 minutes (with some leeway) (attempt {i})"
-            ); // more than 2 minutes (with some leeway)
-            assert!(
-                block_until < Utc::now() + TimeDelta::seconds(60 * 5),
-                "Should be less than 5 minutes (attempt {i})"
-            ); // less than 5 minutes
-
-            fence.block_until = None;
-
-            fence.trigger_block();
-            let block_until = fence.block_until.unwrap();
-            assert!(
-                block_until > Utc::now() + TimeDelta::seconds(60 * 3 + 55),
-                "Should be more than 4 minutes (with some leeway) (attempt {i})"
-            ); // more than 4 minutes (with some leeway)
-            assert!(
-                block_until < Utc::now() + TimeDelta::seconds(60 * 10),
-                "Should be less than 10 minutes (attempt {i})"
-            ); // less than 10 minutes
-
-            fence.block_until = None;
-
-            fence.trigger_block();
-            let block_until = fence.block_until.unwrap();
-            assert!(
-                block_until > Utc::now() + TimeDelta::seconds(60 * 5 + 55),
-                "Should be more than 6 minutes (with some leeway) (attempt {i})"
-            ); // more than 6 minutes (with some leeway)
-            assert!(
-                block_until < Utc::now() + TimeDelta::seconds(60 * 15),
-                "Should be less than 15 minutes (attempt {i})"
-            ); // less than 15 minutes
-        }
     }
 }
