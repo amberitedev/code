@@ -1,8 +1,8 @@
 name: Core release
 
-# On a core-v<version> tag: build the Core for the four release targets, write one manifest with
-# every binary's SHA-256, sign it with minisign, and publish the GitHub release Core updates from
-# (see apps/core/src/update/release.rs).
+# On a core-v<version> tag: run Copal's slow tests, build the Core for the three release targets, write
+# one manifest with every binary's SHA-256, sign it with minisign, and publish the GitHub release Core
+# updates from (see apps/core/src/update/release.rs).
 #
 # The version picks the channel: 1.2.0 is stable, 1.2.0-beta.N beta, 1.2.0-alpha.N alpha.
 # The COPAL_MINISIGN_KEY secret is an unencrypted minisign secret key (minisign -G -W); its public
@@ -17,7 +17,12 @@ permissions:
   contents: read
 
 jobs:
+  copal:
+    name: Copal
+    uses: ./.github/workflows/copal.yml
+
   build:
+    needs: copal
     name: Build ${{ matrix.target }}
     strategy:
       matrix:
@@ -26,10 +31,6 @@ jobs:
             runner: windows-latest
             binary: core-cli.exe
             asset: core-cli-windows-x64.exe
-          - target: macos-arm64
-            runner: macos-latest
-            binary: core-cli
-            asset: core-cli-macos-arm64
           # The oldest supported Ubuntu, so the binary runs on older glibc too.
           - target: linux-x64
             runner: ubuntu-22.04
@@ -122,7 +123,6 @@ jobs:
           files = []
           for target, name in [
               ("windows-x64", "core-cli-windows-x64.exe"),
-              ("macos-arm64", "core-cli-macos-arm64"),
               ("linux-x64", "core-cli-linux-x64"),
               ("linux-arm64", "core-cli-linux-arm64"),
           ]:

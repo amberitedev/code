@@ -22,8 +22,8 @@ test = false
 name = "servers"
 test = false
 
-# copal-run stands alone: of our crates it imports only rsfx, and it reads no file outside this folder. CI
-# checks both.
+# copal-run stands alone: of our crates it imports only rsfx, which CI checks, and it reads no file outside
+# this folder.
 [dependencies]
 futures = { workspace = true }
 getrandom = "0.4.3"
