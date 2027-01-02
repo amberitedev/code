@@ -455,7 +455,7 @@ impl Servers {
         info!(server = %id, "starting again after a crash");
         // `start` takes the retry under the lock it starts with, so a stop that came first
         // wins.
-        Some(self.start_inner(id, Some(Again::Crashed(run))).await)
+        Some(self.start_inner(id, Some(Again::Crashed(run)), true).await)
     }
 
     async fn crash_restart_on(&self, id: &str) -> bool {
@@ -865,7 +865,7 @@ mod tests {
                 assert!(servers.stop(&server).await.is_err());
             }
             servers.pretend_ended(&server);
-            let started = servers.start_once_stopped(&server).await;
+            let started = servers.start_once_stopped(&server, false).await;
             // The EULA stops a start, so that one tried.
             let tried = matches!(started, Err(ServerError::Eula));
             assert_eq!(tried, !stopped);
@@ -881,7 +881,7 @@ mod tests {
         .await
         .unwrap();
         servers.restarting().insert(server.clone());
-        servers.start_once_stopped(&server).await.unwrap();
+        servers.start_once_stopped(&server, false).await.unwrap();
         assert!(servers.starts_after(&server).await.unwrap());
     }
 

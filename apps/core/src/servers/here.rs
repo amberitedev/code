@@ -243,7 +243,8 @@ impl Servers {
         let (mut tcp, mut udp) = ports::everywhere(&dir, game);
         tcp.retain(|port| *port == game || may_have(*port, &claimed));
         udp.retain(|port| may_have(*port, &claimed));
-        KeptPorts::keep(&tcp, &udp, self.local_only.is_none())
+        let ours = BTreeSet::from([game]);
+        KeptPorts::keep(&tcp, &udp, &ours, self.local_only.is_none())
             .await
             .map_err(|taken| port_taken(taken, game))
     }
