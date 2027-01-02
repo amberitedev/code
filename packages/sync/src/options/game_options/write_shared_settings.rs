@@ -281,6 +281,18 @@ pub(super) async fn apply_shared_settings_to_instance(
     if file_was_missing && applied.count == 0 {
         return Ok(SyncOutcome::WaitingForFile);
     }
+    if applied.count > 0 && document.value("version").is_none() {
+        let Some(new) =
+            GameOptionsDocument::for_instance(metadata, state).await?
+        else {
+            // Or all of it would count as the player's changes as soon as one thing in it does.
+            remember_synced_file(&metadata.instance.id, &input_bytes, state)
+                .await?;
+            return Ok(SyncOutcome::Deferred);
+        };
+        document
+            .take_version(&new, &metadata.applied_content_set.game_version)?;
+    }
 
     let output_bytes = document.serialize()?;
     let changed = file_was_missing || output_bytes != input_bytes;

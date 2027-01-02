@@ -4,7 +4,7 @@ use super::super::api_types::canonical_values_equal;
 use super::super::options_file::{GameOptionsDocument, validate_raw_key_value};
 use super::{
     GameOptionMappingKind, LEGACY_KEY_BINDINGS, SettingEditor,
-    SupportedSetting, ValueEncoding, VersionedKey,
+    SupportedSetting, ValueEncoding, VersionedKey, all_supported_settings,
     setting_available_for_version,
 };
 use crate::state::{CanonicalValue, StoredOption};
@@ -960,6 +960,83 @@ pub(crate) fn physical_representation_supported_for_target(
             && release_version(variant.until)
                 .is_some_and(|until| target_version <= until)
     })
+}
+
+/// Puts what `document` still says the old way into `game_version`'s format, for a file without its
+/// own version. Minecraft would do that itself, but fails on the values already in the new format.
+pub(crate) fn convert_to_version(
+    document: &mut GameOptionsDocument,
+    game_version: &str,
+) -> engine::Result<()> {
+    for definition in all_supported_settings() {
+        let Some(key) =
+            observed_physical_key(definition, document, game_version)
+        else {
+            continue;
+        };
+        let target = physical_variant_for_version(definition, game_version)
+            .map_or(key.as_str(), |variant| variant.key);
+        if key != target && target == "graphicsPreset" {
+            continue;
+        }
+        let Some(raw) = document.value(&key) else {
+            continue;
+        };
+        if key == target
+            && physical_representation_supported_for_target(
+                definition,
+                &key,
+                raw,
+                game_version,
+            )
+        {
+            continue;
+        }
+        let converted = decode_value(definition, &key, raw).and_then(|value| {
+            encode_value(definition, target, &value, game_version, None)
+        });
+        if let Some(converted) = converted {
+            document.set(target, &converted, true)?;
+        }
+    }
+    // Any other preset replaces the render distance and more at every start. Minecraft does this too.
+    if document.value("graphicsPreset").is_none()
+        && release_version(game_version)
+            .is_some_and(|version| version >= (1, 21, 11))
+    {
+        document.set("graphicsPreset", "\"custom\"", true)?;
+    }
+    if uses_modern_key_tokens(game_version) {
+        // Mods' keys too: one number left makes Minecraft give up on the whole file.
+        let numbers: Vec<_> = document
+            .effective_entries()
+            .into_keys()
+            .filter(|key| key.starts_with("key_"))
+            .filter_map(|key| {
+                let (number, modifier) =
+                    split_key_binding(document.value(key)?);
+                number.parse::<i32>().ok()?;
+                let token = legacy_key_binding_to_token(document.value(key)?)
+                    .unwrap_or_else(|| {
+                        append_key_modifier(
+                            "key.keyboard.unknown".to_string(),
+                            modifier,
+                        )
+                    });
+                Some((key.to_string(), token))
+            })
+            .collect();
+        for (key, token) in numbers {
+            document.set(&key, &token, false)?;
+        }
+    }
+    if release_version(game_version)
+        .is_some_and(|version| version >= (1, 11, 0))
+        && let Some(lang) = document.value("lang").map(str::to_lowercase)
+    {
+        document.set("lang", &lang, false)?;
+    }
+    Ok(())
 }
 
 pub(crate) fn format_decimal(value: f64) -> String {

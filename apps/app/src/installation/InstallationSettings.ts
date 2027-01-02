@@ -109,6 +109,11 @@ const messages = defineMessages({
 		defaultMessage:
 			"Puts all of the modpack's files back, also the ones you edited. Mods and files you added stay.",
 	},
+	repairFollowerDescription: {
+		id: 'installation-settings.repair.server-following-description',
+		defaultMessage:
+			"Reinstalls the loader and Minecraft dependencies. If the instance has a modpack, this puts all of the modpack's files back, even the ones you edited. Mods and files you added stay.",
+	},
 	editWarningInstance: {
 		id: 'installation-settings.edit.warning-instance',
 		defaultMessage:
@@ -397,9 +402,11 @@ export const InstallationSettings = Html.component({
 							t(
 								!isServer
 									? messages.repairInstanceDescription
-									: pack !== null && pack.kind !== 'instance'
-										? messages.repairServerPackDescription
-										: messages.repairServerDescription,
+									: pack === null
+										? messages.repairServerDescription
+										: pack.kind === 'instance'
+											? messages.repairFollowerDescription
+											: messages.repairServerPackDescription,
 							),
 						),
 				)
