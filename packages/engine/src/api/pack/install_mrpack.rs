@@ -13,12 +13,13 @@ use ::instances::{
     adapters::sqlite::modpack_rows::{ModpackFiles, save_modpack_files},
     io,
 };
-use anyhow::{anyhow, bail};
+use anyhow::{Context, anyhow, bail};
 use rsfx::sql_sqlite::SqliteClient;
 use shared::safe_path::SafeRelativeUtf8UnixPathBuf;
 use std::collections::{HashMap, HashSet};
 use std::future::Future;
 use std::pin::Pin;
+use std::sync::Arc;
 
 use super::install_from::{CreatePack, CreatePackFile, PackFormat};
 use std::io::{BufReader, Cursor, ErrorKind, Read, Seek, Write};
