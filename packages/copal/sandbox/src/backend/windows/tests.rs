@@ -630,7 +630,7 @@ async fn a_port_that_changes_hands_is_the_servers_or_refused() {
         assert_eq!(thief.act(&format!("switch {protocol} {port}")), OK);
         let mut started = 0;
         for start in 0..30 {
-            let Ok(kept) = KeptPorts::keep(tcp, udp, &one, true).await else {
+            let Ok(kept) = KeptPorts::keep(tcp, udp, &none, true).await else {
                 continue;
             };
             let handed = tokio::spawn(kept.hand_over(process));
@@ -646,7 +646,12 @@ async fn a_port_that_changes_hands_is_the_servers_or_refused() {
                 .await
                 .unwrap()
                 .unwrap();
-            for address in ["127.0.0.2", "::1", &network_address()] {
+            let network = network_address();
+            // At 127.0.0.1 we keep only TCP.
+            let localhost = (protocol == "tcp").then_some("127.0.0.1");
+            for address in
+                ["127.0.0.2", "::1", &network].into_iter().chain(localhost)
+            {
                 let who =
                     server.act(&format!("ask {protocol} {address} {port}"));
                 assert_eq!(
@@ -708,7 +713,9 @@ async fn nobody_takes_ipv6_from_a_server_without_it() {
                         Duration::from_secs(3),
                     );
                     let came = listener.accept().map(|(_, from)| from);
-                    println!("MEASURED tcp [::] listens; to {to}: {reached:?}, it got {came:?}");
+                    println!(
+                        "MEASURED tcp [::] listens; to {to}: {reached:?}, it got {came:?}"
+                    );
                 }
             }
             Err(error) => println!("MEASURED tcp [::] refused: {error}"),
@@ -718,10 +725,13 @@ async fn nobody_takes_ipv6_from_a_server_without_it() {
                 socket
                     .set_read_timeout(Some(Duration::from_secs(3)))
                     .unwrap();
-                let from = UdpSocket::bind((std::net::Ipv6Addr::LOCALHOST, 0)).unwrap();
+                let from = UdpSocket::bind((std::net::Ipv6Addr::LOCALHOST, 0))
+                    .unwrap();
                 let sent = from.send_to(b"hello", ("::1", port));
                 let got = socket.recv_from(&mut [0; 16]);
-                println!("MEASURED udp [::] listens; to ::1: {sent:?}, it got {got:?}");
+                println!(
+                    "MEASURED udp [::] listens; to ::1: {sent:?}, it got {got:?}"
+                );
             }
             Err(error) => println!("MEASURED udp [::] refused: {error}"),
         }
