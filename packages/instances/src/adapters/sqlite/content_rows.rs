@@ -870,16 +870,6 @@ where
     Ok(row.map(Into::into))
 }
 
-pub struct UpsertInstanceFile<'a> {
-    pub instance_id: &'a str,
-    pub relative_path: &'a str,
-    pub file_name: &'a str,
-    pub enabled: bool,
-    pub sha1: &'a str,
-    pub size: u64,
-    pub missing: bool,
-}
-
 pub async fn get_instance_file_by_relative_path(
     instance_id: &str,
     relative_path: &str,
@@ -899,27 +889,6 @@ pub async fn get_instance_file_by_relative_path(
     .await?;
 
     row.map(TryInto::try_into).transpose()
-}
-
-pub async fn upsert_instance_file_from_parts(
-    input: UpsertInstanceFile<'_>,
-    tx: &mut Transaction<Sqlite>,
-) -> Result<InstanceFile, RecordError> {
-    let now = Utc::now();
-    let file = InstanceFile {
-        id: format!("instance-file:{}", Uuid::new_v4()),
-        instance_id: input.instance_id.to_string(),
-        relative_path: input.relative_path.to_string(),
-        file_name: input.file_name.to_string(),
-        enabled: input.enabled,
-        sha1: input.sha1.to_string(),
-        size: input.size,
-        missing: input.missing,
-        added_at: now,
-        modified_at: now,
-    };
-
-    upsert_instance_file(&file, tx).await
 }
 
 /// Also moves what a pack or a share placed there, so the next version of that still replaces it.
@@ -1082,19 +1051,6 @@ pub async fn remove_instance_file_by_relative_path(
     Ok(())
 }
 
-pub struct UpsertContentEntry<'a> {
-    pub instance_id: &'a str,
-    pub content_set_id: &'a str,
-    pub file_id: Option<&'a str>,
-    pub project_type: ProjectType,
-    pub project_id: Option<&'a str>,
-    pub version_id: Option<&'a str>,
-    pub source_kind: ContentSourceKind,
-    pub server_requirement: ContentRequirement,
-    pub client_requirement: ContentRequirement,
-    pub enabled: bool,
-}
-
 pub async fn get_content_entry_by_file(
     content_set_id: &str,
     file_id: &str,
@@ -1121,205 +1077,6 @@ pub async fn get_content_entry_by_file(
     row.map(TryInto::try_into).transpose()
 }
 
-pub async fn upsert_content_entry_from_parts(
-    input: UpsertContentEntry<'_>,
-    tx: &mut Transaction<Sqlite>,
-) -> Result<ContentEntry, RecordError> {
-    let id = format!("content-entry:{}", Uuid::new_v4());
-    let project_type = input.project_type.get_name();
-    let source_kind = input.source_kind.as_str();
-    let server_requirement = input.server_requirement.as_str();
-    let client_requirement = input.client_requirement.as_str();
-    let enabled = i64::from(input.enabled);
-    let now = Utc::now().timestamp();
-    let row = if let Some(file_id) = input.file_id {
-        sqlx::query_as!(
-            ContentEntryRow,
-            "
-			INSERT INTO instance_content_entries (
-				id,
-				instance_id,
-				content_set_id,
-				file_id,
-				project_type,
-				project_id,
-				version_id,
-				source_kind,
-				server_requirement,
-				client_requirement,
-				enabled,
-				added_at,
-				modified_at
-			)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-			ON CONFLICT (content_set_id, file_id)
-				WHERE file_id IS NOT NULL
-			DO UPDATE SET
-				instance_id = excluded.instance_id,
-				project_type = excluded.project_type,
-				project_id = excluded.project_id,
-				version_id = excluded.version_id,
-				source_kind = excluded.source_kind,
-				server_requirement = excluded.server_requirement,
-				client_requirement = excluded.client_requirement,
-				enabled = excluded.enabled,
-				modified_at = excluded.modified_at
-			RETURNING
-				id,
-				instance_id,
-				content_set_id,
-				file_id,
-				project_type AS \"project_type!\",
-				project_id,
-				version_id,
-				source_kind,
-				server_requirement,
-				client_requirement,
-				enabled,
-				sides_unlocked,
-				server_override,
-				added_at,
-				modified_at
-			",
-            id,
-            input.instance_id,
-            input.content_set_id,
-            file_id,
-            project_type,
-            input.project_id,
-            input.version_id,
-            source_kind,
-            server_requirement,
-            client_requirement,
-            enabled,
-            now,
-            now,
-        )
-        .fetch_one(&mut *tx)
-        .await?
-    } else if let (Some(project_id), Some(version_id)) =
-        (input.project_id, input.version_id)
-    {
-        sqlx::query_as!(
-            ContentEntryRow,
-            "
-			INSERT INTO instance_content_entries (
-				id,
-				instance_id,
-				content_set_id,
-				file_id,
-				project_type,
-				project_id,
-				version_id,
-				source_kind,
-				server_requirement,
-				client_requirement,
-				enabled,
-				added_at,
-				modified_at
-			)
-			VALUES (?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-			ON CONFLICT (content_set_id, project_id, version_id)
-				WHERE file_id IS NULL
-					AND project_id IS NOT NULL
-					AND version_id IS NOT NULL
-			DO UPDATE SET
-				instance_id = excluded.instance_id,
-				project_type = excluded.project_type,
-				source_kind = excluded.source_kind,
-				server_requirement = excluded.server_requirement,
-				client_requirement = excluded.client_requirement,
-				enabled = excluded.enabled,
-				modified_at = excluded.modified_at
-			RETURNING
-				id,
-				instance_id,
-				content_set_id,
-				file_id,
-				project_type AS \"project_type!\",
-				project_id,
-				version_id,
-				source_kind,
-				server_requirement,
-				client_requirement,
-				enabled,
-				sides_unlocked,
-				server_override,
-				added_at,
-				modified_at
-			",
-            id,
-            input.instance_id,
-            input.content_set_id,
-            project_type,
-            project_id,
-            version_id,
-            source_kind,
-            server_requirement,
-            client_requirement,
-            enabled,
-            now,
-            now,
-        )
-        .fetch_one(&mut *tx)
-        .await?
-    } else {
-        sqlx::query_as!(
-            ContentEntryRow,
-            "
-			INSERT INTO instance_content_entries (
-				id,
-				instance_id,
-				content_set_id,
-				file_id,
-				project_type,
-				project_id,
-				version_id,
-				source_kind,
-				server_requirement,
-				client_requirement,
-				enabled,
-				added_at,
-				modified_at
-			)
-			VALUES (?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-			RETURNING
-				id,
-				instance_id,
-				content_set_id,
-				file_id,
-				project_type AS \"project_type!\",
-				project_id,
-				version_id,
-				source_kind,
-				server_requirement,
-				client_requirement,
-				enabled,
-				sides_unlocked,
-				server_override,
-				added_at,
-				modified_at
-			",
-            id,
-            input.instance_id,
-            input.content_set_id,
-            project_type,
-            input.project_id,
-            input.version_id,
-            source_kind,
-            server_requirement,
-            client_requirement,
-            enabled,
-            now,
-            now,
-        )
-        .fetch_one(&mut *tx)
-        .await?
-    };
-
-    row.try_into()
-}
-
 pub async fn set_content_entry_enabled_for_file(
     content_set_id: &str,
     file_id: &str,
@@ -1344,25 +1101,6 @@ pub async fn set_content_entry_enabled_for_file(
     .await?;
 
     Ok(result.rows_affected() > 0)
-}
-
-pub async fn remove_content_entries_for_file(
-    content_set_id: &str,
-    file_id: &str,
-    tx: &mut Transaction<Sqlite>,
-) -> Result<(), RecordError> {
-    sqlx::query!(
-        "
-		DELETE FROM instance_content_entries
-		WHERE content_set_id = ? AND file_id = ?
-		",
-        content_set_id,
-        file_id,
-    )
-    .execute(&mut *tx)
-    .await?;
-
-    Ok(())
 }
 
 pub async fn upsert_content_update_check(

@@ -4,7 +4,7 @@ use super::{ContentError, ContentFiles};
 use crate::io;
 use crate::{ContentProblem, ProjectType};
 use crate::{
-    ContentRequirement, ContentSourceKind, Instance, InstanceFile, RecordError,
+    ContentSourceKind, Instance, RecordError,
     adapters::sqlite::{content_rows, instance_rows},
 };
 use rsfx::sql_sqlite::SqliteClient;
@@ -171,33 +171,4 @@ impl ContentFiles {
             })
             .collect())
     }
-}
-
-pub(super) async fn upsert_entry_for_file(
-    scope: &ContentScope,
-    file: &InstanceFile,
-    project_type: ProjectType,
-    project_id: Option<&str>,
-    version_id: Option<&str>,
-    source_kind: ContentSourceKind,
-    tx: &mut rsfx::sql::Transaction<sqlx::Sqlite>,
-) -> Result<(), RecordError> {
-    content_rows::upsert_content_entry_from_parts(
-        content_rows::UpsertContentEntry {
-            instance_id: &scope.instance.id,
-            content_set_id: &scope.content_set_id,
-            file_id: Some(&file.id),
-            project_type,
-            project_id,
-            version_id,
-            source_kind,
-            server_requirement: ContentRequirement::Required,
-            client_requirement: ContentRequirement::Required,
-            enabled: file.enabled,
-        },
-        tx,
-    )
-    .await?;
-
-    Ok(())
 }

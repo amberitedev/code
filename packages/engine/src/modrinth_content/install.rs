@@ -9,7 +9,6 @@ use ::instances::{
     content::{ContentOrigin, InstallContent, resolve_content_scope},
 };
 use anyhow::bail;
-use shared::Side;
 use shared::content::install::{
     self as resolver, ContentMetadataProvider, ResolveContentRequest,
     ResolveError, resolve_content,
@@ -452,18 +451,6 @@ impl ModrinthContent {
         }
         let stored_file =
             downloaded.file.store_file(&self.content_store).await?;
-        let replaced = match replace_path {
-            Some(path)
-                if instance_rows::instance_side(instance_id, &self.pool)
-                    .await?
-                    == Side::Server =>
-            {
-                let path = path.trim_end_matches(".disabled");
-                content_rows::tracked_file(&self.pool, instance_id, path)
-                    .await?
-            }
-            _ => None,
-        };
         let new_path = self
             .files
             .install_stored_file(
@@ -491,23 +478,6 @@ impl ModrinthContent {
                 },
             )
             .await?;
-        // Another version is on for the same sides as the one it replaces.
-        if let Some((_, sides)) = replaced {
-            let runs = content_rows::get_instance_file_by_relative_path(
-                instance_id,
-                &new_path,
-                &self.pool,
-            )
-            .await?
-            .is_some_and(|file| file.enabled);
-            content_rows::set_entry_sides(
-                &self.pool,
-                instance_id,
-                &new_path,
-                &sides.as_on_disk(runs),
-            )
-            .await?;
-        }
         Ok(new_path)
     }
 }

@@ -4,10 +4,11 @@ use crate::adapters::sqlite::instance_rows;
 use crate::{ContentSourceKind, RecordError};
 use bytes::Bytes;
 use std::path::Path;
+use std::sync::Arc;
 
 impl ContentFiles {
     pub async fn add_project_from_path(
-        &self,
+        self: &Arc<Self>,
         instance_id: &str,
         path: &Path,
         project_type: Option<ProjectType>,
@@ -44,7 +45,7 @@ impl ContentFiles {
     }
 
     pub async fn add_project_bytes(
-        &self,
+        self: &Arc<Self>,
         instance_id: &str,
         file_name: &str,
         bytes: Bytes,

@@ -13,8 +13,6 @@ use std::collections::{HashMap, HashSet};
 use std::ops::ControlFlow;
 use uuid::Uuid;
 
-use super::change::{ContentChange, InstanceContent};
-
 /// How many files are read to find where one that is gone went. Mostly it is the first.
 const READ_PER_MISSING: usize = 4;
 
@@ -38,11 +36,8 @@ impl ContentFiles {
         if instance.kind.is_server() {
             return self.sync_server_content_files(instance).await;
         }
-        let scanned = InstanceContent::with(
-            &instance.id,
-            self,
-            |instance_content| async move {
-                let instance = instance_content.instance();
+        let scanned = self
+            .with_instance(&instance.id, |instance| async move {
                 if instance.install_stage.is_installing() {
                     let files = sqlite::content_rows::get_instance_files(
                         &instance.id,
@@ -76,9 +71,8 @@ impl ContentFiles {
                     known_files,
                     known_bindings,
                 )))
-            },
-        )
-        .await?;
+            })
+            .await?;
         let (snapshot, known_files, known_bindings) = match scanned {
             ControlFlow::Continue(scanned) => scanned,
             ControlFlow::Break(files) => return Ok(files),
@@ -115,8 +109,8 @@ impl ContentFiles {
             .collect();
         let hashes = self.hashes.get(unmanaged).await?;
 
-        InstanceContent::with(&instance.id, self, |instance_content| async move {
-    let instance = instance_content.instance();
+        self.with_instance(&instance.id, |instance| async move {
+    let instance = &instance;
     if instance.install_stage.is_installing() {
         return Ok(sqlite::content_rows::get_instance_files(
             &instance.id,
@@ -183,7 +177,6 @@ impl ContentFiles {
         }
     }
     let mut files = Vec::new();
-    let mut saved_files = HashSet::new();
     for previous in &existing {
         let Some(binding) = bindings.get(&previous.id) else {
             continue;
@@ -196,20 +189,6 @@ impl ContentFiles {
             .check_instance_file_cached(instance, previous, binding)
             .await?;
         file.missing = !stored || file_status != InstanceFileStatus::Healthy;
-        if !file.enabled
-            && file.missing
-            && stored
-            && file_status == InstanceFileStatus::Missing
-            && !running
-        {
-            file = instance_content
-                .apply_change(ContentChange::Toggle {
-                    project_path: &file.relative_path,
-                    desired_enabled: Some(false),
-                })
-                .await?;
-            saved_files.insert(file.id.clone());
-        }
         if file.missing != previous.missing {
             file.modified_at = Utc::now();
         }
@@ -330,15 +309,13 @@ impl ContentFiles {
             }
             let mut stored = Vec::new();
             for file in files {
-                if saved_files.contains(&file.id)
-                    || existing_by_id.get(file.id.as_str()).is_some_and(
-                        |previous| {
-                            is_content_unchanged(&file, previous)
-                                && file.modified_at.timestamp()
-                                    == previous.modified_at.timestamp()
-                        },
-                    )
-                {
+                if existing_by_id.get(file.id.as_str()).is_some_and(
+                    |previous| {
+                        is_content_unchanged(&file, previous)
+                            && file.modified_at.timestamp()
+                                == previous.modified_at.timestamp()
+                    },
+                ) {
                     stored.push(file);
                 } else {
                     stored.push(
@@ -689,8 +666,8 @@ impl ContentFiles {
     ) -> Result<Vec<InstanceFile>, ContentError> {
         // Before the locks, which every instance waits for: a server can hold many large files.
         let hashes = self.hash_new_server_addons(instance).await?;
-        let changed_paths =
-            InstanceContent::with(&instance.id, self, |_content| async move {
+        let changed_paths = self
+            .with_instance(&instance.id, |_| async move {
                 let existing = sqlite::content_rows::get_instance_files(
                     &instance.id,
                     &self.pool,

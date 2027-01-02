@@ -97,11 +97,25 @@ impl ContentFiles {
             let current = self.read(&instance, asked, false).await?;
             let listed = self.listed(&instance).await?;
             let (plan, answer) = plan(&current, &listed)?;
+            let written = plan.files.iter().filter_map(|change| {
+                Some((change.path().to_owned(), change.writes()?.sha1.clone()))
+            });
+            let written: Vec<_> = written.collect();
             match self.change(&instance, &files, &current, plan).await {
                 Err(ContentError::EditedMeanwhile(path)) if tries_left > 0 => {
                     tracing::info!(%instance_id, path, "Planning a change again, as a file of it was edited");
                 }
-                done => return done.map(|()| answer),
+                done => {
+                    done?;
+                    for (path, sha1) in written {
+                        if let Err(error) =
+                            self.save_hash(&instance, &path, sha1).await
+                        {
+                            tracing::warn!(%instance_id, path, %error, "A file is placed, but its hash was not saved");
+                        }
+                    }
+                    return Ok(answer);
+                }
             }
         }
         unreachable!("the last try returns")

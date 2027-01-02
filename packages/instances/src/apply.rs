@@ -52,6 +52,33 @@ pub(crate) struct Listed {
     pub entry: Option<ContentEntry>,
 }
 
+impl Listed {
+    /// As a plan writes it.
+    pub fn tracked(&self) -> (TrackedFile, EntrySides) {
+        let (file, entry) = (&self.file, self.entry.as_ref());
+        let tracked = TrackedFile {
+            relative_path: file.relative_path.clone(),
+            source_kind: entry
+                .map_or(ContentSourceKind::Local, |entry| entry.source_kind),
+            sha1: file.sha1.clone(),
+            size: file.size,
+            project_id: entry.and_then(|entry| entry.project_id.clone()),
+            version_id: entry.and_then(|entry| entry.version_id.clone()),
+        };
+        let sides = entry.map_or_else(
+            || EntrySides::default().as_on_disk(file.enabled),
+            |entry| EntrySides {
+                enabled: entry.enabled,
+                server_requirement: entry.server_requirement,
+                client_requirement: entry.client_requirement,
+                unlocked: entry.sides_unlocked,
+                server_override: entry.server_override,
+            },
+        );
+        (tracked, sides)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum OnDisk {
     File {
