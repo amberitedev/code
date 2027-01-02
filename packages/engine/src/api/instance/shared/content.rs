@@ -145,6 +145,39 @@ pub(crate) async fn set_applied_files(
     Ok(())
 }
 
+/// Keeps which files of its modpack the version leaves out that the instance just applied, for a repair
+/// of the modpack.
+pub(crate) async fn set_removed_files(
+    instance_id: &str,
+    removed: &[RemovedFile],
+    pool: &rsfx::sql_sqlite::SqliteClient,
+) -> crate::Result<()> {
+    sqlx::query(
+        "UPDATE shared_instance_applied_files SET removed_files = ? WHERE instance_id = ?",
+    )
+    .bind(serde_json::to_string(removed)?)
+    .bind(instance_id)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+pub(crate) async fn removed_files(
+    instance_id: &str,
+    pool: &rsfx::sql_sqlite::SqliteClient,
+) -> crate::Result<Vec<RemovedFile>> {
+    let removed: Option<String> = sqlx::query_scalar(
+        "SELECT removed_files FROM shared_instance_applied_files WHERE instance_id = ?",
+    )
+    .bind(instance_id)
+    .fetch_optional(pool)
+    .await?;
+    Ok(removed
+        .map(|removed| serde_json::from_str(&removed))
+        .transpose()?
+        .unwrap_or_default())
+}
+
 /// Reads the client content from the cached pack archive, including unresolved overrides.
 #[tracing::instrument(skip(state))]
 pub(crate) async fn shared_modpack_files(

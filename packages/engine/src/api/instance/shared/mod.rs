@@ -71,8 +71,8 @@ mod types;
 
 pub(crate) use self::client::share_backend;
 pub(crate) use self::content::{
-    AppliedFiles, all_applied_files, restore_applied_files, set_applied_files,
-    shared_modpack_files,
+    AppliedFiles, all_applied_files, removed_files, restore_applied_files,
+    set_applied_files, set_removed_files, shared_modpack_files,
 };
 pub(crate) use self::history::restore_data;
 pub(crate) use self::install::{

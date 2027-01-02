@@ -54,9 +54,9 @@ pub use self::run::{
 pub(crate) use self::shared::{
     AppliedFiles, CONFIG_DIRECTORY, CONFIG_FILE_EXTENSIONS, CONFIG_FILE_TYPE,
     CONFIG_SYNC_ENABLED, PublishReports, all_applied_files,
-    is_shareable_file_path, restore_applied_files, restore_data,
-    set_applied_files, share_backend, shared_instance_update_data,
-    shared_modpack_files,
+    is_shareable_file_path, removed_files, restore_applied_files, restore_data,
+    set_applied_files, set_removed_files, share_backend,
+    shared_instance_update_data,
 };
 pub use self::shared::{
     SharedHistorySettings, SharedInstanceExternalFilePreview,

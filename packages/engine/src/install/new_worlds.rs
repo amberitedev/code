@@ -4,7 +4,7 @@
 //! back a copy of it.
 
 use std::collections::btree_map::Entry;
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap};
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -29,14 +29,14 @@ pub(crate) const GATHERING: &str = ".amberite-installing";
 
 /// Where an install puts a file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Goes<'a> {
+enum Goes<'a> {
     /// To its own path: it is in no world.
     ToItsPath,
     /// Into this world, which the instance does not have.
     IntoNew(&'a str),
     /// Into a server's world that is there: a data pack it does not have, which is an addon.
     IntoWorld,
-    /// Nowhere: its world is there, or the player keeps the file as it is.
+    /// Nowhere: its world is there.
     Nowhere,
 }
 
@@ -56,8 +56,6 @@ struct Seen {
     worlds: HashMap<String, bool>,
     /// The new worlds with files gathered, by [`name_on_disk`].
     gathered: BTreeMap<String, String>,
-    /// The files the player keeps, by [`name_on_disk`].
-    kept: HashSet<String>,
 }
 
 /// The world a player's instance has the file at `path` in: whatever is directly in `saves`.
@@ -130,13 +128,6 @@ impl NewWorlds {
         })
     }
 
-    pub(crate) fn side(&self) -> shared::Side {
-        match self.level {
-            Some(_) => shared::Side::Server,
-            None => shared::Side::Client,
-        }
-    }
-
     fn seen(&self) -> MutexGuard<'_, Seen> {
         self.seen.lock().expect("not poisoned")
     }
@@ -149,17 +140,6 @@ impl NewWorlds {
                 seen.worlds.insert(name_on_disk(world), true);
             }
         }
-    }
-
-    /// Leaves the files at `paths` as they are, whatever a pack has there. A world stays whole or
-    /// away, so this is not for the files of one.
-    pub(crate) fn keep<'a>(&self, paths: impl IntoIterator<Item = &'a str>) {
-        self.seen().kept.extend(paths.into_iter().map(name_on_disk));
-    }
-
-    pub(crate) fn keeps(&self, path: &str) -> bool {
-        self.world_of(path).is_none()
-            && self.seen().kept.contains(&name_on_disk(path))
     }
 
     /// The world the file at `path` is in. A server's are the one it runs, with its nether and end,
@@ -190,13 +170,9 @@ impl NewWorlds {
         )
     }
 
-    pub(crate) fn goes<'a>(&self, path: &'a str) -> Goes<'a> {
+    fn goes<'a>(&self, path: &'a str) -> Goes<'a> {
         let Some(world) = self.world_of(path) else {
-            return if self.keeps(path) {
-                Goes::Nowhere
-            } else {
-                Goes::ToItsPath
-            };
+            return Goes::ToItsPath;
         };
         if !self.is_there(world) {
             return Goes::IntoNew(world);

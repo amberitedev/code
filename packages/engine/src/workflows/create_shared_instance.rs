@@ -11,8 +11,8 @@ use crate::Engine;
 use crate::api::instance::shared_install_data;
 use crate::install::runner::shared_instance;
 use crate::install::shared_instance::{
-    apply_shared_instance_content, attach_pending_shared_instance,
-    finalize_shared_instance_attachment,
+    attach_pending_shared_instance, finalize_shared_instance_attachment,
+    install_shared_instance,
 };
 use crate::install::{
     InstallPhaseDetails as Details, InstallPhaseId as Phase,
@@ -134,7 +134,7 @@ async fn install(
             if let Some(step) = super::stub::next(instance_id) {
                 return step.run().await;
             }
-            apply_shared_instance_content(&progress, engine, instance_id, data)
+            install_shared_instance(&progress, engine, instance_id, data)
                 .await?;
             finalize_shared_instance_attachment(instance_id, data, engine)
                 .await?;

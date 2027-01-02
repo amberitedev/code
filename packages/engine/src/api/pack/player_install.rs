@@ -6,12 +6,14 @@ use std::fs::File;
 use std::io::{BufReader, Read};
 use std::path::Path;
 
+use copal_library::Sha512;
 use zip::result::ZipError;
 
 use super::install_from::{CreatePack, CreatePackDescription};
 use super::install_mrpack::record_modpack_files;
 use super::sandboxed_install::{
-    PackFile, aside, change, hold_pack_file, instance_dir, instance_metadata,
+    PackFile, Show, aside, change, hold_pack_file, instance_dir,
+    instance_metadata,
 };
 use crate::Engine;
 use crate::api::server_list::MODPACK_SERVER_PATHS;
@@ -66,16 +68,87 @@ async fn place(
     reporter: &InstallProgressReporter,
     worlds: &NewWorlds,
 ) -> crate::Result<()> {
-    let CreatePack { file, description } = pack;
-    let id = description.instance_id.as_str();
-    let show = |phase, progress| {
-        let details = InstallPhaseDetails::Modpack {
-            project_id: description.project_id.clone(),
-            version_id: description.version_id.clone(),
-            title: description.override_title.clone(),
-        };
-        reporter.show(phase, progress, details);
+    let id = pack.description.instance_id.clone();
+    let details = InstallPhaseDetails::Modpack {
+        project_id: pack.description.project_id.clone(),
+        version_id: pack.description.version_id.clone(),
+        title: pack.description.override_title.clone(),
     };
+    let show = |phase, progress| {
+        reporter.show(phase, progress, details.clone());
+    };
+    let metadata = instance_metadata(state, &id).await?;
+    let pack = read_pack(state, &metadata, pack, over, &show).await?;
+    change(
+        state,
+        &metadata,
+        Some(worlds),
+        pack.wanted,
+        aside(&pack.version),
+        pack.before,
+        pack.meta.as_ref(),
+        &show,
+    )
+    .await?;
+    // After an install that failed, a retry finds what it got. Its cancel lets go of that.
+    state.content_store.release(OWNER_KIND, &id).await?;
+    pack.settings.settle(state, &metadata).await
+}
+
+/// A pack on its way to a player's instance. The library holds it for the instance.
+pub(crate) struct PlayerPack {
+    pub wanted: Wanted,
+    /// The version its index names.
+    pub version: String,
+    /// The pack whose files are there now.
+    pub before: Option<Sha512>,
+    pub meta: Option<DownloadMeta>,
+    pub settings: PackSettings,
+}
+
+/// What an instance takes from a pack once the pack's files are there.
+pub(crate) struct PackSettings {
+    overrides: PackOverrides,
+    brings_icon: bool,
+}
+
+impl PackSettings {
+    /// A server has no list of servers and no options to take.
+    pub(crate) fn of_server(brings_icon: bool) -> Self {
+        Self {
+            overrides: PackOverrides {
+                servers: PackServers::Ignored,
+                game_options: None,
+            },
+            brings_icon,
+        }
+    }
+
+    pub(crate) async fn settle(
+        self,
+        state: &Engine,
+        metadata: &InstanceMetadata,
+    ) -> crate::Result<()> {
+        let id = &metadata.instance.id;
+        state.after_pack_update(id, self.overrides).await?;
+        let icon = instance_dir(state, metadata).join("icon.png");
+        if self.brings_icon && tokio::fs::try_exists(&icon).await? {
+            crate::api::instance::edit_icon(state, id, Some(&icon)).await?;
+        }
+        Ok(())
+    }
+}
+
+/// Reads what `pack` has for the instance. Changes none of its files.
+pub(crate) async fn read_pack(
+    state: &Engine,
+    metadata: &InstanceMetadata,
+    pack: CreatePack,
+    over: Over,
+    show: Show<'_>,
+) -> crate::Result<PlayerPack> {
+    let CreatePack { file, description } = pack;
+    let id = metadata.instance.id.as_str();
     show(Phase::ReadingPackManifest, None);
     let pack = hold_pack_file(state, id, &file).await?;
     if let Some(version_id) = &description.version_id {
@@ -93,37 +166,33 @@ async fn place(
             .files
             .retain(|path, _| !MODPACK_SERVER_PATHS.contains(&&**path));
     }
-
-    let metadata = instance_metadata(state, id).await?;
-    let old = match over.old {
-        Some(old) => {
-            let file = hold_pack_file(state, id, &old.file).await?;
-            adopt(state, &metadata, &file, &old.description).await?;
-            Some(file.sha512)
-        }
+    let before = match over.old {
+        Some(old) => Some(old_pack(state, metadata, &old).await?),
         None => None,
     };
     let meta = download_meta(&wanted, &description, over.reason);
-    change(
-        state,
-        &metadata,
-        Some(worlds),
+    Ok(PlayerPack {
         wanted,
-        aside(&version),
-        old,
-        meta.as_ref(),
-        &show,
-    )
-    .await?;
-    // After an install that failed, a retry finds what it got. Its cancel lets go of that.
-    state.content_store.release(OWNER_KIND, id).await?;
+        version,
+        before,
+        meta,
+        settings: PackSettings {
+            overrides,
+            brings_icon,
+        },
+    })
+}
 
-    state.after_pack_update(id, overrides).await?;
-    let icon = instance_dir(state, &metadata).join("icon.png");
-    if brings_icon && tokio::fs::try_exists(&icon).await? {
-        crate::api::instance::edit_icon(state, id, Some(&icon)).await?;
-    }
-    Ok(())
+/// Holds the pack whose files the instance has, and makes sure that these are written down.
+pub(crate) async fn old_pack(
+    state: &Engine,
+    metadata: &InstanceMetadata,
+    old: &CreatePack,
+) -> crate::Result<Sha512> {
+    let id = metadata.instance.id.as_str();
+    let file = hold_pack_file(state, id, &old.file).await?;
+    adopt(state, metadata, &file, &old.description).await?;
+    Ok(file.sha512)
 }
 
 fn download_meta(

@@ -639,17 +639,6 @@ pub(crate) async fn mrpack_instance_paths(
     Ok(paths)
 }
 
-/// On this task: another thread would still delete it after a cancel, while the undo puts it back.
-pub(crate) fn remove_file(path: &Path) -> crate::Result<()> {
-    io::before_change();
-    match std::fs::remove_file(path) {
-        Err(error) if error.kind() != ErrorKind::NotFound => {
-            Err(io::IOError::with_path(error, path).into())
-        }
-        _ => Ok(()),
-    }
-}
-
 #[cfg(test)]
 mod zip_reader_tests {
     use super::*;

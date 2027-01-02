@@ -284,24 +284,6 @@ impl RunProgress {
         &self.execution_id
     }
 
-    /// Content downloaded so far.
-    pub(crate) fn downloading(
-        &self,
-        current: u64,
-        total: u64,
-        secondary: Option<crate::install::InstallProgressSecondary>,
-    ) {
-        self.update(
-            Phase::DownloadingContent,
-            Some(Progress {
-                current,
-                total,
-                secondary,
-            }),
-            Details::Empty,
-        );
-    }
-
     pub(crate) fn update(
         &self,
         phase: Phase,

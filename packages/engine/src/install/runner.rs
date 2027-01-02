@@ -9,7 +9,7 @@ use super::model::{
 };
 use super::shared_instance::{
     linked_server_icon, shared_instance_link, shared_instance_pack_location,
-    shared_instance_update_reinstalls,
+    shared_instance_update_requires_full_apply,
 };
 use crate::ErrorKind;
 use crate::api::instance::resolve_icon_path;
@@ -29,6 +29,7 @@ use crate::install::recovery::without_linked;
 use crate::state::Engine;
 use crate::util::fetch::DownloadReason;
 use crate::workflows::RunProgress;
+use ::instances::apply::placed_files;
 use ::instances::{
     ClientConfig, InstanceInstallStage, InstanceKind, InstanceLink, ModLoader,
     ProjectType,
@@ -38,7 +39,6 @@ use ::instances::{
 };
 use anyhow::bail;
 use serde::{Deserialize, Serialize};
-use std::collections::HashSet;
 use std::future::Future;
 use std::path::Path;
 use std::sync::Arc;
@@ -221,47 +221,6 @@ pub(crate) async fn apply_post_install_edit(
     Ok(())
 }
 
-pub(crate) async fn disabled_project_ids(
-    instance_id: &str,
-    state: &Engine,
-) -> crate::Result<HashSet<String>> {
-    Ok(state
-        .content_files
-        .list_project_files(instance_id)
-        .await?
-        .into_iter()
-        .filter_map(|file| (!file.enabled).then_some(file.project_id?))
-        .collect())
-}
-
-pub(crate) async fn restore_disabled_projects(
-    instance_id: &str,
-    disabled_project_ids: HashSet<String>,
-    state: &Engine,
-) -> crate::Result<()> {
-    if disabled_project_ids.is_empty() {
-        return Ok(());
-    }
-
-    for file in state.content_files.list_project_files(instance_id).await? {
-        if file.enabled
-            && let Some(project_id) = &file.project_id
-            && disabled_project_ids.contains(project_id)
-        {
-            state
-                .content_files
-                .toggle_disable_project(
-                    instance_id,
-                    &file.relative_path,
-                    Some(false),
-                )
-                .await?;
-        }
-    }
-
-    Ok(())
-}
-
 /// Whether a newly installed modpack may replace the instance's icon: true
 /// when the instance has no icon or its icon came from its current modpack,
 /// false when the user uploaded or generated it.
@@ -341,9 +300,7 @@ pub(crate) fn install_pack<'a>(
     location: CreatePackLocation,
     instance_id: String,
     reason: DownloadReason,
-    keep_instance_icon: bool,
     state: &'a Engine,
-    ignore_modpack_servers: bool,
     preserve_icon: bool,
     worlds: &'a NewWorlds,
 ) -> impl Future<Output = crate::Result<()>> + Send + 'a {
@@ -356,9 +313,7 @@ pub(crate) fn install_pack<'a>(
                 location,
                 instance_id,
                 reason,
-                keep_instance_icon,
                 state,
-                ignore_modpack_servers,
                 preserve_icon,
                 worlds,
             )
@@ -371,9 +326,7 @@ async fn install_pack_inner(
     location: CreatePackLocation,
     instance_id: String,
     reason: DownloadReason,
-    keep_instance_icon: bool,
     state: &Engine,
-    ignore_modpack_servers: bool,
     preserve_icon: bool,
     worlds: &NewWorlds,
 ) -> crate::Result<()> {
@@ -387,8 +340,6 @@ async fn install_pack_inner(
         .await?;
 
     let metadata = instance_metadata(&instance_id, state).await?;
-    let preserve_icon = preserve_icon
-        || keep_instance_icon && metadata.instance.icon_path.is_some();
 
     let create_pack = match location {
         CreatePackLocation::FromVersionId {
@@ -438,7 +389,7 @@ async fn install_pack_inner(
             };
             let over = Over {
                 reason,
-                ignore_servers: ignore_modpack_servers,
+                ignore_servers: false,
                 keep_icon: preserve_icon,
                 old,
                 repair,
@@ -487,8 +438,8 @@ pub(crate) async fn pack_backup_scope(
     Ok(paths)
 }
 
-/// What a shared instance update can change, for its backup: its content folders and configs, and
-/// when it can install the share's pack, that pack's files and the synced options.
+/// What a shared instance update can change, for its backup: its content folders and configs, what an
+/// update placed before, the files of the share's pack, and the synced options.
 pub(crate) async fn shared_update_backup_scope(
     report: &RunProgress,
     state: &Engine,
@@ -512,24 +463,22 @@ pub(crate) async fn shared_update_backup_scope(
         .collect::<Vec<_>>();
     worlds.brings(shared_files.iter().map(|path| path.as_str()));
     paths.extend(shared_files.iter().filter_map(|path| worlds.undone(path)));
-    paths.sort_unstable();
-    paths.dedup();
-    let reinstalls =
-        shared_instance_update_reinstalls(metadata, data, state).await?;
-    if !reinstalls && data.modpack.is_none() {
-        return Ok(paths);
-    }
-    paths.extend(SYNCED_OPTION_FILES.map(str::to_string));
+    let placed = placed_files(&state.pool, id).await?;
+    let placed = placed.into_keys().collect();
+    let mut others = undone_paths(state, id, placed).await?;
     if let Some(pack) = data.modpack.clone().map(shared_instance_pack_location)
     {
-        let mut pack = pack_paths(report, state, id, pack).await?;
-        if !reinstalls {
-            // A file of the pack can still go missing after this backup, and then the update does
-            // install it again. That install writes nothing behind a link either.
-            pack = without_linked(&instance_dir(state, metadata), pack).await?;
-        }
-        paths.extend(pack);
+        others.extend(pack_paths(report, state, id, pack).await?);
     }
+    if shared_instance_update_requires_full_apply(metadata, data) {
+        paths.extend(SYNCED_OPTION_FILES.map(str::to_string));
+    } else {
+        // Few of these change then, and no update writes behind a link.
+        others = without_linked(&instance_dir(state, metadata), others).await?;
+    }
+    paths.extend(others);
+    paths.sort_unstable();
+    paths.dedup();
     Ok(paths)
 }
 
@@ -618,7 +567,7 @@ async fn instance_metadata(
         })
 }
 
-async fn linked_pack(
+pub(super) async fn linked_pack(
     report: &RunProgress,
     state: &Engine,
     metadata: &::instances::InstanceMetadata,
@@ -648,7 +597,7 @@ async fn linked_pack(
     Ok(pack)
 }
 
-fn linked_version(
+pub(super) fn linked_version(
     metadata: &::instances::InstanceMetadata,
 ) -> Option<(&str, &str)> {
     match &metadata.link {
@@ -660,6 +609,10 @@ fn linked_version(
             content_project_id: project_id,
             content_version_id: version_id,
             ..
+        }
+        | InstanceLink::SharedInstance {
+            modpack_project_id: Some(project_id),
+            modpack_version_id: Some(version_id),
         } => Some((project_id, version_id)),
         _ => None,
     }
@@ -678,7 +631,7 @@ async fn recorded_pack_paths(
         .unwrap_or_default())
 }
 
-fn missing_pack_version_error() -> crate::Error {
+pub(super) fn missing_pack_version_error() -> crate::Error {
     ErrorKind::InputError("invalid version ID specified".to_string()).into()
 }
 

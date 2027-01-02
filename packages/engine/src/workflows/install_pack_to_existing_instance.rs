@@ -136,9 +136,7 @@ async fn install(
                 pack,
                 id.clone(),
                 DownloadReason::Modpack,
-                false,
                 engine,
-                false,
                 preserve_icon,
                 &worlds,
             )

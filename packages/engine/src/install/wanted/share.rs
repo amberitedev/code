@@ -409,7 +409,7 @@ fn version_file(
         size: u64::try_from(file.size).ok(),
         by: ContentSourceKind::SharedInstance,
         project: Some((version.project_id, version.id)),
-        state: FileState::On,
+        state: FileState::AsTheyLeftIt,
     };
     Ok((content_path(kind, name, data_packs)?, wanted))
 }
@@ -604,7 +604,10 @@ async fn shared_details(
         _ => data.loader,
     };
     let loader_version = if on_launcher_meta(loader).is_some() {
-        let wanted = data.loader_version.as_deref().unwrap_or("latest");
+        let same = of_modpack.filter(|of| of.loader == Some(loader));
+        let same = same.and_then(|of| of.loader_version.as_ref()?.as_deref());
+        let wanted = data.loader_version.as_deref().or(same);
+        let wanted = wanted.unwrap_or("latest");
         let found =
             pack::loader_version(state, game_version, loader, wanted, side)
                 .await?;
@@ -623,6 +626,7 @@ async fn shared_details(
             .clone()
             .filter(|_| data.linked_server.is_none()),
         link: Some(shared_instance_link(data.modpack.as_ref())),
+        install_stage: None,
         content_set_patch: Some(AppliedContentSetPatch {
             source_kind: Some(ContentSourceKind::SharedInstance),
             game_version: Some(game_version.clone()),
@@ -1041,7 +1045,7 @@ mod tests {
         let member = Follower::new(Side::Client, known).await;
         let data = share(json!({
             "modpack": its_modpack(),
-            "removed_files": [{ "type": "version", "version_id": "out" }],
+            "removed_files": [{ "type": "version", "versionId": "out" }],
         }));
         for listed in [None, Some("another")] {
             let mut pack = modpack(
@@ -1246,7 +1250,6 @@ mod tests {
         assert_eq!(paths(&wanted), ["mods/a.jar", "mods/gone.jar"]);
         let offered = &wanted.files["mods/a.jar"];
         assert!(matches!(offered.from, Source::Download { .. }));
-        assert_eq!(offered.state, FileState::On);
         let gone = &wanted.files["mods/gone.jar"];
         assert!(matches!(gone.from, Source::Here));
         assert_eq!(gone.state, FileState::AsTheyLeftIt);

@@ -11,12 +11,16 @@ use std::sync::Arc;
 use copal_library::Sha512;
 use tokio_util::sync::CancellationToken;
 
-use super::install_from::{CreatePackFile, PackFormat};
+use super::install_from::{CreatePack, CreatePackFile, PackFormat};
+use super::install_mrpack::record_modpack_files;
 use crate::Engine;
+use crate::api::instance::removed_files;
 use crate::install::configs::MergedConfigs;
 use crate::install::new_worlds::NewWorlds;
 use crate::install::plan::{is_properties, plan};
 use crate::install::ready::{NotReady, OWNER_KIND, get_ready};
+use crate::install::wanted::pack::versions;
+use crate::install::wanted::share::RemovedFromPack;
 use crate::install::wanted::{FileState, Replaces, Source, Wanted, WantedFile};
 use crate::install::{
     InstallPhaseDetails, InstallPhaseId, InstallProgress,
@@ -29,11 +33,11 @@ use crate::util::disk_room::{self, LIMITS, NoRoom};
 use crate::util::fetch::DownloadMeta;
 use crate::util::pack_hosts;
 use ::instances::{
-    ContentSourceKind, EditInstance, InstanceLink, InstanceMetadata, ModLoader,
+    AppliedContentSetPatch, ContentSourceKind, EditInstance, InstanceLink,
+    InstanceMetadata, ModLoader,
     adapters::sqlite::content_rows::{self, ServerOn},
     apply::{Current, FileChange, NewWorld, Old, Plan, Ready, Sources},
     content::names_client_only,
-    content_hash::hash_file,
     content_store::StoredFileHandle,
     io,
     paths::place_on_disk,
@@ -505,22 +509,34 @@ async fn install_new_pack(
     file: &CreatePackFile,
     worlds: &NewWorlds,
 ) -> crate::Result<()> {
-    let kept = kept_pack(state, instance_id);
-    // Its config files are needed to tell which settings someone changed.
-    let before = if kept.exists() {
-        Some(pack_in_library(state, instance_id).await?)
-    } else {
-        None
-    };
+    let before = pack_before(state, instance_id).await?;
     let new = hold_pack_file(state, instance_id, file).await?;
     let metadata = instance_metadata(state, instance_id).await?;
     let install = Install::Over(before);
     install_server_pack(state, &metadata, new, Some(worlds), install).await?;
     // Only now: an install that is tried again still finds the pack that the files are from.
-    keep_pack(file, &kept).await
+    keep_pack(state, instance_id, file).await
 }
 
-async fn keep_pack(file: &CreatePackFile, kept: &Path) -> crate::Result<()> {
+/// The pack the server had, in the library. Its config files are needed to tell which settings someone
+/// changed.
+pub(crate) async fn pack_before(
+    state: &Engine,
+    instance_id: &str,
+) -> crate::Result<Option<PackFile>> {
+    if !kept_pack(state, instance_id).exists() {
+        return Ok(None);
+    }
+    Ok(Some(pack_in_library(state, instance_id).await?))
+}
+
+/// Makes `file` the pack that the server follows, once its files are placed.
+pub(crate) async fn keep_pack(
+    state: &Engine,
+    instance_id: &str,
+    file: &CreatePackFile,
+) -> crate::Result<()> {
+    let kept = &kept_pack(state, instance_id);
     if let Some(parent) = kept.parent() {
         tokio::fs::create_dir_all(parent).await?;
     }
@@ -584,13 +600,20 @@ async fn install_server_pack(
     let id = metadata.instance.id.as_str();
     let result = async {
         let on = content_rows::server_overrides(&state.pool, id).await?;
-        let (index, mut files) =
-            read_server_pack(state, metadata, &on, pack).await?;
+        let (index, mut files) = read_server_pack(
+            state,
+            metadata,
+            &on,
+            pack,
+            pack_kind(&metadata.link),
+        )
+        .await?;
         if follows_share(metadata) {
             // Who may join and how the server runs is its owner's, whatever friends share.
             files.retain(|path, _| {
                 is_properties(path) || !server_files::is_never_shared(path)
             });
+            leave_out_removed(state, metadata, &index, &mut files).await?;
         }
         let wanted = Wanted {
             files,
@@ -617,24 +640,72 @@ async fn install_server_pack(
     result
 }
 
-/// Deletes the files of the pack a server had, when it gets none in its place. One its owner edited
-/// stays, as theirs.
-pub(crate) async fn remove_server_pack(
+/// Takes the files out of `files` that the share the server follows leaves out of its modpack.
+async fn leave_out_removed(
     state: &Engine,
     metadata: &InstanceMetadata,
-    worlds: &NewWorlds,
+    index: &PackFormat,
+    files: &mut BTreeMap<String, WantedFile>,
 ) -> crate::Result<()> {
-    let wanted = Wanted {
-        files: BTreeMap::new(),
-        replaces: Replaces {
-            placed: PACKS.to_vec(),
-            ..Replaces::default()
-        },
-        details: EditInstance::default(),
-        repair: false,
+    let id = &metadata.instance.id;
+    let left_out = removed_files(id, &state.pool).await?;
+    let InstanceLink::SharedInstance {
+        modpack_version_id, ..
+    } = &metadata.link
+    else {
+        return Ok(());
     };
-    let (worlds, show): (_, Show<'_>) = (Some(worlds), &|_, _| {});
-    change(state, metadata, worlds, wanted, aside(""), None, None, show).await
+    let removed = RemovedFromPack::of(
+        state,
+        &left_out,
+        modpack_version_id.as_deref(),
+        versions(&index.dependencies)
+            .ok()
+            .map(|(_, loader, _)| loader),
+        files,
+    )
+    .await?;
+    files.retain(|path, file| !removed.has(path, file));
+    Ok(())
+}
+
+/// What `pack` wants on the server, which takes it from a share. The library holds it for the server.
+pub(crate) async fn wanted_by_share(
+    state: &Engine,
+    metadata: &InstanceMetadata,
+    pack: &CreatePack,
+) -> crate::Result<Wanted> {
+    let id = metadata.instance.id.as_str();
+    let CreatePack { file, description } = pack;
+    let pack = hold_pack_file(state, id, file).await?;
+    if let Some(version_id) = &description.version_id {
+        record_modpack_files(version_id, file, &state.pool).await?;
+    }
+    let on = content_rows::server_overrides(&state.pool, id).await?;
+    // Modrinth's, whatever the server followed until now.
+    let by = ContentSourceKind::ModrinthModpack;
+    let (index, files) =
+        read_server_pack(state, metadata, &on, pack, by).await?;
+    let (game_version, loader, loader_version) = versions(&index.dependencies)?;
+    Ok(Wanted {
+        files,
+        replaces: Replaces::default(),
+        details: EditInstance {
+            icon_path: description
+                .icon
+                .as_ref()
+                .map(|icon| Some(icon.to_string_lossy().into_owned())),
+            content_set_patch: Some(AppliedContentSetPatch {
+                source_kind: None,
+                game_version: Some(game_version.to_owned()),
+                protocol_version: None,
+                loader: Some(loader),
+                loader_version: Some(loader_version.map(str::to_owned)),
+            }),
+            ..EditInstance::default()
+        },
+        repair: false,
+    })
 }
 
 /// Places a client-only file of the pack the server follows, which someone turned on for the server.
@@ -666,7 +737,8 @@ async fn place_client_only(
         let mut on = content_rows::server_overrides(&state.pool, id).await?;
         on.paths.insert(path.to_owned());
         let (index, mut files) =
-            read_server_pack(state, metadata, &on, pack).await?;
+            read_server_pack(state, metadata, &on, pack, pack_kind(&metadata.link))
+                .await?;
         files.retain(|of_pack, file| {
             of_pack == path && file.state != FileState::NotHere
         });
@@ -787,30 +859,32 @@ pub(crate) async fn change(
         worlds.brings(wanted.files.keys().map(String::as_str));
     }
     let asked = wanted.asks();
+    // The pack of a share is changed by itself, and what the share has in place of its files stays.
+    let leaves_shares = follows_share(metadata)
+        && !wanted.replaces.content(ContentSourceKind::SharedInstance);
     // Two installs can start in one second.
     let (first, mut aside, mut n) = (aside.clone(), aside, 2);
     while folder.exists(&aside) {
         aside = format!("{first} ({n})");
         n += 1;
     }
-    let (kept, follows_share) = (worlds.cloned(), follows_share(metadata));
     let gathers = worlds.is_some();
     let planned = aside.clone();
     let make_plan = Arc::new(move |current: &Current| {
         let mut plan = plan(current, &wanted, &planned);
-        let shares: HashSet<String> = current
-            .rows
-            .iter()
-            .filter(|(row, _)| {
-                follows_share
-                    && row.source_kind == ContentSourceKind::SharedInstance
-            })
-            .map(|(row, _)| current.key(&row.relative_path))
-            .collect();
-        leave(&mut plan, |path| {
-            kept.as_ref().is_some_and(|worlds| worlds.keeps(path))
-                || shares.contains(&current.key(path))
-        });
+        if leaves_shares {
+            let rows = current.rows.iter();
+            let rows =
+                rows.map(|(row, _)| (&row.relative_path, row.source_kind));
+            let placed = current.placed.iter();
+            let shares: HashSet<String> = placed
+                .map(|(path, placed)| (path, placed.by))
+                .chain(rows)
+                .filter(|(_, by)| *by == ContentSourceKind::SharedInstance)
+                .map(|(path, _)| current.key(path))
+                .collect();
+            leave(&mut plan, |path| shares.contains(&current.key(path)));
+        }
         plan
     });
     let content = &state.content_files;
@@ -946,32 +1020,6 @@ async fn gather(
     .await??
 }
 
-/// The SHA-1 of every file the server takes from the pack it follows, by path, or `None` when that
-/// pack is gone.
-pub(crate) async fn server_pack_files(
-    state: &Engine,
-    metadata: &InstanceMetadata,
-) -> crate::Result<Option<HashMap<String, String>>> {
-    let id = &metadata.instance.id;
-    let kept = kept_pack(state, id);
-    if !kept.exists() {
-        return Ok(None);
-    }
-    let on = content_rows::server_overrides(&state.pool, id).await?;
-    let pack = PackFile {
-        sha512: hash_file(&kept).await?.sha512.parse()?,
-        path: kept,
-    };
-    let (_, files) = read_server_pack(state, metadata, &on, pack).await?;
-    Ok(Some(
-        files
-            .into_iter()
-            .filter(|(_, file)| file.state != FileState::NotHere)
-            .map(|(path, file)| (path, file.sha1))
-            .collect(),
-    ))
-}
-
 /// What a server takes from `pack`: its index and its files, with `server_on` turned on. Files the
 /// index gives no sides for are looked up on Modrinth by hash; when Modrinth cannot be reached they
 /// are taken, as a server is safer with them.
@@ -980,12 +1028,12 @@ async fn read_server_pack(
     metadata: &InstanceMetadata,
     server_on: &ServerOn,
     pack: PackFile,
+    by: ContentSourceKind,
 ) -> crate::Result<(PackFormat, BTreeMap<String, WantedFile>)> {
     let dir = instance_dir(state, metadata);
     let folder = open_folder(&dir).await?;
     let room = disk_room::room(&dir)?;
     let loader = metadata.applied_content_set.loader;
-    let by = pack_kind(&metadata.link);
     let (index, candidates) = tokio::task::spawn_blocking(move || {
         let mut archive =
             zip::ZipArchive::new(std::fs::File::open(&pack.path)?)

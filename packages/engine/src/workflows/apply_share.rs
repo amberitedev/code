@@ -8,10 +8,7 @@ use rsfx::workflow::WorkflowInstance;
 
 use super::runs::{phase_details, phase_id};
 use super::{Kind, RunProgress, Steps, backup};
-use crate::install::runner::{
-    disabled_project_ids, lock_instance, restore_disabled_projects,
-    shared_update_backup_scope,
-};
+use crate::install::runner::{lock_instance, shared_update_backup_scope};
 use crate::install::shared_instance::{
     apply_shared_instance_update, finalize_shared_instance_attachment,
 };
@@ -141,9 +138,7 @@ async fn update(
             if let Some(step) = super::stub::next(id) {
                 return step.run().await;
             }
-            let disabled = disabled_project_ids(id, engine).await?;
             apply_shared_instance_update(&progress, engine, id, share).await?;
-            restore_disabled_projects(id, disabled, engine).await?;
             finalize_shared_instance_attachment(id, share, engine).await?;
             ::instances::changes::instance(&engine.pool, id);
             crate::share_changes::share(engine, id);

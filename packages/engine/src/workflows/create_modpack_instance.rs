@@ -134,9 +134,7 @@ async fn install(
                 location,
                 instance_id.to_owned(),
                 DownloadReason::Modpack,
-                false,
                 engine,
-                false,
                 false,
                 &worlds,
             )

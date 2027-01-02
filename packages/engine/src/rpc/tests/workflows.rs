@@ -1708,9 +1708,9 @@ async fn same_pack_update(
     (engine, instance, update)
 }
 
-/// The update installs the whole pack again, as its mod is not there, and stops at Minecraft.
+/// The game is not installed for it, and the player's own files stay.
 #[tokio::test]
-async fn a_small_share_update_that_became_a_reinstall_is_undone_whole() {
+async fn a_small_share_update_brings_back_a_missing_mod_of_the_pack() {
     let dir = tempfile::tempdir().unwrap();
     let (engine, instance, update) =
         same_pack_update(dir.path(), "local:same-missing").await;
@@ -1718,24 +1718,18 @@ async fn a_small_share_update_that_became_a_reinstall_is_undone_whole() {
     let read = |path: &str| std::fs::read_to_string(instance.join(path)).ok();
 
     let execution_id = client.call(ApplyShareDiscard(update)).await.unwrap();
-    watch_until(&client, |rows| failed_with(rows, &execution_id).is_some())
-        .await;
-    assert_eq!(read("kubejs/own.js").as_deref(), Some("pack"));
+    let rows = watch_until(&client, |rows| {
+        !rows.contains_key(&execution_id)
+            || failed_with(rows, &execution_id).is_some()
+    })
+    .await;
+    let failed = failed_with(&rows, &execution_id);
+    assert!(failed.is_none(), "{failed:?}");
+    let mut mods = file_names(&instance.join("mods"));
+    mods.sort();
+    assert_eq!(mods, ["a-own.jar", "helper.jar"]);
     assert_eq!(read("options.txt").as_deref(), Some("mine"));
-
-    client
-        .call(CancelWorkflow {
-            execution_id: execution_id.clone(),
-        })
-        .await
-        .unwrap();
-    watch_until(&client, gone(&execution_id)).await;
-    let undone = ["kubejs/own.js", "options.txt", "saves/Mine/level.dat"]
-        .map(|path| (path, read(path)));
-    for (path, text) in &undone {
-        assert_eq!(text.as_deref(), Some("mine"), "{path}: {undone:?}");
-    }
-    assert_eq!(file_names(&instance.join("mods")), ["a-own.jar"]);
+    assert_eq!(read("saves/Mine/level.dat").as_deref(), Some("mine"));
 }
 
 /// The update writes none of the pack's files, so a link in front of one does not stop it.
@@ -1771,52 +1765,6 @@ async fn a_small_share_update_leaves_a_linked_folder_of_the_pack_alone() {
     let failed = failed_with(&rows, &execution_id);
     assert!(failed.is_none(), "{failed:?}");
     assert!(is_link(&instance.join("kubejs")));
-    let script = std::fs::read_to_string(scripts.join("own.js")).unwrap();
-    assert_eq!(script, "mine");
-}
-
-/// Refused before its backup, which a retry does not make again: the folder could be a real one by
-/// then, with files the backup does not have.
-#[tokio::test]
-async fn a_small_share_update_that_becomes_a_reinstall_is_refused_over_a_link()
-{
-    let dir = tempfile::tempdir().unwrap();
-    let (engine, instance, update) =
-        same_pack_update(dir.path(), "local:same-refused").await;
-    let client = serve(Arc::clone(&engine), Arc::new(Host));
-    let read = |path: &str| std::fs::read_to_string(instance.join(path)).ok();
-    let scripts = dir.path().join("my-scripts");
-    link_away(&instance, "kubejs", &scripts);
-
-    let execution_id = client.call(ApplyShareDiscard(update)).await.unwrap();
-    let refused = |rows: &BTreeMap<String, WorkflowRun>| {
-        failed_with(rows, &execution_id).map(|error| {
-            error.cause.0.to_string().contains("“kubejs” is a link")
-        })
-    };
-    let rows = watch_until(&client, |rows| refused(rows).is_some()).await;
-    let failed = failed_with(&rows, &execution_id);
-    assert_eq!(refused(&rows), Some(true), "{failed:?}");
-    assert_eq!(read("options.txt").as_deref(), Some("mine"));
-
-    unlink(&instance.join("kubejs"), "own.js", "since");
-    client
-        .call(ApplyShareResume {
-            execution_id: execution_id.clone(),
-        })
-        .await
-        .unwrap();
-    watch_until(&client, |rows| refused(rows) == Some(false)).await;
-    assert_eq!(read("kubejs/own.js").as_deref(), Some("pack"));
-    client
-        .call(CancelWorkflow {
-            execution_id: execution_id.clone(),
-        })
-        .await
-        .unwrap();
-    watch_until(&client, gone(&execution_id)).await;
-    assert_eq!(read("kubejs/own.js").as_deref(), Some("since"));
-    assert_eq!(read("options.txt").as_deref(), Some("mine"));
     let script = std::fs::read_to_string(scripts.join("own.js")).unwrap();
     assert_eq!(script, "mine");
 }
@@ -2007,16 +1955,43 @@ async fn a_server_on_a_pack_share_takes_an_update_without_the_pack_again() {
     }
 }
 
+/// A repair reads the whole pack again.
+#[tokio::test]
+async fn a_repair_leaves_out_what_the_share_removed_from_its_pack() {
+    let server = PackFollower::new("pack-share-repair").await;
+    server.take(Some("one")).await.unwrap();
+    std::fs::remove_file(server.instance.join("mods/helper.jar")).unwrap();
+    let (engine, id) = (&server.engine, server.id);
+    let removed = serde_json::from_value(serde_json::json!([
+        { "type": "path", "parent": "mods", "filename": "helper.jar" },
+    ]));
+    let pool = &engine.pool;
+    crate::api::instance::set_applied_files(id, 2, &[], pool)
+        .await
+        .unwrap();
+    crate::api::instance::set_removed_files(id, &removed.unwrap(), pool)
+        .await
+        .unwrap();
+
+    crate::api::pack::sandboxed_install::repair_server_pack(engine, id)
+        .await
+        .unwrap();
+    assert_eq!(server.read("mods/helper.jar"), None);
+    assert_eq!(server.read("mods/added.jar").as_deref(), Some("added"));
+    assert_eq!(server.read("config/both.txt").as_deref(), Some("one"));
+}
+
 #[tokio::test]
 async fn a_server_on_a_pack_share_that_drops_its_pack_keeps_what_was_edited() {
     let server = PackFollower::new("pack-share-dropped").await;
     server.take(Some("one")).await.unwrap();
+    // The versions of the game stay, but the modpack goes.
     let error = server.take(None).await.unwrap_err();
-    // The mod the share adds comes after Minecraft.
     server.has(&[
         ("config/both.txt", "mine"),
         ("config/edited.txt", "mine"),
         ("config/left.txt", "one"),
+        ("mods/added.jar", "added"),
         ("world/level.dat", "played"),
     ]);
     assert!(server.left_out().await.is_empty(), "{error:#}");

@@ -406,7 +406,7 @@ impl Files {
 }
 
 /// The Minecraft version, loader and loader version a pack asks for.
-fn versions(
+pub(crate) fn versions(
     dependencies: &HashMap<PackDependency, String>,
 ) -> Result<(&str, ModLoader, Option<&str>), PackError> {
     let game_version = dependencies

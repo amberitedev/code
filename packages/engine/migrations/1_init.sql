@@ -373,6 +373,8 @@ CREATE TABLE shared_instance_applied_files (
 	instance_id TEXT NOT NULL,
 	version INTEGER NOT NULL,
 	files TEXT NOT NULL,
+	-- What the version leaves out of its modpack.
+	removed_files TEXT NOT NULL DEFAULT '[]',
 
 	PRIMARY KEY (instance_id),
 	FOREIGN KEY (instance_id) REFERENCES instances(id) ON DELETE CASCADE

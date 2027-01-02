@@ -1,6 +1,7 @@
 use crate::ErrorKind;
 use crate::api::instance::{
-    AppliedFiles, all_applied_files, restore_applied_files,
+    AppliedFiles, all_applied_files, removed_files, restore_applied_files,
+    set_removed_files,
 };
 use crate::api::pack::sandboxed_install::{kept_pack, open_folder};
 use crate::install::plan::is_properties;
@@ -32,6 +33,8 @@ use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+rsfx::import!({ RemovedFile } from "@amberite/contracts/backend");
+
 const SHARED_INSTANCE_ROLLBACK_FILE: &str = "rollback.json";
 const SHARED_INSTANCE_ROLLBACK_INSTANCE_DIR: &str = "instance";
 /// The pack the server followed, in its backup.
@@ -59,6 +62,9 @@ struct SharedInstanceUpdateRollback {
     /// player's own and leaves out what changed in the share.
     #[serde(default)]
     applied_share: Option<AppliedFiles>,
+    /// What that version left out of its modpack.
+    #[serde(default)]
+    removed_files: Vec<RemovedFile>,
     /// The files the player locked, by id.
     #[serde(default)]
     locked: std::collections::HashSet<String>,
@@ -327,6 +333,11 @@ pub(crate) async fn prepare_instance_update_backup(
                             scoped_paths,
                             addon_folders,
                             placed,
+                            removed_files: removed_files(
+                                &metadata.instance.id,
+                                &state.pool,
+                            )
+                            .await?,
                             applied_share: all_applied_files(
                                 &metadata.instance.id,
                                 &state.pool,
@@ -958,6 +969,8 @@ pub(crate) async fn restore_instance_update(
         .await?;
     let applied = snapshot.applied_share.as_ref();
     restore_applied_files(instance_id, applied, &state.pool).await?;
+    set_removed_files(instance_id, &snapshot.removed_files, &state.pool)
+        .await?;
     restore_instance_metadata(metadata, &state.pool).await?;
 
     Ok(())
