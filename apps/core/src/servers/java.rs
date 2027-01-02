@@ -15,7 +15,7 @@ use std::{
 
 use copal_run::{Server, Start, StartError};
 #[cfg(windows)]
-use copal_sandbox::KeptPorts;
+use copal_sandbox::{KeptPorts, PortTaken};
 use copal_sandbox::{
     SandboxCommand, SandboxError, SandboxStdio, SavedSandbox,
     minecraft::java_folders,
@@ -74,11 +74,19 @@ pub enum NotStarted {
     ClosedFolder(PathBuf),
     #[cfg(windows)]
     #[error(
-        "Another program uses port {} at {}, so it would get this server's players. End that program, or give this server another port",
-        .0.0.port(),
-        .0.0.ip()
+        "Another program has port {} at {}, or Windows keeps it for itself. End that program, or {}",
+        .at.port(),
+        .at.ip(),
+        if *.is_minecrafts {
+            "give this server another port"
+        } else {
+            "choose another port for the server's query or voice chat"
+        }
     )]
-    PortTaken(#[from] copal_sandbox::PortTaken),
+    PortTaken {
+        at: std::net::SocketAddr,
+        is_minecrafts: bool,
+    },
     #[error("{0:#}")]
     Sandbox(anyhow::Error),
     #[error(transparent)]
@@ -158,7 +166,12 @@ async fn start_in_sandbox(
     #[cfg(windows)]
     let kept = {
         let ports = &launch.ports;
-        KeptPorts::keep(&ports.tcp, &ports.udp, ports.networks).await?
+        KeptPorts::keep(&ports.tcp, &ports.udp, ports.networks)
+            .await
+            .map_err(|PortTaken(at)| NotStarted::PortTaken {
+                at,
+                is_minecrafts: ports.tcp.contains(&at.port()),
+            })?
     };
 
     let spawned = Arc::new(Mutex::new(None));
