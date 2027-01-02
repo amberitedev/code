@@ -3,5 +3,3 @@
 # Hides the locale files Crowdin writes from GitHub's diffs; en-US is ours.
 **/locales/*/index.json linguist-generated=true
 **/locales/en-US/index.json -linguist-generated
-# Server profiles that apps/server-meta writes.
-meta/** linguist-generated=true -diff

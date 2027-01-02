@@ -111,6 +111,26 @@ pub(crate) async fn json<T: DeserializeOwned>(
     url: String,
     folder: &Path,
 ) -> Result<T, InstallError> {
+    let bytes = bytes(downloads, url.clone(), folder).await?;
+    serde_json::from_slice(&bytes)
+        .map_err(|source| InstallError::Answer { url, source })
+}
+
+/// Reads the text at `url`, such as the hash a maven publishes beside a file, as [`json`] does.
+pub(crate) async fn text(
+    downloads: &impl Downloads,
+    url: String,
+    folder: &Path,
+) -> Result<String, DownloadError> {
+    let bytes = bytes(downloads, url, folder).await?;
+    Ok(String::from_utf8_lossy(&bytes).into_owned())
+}
+
+async fn bytes(
+    downloads: &impl Downloads,
+    url: String,
+    folder: &Path,
+) -> Result<Vec<u8>, DownloadError> {
     let source = Source {
         url,
         hash: Hash::NotPublished,
@@ -120,13 +140,9 @@ pub(crate) async fn json<T: DeserializeOwned>(
         .await
         .map_err(|error| DownloadError::disk(folder, error))?;
     let file = downloads.fetch(&source, folder, &|_| ()).await?;
-    let bytes = tokio::fs::read(&file)
+    tokio::fs::read(&file)
         .await
-        .map_err(|error| DownloadError::disk(&file, error))?;
-    serde_json::from_slice(&bytes).map_err(|error| InstallError::Answer {
-        url: source.url,
-        source: error,
-    })
+        .map_err(|error| DownloadError::disk(&file, error))
 }
 
 /// Writes `bytes` to `to` in place of what is there, as whole as [`download`] does.

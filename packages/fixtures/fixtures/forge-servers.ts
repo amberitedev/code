@@ -1,6 +1,6 @@
 // A Core running Forge 1.7.10, NeoForge 1.20.1 and NeoForge 1.21.10 servers: the oldest Forge
 // era, the NeoForge builds published under Forge's name, and NeoForge's one-step patching. Each
-// installs from its server profile in meta/.
+// starts from what the Core reads in its installer.
 
 import { onCore, server, stack } from '@amberite/fixtures'
 

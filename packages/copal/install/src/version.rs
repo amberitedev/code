@@ -8,13 +8,13 @@ use url::Url;
 
 use crate::download::{DownloadError, Downloads, Existing, json, save};
 use crate::folders::Folders;
+use crate::installer::{Build, server_arguments, server_steps};
 use crate::loaders::PickedLoader;
 use crate::meta::minecraft::{
     Download, DownloadType, Version, VersionManifest,
 };
 use crate::meta::profile::{
-    DUMMY_REPLACE_STRING, Processor, ProfileMetadata, ServerProfile,
-    SidedDataEntry,
+    DUMMY_REPLACE_STRING, Processor, ProfileMetadata, SidedDataEntry,
 };
 use crate::{InstallError, Side};
 
@@ -27,7 +27,7 @@ pub struct ResolvedVersion {
     pub data: Option<IndexMap<String, SidedDataEntry>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub processors: Option<Vec<Processor>>,
-    /// How a Forge or NeoForge server starts, from its [`ServerProfile`].
+    /// How a Forge or NeoForge server starts, from its installer.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub server_arguments: Option<Vec<String>>,
 }
@@ -98,9 +98,6 @@ pub struct VersionInfo<'a> {
     pub game: &'a Version,
     pub loader: Option<&'a PickedLoader>,
     pub side: Side,
-    /// Where the [`ServerProfile`]s of Forge and NeoForge are: a link or a folder that ends in a
-    /// slash, with the paths of launcher-meta below it.
-    pub server_profiles: &'a str,
 }
 
 /// The name of `game` with `loader` on this computer, which its files have too.
@@ -155,17 +152,24 @@ impl VersionInfo<'_> {
         let mut info: ResolvedVersion =
             json(downloads, self.game.url.to_string(), folder).await?;
         if let Some((loader, Some(url))) = loader {
-            let partial = json(downloads, url.to_string(), folder).await?;
-            info = merge_partial_version(partial, info);
-            if let Some(profile) = self.server_profile(url) {
-                let server = self.read_server_profile(downloads, &profile);
-                let server = server.await.map_err(|error| {
-                    InstallError::ServerProfile {
+            let partial: ProfileMetadata =
+                json(downloads, url.to_string(), folder).await?;
+            let server = if self.has_installer(url) {
+                let start = self.server_start(downloads, &partial, &info);
+                let start =
+                    start.await.map_err(|error| InstallError::ServerStart {
                         loader: loader.clone(),
+                        game_version: self.game.id.to_string(),
                         source: Box::new(error),
-                    }
-                })?;
-                info = merge_server_profile(server, info);
+                    })?;
+                Some(start)
+            } else {
+                None
+            };
+            info = merge_partial_version(partial, info);
+            if let Some((arguments, steps)) = server {
+                info.processors = Some(steps);
+                info.server_arguments = Some(arguments);
             }
         }
         info.minecraft.id.0 = id;
@@ -178,28 +182,40 @@ impl VersionInfo<'_> {
         Ok(info)
     }
 
-    /// Where the server profile of the loader version at `url` is, for a loader that has them.
-    fn server_profile(&self, url: &Url) -> Option<String> {
-        let path = url.path().trim_start_matches('/');
-        (self.side == Side::Server
-            && (path.starts_with("forge/") || path.starts_with("neo/")))
-        .then(|| format!("{}{path}", self.server_profiles))
-    }
-
-    async fn read_server_profile(
+    /// The Java arguments that start the server, and its install steps.
+    async fn server_start(
         &self,
         downloads: &impl Downloads,
-        place: &str,
-    ) -> Result<ServerProfile, InstallError> {
-        if place.starts_with("https://") || place.starts_with("http://") {
-            return json(downloads, place.to_owned(), self.folders.root())
-                .await;
-        }
-        let path = PathBuf::from(place);
-        let read = tokio::fs::read(&path).await;
-        let bytes = read.map_err(|error| DownloadError::disk(&path, error))?;
-        serde_json::from_slice(&bytes)
-            .map_err(|source| InstallError::Json { path, source })
+        profile: &ProfileMetadata,
+        minecraft: &VersionManifest,
+    ) -> Result<(Vec<String>, Vec<Processor>), InstallError> {
+        let build = Build::of(&profile.libraries, &self.game.id.0)?;
+        let steps = server_steps(profile)?;
+        let arguments = match self.installed_arguments(&build).await {
+            Some(arguments) => arguments,
+            None => {
+                let folder = self.folders.root();
+                server_arguments(downloads, folder, build, profile, minecraft)
+                    .await?
+            }
+        };
+        Ok((arguments, steps))
+    }
+
+    /// The arguments of the server when `build` is installed. An installer never changes, so a
+    /// repair works without it. Forge and NeoForge for 1.20.1 share some version numbers.
+    async fn installed_arguments(&self, build: &Build) -> Option<Vec<String>> {
+        let bytes = tokio::fs::read(self.path()).await.ok()?;
+        let info: ResolvedVersion = serde_json::from_slice(&bytes).ok()?;
+        let installed = Build::of(&info.libraries, &self.game.id.0).ok()?;
+        info.server_arguments.filter(|_| installed == *build)
+    }
+
+    /// Whether the loader version at `url` is one whose server only its installer describes.
+    fn has_installer(&self, url: &Url) -> bool {
+        let path = url.path();
+        self.side == Side::Server
+            && (path.starts_with("/forge/") || path.starts_with("/neo/"))
     }
 }
 
@@ -257,26 +273,6 @@ fn merge_partial_version(
     resolved
 }
 
-/// Layers a server profile over a resolved Forge or NeoForge version.
-fn merge_server_profile(
-    server: ServerProfile,
-    mut resolved: ResolvedVersion,
-) -> ResolvedVersion {
-    for library in server.libraries {
-        if !resolved
-            .minecraft
-            .libraries
-            .iter()
-            .any(|known| known.name == library.name)
-        {
-            resolved.minecraft.libraries.push(library);
-        }
-    }
-    resolved.processors = Some(server.processors);
-    resolved.server_arguments = Some(server.arguments);
-    resolved
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -304,60 +300,5 @@ mod tests {
         ] {
             assert!(checked(bad).is_err(), "{bad}");
         }
-    }
-
-    #[test]
-    fn a_server_profile_replaces_what_the_installer_did() {
-        let resolved: ResolvedVersion = serde_json::from_value(serde_json::json!({
-            "assetIndex": {"id": "17", "sha1": "0000000000000000000000000000000000000000", "size": 1, "totalSize": 1, "url": "https://piston-meta.mojang.com/17.json"},
-            "assets": "17",
-            "downloads": {},
-            "id": "1.20.1-47.1.106",
-            "libraries": [{"name": "org.ow2.asm:asm:9.5"}],
-            "mainClass": "cpw.mods.bootstraplauncher.BootstrapLauncher",
-            "minimumLauncherVersion": 21,
-            "releaseTime": "2023-06-12T00:00:00Z",
-            "time": "2023-06-12T00:00:00Z",
-            "type": "release",
-            "processors": [
-                {"jar": "a:extract:1", "classpath": [], "args": ["--archive", "{INSTALLER}"], "sides": ["server"]},
-                {"jar": "a:patch:1", "classpath": [], "args": ["--output", "{PATCHED}"]}
-            ]
-        }))
-        .unwrap();
-        let server: ServerProfile = serde_json::from_value(serde_json::json!({
-            "arguments": ["-p", "${library_directory}/a.jar"],
-            "libraries": [
-                {"name": "org.ow2.asm:asm:9.5", "url": "https://libraries.minecraft.net/"},
-                {"name": "net.minecraft:server:1.20.1", "url": "https://libraries.minecraft.net/"}
-            ],
-            "processors": [
-                {"jar": "a:patch:1", "classpath": [], "args": ["--output", "{PATCHED}"]}
-            ]
-        }))
-        .unwrap();
-        let merged = merge_server_profile(server, resolved);
-        assert_eq!(
-            merged
-                .processors
-                .unwrap()
-                .iter()
-                .map(|processor| processor.jar.as_str())
-                .collect::<Vec<_>>(),
-            ["a:patch:1"]
-        );
-        assert_eq!(
-            merged
-                .minecraft
-                .libraries
-                .iter()
-                .map(|library| library.name.as_str())
-                .collect::<Vec<_>>(),
-            ["org.ow2.asm:asm:9.5", "net.minecraft:server:1.20.1"]
-        );
-        assert_eq!(
-            merged.server_arguments.unwrap(),
-            ["-p", "${library_directory}/a.jar"]
-        );
     }
 }

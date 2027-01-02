@@ -7718,19 +7718,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "server-meta"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "copal-install",
- "reqwest 0.13.5",
- "rustls",
- "serde",
- "serde_json",
- "zip",
-]
-
-[[package]]
 name = "servo_arc"
 version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"

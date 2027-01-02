@@ -11,11 +11,13 @@ use std::io;
 use std::path::PathBuf;
 
 use download::{BoxError, DownloadError};
+use installer::InstallerError;
 use meta::util::BadArtifact;
 
 pub mod download;
 pub mod folders;
 pub mod game;
+pub mod installer;
 pub mod library;
 pub mod loaders;
 pub mod meta;
@@ -68,13 +70,18 @@ pub enum InstallError {
     NoStablePaper(String),
     #[error("Paper {build} for Minecraft {game_version} is not installed")]
     NoPaperJar { build: String, game_version: String },
-    #[error("{0} was installed without a server profile")]
-    NoServerProfile(String),
-    #[error("could not get the server profile of loader version {loader}")]
-    ServerProfile {
+    #[error("{0} was installed for a game, not for a server")]
+    NotForServer(String),
+    #[error(
+        "could not find out how a server with loader version {loader} for Minecraft {game_version} starts"
+    )]
+    ServerStart {
         loader: String,
+        game_version: String,
         source: Box<InstallError>,
     },
+    #[error(transparent)]
+    Installer(#[from] InstallerError),
     #[error(
         "loader version {loader} for Minecraft {game_version} is no longer available"
     )]
