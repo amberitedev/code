@@ -1,4 +1,6 @@
 import * as NodeFS from 'node:fs'
+import * as NodeHttp from 'node:http'
+import * as NodeNet from 'node:net'
 import * as NodeOS from 'node:os'
 import * as NodePath from 'node:path'
 import { describe, expect, it } from 'vite-plus/test'
@@ -12,6 +14,7 @@ import {
 	isBrowserAllowedPort,
 	parseInput,
 	portsForOffset,
+	programAnswers,
 	readStackShape,
 	resolveStartOffset,
 	sharedBuilds,
@@ -180,6 +183,33 @@ describe('dev runner stack', () => {
 		} finally {
 			NodeFS.rmSync(scratch, { force: true, recursive: true })
 		}
+	})
+
+	it('counts the backend as up once it answers, not once its port is open', async () => {
+		const answersBehind = async (server: NodeNet.Server) => {
+			await new Promise<void>((resolve) => server.listen(0, 'localhost', resolve))
+			const address = server.address()
+			const port = address !== null && typeof address === 'object' ? address.port : 0
+			try {
+				return await programAnswers('backend', {
+					ports: { app: 1, backend: port, core: 1 },
+					urls: { app: 'http://localhost:1', backend: `http://localhost:${port}` },
+					apps: [],
+					cores: [],
+				})
+			} finally {
+				await new Promise((resolve) => server.close(resolve))
+			}
+		}
+		// Wrangler takes connections before the Worker is there to answer them.
+		expect(await answersBehind(NodeNet.createServer((socket) => socket.destroy()))).toBe(false)
+		expect(
+			await answersBehind(
+				NodeHttp.createServer((_, response) =>
+					response.writeHead(404, { connection: 'close' }).end(),
+				),
+			),
+		).toBe(true)
 	})
 
 	it('gives each App and Core isolated persistent state', () => {
