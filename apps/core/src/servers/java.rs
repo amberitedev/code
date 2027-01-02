@@ -99,6 +99,10 @@ async fn start_in_sandbox(
     let env = sandboxes.env().await?.clone();
     let (java, home) = installed(&launch.java)?;
     let own = paths.sandbox(&launch.id);
+    // An earlier run could write there, and a sandbox gets what a link leads to.
+    if own.is_symlink() {
+        return Err(StartError::Link(own).into());
+    }
     let mut command = sandboxes.command(&launch.id);
     command.is_jvm = true;
     command.die_with_parent = false;

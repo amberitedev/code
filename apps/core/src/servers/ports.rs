@@ -68,16 +68,19 @@ fn extra(dir: &Path, game: u16) -> BTreeSet<u16> {
 }
 
 /// What a server on `game` may not listen on. `extra` is what else it has, `claimed` what Core and the
-/// other servers have, and `running` what else those that run have.
+/// other servers have, `running` what else those that run have, and `stopped` those that don't.
 fn closed(
     game: u16,
     extra: &BTreeSet<u16>,
     claimed: &BTreeSet<u16>,
     running: &BTreeSet<u16>,
+    stopped: &BTreeSet<u16>,
 ) -> BTreeSet<u16> {
-    // A server that is made while this one runs gets one of these.
-    let later = SERVER_PORTS.filter(|port| !extra.contains(port));
-    let mut closed: BTreeSet<u16> = later.collect();
+    // A server that is made or started while this one runs gets one of these.
+    let mut closed: BTreeSet<u16> = SERVER_PORTS
+        .chain(stopped.iter().copied())
+        .filter(|port| !extra.contains(port))
+        .collect();
     closed.extend(claimed);
     closed.extend(running);
     closed.remove(&game);
@@ -91,6 +94,7 @@ impl Servers {
         let live: Vec<String> = self.live().keys().cloned().collect();
         let mut claimed = BTreeSet::from([self.core_port]);
         let mut running = BTreeSet::new();
+        let mut stopped = BTreeSet::new();
         let mut own = (0, BTreeSet::new());
         for server in servers {
             let Ok(game) = u16::try_from(server.port) else {
@@ -104,9 +108,11 @@ impl Servers {
             claimed.insert(game);
             if live.contains(&server.id) {
                 running.extend(extra());
+            } else {
+                stopped.extend(extra());
             }
         }
-        Ok(closed(own.0, &own.1, &claimed, &running))
+        Ok(closed(own.0, &own.1, &claimed, &running, &stopped))
     }
 }
 
@@ -125,11 +131,13 @@ mod tests {
             &ports([25575, 25566, 24454]),
             &ports([16662, 25566]),
             &ports([24454]),
+            &ports([25575, 25580, 8100]),
         );
-        // Its own, and its remote console.
+        // Its own, and its remote console, which a stopped server has too.
         assert!(!closed.contains(&25565) && !closed.contains(&25575));
-        // Core's, another server's, one for a server to come, and a voice chat that runs already.
-        for port in [16662, 25566, 25570, 24454] {
+        // Core's, another server's, one for a server to come, a voice chat that runs already, and what a
+        // stopped server has.
+        for port in [16662, 25566, 25570, 24454, 8100] {
             assert!(closed.contains(&port), "{port}");
         }
         assert!(!closed.contains(&8123));

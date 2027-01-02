@@ -5,7 +5,7 @@ use std::{
     collections::BTreeSet,
     io::{self, Read},
     net::IpAddr,
-    path::{Path, PathBuf},
+    path::{Component, Path, PathBuf},
 };
 
 use color_eyre::eyre::{Result, eyre};
@@ -90,22 +90,19 @@ fn warnings(dir: &Path, port: i64) -> Vec<String> {
 }
 
 /// The worlds of the server in `dir` that are a link to somewhere else, such as a bigger disk, and
-/// where they are.
+/// where they lead. Only the links are read: a mod can make one to anything.
 fn worlds_elsewhere(dir: &Path) -> Vec<(String, PathBuf)> {
-    let level = super::properties::read(dir)
-        .ok()
-        .and_then(|mut properties| properties.remove("level-name"))
-        .filter(|level| !level.trim().is_empty())
-        .unwrap_or_else(|| "world".to_owned());
-    let Ok(own) = dunce::canonicalize(dir) else {
-        return Vec::new();
-    };
+    let level = instances::server_files::level_name_at(dir);
     ["", "_nether", "_the_end"]
         .into_iter()
         .filter_map(|dimension| {
             let name = format!("{level}{dimension}");
-            let folder = dunce::canonicalize(dir.join(&name)).ok()?;
-            (!folder.starts_with(&own)).then_some((name, folder))
+            let target = std::fs::read_link(dir.join(&name)).ok()?;
+            let inside = dir.join(&target).starts_with(dir)
+                && !target
+                    .components()
+                    .any(|part| part == Component::ParentDir);
+            (!inside).then_some((name, target))
         })
         .collect()
 }
