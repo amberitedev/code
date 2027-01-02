@@ -3,12 +3,11 @@ import * as DateTime from 'effect/DateTime'
 import { detectLogLevel } from '@amberite/ui/layouts/shared/console/composables/log-level'
 import type { LogLevel, LogLine } from '@amberite/ui/layouts/shared/console/types'
 
-/** Old logs worth showing: the game's own, never empty, not the launcher's. */
+/** Old logs worth showing: the game's own, not the launcher's. */
 export const isShownLog = (log: Log) =>
 	log.filename !== 'latest_stdout.log' &&
 	log.filename !== 'latest_stdout' &&
 	log.filename !== 'launcher_log.txt' &&
-	log.output !== '' &&
 	(log.filename.includes('.log') || log.filename.endsWith('.txt'))
 
 /** A saved log's text as lines, each with the level its text names. */

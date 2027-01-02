@@ -1,6 +1,7 @@
 use crate::Engine;
 use crate::ErrorKind;
 use crate::feeds::{Feeds, LogEvent, LogPayload};
+use crate::instances::diagnostics::LastLines;
 use crate::instances::worlds::Worlds;
 use crate::launcher::sandbox;
 use crate::state::DirectoryInfo;
@@ -25,7 +26,7 @@ use rsfx::SubscriptionRef;
 use rsfx::sql_sqlite::SqliteClient;
 use serde::Deserialize;
 use serde::Serialize;
-use std::collections::{HashSet, VecDeque};
+use std::collections::HashSet;
 use std::fmt::Debug;
 use std::fs::File;
 use std::io::Write;
@@ -43,6 +44,8 @@ use uuid::Uuid;
 /// Relative to the instance directory.
 const LAUNCHER_LOG_PATH: [&str; 2] = ["logs", "launcher_log.txt"];
 const LOG_BUFFER_CAPACITY: usize = 50_000;
+/// A longer event is shown as the lines it has.
+const MAX_EVENT_BYTES: usize = 1024 * 1024;
 const LAUNCH_HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(120);
 const OUTPUT_DRAIN_TIMEOUT: Duration = Duration::from_secs(5);
 const LAUNCH_FAILURE_OUTPUT_LINES: usize = 10;
@@ -63,7 +66,7 @@ pub(crate) fn java_crash(run_folder: &Path) -> PathBuf {
 }
 
 struct LogRingBuffer {
-    lines: VecDeque<String>,
+    lines: LastLines,
     /// The sequence number of the last message pushed.
     last: u64,
 }
@@ -71,24 +74,21 @@ struct LogRingBuffer {
 impl LogRingBuffer {
     fn new() -> Self {
         Self {
-            lines: VecDeque::new(),
+            lines: LastLines::new(LOG_BUFFER_CAPACITY),
             last: 0,
         }
     }
 
     fn push(&mut self, line: String) {
-        if self.lines.len() >= LOG_BUFFER_CAPACITY {
-            self.lines.pop_front();
-        }
-        self.lines.push_back(line);
+        self.lines.push(line);
     }
 
     fn get_all(&self) -> Vec<String> {
-        self.lines.iter().cloned().collect()
+        self.lines.shown()
     }
 
     fn clear(&mut self) {
-        self.lines.clear();
+        self.lines = LastLines::new(LOG_BUFFER_CAPACITY);
     }
 }
 
@@ -282,8 +282,10 @@ impl GameLog {
                 }
                 None => printed.extend(self.rest()),
             }
-        } else if line.len() >= Output::LINE_BYTES {
-            // Cut off there, and the end of the message with it.
+        } else if line.len() >= Output::LINE_BYTES
+            || self.event.len() >= MAX_EVENT_BYTES
+        {
+            // A line that long was cut off, and maybe the end of the message with it.
             printed.extend(self.rest());
         }
         printed
@@ -1844,6 +1846,27 @@ mod tests {
         log.push("<log4j:Event level=\"INFO\">");
         assert_eq!(log.push(&long).len(), 2);
         assert_eq!(read(&mut log, "a plain line"), ["line a plain line"]);
+    }
+
+    #[test]
+    fn what_a_game_prints_does_not_fill_the_memory() {
+        let line = "a".repeat(copal_run::Output::LINE_BYTES - 1);
+        let mut log = GameLog::new(true);
+        log.push("<log4j:Event level=\"INFO\">");
+        log.push("  <log4j:Message><![CDATA[");
+        let let_go = (0..100).any(|_| !log.push(&line).is_empty());
+        assert!(let_go, "a message that never ends is kept");
+
+        let buffers = super::LogBuffers::default();
+        buffers.push("mine", ["first".to_owned()]);
+        for _ in 0..1000 {
+            buffers.push("mine", [line.clone()]);
+        }
+        buffers.push("mine", ["last".to_owned()]);
+        let lines = buffers.buffers.get("mine").unwrap().get_all();
+        assert!(lines.iter().map(String::len).sum::<usize>() < 10_000_000);
+        assert!(lines[0].starts_with("[The start of this log is left out"));
+        assert_eq!(lines.last().unwrap(), "last");
     }
 
     #[test]

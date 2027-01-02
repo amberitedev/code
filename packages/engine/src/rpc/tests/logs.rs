@@ -38,7 +38,6 @@ fn delete(filename: &str) -> DeleteInstanceLog {
 fn list(instance_id: &str) -> ListInstanceLogs {
     ListInstanceLogs {
         instance_id: instance_id.into(),
-        without_output: None,
     }
 }
 

@@ -1,17 +1,29 @@
 //! An instance's game logs: the files its game wrote, and what the running one prints.
 
+use std::collections::VecDeque;
 use std::fmt::Write as _;
-use std::io::BufRead;
+use std::fs::File;
+use std::io::{BufRead, BufReader, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
 use copal_files::Folder;
 
+use super::export::LogLines;
 use super::{Diagnostics, SavedMinecraftAccount, redactions};
 use crate::ErrorKind;
 use ::instances::{adapters::sqlite::instance_rows, io::IOError};
 
 rsfx::import!({ Log, LogType } from "@amberite/contracts/engine");
+
+/// How much of a log is shown: its end.
+const MAX_SHOWN_BYTES: usize = 8 * 1024 * 1024;
+/// With the note, as many as the App's console keeps.
+const MAX_SHOWN_LINES: usize = 199_999;
+/// What is read of a compressed log to find its end. A small one can hold terabytes.
+const MAX_UNPACKED_BYTES: u64 = 4 * 1024 * 1024 * 1024;
+const START_LEFT_OUT: &str =
+    "[The start of this log is left out, as all of it is too long to show]";
 
 /// Why a log was not read or removed.
 #[derive(Debug, thiserror::Error)]
@@ -44,22 +56,11 @@ impl Diagnostics {
     pub(crate) async fn logs(
         &self,
         instance_id: &str,
-        without_output: bool,
     ) -> Result<Vec<Log>, LogError> {
-        let accounts = if without_output {
-            Vec::new()
-        } else {
-            self.secrets.saved().await?.minecraft
-        };
         let mut logs = Vec::new();
         for log_type in [LogType::InfoLog, LogType::CrashReport] {
             let folder = self.log_folder(instance_id, &log_type).await?;
             for (filename, created) in folder.files()? {
-                let output = if without_output {
-                    None
-                } else {
-                    Some(self.read_log(&folder, &filename, &accounts).await?)
-                };
                 logs.push(Log {
                     log_type: log_type.clone(),
                     filename,
@@ -67,7 +68,6 @@ impl Diagnostics {
                         .duration_since(SystemTime::UNIX_EPOCH)
                         .unwrap_or(Duration::ZERO)
                         .as_secs(),
-                    output,
                 });
             }
         }
@@ -77,7 +77,7 @@ impl Diagnostics {
         Ok(logs)
     }
 
-    /// What the log file `filename` holds. The name is one plain file name.
+    /// What the log file `filename` holds, or the end of a long one. The name is one plain file name.
     pub(crate) async fn log(
         &self,
         instance_id: &str,
@@ -153,18 +153,10 @@ impl Diagnostics {
             _ => return Err(LogError::NotALog),
         };
         let file = folder.open(filename)?;
-        // A log can run to hundreds of megabytes: read on a runtime thread, it would stall the
-        // tasks queued behind it.
+        // Megabytes read on a runtime thread would stall the tasks queued behind it.
         let compacted = tokio::task::spawn_blocking(move || {
-            let mut file = std::io::BufReader::new(file);
-            let compacted = if gzipped {
-                read_compacted_log(&mut std::io::BufReader::new(
-                    flate2::read::GzDecoder::new(file),
-                ))
-            } else {
-                read_compacted_log(&mut file)
-            };
-            compacted.map_err(|error| IOError::with_path(error, &path))
+            read_log_file(file, gzipped)
+                .map_err(|error| IOError::with_path(error, &path))
         })
         .await
         .map_err(crate::Error::from)?
@@ -302,42 +294,106 @@ fn split_line_ending(line: &str) -> (&str, &str) {
     }
 }
 
+/// The last lines of a log, as many as may be shown.
+pub(crate) struct LastLines {
+    lines: VecDeque<String>,
+    max_lines: usize,
+    bytes: usize,
+    /// Whether the log has lines before these.
+    left_out: bool,
+}
+
+impl LastLines {
+    pub(crate) fn new(max_lines: usize) -> Self {
+        Self {
+            lines: VecDeque::new(),
+            max_lines,
+            bytes: 0,
+            left_out: false,
+        }
+    }
+
+    pub(crate) fn push(&mut self, line: String) {
+        self.bytes += line.len();
+        self.lines.push_back(line);
+        while self.lines.len() > self.max_lines || self.bytes > MAX_SHOWN_BYTES
+        {
+            let Some(oldest) = self.lines.pop_front() else {
+                break;
+            };
+            self.bytes -= oldest.len();
+            self.left_out = true;
+        }
+    }
+
+    /// The lines, after a note when there were more.
+    pub(crate) fn shown(&self) -> Vec<String> {
+        self.left_out
+            .then_some(START_LEFT_OUT)
+            .into_iter()
+            .chain(self.lines.iter().map(String::as_str))
+            .map(str::to_owned)
+            .collect()
+    }
+}
+
 fn push_compacted_log_run(
-    output: &mut String,
+    output: &mut LastLines,
     stats: &mut LogCompactionStats,
     line: &str,
     line_ending: &str,
     count: usize,
 ) {
     if count >= LOG_COMPACTION_THRESHOLD {
-        output.push_str(line);
-        let _ = write!(output, " (x{count} times - compacted by Modrinth App)");
-        output.push_str(line_ending);
+        output.push(format!(
+            "{line} (x{count} times - compacted by Modrinth App){line_ending}"
+        ));
         stats.compacted_runs += 1;
         stats.compacted_lines += count;
     } else {
         for _ in 0..count {
-            output.push_str(line);
-            output.push_str(line_ending);
+            output.push(format!("{line}{line_ending}"));
         }
     }
 }
 
-fn read_compacted_log<R: BufRead>(
-    reader: &mut R,
+fn read_log_file(
+    mut file: File,
+    gzipped: bool,
 ) -> std::io::Result<CompactedLog> {
-    let mut output = String::new();
+    if gzipped {
+        let file = flate2::read::GzDecoder::new(BufReader::new(file));
+        return read_compacted_log(LogLines {
+            reader: BufReader::new(file),
+            left: MAX_UNPACKED_BYTES,
+            in_long_line: false,
+        });
+    }
+    let length = file.metadata()?.len();
+    let start = length.saturating_sub(MAX_SHOWN_BYTES as u64);
+    file.seek(SeekFrom::Start(start))?;
+    read_compacted_log(LogLines {
+        reader: BufReader::new(file.take(length - start)),
+        left: u64::MAX,
+        in_long_line: start > 0,
+    })
+}
+
+/// The end of a log. One that `log` does not read from its start begins in the middle of a line.
+fn read_compacted_log<R: BufRead>(
+    mut log: LogLines<R>,
+) -> std::io::Result<CompactedLog> {
+    let mut shown = LastLines::new(MAX_SHOWN_LINES);
+    shown.left_out = log.in_long_line;
     let mut stats = LogCompactionStats::default();
-    let mut buffer = Vec::new();
     let mut current_line: Option<String> = None;
     let mut current_line_ending = String::new();
     let mut current_count = 0usize;
 
-    loop {
-        buffer.clear();
-        let bytes_read = reader.read_until(b'\n', &mut buffer)?;
-        if bytes_read == 0 {
-            break;
+    while let Some(buffer) = log.next_line()? {
+        // More of a line that is left out.
+        if buffer.is_empty() {
+            continue;
         }
 
         let line = String::from_utf8_lossy(&buffer);
@@ -353,7 +409,7 @@ fn read_compacted_log<R: BufRead>(
             _ => {
                 if let Some(current) = current_line.take() {
                     push_compacted_log_run(
-                        &mut output,
+                        &mut shown,
                         &mut stats,
                         &current,
                         &current_line_ending,
@@ -370,7 +426,7 @@ fn read_compacted_log<R: BufRead>(
 
     if let Some(current) = current_line {
         push_compacted_log_run(
-            &mut output,
+            &mut shown,
             &mut stats,
             &current,
             &current_line_ending,
@@ -378,13 +434,21 @@ fn read_compacted_log<R: BufRead>(
         );
     }
 
+    let mut output = String::new();
+    if shown.left_out {
+        let _ = writeln!(output, "{START_LEFT_OUT}");
+    }
+    output.extend(shown.lines);
     Ok(CompactedLog { output, stats })
 }
 
 fn compact_duplicate_lines(input: &str) -> CompactedLog {
-    let mut reader = std::io::Cursor::new(input.as_bytes());
-    read_compacted_log(&mut reader)
-        .expect("compacting an in-memory log should not fail")
+    read_compacted_log(LogLines {
+        reader: input.as_bytes(),
+        left: u64::MAX,
+        in_long_line: false,
+    })
+    .expect("compacting an in-memory log should not fail")
 }
 
 fn format_count(count: usize) -> String {
@@ -402,7 +466,7 @@ fn format_count(count: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::io::ErrorKind;
+    use std::io::{ErrorKind, Write as _};
 
     // Which program holds a log is not something every OS lets a test arrange, so the mapping is
     // tested on the errors it receives.
@@ -417,5 +481,47 @@ mod tests {
             of(ErrorKind::PermissionDenied),
             LogError::Other(_)
         ));
+    }
+
+    #[test]
+    fn a_long_log_shows_its_end_and_says_so() {
+        let dir = tempfile::tempdir().unwrap();
+        let read = |text: &str, gzipped| {
+            let path = dir.path().join("log");
+            let mut file = File::create(&path).unwrap();
+            if gzipped {
+                let mut gzip = flate2::write::GzEncoder::new(
+                    file,
+                    flate2::Compression::fast(),
+                );
+                gzip.write_all(text.as_bytes()).unwrap();
+                gzip.finish().unwrap();
+            } else {
+                file.write_all(text.as_bytes()).unwrap();
+            }
+            read_log_file(File::open(&path).unwrap(), gzipped)
+                .unwrap()
+                .output
+        };
+        let mut long = String::new();
+        for line in 0..MAX_SHOWN_BYTES / 100 * 2 {
+            let _ = writeln!(long, "line {line:095}");
+        }
+        for gzipped in [false, true] {
+            assert_eq!(read("one\r\ntwo", gzipped), "one\r\ntwo");
+
+            let shown = read(&long, gzipped);
+            let (note, end) = shown.split_once('\n').unwrap();
+            assert_eq!(note, START_LEFT_OUT);
+            assert!(end.starts_with("line "), "half a line is shown");
+            assert!(long.ends_with(end));
+            let bytes = MAX_SHOWN_BYTES - 1000..=MAX_SHOWN_BYTES;
+            assert!(bytes.contains(&end.len()), "{}", end.len());
+
+            let empty_lines = "\n".repeat(19) + "x\n";
+            let shown = read(&empty_lines.repeat(15_000), gzipped);
+            assert!(shown.starts_with(START_LEFT_OUT));
+            assert_eq!(shown.lines().count(), MAX_SHOWN_LINES + 1);
+        }
     }
 }

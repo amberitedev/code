@@ -103,8 +103,8 @@ const sourceKey = (source: LogSource) =>
 const LogsTag = Query.Tag('playing/InstanceLogs')
 
 /**
- * The instance's saved logs worth showing, newest first, without their output. `running` is in the
- * key so a game starting or stopping reads them again: it writes `latest.log`.
+ * The instance's saved logs worth showing, newest first. `running` is in the key so a game starting
+ * or stopping reads them again: it writes `latest.log`.
  */
 class InstanceLogFiles extends Query.Service<InstanceLogFiles>()('playing/InstanceLogFiles', {
 	args: { where: Where, instanceId: Schema.String, running: Schema.Boolean },
@@ -119,9 +119,7 @@ class InstanceLogFiles extends Query.Service<InstanceLogFiles>()('playing/Instan
 			engines,
 			(context) =>
 				({ where, instanceId }) =>
-					onEngine(where, (engine) =>
-						engine.ListInstanceLogs({ instanceId, withoutOutput: true }),
-					).pipe(
+					onEngine(where, (engine) => engine.ListInstanceLogs({ instanceId })).pipe(
 						Effect.map((logs) => logs.filter(isShownLog)),
 						Effect.mapError((error) => error.message),
 						Effect.provideContext(context),

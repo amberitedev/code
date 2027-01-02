@@ -487,9 +487,7 @@ const world = (fields: Fields = {}): World => ({
 		WatchConsole: () =>
 			Stream.concat(Stream.fromIterable(LOG.map((text, seq) => ({ seq, text }))), Stream.never),
 		ListInstanceLogs: () =>
-			Effect.succeed([
-				{ logType: 'infoLog', filename: '2026-12-23-1.log', age: 1_767_268_800, output: null },
-			]),
+			Effect.succeed([{ logType: 'infoLog', filename: '2026-12-23-1.log', age: 1_767_268_800 }]),
 		GetInstanceLogOutput: () => Effect.succeed(LOG.join('\n')),
 		GetLinkedModpack: () => Effect.succeed(null),
 		ListInstanceFiles: () => Effect.succeed(files),

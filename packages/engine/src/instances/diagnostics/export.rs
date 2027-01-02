@@ -863,16 +863,17 @@ async fn write_archive(
 
 /// A log's lines, without what does not fit in memory. A note takes its place, as a part of a line
 /// could end in half a secret, which nothing recognizes.
-struct LogLines<R> {
-    reader: R,
+pub(super) struct LogLines<R> {
+    pub(super) reader: R,
     /// How many bytes it may still read.
-    left: u64,
-    in_long_line: bool,
+    pub(super) left: u64,
+    /// Whether the reader is somewhere in a line, whose rest is left out.
+    pub(super) in_long_line: bool,
 }
 
 impl<R: BufRead> LogLines<R> {
     /// The next line, empty for more of one that is left out. `None` at the end.
-    fn next_line(&mut self) -> std::io::Result<Option<Vec<u8>>> {
+    pub(super) fn next_line(&mut self) -> std::io::Result<Option<Vec<u8>>> {
         if self.left == 0 {
             return Ok(None);
         }

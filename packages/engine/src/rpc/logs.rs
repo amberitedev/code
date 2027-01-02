@@ -39,16 +39,13 @@ pub(super) fn register(
 impl Handlers {
     async fn list_instance_logs(
         &self,
-        ListInstanceLogs {
-            instance_id,
-            without_output,
-        }: ListInstanceLogs,
+        ListInstanceLogs { instance_id }: ListInstanceLogs,
         call: RpcContext,
     ) -> Result<Vec<Log>, Failure<ListInstanceLogsError>> {
         self.on_existing_instance(&call, &instance_id).await?;
         self.engine
             .diagnostics
-            .logs(&instance_id, without_output.unwrap_or(false))
+            .logs(&instance_id)
             .await
             .map_err(|error| die(format!("{error:#}")))
     }

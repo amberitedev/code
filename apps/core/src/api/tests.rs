@@ -1761,7 +1761,6 @@ async fn engine_rpcs_answer_the_cli_and_a_session_socket() {
     // A server's logs, which the contract marks `Remote`.
     let logs = || ListInstanceLogs {
         instance_id: core.server.clone(),
-        without_output: Some(true),
     };
 
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();

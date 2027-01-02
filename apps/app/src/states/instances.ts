@@ -142,7 +142,6 @@ const log = (filename: string, logType: Log['logType'] = 'infoLog'): Log => ({
 	logType,
 	filename,
 	age: 1_767_268_800,
-	output: null,
 })
 
 const screenshots = [

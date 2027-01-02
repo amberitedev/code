@@ -9,7 +9,7 @@ use std::sync::Arc;
 use rsfx::sql_sqlite::SqliteClient;
 
 pub use self::export::{DebugInfoExportProgress, DebugInfoExportStage};
-pub(crate) use self::logs::LogError;
+pub(crate) use self::logs::{LastLines, LogError};
 use self::redactions::Redactor;
 use crate::access::BoxFuture;
 use crate::feeds::Feeds;

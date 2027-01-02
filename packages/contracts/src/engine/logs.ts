@@ -13,7 +13,6 @@ export const Log = Schema.Struct({
 	filename: Schema.String,
 	/** Seconds since the Unix epoch the file was last changed. */
 	age: Num.u64,
-	output: Schema.NullOr(Schema.String),
 })
 export type Log = typeof Log.Type
 
@@ -73,14 +72,11 @@ const access = [SessionEnded, Forbidden, InstanceNotFound] as const
 export const InstanceLogRpcs = RpcGroup.make(
 	/** The instance's log files and crash reports, newest first. */
 	Rpc.make('ListInstanceLogs', {
-		payload: {
-			instanceId: Schema.String,
-			/** Leaves out each log's output. */
-			withoutOutput: Schema.optionalKey(Schema.Boolean),
-		},
+		payload: { instanceId: Schema.String },
 		success: Schema.Array(Log),
 		error: Schema.Union(access),
 	}).annotate(Remote, true),
+	/** What a log holds. Of a long one only the end, after a line that says so. */
 	Rpc.make('GetInstanceLogOutput', {
 		payload: LogFile,
 		success: Schema.String,
