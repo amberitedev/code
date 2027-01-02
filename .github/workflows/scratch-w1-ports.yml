@@ -12,7 +12,7 @@ jobs:
         with: { submodules: true, persist-credentials: false }
       - uses: actions/setup-java@b843ebf9b913146b38da2eaa7aeddf76074ae1ad
         with: { distribution: microsoft, java-version: "17\n21" }
-      - run: cargo test -p copal-sandbox --all-features --locked no_sandbox_takes -- --nocapture --include-ignored
+      - run: cargo test -p copal-sandbox --all-features --locked -- --nocapture --include-ignored no_sandbox_takes a_port_that nobody_takes_ipv6
   sandbox:
     if: false
     runs-on: windows-latest

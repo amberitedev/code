@@ -1,7 +1,7 @@
 // Sets the Core up as a service and runs real Minecraft servers on it, one with a mod that attacks.
 // Usage: node proof.mjs <core binary>
 import { createHash } from "node:crypto"
-import { execFile, spawnSync } from 'node:child_process'
+import { execFile, spawn, spawnSync } from 'node:child_process'
 import * as dgram from 'node:dgram'
 import * as fs from 'node:fs'
 import * as http from 'node:http'
@@ -22,7 +22,9 @@ const check = (what, ok, detail = '') => {
 }
 const section = (name) => console.log(`\n== ${name}`)
 /** One part of the proof. What fails in it is counted, and the next part still runs. */
+const only = process.env.PROOF_ONLY?.split(',')
 const part = async (name, run) => {
+	if (only && !only.includes(name)) return
 	section(name)
 	try {
 		await run()
@@ -485,20 +487,22 @@ const listensAt = async (host, port = ports[serverId]) => {
 	await new Promise((done, fail) => waits.once('error', fail).listen(port, host, done))
 	return () => new Promise((done) => waits.close(done))
 }
-const refusedWhile = async (host) => {
+const refusedWhile = async (host, wanted = { test: (said) => /has port/.test(said) && said.includes(host) }) => {
 	const end = await listensAt(host)
 	const said = await setPower('start').then(() => 'it started', String)
-	check(`the start is refused while another has ${host}`, /has port/.test(said) && said.includes(host), said.slice(0, 400))
+	check(`the start is refused while another has ${host}`, wanted.test(said), said.slice(0, 400))
 	check('no Java runs', !javaOf(serverId))
 	await end()
 }
 
 await part('a program that waits for the port', async () => {
 	if (!windows) return
+	if ((await power()) === 'running') await setPower('stop')
 	// A start that was refused counts as a crash.
 	await until('it to stop', async () => /stopped|crashed/.test(await power()), 90)
 	const lan = Object.values(os.networkInterfaces()).flat().find((it) => it.family === 'IPv4' && !it.internal).address
 	for (const host of ['127.0.0.1', '127.0.0.2', '::1', lan]) await refusedWhile(host)
+	await refusedWhile('0.0.0.0', /has port/)
 	await setPower('start')
 	await ready()
 	await joins('a player can join once it is gone', serverId)
@@ -601,6 +605,61 @@ await part('its ports are kept during the whole start', async () => {
 	await joins('and a player can join again', serverId)
 	await setPower('stop')
 	await until('it to stop', async () => (await power()) === 'stopped', 90)
+})
+
+/** Another program that has the port everywhere, then only at 127.0.0.2, and so on. */
+const switching = (port) => {
+	const program = `
+		import * as net from 'node:net'
+		let visitors = 0, held = 0
+		const hold = (host) => new Promise((done) => {
+			const it = net.createServer((one) => (visitors++, one.destroy()))
+			it.once('error', () => setTimeout(done, 1))
+			it.listen(${port}, host, () => (held++, setTimeout(() => it.close(done), 5)))
+		})
+		process.stdin.on('end', () => (console.log(held, visitors), process.exit())).resume()
+		for (;;) { await hold('0.0.0.0'); await hold('127.0.0.2') }`
+	const it = spawn(process.execPath, ['--input-type=module', '-e', program], { stdio: ['pipe', 'pipe', 'inherit'] })
+	let said = ''
+	it.stdout.on('data', (data) => (said += data))
+	return () => new Promise((done) => (it.once('close', () => done(said.trim())), it.stdin.end()))
+}
+const off = async () => !['starting', 'running', 'stopping'].includes(await power())
+
+await part('a program that keeps switching', async () => {
+	if (!windows) return
+	const count = { served: 0, refused: 0, failed: 0 }
+	/** Either the server gets its players, or the start fails out loud. */
+	const ends = async (what, said) => {
+		if (said) {
+			count.refused++
+			return check(`${what}: refused`, /has port/.test(said), said.slice(0, 300))
+		}
+		const up = await ready().then(() => true, (error) => (console.log(String(error)), false))
+		count[up ? 'served' : 'failed']++
+		if (up) await joins(`${what}: its players come to it`, serverId)
+		else check(`${what}: it says why`, /FAILED TO BIND|has port|voice chat at UDP/i.test(sh(core, ['logs', 'Proof']).out), sh(core, ['logs', 'Proof']).out.slice(-600))
+	}
+	for (let round = 1; round <= 4; round++) {
+		const end = switching(ports[serverId])
+		await sleep(300)
+		await ends(`start ${round}`, await setPower('start').then(() => '', String))
+		if ((await power()) === 'running') {
+			const before = javaOf(serverId)?.pid
+			const said = await setPower('restart').then(() => '', String)
+			if (!said) await until('another Java, or none', async () => (await off()) || (javaOf(serverId) && javaOf(serverId).pid !== before), 90)
+			await ends(`restart ${round}`, said)
+		}
+		console.log('held, visitors:', await end())
+		await setPower('stop').catch(() => undefined)
+		await until('it to stop', off, 90)
+	}
+	console.log(count)
+	await setPower('start')
+	await ready()
+	await joins('a player can join once it is gone', serverId)
+	await setPower('stop')
+	await until('it to stop', off, 90)
 })
 
 await part('a world on another disk', async () => {
