@@ -33,9 +33,9 @@ use super::{Job, localhost, to_owned_handle};
 use crate::helper::MakeHelper;
 
 pub(super) const HELPER: &str = "keeper";
-const READY: &str = "ready";
+pub(super) const READY: &str = "ready";
 /// The first start can take seconds, while Windows checks it for viruses.
-const READY_WITHIN: Duration = Duration::from_secs(20);
+pub(super) const READY_WITHIN: Duration = Duration::from_secs(20);
 /// In milliseconds. Windows says when a process in a job ends, but does not promise it.
 const LOOK_AGAIN: u32 = 60_000;
 
@@ -59,7 +59,8 @@ pub(super) fn start(
     once_ready(keeper, READY_WITHIN)
 }
 
-/// Every other start of a sandbox waits for this, so one that takes longer than `limit` is ended.
+/// Waits for a helper to say that it has what it keeps. Every other start of a sandbox waits for this, so
+/// one that takes longer than `limit` is ended.
 pub(super) fn once_ready(mut keeper: Child, limit: Duration) -> Result<Keeper> {
     let input = keeper.stdin.take().context("it has no input")?;
     let output = keeper.stdout.take().context("it has no output")?;
@@ -77,10 +78,10 @@ pub(super) fn once_ready(mut keeper: Child, limit: Duration) -> Result<Keeper> {
     });
     match said.recv_timeout(limit) {
         Ok(Ok(())) => Ok(Keeper { _input: input }),
-        Ok(Err(last)) => bail!("it ended before it had the job: {last}"),
+        Ok(Err(last)) => bail!("it ended before it was ready: {last}"),
         Err(_) => {
             _ = keeper.kill();
-            bail!("it did not have the job after {limit:?}")
+            bail!("it was not ready after {limit:?}")
         }
     }
 }

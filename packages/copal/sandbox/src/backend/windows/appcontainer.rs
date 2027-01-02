@@ -100,6 +100,7 @@ use super::{
     home::link_into_sandbox_home,
     keep, keeper, localhost,
     lock::ProcessLock,
+    ports,
     relay::SavedRelay,
     sid::{Sid, wide},
 };
@@ -1992,6 +1993,12 @@ pub fn run_helper(
     if localhost::is_for_us(&args) {
         // A program that calls this from its async `main` has a runtime on this thread already.
         return std::thread::spawn(localhost::run_helper)
+            .join()
+            .map_err(|_| anyhow::anyhow!("the helper stopped by a bug"))?
+            .map(|()| true);
+    }
+    if args.as_slice() == [ports::HELPER] {
+        return std::thread::spawn(ports::run)
             .join()
             .map_err(|_| anyhow::anyhow!("the helper stopped by a bug"))?
             .map(|()| true);

@@ -558,7 +558,7 @@ async fn no_sandbox_takes_a_port_that_is_kept_for_another() {
                 let steal = format!("open {protocol} {address} {port} {how}");
 
                 let kept = keep(port).await.unwrap();
-                let handed = tokio::spawn(kept.hand_over(process));
+                let handed = tokio::spawn(kept.look_after(process));
                 for _ in 0..TRIES {
                     assert_ne!(
                         thief.act(&steal),
@@ -598,7 +598,7 @@ async fn no_sandbox_takes_a_port_that_is_kept_for_another() {
     let kept = KeptPorts::keep(&ports, &ports, &ports, true).await.unwrap();
     let steal = format!("open tcp 127.0.0.2 {port} plain");
     assert_ne!(thief.act(&steal), OK, "{steal}, while it is kept");
-    let handed = tokio::spawn(kept.hand_over(process));
+    let handed = tokio::spawn(kept.look_after(process));
     server.child.take().unwrap().kill().await.unwrap();
     timeout(Duration::from_secs(5), handed)
         .await
@@ -633,7 +633,7 @@ async fn a_port_that_changes_hands_is_the_servers_or_refused() {
             let Ok(kept) = KeptPorts::keep(tcp, udp, &one, true).await else {
                 continue;
             };
-            let handed = tokio::spawn(kept.hand_over(process));
+            let handed = tokio::spawn(kept.look_after(process));
             // Each time at another moment of the thief's.
             server.act(&format!("start {}", start * 7));
             let listen = format!("open {protocol} 0.0.0.0 {port} plain");
@@ -680,7 +680,7 @@ async fn nobody_takes_ipv6_from_a_server_without_it() {
     let port = free_port();
     let one = BTreeSet::from([port]);
     let kept = KeptPorts::keep(&one, &one, &one, true).await.unwrap();
-    let handed = tokio::spawn(kept.hand_over(process));
+    let handed = tokio::spawn(kept.look_after(process));
     for protocol in ["tcp", "udp"] {
         let listen = format!("open {protocol} 0.0.0.0 {port} plain");
         assert_eq!(server.act(&listen), OK);
@@ -702,6 +702,49 @@ async fn nobody_takes_ipv6_from_a_server_without_it() {
         .unwrap();
     assert_eq!(thief.act(&format!("open tcp ::1 {port} plain")), OK);
     thief.child.take().unwrap().kill().await.unwrap();
+}
+
+/// The helper has them from then on, and this program can end.
+#[cfg_attr(
+    windows,
+    ignore = "needs a firewall that does not ask about listening at every address"
+)]
+#[tokio::test(flavor = "multi_thread")]
+async fn ports_stay_kept_without_us() {
+    let fixture = Fixture::new();
+    let mut server = Asking::ports(&fixture, "server").await;
+    let mut thief = Asking::ports(&fixture, "thief").await;
+    let process = server.child.as_ref().unwrap().id().unwrap();
+    let port = free_port();
+    let (none, one) = (BTreeSet::new(), BTreeSet::from([port]));
+    let kept = KeptPorts::keep(&one, &one, &none, true).await.unwrap();
+    let folder = fixture.dir.path().join("ports");
+    timeout(
+        Duration::from_secs(60),
+        kept.hand_over(process, helper_command, folder),
+    )
+    .await
+    .unwrap();
+
+    for protocol in ["tcp", "udp"] {
+        let steals = ["127.0.0.2", "::1", &network_address()]
+            .map(|at| format!("open {protocol} {at} {port} plain"));
+        for steal in &steals {
+            for _ in 0..TRIES {
+                assert_ne!(thief.act(steal), OK, "{steal}");
+            }
+        }
+        let listen = format!("open {protocol} 0.0.0.0 {port} plain");
+        assert_eq!(server.act(&listen), OK);
+        for steal in &steals {
+            assert_ne!(thief.act(steal), OK, "{steal}, after the server");
+        }
+        let who = server.act(&format!("ask {protocol} 127.0.0.2 {port}"));
+        assert_eq!(who, "server", "{protocol}");
+    }
+    for mut program in [server, thief] {
+        program.child.take().unwrap().kill().await.unwrap();
+    }
 }
 
 /// Enough for us to look more than once in the meantime.

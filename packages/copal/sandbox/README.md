@@ -150,6 +150,8 @@ A program in a sandbox can close its processes to everybody, also to the person 
 
 It is not the process for `this_computer`, because that one listens to the sandbox, and a mistake there would take the job with it. It never ends a sandbox by itself.
 
+`KeptPorts` has a process of ours too, as a server can load for minutes and the launcher can end meanwhile. It has the ports from when the server runs until it listens there. It gets the sockets that the launcher already has. Were it to take the ports itself, the firewall could ask the person about a program they do not know.
+
 # License
 
 This crate is dual-licensed under either the MIT or Apache License version 2.

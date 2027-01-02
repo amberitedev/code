@@ -175,14 +175,17 @@ impl Helper {
     }
 }
 
-fn write_line(to: &mut impl Write, line: &impl Serialize) -> Result<()> {
+pub(super) fn write_line(
+    to: &mut impl Write,
+    line: &impl Serialize,
+) -> Result<()> {
     let mut line = serde_json::to_vec(line)?;
     line.push(b'\n');
     to.write_all(&line)?;
     Ok(())
 }
 
-fn read_line<T: serde::de::DeserializeOwned>() -> Result<T> {
+pub(super) fn read_line<T: serde::de::DeserializeOwned>() -> Result<T> {
     let mut line = String::new();
     io::stdin().lock().read_line(&mut line)?;
     Ok(serde_json::from_str(&line)?)
@@ -428,7 +431,7 @@ async fn carry_packets(
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Serialize)]
 pub(super) enum Protocol {
     Tcp,
     Udp,

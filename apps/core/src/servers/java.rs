@@ -195,7 +195,11 @@ async fn start_in_sandbox(
         (_, Some(Err(error))) => Err(no_sandbox(error, &home)),
         (Ok(server), child) => {
             #[cfg(windows)]
-            tokio::spawn(launch.kept_ports.hand_over(server.pid()));
+            tokio::spawn(launch.kept_ports.hand_over(
+                server.pid(),
+                copal_sandbox::helper::make_default,
+                paths.sandbox_helper(),
+            ));
             if let Some(Ok(mut child)) = child {
                 tokio::spawn(async move {
                     let _ = child.wait().await;
