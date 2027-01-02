@@ -807,6 +807,7 @@ async fn java_reaches_only_the_local_programs_it_is_given() {
         command.args.insert(0, program.clone().into());
         command.shared_read_only_paths.push(java.clone());
         command.read_write_paths.push(folder.clone());
+        command.working_directory = Some(folder.clone());
         command.local_programs = local_programs;
         command.extra_environment = [
             ("SAY".into(), "hello".into()),
