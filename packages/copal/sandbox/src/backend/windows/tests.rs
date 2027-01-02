@@ -11,12 +11,14 @@ use std::{
     },
     panic::{AssertUnwindSafe, resume_unwind},
     path::{Path, PathBuf},
+    pin::pin,
     process::{Command, Stdio},
     time::Duration,
 };
 
 use copal_run::{End, Event, Server, Start, State, ping::Ping};
 use futures::FutureExt;
+use tokio::time::timeout;
 use windows::{
     Win32::{
         Foundation::{
@@ -544,12 +546,13 @@ async fn no_sandbox_takes_a_port_that_is_kept_for_another() {
                 let steal = format!("open {protocol} {address} {port} {how}");
 
                 let kept = keep(port).await.unwrap();
+                let mut handed = pin!(kept.hand_over(process));
+                let looks =
+                    timeout(Duration::from_millis(500), &mut handed).await;
+                assert!(looks.is_err(), "{steal}: let go before it listens");
                 assert_ne!(thief.act(&steal), OK, "{steal}, while it is kept");
                 assert_eq!(server.act(&listen), OK, "{steal}");
-                let handed = kept.hand_over(process);
-                tokio::time::timeout(Duration::from_secs(5), handed)
-                    .await
-                    .unwrap();
+                timeout(Duration::from_secs(5), handed).await.unwrap();
                 assert_ne!(thief.act(&steal), OK, "{steal}, after the server");
                 let who =
                     server.act(&format!("ask {protocol} {address} {port}"));
@@ -563,9 +566,24 @@ async fn no_sandbox_takes_a_port_that_is_kept_for_another() {
             }
         }
     }
-    for mut program in [server, thief] {
-        program.child.take().unwrap().kill().await.unwrap();
-    }
+
+    let port = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
+    let ports = BTreeSet::from([port]);
+    let kept = KeptPorts::keep(&ports, &ports, true).await.unwrap();
+    let steal = format!("open tcp 127.0.0.2 {port} plain");
+    assert_ne!(thief.act(&steal), OK, "{steal}, while it is kept");
+    let handed = tokio::spawn(kept.hand_over(process));
+    server.child.take().unwrap().kill().await.unwrap();
+    timeout(Duration::from_secs(5), handed)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(thief.act(&steal), OK, "{steal}, when the server has ended");
+    thief.child.take().unwrap().kill().await.unwrap();
 }
 
 /// For a server that listens everywhere, and for one that only listens at 127.0.0.2, which leaves
@@ -611,6 +629,12 @@ async fn no_sandbox_takes_127_0_0_1_from_us() {
 
                 assert_eq!(thief.act(&steal), OK, "{steal}, when it is free");
                 assert!(take(port).await.is_err(), "{steal}");
+                thief.act("close");
+
+                // Java itself is refused where another one listens at just its address.
+                let steal = format!("open {protocol} {address} {port} {how}");
+                assert_eq!(thief.act(&steal), OK, "{steal}");
+                assert_ne!(server.act(&listen), OK, "{listen}, after {steal}");
                 thief.act("close");
             }
         }
@@ -934,7 +958,7 @@ async fn minecraft_server(folder: &Path) {
     let mut child = child.recv().unwrap();
 
     let plays = plays_and_stops(&server, SocketAddrV4::new(here, port));
-    let plays = tokio::time::timeout(Duration::from_mins(5), plays);
+    let plays = timeout(Duration::from_mins(5), plays);
     let played = AssertUnwindSafe(plays).catch_unwind().await;
     if !matches!(played, Ok(Ok(()))) {
         child.kill().await.unwrap();
