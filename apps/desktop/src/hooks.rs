@@ -380,7 +380,7 @@ impl ServerLists for DesktopHooks {
 pub(crate) mod tests {
     use super::*;
     use crate::state::Desktop;
-    use engine::instance;
+    use engine::{GameOptionsPackSource, PackGameOptions, instance};
     use instances::{
         ClientConfig, InstanceKind, InstanceLink, InstanceSyncedOption,
         ModLoader, ServerConfig,
@@ -573,6 +573,46 @@ pub(crate) mod tests {
             .unwrap();
 
         assert_eq!(std::fs::read_to_string(&options).unwrap(), "fov:0.75\n");
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_packs_options_are_the_instances_only_where_it_has_none() {
+        let dir = tempfile::tempdir().unwrap();
+        let engine = offline_engine(dir.path()).await;
+        let id = create(&engine).await.instance.id;
+        let options = instance::get_full_path(&engine, &id)
+            .await
+            .unwrap()
+            .join("options.txt");
+        let hooks = engine.hooks();
+        let update = async |document: &str| {
+            hooks.before_pack_update(&engine, &id).await.unwrap();
+            let overrides = PackOverrides {
+                servers: PackServers::Untouched,
+                game_options: Some(PackGameOptions {
+                    source: GameOptionsPackSource::OverridesYosbr,
+                    document: Some(document.into()),
+                    keybindings: None,
+                }),
+            };
+            hooks
+                .after_pack_update(&engine, &id, overrides)
+                .await
+                .unwrap();
+            std::fs::read_to_string(&options).unwrap()
+        };
+        assert_eq!(update("fov:0.0\n").await, "fov:0.0\n");
+        std::fs::write(&options, "fov:0.75\n").unwrap();
+        assert_eq!(update("fov:0.5\n").await, "fov:0.75\n");
+
+        let base: Vec<u8> = sqlx::query_scalar(
+            "SELECT document FROM instance_game_option_pack_bases WHERE instance_id = ?",
+        )
+        .bind(&id)
+        .fetch_one(engine.pool())
+        .await
+        .unwrap();
+        assert_eq!(base, b"fov:0.5\n");
     }
 
     #[tokio::test(flavor = "multi_thread")]

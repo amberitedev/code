@@ -3,7 +3,6 @@
 //! makes the feeds before the engine starts; a `PubSub` reader sees only what is published after
 //! it subscribes, so one that must see the engine's startup subscribes before it starts.
 use ::instances::changes::ChangedPaths;
-use futures::prelude::*;
 use rsfx::{PubSub, SubscriptionRef};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
