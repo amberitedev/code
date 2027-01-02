@@ -439,8 +439,14 @@ await part('a crash while the Core is off', async () => {
 })
 
 await part('a Java of the owner', async () => {
-	const own = process.env.PROOF_JAVA && path.join(process.env.PROOF_JAVA, 'bin', windows ? 'java.exe' : 'java')
-	if (!own) return
+	let home = process.env.PROOF_JAVA
+	if (!home) return
+	if (mac) {
+		// The Core's account may not open a person's folder.
+		console.log(sh('sudo', ['cp', '-R', home, '/opt/own-java']).out)
+		home = '/opt/own-java'
+	}
+	const own = path.join(home, 'bin', windows ? 'java.exe' : 'java')
 	await call('SetJava', { serverId, path: own })
 	const said = await setPower('start').then(() => 'it starts', String)
 	console.log(own, said)
