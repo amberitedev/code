@@ -4373,6 +4373,24 @@
   "instance.settings.tabs.sandbox": {
     "message": "Sandboxing"
   },
+  "instance.settings.tabs.sandbox.blocked.description": {
+    "message": "Programs on this computer that mods tried to connect to since this instance last started in the sandbox. Blocked files and folders aren’t listed here."
+  },
+  "instance.settings.tabs.sandbox.blocked.none": {
+    "message": "No connections to programs were blocked."
+  },
+  "instance.settings.tabs.sandbox.blocked.reason.network-off": {
+    "message": "Turn on “Access network” to allow it"
+  },
+  "instance.settings.tabs.sandbox.blocked.reason.never-allowed": {
+    "message": "Always blocked for your safety"
+  },
+  "instance.settings.tabs.sandbox.blocked.title": {
+    "message": "Blocked programs"
+  },
+  "instance.settings.tabs.sandbox.blocked.unknown-program": {
+    "message": "Unknown program"
+  },
   "instance.settings.tabs.sandbox.settings-heading": {
     "message": "Sandboxing settings"
   },

@@ -64,6 +64,7 @@ import {
 	resetSection,
 	SettingsSection,
 } from '../instanceSettings.ts'
+import { BlockedPrograms } from './BlockedPrograms.ts'
 import { InstanceInstallation } from './InstanceInstallation.ts'
 import { InstanceSharingSettings } from './InstanceSharingSettings.ts'
 import { SandboxSettingsForm } from './SandboxSettingsForm.ts'
@@ -886,6 +887,7 @@ export const InstanceSettingsModalNoDeps = Html.component({
 							Changed: ({ settings }) => Message.Changed({ update: { sandbox: settings } }),
 						},
 					}),
+				BlockedPrograms(h, { key: 'blocked-programs', props: { instanceId: instance.id } }),
 			)
 		}
 
