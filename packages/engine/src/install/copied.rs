@@ -4,7 +4,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt::Display;
-use std::io::{self, ErrorKind};
+use std::io::{self, ErrorKind, Read};
 use std::path::{Path, PathBuf};
 
 use ::instances::adapters::sqlite::content_rows::{
@@ -22,7 +22,9 @@ use ::instances::paths::{
 use ::instances::{ContentSourceKind, Instance};
 use anyhow::bail;
 use cap_std::time::SystemTime;
-use copal_files::{Folder, TX_FOLDER, held_elsewhere, is_held_elsewhere};
+use copal_files::{
+    Folder, TX_FOLDER, clean, held_elsewhere, is_held_elsewhere,
+};
 use tokio_util::sync::CancellationToken;
 
 use super::new_worlds::{GATHERING, saved_world};
@@ -153,16 +155,25 @@ impl Source {
         }
 
         let tracked = known.rows_of(&files);
-        let asked = files.keys().cloned().collect();
+        // An earlier try may have copied a mod that the source has no more, or has under another name.
+        let before = content_rows::tracked_files(&state.pool, to).await?;
+        let before = before.into_iter().map(|(row, _)| row.relative_path);
+        let asked = files.keys().cloned().chain(before).collect();
         let (placed, aside) = (known.placed, aside("copy"));
         state
             .content_files
             .apply_plan(to, asked, move |current| {
+                let mut tracked = tracked.clone();
+                for (row, _) in &current.rows {
+                    tracked.entry(row.relative_path.clone()).or_insert(None);
+                }
+                let mut changes = changes(current, &files);
+                changes.extend(left_over(current, &files));
                 Ok::<_, crate::Error>(Plan {
-                    files: changes(current, &files),
+                    files: changes,
                     worlds: Vec::new(),
                     rows: RowChanges {
-                        tracked: tracked.clone(),
+                        tracked,
                         placed: placed.clone(),
                         ..Default::default()
                     },
@@ -286,9 +297,12 @@ impl Source {
         parts: [&Listed; 2],
     ) -> crate::Result<()> {
         let folder = instance_dir(state, &instance_metadata(state, to).await?);
-        let sizes = parts.into_iter().flat_map(BTreeMap::values);
-        let needed =
-            sizes.fold(0, |all: u64, file| all.saturating_add(file.size));
+        let (into, parts) = (folder.clone(), parts.map(Clone::clone));
+        let needed = tokio::task::spawn_blocking(move || {
+            let into = open_instance_folder(&into)?;
+            Ok::<_, io::Error>(still_to_copy(&into, &parts))
+        })
+        .await??;
         let room = disk_room::room(&folder)?;
         if needed > room {
             bail!(ReadyError::NoRoom {
@@ -316,16 +330,8 @@ impl Source {
             let total = listed.len() as u64;
             let mut files = BTreeMap::new();
             for (path, stamp) in listed {
-                if cancelled.is_cancelled() {
-                    return Err(ErrorKind::Interrupted.into());
-                }
-                let sha1 = folder
-                    .sha1(&path)
-                    .map_err(|error| about(&path, &error))?
-                    .ok_or_else(|| {
-                        let why = "it is gone, or became a link";
-                        unreadable(&path, ErrorKind::InvalidData, why)
-                    })?;
+                let sha1 = sha1_of(&folder, &path, stamp.size, &cancelled)
+                    .map_err(|error| about(&path, &error))?;
                 let from = Bytes::File {
                     root: root.clone(),
                     path: path.clone(),
@@ -489,6 +495,7 @@ fn list(folder: &Folder, part: Part) -> io::Result<(Listed, Vec<String>)> {
                 }
                 found => found.map_err(|error| about(&path, &error))?,
             };
+            is_allowed(&path, part)?;
             let is_link = found.file_type().is_symlink();
             if found.is_dir() && !is_link {
                 folders.push(Some(path));
@@ -511,6 +518,59 @@ fn list(folder: &Folder, part: Part) -> io::Result<(Listed, Vec<String>)> {
         }
     }
     Ok((files, links))
+}
+
+/// Refuses a name that `apply` does not place, before anything is read. Inside of a world every name is
+/// fine.
+fn is_allowed(path: &str, part: Part) -> io::Result<()> {
+    let placed = match part {
+        Part::Files => path,
+        Part::Worlds => saved_world(path).unwrap_or(path),
+    };
+    clean(placed).map(drop).map_err(|_| {
+        io::Error::new(
+            ErrorKind::InvalidInput,
+            format!(
+                "{path} has a name that cannot be copied. Rename it and try again."
+            ),
+        )
+    })
+}
+
+/// The SHA-1 of the first `size` bytes of the file at `path`, which can be of any size.
+fn sha1_of(
+    folder: &Folder,
+    path: &str,
+    size: u64,
+    cancelled: &CancellationToken,
+) -> io::Result<String> {
+    let file = folder.open_file(path)?.ok_or(ErrorKind::NotFound)?;
+    let mut file = file.take(size);
+    let mut sha1 = sha1_smol::Sha1::new();
+    let mut buffer = vec![0; 256 * 1024];
+    loop {
+        if cancelled.is_cancelled() {
+            return Err(io::Error::other("the copy was cancelled"));
+        }
+        match file.read(&mut buffer)? {
+            0 => return Ok(sha1.digest().to_string()),
+            read => sha1.update(&buffer[..read]),
+        }
+    }
+}
+
+/// The bytes of `parts` that an earlier try did not copy into `into`.
+fn still_to_copy(into: &Folder, parts: &[Listed]) -> u64 {
+    parts
+        .iter()
+        .flatten()
+        .filter(|(path, file)| !is_copied(into, path, file.size))
+        .fold(0_u64, |all, (_, file)| all.saturating_add(file.size))
+}
+
+fn is_copied(into: &Folder, path: &str, size: u64) -> bool {
+    into.metadata(path)
+        .is_ok_and(|found| found.is_file() && found.len() == size)
 }
 
 /// `error` reading `path`, which it names.
@@ -541,9 +601,7 @@ fn is_whole(
     files: &BTreeMap<String, Ready>,
 ) -> bool {
     files.iter().all(|(path, file)| {
-        folder
-            .metadata(&format!("{world}/{path}"))
-            .is_ok_and(|found| found.is_file() && found.len() == file.size)
+        is_copied(folder, &format!("{world}/{path}"), file.size)
     })
 }
 
@@ -566,6 +624,32 @@ fn changes(
         }
     };
     files.iter().filter_map(change).collect()
+}
+
+/// Takes away the mods and packs of an earlier try that are not among `files`. `apply` keeps each in the
+/// library.
+fn left_over(
+    current: &Current,
+    files: &BTreeMap<String, Ready>,
+) -> Vec<FileChange> {
+    let wanted: BTreeSet<_> =
+        files.keys().map(|path| current.key(path)).collect();
+    let paths = current.rows.iter().flat_map(|(row, _)| {
+        [true, false].map(|on| place_on_disk(&row.relative_path, on))
+    });
+    let paths: BTreeSet<_> = paths.collect();
+    paths
+        .into_iter()
+        .filter(|path| {
+            let key = current.key(path);
+            let found = current.disk.get(&key);
+            matches!(found, Some(OnDisk::File { .. })) && !wanted.contains(&key)
+        })
+        .map(|path| FileChange::Remove {
+            path,
+            old: Old::Gone,
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -802,6 +886,63 @@ mod tests {
         let error = copying.copy(&source).await.unwrap_err().to_string();
         assert!(error.contains("saves/Mine"), "{error}");
         assert_eq!(copying.files("To")[LEVEL], "someone's");
+    }
+
+    #[tokio::test]
+    async fn a_retry_copies_what_the_source_has_now() {
+        let copying = Copying::of(&[
+            ("mods/a-1.jar", "one"),
+            ("mods/b.jar", "b"),
+            ("mods/both.jar", "newer"),
+            ("mods/both.jar.disabled", "old"),
+            ("options.txt", "fov:0.5"),
+        ])
+        .await;
+        let source = copying.source().await;
+        copying.copy_files(&source).await.unwrap();
+        let pool = &copying.engine.pool;
+        let both = content_rows::tracked_file(pool, TO, "mods/both.jar");
+        let (both, _) = both.await.unwrap().unwrap();
+        assert_eq!(both.size, 5, "the row is of the one that is on");
+
+        let mods = copying.folder("From").join("mods");
+        fs::rename(mods.join("a-1.jar"), mods.join("a-2.jar")).unwrap();
+        fs::rename(mods.join("b.jar"), mods.join("b.jar.disabled")).unwrap();
+        copying.write("From", "options.txt", "fov:1.0");
+        copying.copy_files(&source).await.unwrap();
+
+        let mut files = copying.files("To");
+        files.retain(|path, _| !path.starts_with("replaced-files/"));
+        assert_eq!(files, copying.files("From"));
+        let rows = content_rows::tracked_files(pool, TO).await.unwrap();
+        let paths: Vec<_> =
+            rows.iter().map(|(row, _)| &*row.relative_path).collect();
+        assert_eq!(paths, ["mods/a-2.jar", "mods/b.jar", "mods/both.jar"]);
+    }
+
+    #[tokio::test]
+    async fn only_what_is_not_copied_yet_needs_room() {
+        let copying = Copying::of(&[("a.txt", "four"), (LEVEL, "level")]).await;
+        let source = copying.source().await;
+        let (files, _) = source.list(Part::Files).await.unwrap();
+        let (worlds, _) = source.list(Part::Worlds).await.unwrap();
+        let parts = [files, worlds];
+        let into = open_instance_folder(&copying.folder("To")).unwrap();
+        assert_eq!(still_to_copy(&into, &parts), 9);
+        copying.copy_files(&source).await.unwrap();
+        assert_eq!(still_to_copy(&into, &parts), 5);
+    }
+
+    #[test]
+    fn a_name_that_cannot_be_placed_is_refused_but_not_inside_a_world() {
+        for (path, part, allowed) in [
+            ("schematics/big?.nbt", Part::Files, false),
+            ("config/a b.toml", Part::Files, true),
+            ("saves/what?/level.dat", Part::Worlds, false),
+            ("saves/Mine/data/what?.dat", Part::Worlds, true),
+        ] {
+            assert_eq!(is_allowed(path, part).is_ok(), allowed, "{path}");
+        }
     }
 
     #[tokio::test]

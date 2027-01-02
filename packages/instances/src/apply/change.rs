@@ -564,13 +564,19 @@ async fn write_rows(
                 "instance {id} has no applied content set"
             ))
         })?;
-    let written: HashMap<String, &Ready> = plan
-        .files
-        .iter()
-        .filter_map(|change| {
-            Some((place_on_disk(change.path(), true), change.writes()?))
-        })
-        .collect();
+    let mut written: HashMap<String, &Ready> = HashMap::new();
+    for change in &plan.files {
+        let Some(file) = change.writes() else {
+            continue;
+        };
+        let when_on = place_on_disk(change.path(), true);
+        // Someone can have a mod both on and off. The row is of the one that is on.
+        if when_on == change.path() {
+            written.insert(when_on, file);
+        } else {
+            written.entry(when_on).or_insert(file);
+        }
+    }
     let rows = &plan.rows;
     for (from, to) in &rows.moved {
         let sides = match rows.tracked.get(to) {
