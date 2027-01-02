@@ -48,7 +48,8 @@ jobs:
         run: cargo clippy -p amberite-core -p copal-files -p copal-sandbox -p copal-run -p engine --all-targets --locked --keep-going -- -D warnings
       - name: App
         if: ${{ (!cancelled() && runner.os == 'Windows') && matrix.part == 'lint' }}
-        run: cargo check -p amberite-app --locked
+        shell: bash
+        run: mkdir -p apps/app/dist && cargo check -p amberite-app --locked
       - name: Tests
         if: ${{ (!cancelled()) && matrix.part == 'core' }}
         run: cargo test -p amberite-core -p copal-files --bins --lib --tests --locked --no-fail-fast
