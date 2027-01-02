@@ -373,6 +373,8 @@ async fn java_finds_its_files_below_a_folder_of_an_administrator() {
     assert_eq!(sandbox.next(), "true", "free space of the drive");
     assert_eq!(sandbox.next(), "true", "free space of the current folder");
     assert_eq!(sandbox.next(), "NoSuchFileException");
+    assert_eq!(sandbox.next(), "true", "the top of the drive");
+    assert_eq!(sandbox.next(), "true", "a closed folder");
     assert_eq!(sandbox.next(), "true", "writing a zip");
     assert_eq!(sandbox.next(), "false", "writing to Java itself");
     for what in ["a link in", "another file in", "the names in"] {

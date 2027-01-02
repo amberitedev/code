@@ -1,4 +1,7 @@
 import java.io.File;
+import java.io.IOException;
+import java.nio.file.AccessDeniedException;
+import java.nio.file.FileStore;
 import java.nio.file.FileSystem;
 import java.nio.file.FileSystems;
 import java.nio.file.Files;
@@ -24,6 +27,8 @@ public class Paths {
         say(() -> Files.getFileStore(folder).getUsableSpace() > 0);
         say(() -> Files.getFileStore(Path.of("")).getTotalSpace() > 0);
         say(() -> Files.getFileStore(folder.resolve("missing.txt")));
+        say(() -> answersOrRefuses(folder.getRoot()));
+        say(() -> answersOrRefuses(closed));
         say(() -> {
             try (FileSystem zip = FileSystems.newFileSystem(folder.resolve("made.zip"), Map.of("create", "true"))) {
                 Files.writeString(zip.getPath("file.txt"), "made");
@@ -38,6 +43,16 @@ public class Paths {
                 return files.count();
             }
         });
+    }
+
+    private static boolean answersOrRefuses(Path path) throws IOException {
+        FileStore store;
+        try {
+            store = Files.getFileStore(path);
+        } catch (AccessDeniedException e) {
+            return true;
+        }
+        return store.getTotalSpace() > 0 && store.equals(Files.getFileStore(path)) && !store.toString().isEmpty();
     }
 
     private static void say(Question question) {

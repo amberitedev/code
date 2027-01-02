@@ -322,10 +322,14 @@ public class ClosedFolderTransformation {
                 create.setAccessible(true);
                 return (FileStore) create.invoke(null, path);
             } catch (Throwable t) {
-                Path absolute = path.toAbsolutePath();
-                return absolute.getRoot() != null && new Space().apply(absolute.toFile(), Drive.TOTAL) > 0
-                        ? new Drive(Files.isDirectory(absolute) ? absolute : absolute.getParent())
-                        : null;
+                Path folder = path.toAbsolutePath();
+                if (!Files.exists(folder)) {
+                    return null;
+                }
+                if (!Files.isDirectory(folder) && folder.getParent() != null) {
+                    folder = folder.getParent();
+                }
+                return new Space().apply(folder.toFile(), Drive.TOTAL) > 0 ? new Drive(folder) : null;
             }
         }
     }
