@@ -58,6 +58,11 @@ const messages = defineMessages({
 		defaultMessage:
 			'Reinstalling the modpack resets the {type} content to its original state, removing any mods or content you have added.',
 	},
+	reinstallServerDescription: {
+		id: 'installation-settings.reinstall-modpack.description.server',
+		defaultMessage:
+			'Installs the modpack again from its file. Mods and files you added or edited stay, unless the new pack changed them.',
+	},
 	edit: {
 		id: 'installation-settings.edit-installation.title',
 		defaultMessage: 'Edit installation',
@@ -99,6 +104,11 @@ const messages = defineMessages({
 		defaultMessage:
 			'Reinstalls the loader and Minecraft dependencies without deleting your content. This may resolve issues if your server is not starting correctly.',
 	},
+	repairServerPackDescription: {
+		id: 'installation-settings.repair.server-pack-description',
+		defaultMessage:
+			"Puts all of the modpack's files back, also the ones you edited. Mods and files you added stay.",
+	},
 	editWarningInstance: {
 		id: 'installation-settings.edit.warning-instance',
 		defaultMessage:
@@ -116,7 +126,6 @@ const messages = defineMessages({
 	modpack: { id: 'installation-settings.linked.modpack', defaultMessage: 'modpack' },
 	server: { id: 'installation-settings.type.server', defaultMessage: 'server' },
 	instance: { id: 'installation-settings.type.instance', defaultMessage: 'instance' },
-	servers: { id: 'installation-settings.type.server-possessive', defaultMessage: "server's" },
 	instances: { id: 'installation-settings.type.instance-possessive', defaultMessage: "instance's" },
 	loaderVersion: { id: 'installation-settings.loader-version', defaultMessage: '{loader} version' },
 	saving: { id: 'installation-settings.saving', defaultMessage: 'Saving...' },
@@ -385,7 +394,13 @@ export const InstallationSettings = Html.component({
 					h.span
 						.class('text-primary')
 						.children(
-							t(isServer ? messages.repairServerDescription : messages.repairInstanceDescription),
+							t(
+								!isServer
+									? messages.repairInstanceDescription
+									: pack !== null && pack.kind !== 'instance'
+										? messages.repairServerPackDescription
+										: messages.repairServerDescription,
+							),
 						),
 				)
 
@@ -547,11 +562,13 @@ export const InstallationSettings = Html.component({
 								),
 						),
 					),
-					h.span.class('text-primary').children(
-						t(messages.reinstallDescription, {
-							type: t(isServer ? messages.servers : messages.instances),
-						}),
-					),
+					h.span
+						.class('text-primary')
+						.children(
+							isServer
+								? t(messages.reinstallServerDescription)
+								: t(messages.reinstallDescription, { type: t(messages.instances) }),
+						),
 				)
 
 			const shown = () =>
@@ -759,7 +776,7 @@ export const InstallationSettings = Html.component({
 				],
 				(pack === null
 					? installed.loader !== 'vanilla' && installed.loader !== null
-					: pack.kind !== 'file') && repair(),
+					: isServer || pack.kind !== 'file') && repair(),
 				h.slots.extra,
 				ConfirmInstallation(h, {
 					key: 'confirm',
