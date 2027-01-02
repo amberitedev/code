@@ -524,10 +524,6 @@ await part('a program that waits for the port', async () => {
 	await until('rcon to listen', async () => who() !== '', 30)
 	check('only the server has it then', who().split(/\r?\n/).every((one) => one.endsWith(` ${javaOf(serverId).pid}`)), who())
 	await joins('and a player can join', serverId)
-	check("the Core lets go of rcon's port at 127.0.0.1", await new Promise((done) => {
-		const visitor = net.connect(25599, '127.0.0.1', () => (visitor.destroy(), done(true)))
-		visitor.once('error', () => done(false))
-	}))
 
 	// Another program takes the port between a crash and the Core's own start after it.
 	const before = javaOf(serverId).pid
@@ -576,6 +572,7 @@ await part('its ports are kept during the whole start', async () => {
 	const server = path.join(dataDir, 'servers', serverId)
 	const mod = Buffer.from(await (await fetch('https://cdn.modrinth.com/data/9eGKb6K1/versions/qhaeuCW2/voicechat-fabric-1.21.1-2.6.28.jar')).arrayBuffer())
 	check('the voice chat mod is the right file', createHash('sha1').update(mod).digest('hex') === '1913a296f307f554f8956391f442f7f6f1cdb68d')
+	fs.mkdirSync(path.join(server, 'mods'), { recursive: true })
 	fs.writeFileSync(path.join(server, 'mods', 'voicechat.jar'), mod)
 	fs.mkdirSync(path.join(server, 'config', 'voicechat'), { recursive: true })
 	write(path.join(server, 'config', 'voicechat', 'voicechat-server.properties'), `port=${VOICE}\n`)
@@ -645,6 +642,48 @@ const switching = (port) => {
 	return () => new Promise((done) => (it.once('close', () => done(said.trim())), it.stdin.end()))
 }
 const off = async () => !['starting', 'running', 'stopping'].includes(await power())
+
+// Needs the part before this one, for its query and voice chat.
+await part('the Core goes away while a server loads', async () => {
+	const RCON = 25599
+	await call('SetProperties', { serverId, known: {}, custom: { 'enable-rcon': 'true', 'rcon.port': String(RCON), 'rcon.password': 'proof' } })
+	const lan = Object.values(os.networkInterfaces()).flat().find((it) => it.family === 'IPv4' && !it.internal).address
+	// Without what the Core itself listens on at 127.0.0.1.
+	const wanted = ['127.0.0.2', '::1', lan].flatMap((host) => [['tcp', host, ports[serverId]], ['tcp', host, RCON], ['udp', host, QUERY], ['udp', host, VOICE]])
+	wanted.push(['tcp', '127.0.0.1', RCON])
+	const helpers = () => ps("Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -like '*sandbox-helper*' -and $_.CommandLine -like '* ports*' } | ForEach-Object { $_.ProcessId }").out.split(/\r?\n/).filter(Boolean)
+	for (const way of ['killed', 'stopped']) {
+		await setPower('start')
+		const thief = spawn(process.execPath, ['.github/proof/thief.mjs', JSON.stringify(wanted)], { stdio: ['pipe', 'pipe', 'inherit'] })
+		let said = ''
+		thief.stdout.on('data', (data) => (said += data))
+		const ended = new Promise((done) => thief.once('close', done))
+		const from = Date.now()
+		while (helpers().length === 0 && Date.now() - from < 4000) await sleep(100)
+		const java = javaOf(serverId)
+		console.log('helpers', helpers(), 'java', java?.pid, `${Date.now() - from} ms`)
+		if (way === 'killed') for (const pid of corePids()) killOutside(pid)
+		else service('stop')
+		await sleep(1000)
+		const listens = ps(`(Get-NetTCPConnection -LocalPort ${ports[serverId]} -State Listen -ErrorAction SilentlyContinue).LocalAddress`).out
+		check(`no Core runs, and the server does not listen yet (${way})`, corePids().length === 0 && listens === '', listens)
+		await sleep(2000)
+		service('start')
+		await coreIsUp()
+		await ready()
+		thief.stdin.end()
+		await ended
+		const { tries, got } = JSON.parse(said)
+		check(`nobody else gets a port while the Core is away (${way})`, got.length === 0 && tries > 500, `${tries} tries: ${got.slice(0, 12).join(', ')}`)
+		check(`it is the same Java (${way})`, java && javaOf(serverId)?.pid === java.pid)
+		await joins(`and a player can join (${way})`, serverId)
+		let left = helpers()
+		for (let n = 0; n < 20 && left.length > 0; n++) (await sleep(1000), (left = helpers()))
+		check(`the helper has ended (${way})`, left.length === 0, left.join())
+		await setPower('stop')
+		await until('it to stop', async () => (await power()) === 'stopped', 90)
+	}
+})
 
 await part('a program that keeps switching', async () => {
 	if (!windows) return

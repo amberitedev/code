@@ -3,13 +3,64 @@ on: { push: { branches: [scratch/w1-ports-fix] } }
 permissions: { contents: read }
 env: { CARGO_TERM_COLOR: never, CARGO_INCREMENTAL: 0 }
 jobs:
-  ports:
-    strategy: { fail-fast: false, max-parallel: 2, matrix: { os: [windows-2022, windows-2025] } }
+  sandbox:
+    strategy: { fail-fast: false, matrix: { os: [windows-2022, windows-2025] } }
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 40
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
         with: { submodules: true, persist-credentials: false }
       - uses: actions/setup-java@b843ebf9b913146b38da2eaa7aeddf76074ae1ad
-        with: { distribution: microsoft, java-version: "17\n21" }
-      - run: cargo test -p copal-sandbox --all-features --locked -- --nocapture --include-ignored a_port_that
+        with: { distribution: zulu, java-version: "8\n21" }
+      - shell: bash
+        run: |
+          packages/copal/run/tests/get.sh "$RUNNER_TEMP/servers" vanilla-1.8.9 neoforge-21.1
+          echo "COPAL_RUN_SERVERS=$RUNNER_TEMP\\servers" >> "$GITHUB_ENV"
+      - run: cargo test -p copal-sandbox --all-features --locked --no-fail-fast -- --include-ignored
+  lint:
+    strategy: { fail-fast: false, matrix: { os: [windows-latest, ubuntu-latest] } }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with: { submodules: true, persist-credentials: false }
+      - uses: actions/setup-java@b843ebf9b913146b38da2eaa7aeddf76074ae1ad
+        with: { distribution: temurin, java-version: 17 }
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update -q && sudo apt-get install -y -q libseccomp-dev
+      - uses: actions-rust-lang/setup-rust-toolchain@2b1f5e9b395427c92ee4e3331786ca3c37afe2d7
+        with: { components: "clippy, rustfmt", cache: false }
+      - shell: bash
+        run: corepack enable && pnpm install --frozen-lockfile
+      - run: cargo fmt -p amberite-core -p copal-sandbox -- --check
+      - if: ${{ !cancelled() }}
+        run: cargo clippy -p amberite-core -p copal-sandbox --all-targets --locked --keep-going -- -D warnings
+      - if: ${{ !cancelled() }}
+        run: cargo clippy -p copal-sandbox --all-features --all-targets --locked -- -D warnings
+  proof:
+    strategy: { fail-fast: false, matrix: { code: [new, old] } }
+    runs-on: windows-latest
+    timeout-minutes: 100
+    env: { CARGO_PROFILE_DEV_DEBUG: 0, AMBERITE_ENV: staging }
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with: { submodules: true, persist-credentials: false, fetch-depth: 0 }
+      - if: matrix.code == 'old'
+        run: git checkout e40dd4b8a3 -- packages/copal/sandbox apps/core
+      - uses: actions/setup-java@b843ebf9b913146b38da2eaa7aeddf76074ae1ad
+        with: { distribution: temurin, java-version: 21 }
+      - uses: actions-rust-lang/setup-rust-toolchain@2b1f5e9b395427c92ee4e3331786ca3c37afe2d7
+        with: { cache: false }
+      - run: corepack enable && pnpm install --frozen-lockfile
+      - run: cargo build -p amberite-core --locked
+      - run: |
+          cp target/debug/core-cli.exe core-cli.exe
+          export PROOF_ONLY='its ports are kept during the whole start,the Core goes away while a server loads,what the Core wrote'
+          if [ "${{ matrix.code }}" = new ]; then
+            export PROOF_ONLY="a program that waits for the port,$PROOF_ONLY"
+            node .github/proof/proof.mjs core-cli.exe
+          else
+            node .github/proof/proof.mjs core-cli.exe | tee old.txt || true
+            grep -q "^FAIL  nobody else gets a port while the Core is away" old.txt
+          fi
