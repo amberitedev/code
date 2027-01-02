@@ -33,7 +33,7 @@ pub fn arguments(
         Some(Loader::Forge | Loader::NeoForge) => {
             let arguments =
                 version.server_arguments.as_ref().ok_or_else(|| {
-                    InstallError::NoServerProfile(version.id.to_string())
+                    InstallError::NotForServer(version.id.to_string())
                 })?;
             let libraries = canonical(&folders.libraries())?;
             return Ok(arguments
@@ -165,7 +165,7 @@ mod tests {
         let forge = Some(Loader::Forge);
         assert!(matches!(
             arguments(&folders, "1.21.1", &version, forge, JAVA_ARCH),
-            Err(InstallError::NoServerProfile(id)) if id == "1.21.1-0.16.14"
+            Err(InstallError::NotForServer(id)) if id == "1.21.1-0.16.14"
         ));
 
         version.server_arguments = Some(vec![

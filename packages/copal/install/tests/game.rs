@@ -84,12 +84,18 @@ impl Downloads for Files {
     }
 }
 
-fn natives() -> Vec<u8> {
+fn jar(entries: &[(&str, &str)]) -> Vec<u8> {
     let mut jar = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
-    jar.start_file("native.txt", zip::write::SimpleFileOptions::default())
-        .unwrap();
-    jar.write_all(b"native").unwrap();
+    for (name, content) in entries {
+        jar.start_file(*name, zip::write::SimpleFileOptions::default())
+            .unwrap();
+        jar.write_all(content.as_bytes()).unwrap();
+    }
     jar.finish().unwrap().into_inner()
+}
+
+fn natives() -> Vec<u8> {
+    jar(&[("native.txt", "native")])
 }
 
 fn files() -> Files {
@@ -464,9 +470,10 @@ async fn a_paper_build_that_is_not_there_is_named() {
 
 const GAME: &str = "https://mojang.test/1.0.json";
 const FORGE: &str = "https://meta.test/forge/v0/versions/9.json";
-const FORGE_SERVER: &str = "https://servers.test/forge/v0/versions/9.json";
+const INSTALLER: &str = "https://maven.minecraftforge.net/net/minecraftforge/forge/1.0-9/forge-1.0-9-installer.jar";
+const INSTALLER_HASH: &str = "https://maven.minecraftforge.net/net/minecraftforge/forge/1.0-9/forge-1.0-9-installer.jar.sha256";
 
-/// The version info of Minecraft 1.0, of Forge 9, and of a server on it.
+/// The version info of Minecraft 1.0 and of Forge 9, and Forge's installer.
 fn version_files() -> Files {
     let forge = json!({
         "id": "forge-9",
@@ -474,18 +481,31 @@ fn version_files() -> Files {
         "releaseTime": "2023-06-12T00:00:00Z",
         "time": "2023-06-12T00:00:00Z",
         "mainClass": "ForgeMain",
-        "libraries": [{"name": "org:forge:9"}],
+        "libraries": [{"name": "net.minecraftforge:forge:1.0-9:universal"}],
+        "processors": [
+            {"jar": "a:extract:1", "classpath": [], "args": ["--archive", "{INSTALLER}"]},
+            {"jar": "a:patch:1", "classpath": [], "args": ["--output", "{ROOT}/libraries/"]},
+        ],
         "type": "release",
     });
-    let server = json!({
-        "arguments": ["-p", "forge.jar"],
-        "libraries": [{"name": "org:forge-server:9"}],
-        "processors": [],
-    });
+    let installer = jar(&[
+        (
+            "data/unix_args.txt",
+            "-p libraries/a.jar:libraries/b.jar Main",
+        ),
+        (
+            "data/win_args.txt",
+            "-p libraries/a.jar;libraries/b.jar Main",
+        ),
+    ]);
     let files = [
         (GAME, serde_json::to_vec(&version("1")).unwrap()),
         (FORGE, forge.to_string().into_bytes()),
-        (FORGE_SERVER, server.to_string().into_bytes()),
+        (INSTALLER, installer),
+        (
+            INSTALLER_HASH,
+            format!("{}\n", "ab".repeat(32)).into_bytes(),
+        ),
     ];
     Files {
         files: HashMap::from(files),
@@ -521,7 +541,6 @@ async fn version_info_is_downloaded_once_for_each_side() {
         game: &game,
         loader: Some(&forge),
         side,
-        server_profiles: "https://servers.test/",
     };
 
     let client = info(Side::Client);
@@ -533,9 +552,27 @@ async fn version_info_is_downloaded_once_for_each_side() {
 
     let server = info(Side::Server);
     server.load(&files, Existing::Keep).await.unwrap();
-    assert_eq!(files.asked(), [FORGE, GAME, FORGE_SERVER]);
+    assert!(
+        files
+            .asked
+            .lock()
+            .unwrap()
+            .contains(&(INSTALLER.to_owned(), Hash::Sha256([0xab; 32])))
+    );
+    let all = [INSTALLER, INSTALLER_HASH, FORGE, GAME];
+    assert_eq!(files.asked(), all);
     let again = server.load(&files, Existing::Keep).await.unwrap();
-    assert_eq!(again.server_arguments.unwrap(), ["-p", "forge.jar"]);
+    assert_eq!(
+        again.server_arguments.unwrap(),
+        [
+            "-p",
+            "${library_directory}/a.jar${classpath_separator}${library_directory}/b.jar",
+            "Main"
+        ]
+    );
+    let steps = again.processors.unwrap();
+    assert_eq!(steps.len(), 1);
+    assert_eq!(steps[0].args, ["--output", "{LIBRARY_DIR}/"]);
     assert!(files.asked().is_empty());
     assert_eq!(
         files_in(folder.path()),
@@ -546,7 +583,7 @@ async fn version_info_is_downloaded_once_for_each_side() {
     );
 
     server.load(&files, Existing::Replace).await.unwrap();
-    assert_eq!(files.asked(), [FORGE, GAME, FORGE_SERVER]);
+    assert_eq!(files.asked(), all);
 }
 
 #[tokio::test]
@@ -564,7 +601,6 @@ async fn a_loader_that_is_no_longer_listed_starts_from_what_is_installed() {
         game: &game,
         loader: Some(loader),
         side: Side::Client,
-        server_profiles: "",
     };
     let gone = PickedLoader {
         url: None,
@@ -582,15 +618,13 @@ async fn a_loader_that_is_no_longer_listed_starts_from_what_is_installed() {
     assert!(files.asked().is_empty());
 }
 
-/// A folder of server profiles, such as `meta/` while someone works on them.
 #[tokio::test]
-async fn server_profiles_can_be_in_a_folder() {
+async fn a_build_whose_server_start_is_unknown_is_named() {
     let folder = tempfile::tempdir().unwrap();
-    let folders = Folders::new(folder.path().join("app"));
+    let folders = Folders::new(folder.path());
     let game = game_version();
-    let files = version_files();
-    let profiles = format!("{}/", folder.path().display());
-    let path = folder.path().join("forge/v0/versions/9.json");
+    let mut files = version_files();
+    files.files.insert(INSTALLER, jar(&[]));
     let forge = PickedLoader {
         id: "9".to_owned(),
         url: Some(FORGE.parse().unwrap()),
@@ -600,18 +634,16 @@ async fn server_profiles_can_be_in_a_folder() {
         game: &game,
         loader: Some(&forge),
         side: Side::Server,
-        server_profiles: &profiles,
     };
 
     let error = info.load(&files, Existing::Keep).await.unwrap_err();
-    assert!(matches!(
-        error,
-        InstallError::ServerProfile { loader, .. } if loader == "9"
-    ));
+    assert_eq!(
+        error.to_string(),
+        "could not find out how a server with loader version 9 for Minecraft 1.0 starts"
+    );
+    assert_eq!(
+        std::error::Error::source(&error).unwrap().to_string(),
+        "its installer has no maven/net/minecraftforge/forge/1.0-9/forge-1.0-9.jar"
+    );
     assert!(!info.path().exists());
-
-    fs::create_dir_all(path.parent().unwrap()).unwrap();
-    fs::write(path, &files.files[FORGE_SERVER]).unwrap();
-    let loaded = info.load(&files, Existing::Keep).await.unwrap();
-    assert_eq!(loaded.server_arguments.unwrap(), ["-p", "forge.jar"]);
 }

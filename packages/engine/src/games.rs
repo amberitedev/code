@@ -39,12 +39,6 @@ pub(crate) fn on_launcher_meta(loader: ModLoader) -> Option<Loader> {
     }
 }
 
-/// Amberite's metadata, which adds what a server needs to launcher-meta's, at the same paths.
-/// Served from the repository until it has a CDN. `AMBERITE_SERVER_META_URL` points a Core
-/// elsewhere, such as a local folder in development.
-const SERVER_META_URL: &str =
-    "https://raw.githubusercontent.com/amberitedev/code/main/meta/";
-
 /// Finds and installs what instances run on. Making the instances is
 /// [`Instances`](instances::Instances)' work, and starting them the host's.
 pub struct Games {
@@ -189,15 +183,11 @@ impl Games {
         existing: Existing,
     ) -> crate::Result<ResolvedVersion> {
         let _installing = self.store.runtime_cache_lock.read().await;
-        let server_profiles = std::env::var("AMBERITE_SERVER_META_URL");
         let info = VersionInfo {
             folders: &self.directories.game_folders(),
             game: game.version(),
             loader: game.loader.as_ref(),
             side: install_side(game.side),
-            server_profiles: server_profiles
-                .as_deref()
-                .unwrap_or(SERVER_META_URL),
         };
         info.load(&self.downloads, existing)
             .await
