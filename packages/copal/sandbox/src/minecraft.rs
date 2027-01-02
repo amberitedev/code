@@ -203,6 +203,9 @@ pub fn java_folders(home: &Path, writable: &[PathBuf]) -> Vec<PathBuf> {
     }
     let mut folders = vec![home.to_owned()];
     while let Some(folder) = folders.pop() {
+        if inside(&real(&folder)) {
+            continue;
+        }
         for entry in std::fs::read_dir(folder).into_iter().flatten().flatten() {
             let Ok(kind) = entry.file_type() else {
                 continue;
@@ -684,6 +687,10 @@ mod tests {
             let writable = [writable.clone()];
             assert_eq!(java_folders(&java, &writable), [&*java]);
         }
+        // A folder of Java that a mod may write, while the rest of it is not theirs.
+        let found = java_folders(&java, &[java.join("lib")]);
+        assert_eq!(found.len(), 3, "{found:?}");
+        assert!(!found.contains(&etc.join("cacerts")));
         let instance = root.join("instance");
         std::fs::create_dir(&instance).unwrap();
         symlink(&java, instance.join("java")).unwrap();

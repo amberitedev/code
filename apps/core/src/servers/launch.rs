@@ -91,12 +91,16 @@ fn worlds_elsewhere(dir: &Path) -> Vec<(String, PathBuf)> {
         .into_iter()
         .filter_map(|dimension| {
             let name = format!("{level}{dimension}");
-            let target = std::fs::read_link(dir.join(&name)).ok()?;
-            let inside = dir.join(&target).starts_with(dir)
-                && !target
-                    .components()
-                    .any(|part| part == Component::ParentDir);
-            (!inside).then_some((name, target))
+            let link = dir.join(&name);
+            let target = std::fs::read_link(&link).ok()?;
+            let mut leads_to = link.parent()?.to_owned();
+            for part in target.components() {
+                match part {
+                    Component::ParentDir => _ = leads_to.pop(),
+                    part => leads_to.push(part),
+                }
+            }
+            (!leads_to.starts_with(dir)).then_some((name, target))
         })
         .collect()
 }
@@ -440,19 +444,23 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let root = dunce::canonicalize(dir.path()).unwrap();
         let [server, disk] = ["server", "disk"].map(|name| root.join(name));
-        for folder in [&server.join("moved"), &server.join("games"), &disk] {
+        for folder in [&server.join("moved"), &server.join("worlds"), &disk] {
             std::fs::create_dir_all(folder).unwrap();
         }
-        std::fs::write(server.join("server.properties"), "level-name=games\n")
-            .unwrap();
+        std::fs::write(
+            server.join("server.properties"),
+            "level-name=worlds/main\n",
+        )
+        .unwrap();
         let link = |to: &Path, name: &str| {
             std::os::unix::fs::symlink(to, server.join(name)).unwrap();
         };
-        link(&server.join("moved"), "games_nether");
-        link(&disk, "games_the_end");
+        link(&server.join("moved"), "worlds/main");
+        link(Path::new("../moved"), "worlds/main_nether");
+        link(&disk, "worlds/main_the_end");
         assert_eq!(
             worlds_elsewhere(&server),
-            [("games_the_end".to_owned(), disk)]
+            [("worlds/main_the_end".to_owned(), disk)]
         );
     }
 

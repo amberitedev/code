@@ -80,7 +80,7 @@ pub enum NotStarted {
         if *.is_minecrafts {
             "give this server another port"
         } else {
-            "choose another port for the server's query or voice chat"
+            "choose another port for its rcon, query or voice chat in the server's files"
         }
     )]
     PortTaken {
@@ -170,7 +170,7 @@ async fn start_in_sandbox(
             .await
             .map_err(|PortTaken(at)| NotStarted::PortTaken {
                 at,
-                is_minecrafts: ports.tcp.contains(&at.port()),
+                is_minecrafts: at.port() == ports.game,
             })?
     };
 
@@ -296,12 +296,21 @@ pub fn may_run(server: &Server) -> bool {
 /// End the server's Java and everything it started now, without saving. `saved` is its
 /// `Paths::saved_sandbox`.
 pub async fn kill(server: &Server, saved: PathBuf) -> io::Result<()> {
+    let saved = tokio::task::spawn_blocking(move || SavedSandbox::load(&saved))
+        .await
+        .map_err(io::Error::other)?;
+    // Otherwise `saved` can be that of its next run.
+    if !may_run(server) {
+        return Ok(());
+    }
     // Only this way ends one that closed its process to us on Windows.
-    let ended = tokio::task::spawn_blocking(move || {
-        SavedSandbox::load(&saved)?.map_or(Ok(false), |saved| saved.kill())
-    })
-    .await
-    .map_err(io::Error::other)?;
+    let ended = match saved {
+        Ok(Some(saved)) => tokio::task::spawn_blocking(move || saved.kill())
+            .await
+            .map_err(io::Error::other)?,
+        Ok(None) => Ok(false),
+        Err(error) => Err(error),
+    };
     match ended {
         Ok(true) => Ok(()),
         Ok(false) => server.kill().await,
