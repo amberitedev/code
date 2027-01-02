@@ -76,3 +76,25 @@ jobs:
       - run: |
           cp target/debug/core-cli.exe core-cli.exe
           PROOF_JAVA="$JAVA_HOME" node .github/proof/proof.mjs core-cli.exe
+  mac:
+    strategy: { fail-fast: false, matrix: { part: [lint, tests] } }
+    runs-on: macos-15-intel
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with: { submodules: true, persist-credentials: false }
+      - uses: actions/setup-java@b843ebf9b913146b38da2eaa7aeddf76074ae1ad
+        with: { distribution: temurin, java-version: 17 }
+      - uses: actions-rust-lang/setup-rust-toolchain@2b1f5e9b395427c92ee4e3331786ca3c37afe2d7
+        with: { components: "clippy, rustfmt", cache: false }
+      - run: corepack enable && pnpm install --frozen-lockfile
+      - if: matrix.part == 'lint'
+        run: cargo clippy -p amberite-core -p copal-sandbox -p copal-run -p engine --all-targets --locked --keep-going -- -D warnings
+      - if: matrix.part == 'tests'
+        run: cargo test -p copal-sandbox --all-features --locked --no-fail-fast -- --include-ignored
+      - if: matrix.part == 'tests' && !cancelled()
+        run: cargo test -p amberite-core --bins --tests --locked --no-fail-fast
+      - if: matrix.part == 'tests' && !cancelled()
+        run: |
+          cargo test -p engine --features copal-sandbox/os-sandbox --lib --locked steps
+          cargo test -p engine --features copal-sandbox/os-sandbox --lib --locked a_sandboxed_game -- --include-ignored

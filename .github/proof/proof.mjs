@@ -2,6 +2,7 @@
 // Usage: node proof.mjs <core binary>
 import { createHash } from "node:crypto"
 import { execFile, spawnSync } from 'node:child_process'
+import * as dgram from 'node:dgram'
 import * as fs from 'node:fs'
 import * as http from 'node:http'
 import * as net from 'node:net'
@@ -518,6 +519,86 @@ await part('a program that waits for the port', async () => {
 	check('only the server has it then', who().split(/\r?\n/).every((one) => one.endsWith(` ${javaOf(serverId).pid}`)), who())
 	await joins('and a player can join', serverId)
 	await rcon({ 'enable-rcon': 'false' })
+	await setPower('stop')
+	await until('it to stop', async () => (await power()) === 'stopped', 90)
+})
+
+/** Takes a port for a moment. False when somebody has it. */
+const grab = (protocol, host, port) =>
+	new Promise((resolve) => {
+		const it = protocol === 'tcp' ? net.createServer() : dgram.createSocket(host.includes(':') ? 'udp6' : 'udp4')
+		it.once('error', () => resolve(false))
+		it.once('listening', () => it.close(() => resolve(true)))
+		if (protocol === 'tcp') it.listen(port, host)
+		else it.bind(port, host)
+	})
+/** Asks as a server list does over UDP. */
+const query = (port, host = '127.0.0.1') =>
+	new Promise((resolve) => {
+		const it = dgram.createSocket('udp4')
+		const end = (answer) => (clearTimeout(late), it.close(), resolve(answer))
+		const late = setTimeout(() => end(false), 2000)
+		it.once('error', () => end(false))
+		it.once('message', (packet) => end(packet[0] === 9))
+		it.send(Buffer.from([0xfe, 0xfd, 9, 0, 0, 0, 1]), port, host)
+	})
+const QUERY = 25598
+const VOICE = 24454
+const holders = () =>
+	ps(`Get-NetUDPEndpoint -LocalPort ${QUERY},${VOICE} -ErrorAction SilentlyContinue | ForEach-Object { \"$($_.LocalPort) $($_.LocalAddress) $($_.OwningProcess)\" }`).out.split(/\r?\n/).filter(Boolean).sort()
+
+await part('its ports are kept during the whole start', async () => {
+	if (!windows) return
+	const server = path.join(dataDir, 'servers', serverId)
+	const mod = Buffer.from(await (await fetch('https://cdn.modrinth.com/data/9eGKb6K1/versions/qhaeuCW2/voicechat-fabric-1.21.1-2.6.28.jar')).arrayBuffer())
+	check('the voice chat mod is the right file', createHash('sha1').update(mod).digest('hex') === '1913a296f307f554f8956391f442f7f6f1cdb68d')
+	fs.writeFileSync(path.join(server, 'mods', 'voicechat.jar'), mod)
+	fs.mkdirSync(path.join(server, 'config', 'voicechat'), { recursive: true })
+	write(path.join(server, 'config', 'voicechat', 'voicechat-server.properties'), `port=${VOICE}\n`)
+	await call('SetProperties', { serverId, known: {}, custom: { 'enable-query': 'true', 'query.port': String(QUERY) } })
+	const lan = Object.values(os.networkInterfaces()).flat().find((it) => it.family === 'IPv4' && !it.internal).address
+	const wanted = ['127.0.0.1', '127.0.0.2', '::1', lan].flatMap((host) => [['tcp', host, ports[serverId]], ['udp', host, QUERY], ['udp', host, VOICE]])
+
+	await setPower('start')
+	const from = Date.now()
+	let tries = 0
+	const got = new Set()
+	let up = false
+	const starts = ready().finally(() => (up = true))
+	starts.catch(() => undefined)
+	while (!up) {
+		for (const one of wanted) {
+			tries++
+			if (await grab(...one)) got.add(`${one.join(' ')} after ${Date.now() - from} ms`)
+		}
+		await sleep(20)
+	}
+	await starts
+	check('nobody else gets one', got.size === 0 && tries > 500, `${tries} tries in ${Date.now() - from} ms: ${[...got].slice(0, 12).join(', ')}`)
+	await joins('a player can join', serverId)
+	const java = String(javaOf(serverId).pid)
+	const has = (port) => holders().some((one) => one.startsWith(`${port} `) && one.endsWith(` ${java}`))
+	check('the server has its query port', await until('query', () => has(QUERY), 20))
+	check('and the one of voice chat', await until('voice chat', () => has(VOICE), 20))
+	await until('the Core to let go', () => holders().every((one) => one.endsWith(` ${java}`) || one.includes(' 127.0.0.1 ')), 10).then(() => true, () => false)
+	check('the Core has only 127.0.0.1 now', holders().every((one) => one.endsWith(` ${java}`) || one.includes(' 127.0.0.1 ')), holders().join(', '))
+	check('the query answers', await query(QUERY))
+	console.log(sh(core, ['logs', 'Proof']).out.split(/\r?\n/).filter((line) => /voice|query|Amberite\]/i.test(line)).join('\n'))
+
+	await setPower('restart')
+	await until('another Java', () => javaOf(serverId) && String(javaOf(serverId).pid) !== java, 90)
+	await ready()
+	await joins('and after a restart', serverId)
+
+	await setPower('stop')
+	await until('it to stop', async () => (await power()) === 'stopped', 90)
+	await setPower('start')
+	await setPower('kill')
+	await until('it to end', async () => !['starting', 'running', 'stopping'].includes(await power()), 30)
+	const again = await setPower('start').then(() => true, String)
+	check('it starts right after one that ended before it listened', again === true, String(again))
+	await ready()
+	await joins('and a player can join again', serverId)
 	await setPower('stop')
 	await until('it to stop', async () => (await power()) === 'stopped', 90)
 })
