@@ -306,7 +306,8 @@ pub struct SandboxCommand {
     /// work.
     pub is_jvm: bool,
     /// How many of the last [`args`](Self::args) are the main class of Java and what it gets. They are
-    /// kept off the command line like [`secret_options`](Self::secret_options).
+    /// kept off the command line like [`secret_options`](Self::secret_options), but on Linux and macOS a
+    /// sandbox without [`local_programs`](Self::local_programs) has them there.
     pub java_main_args: usize,
     /// Options for Java that no other program may see, all of them `-D`. They are in a file that only
     /// this sandbox can read, until it ends. Our Java agent reads it, so on Linux and macOS this needs

@@ -121,7 +121,7 @@ Another sandbox can learn the token that stands for the player's real one in a g
 
 Other programs can read the command line of a game, on macOS even from a sandbox, and no rule changes that. Java also writes it down when it crashes. So `secret_options`, the main class and what that gets are in a file, which our class `CommandLine` reads before it starts the real main class:
 
-- In a sandbox it is where only that sandbox can read: with the pipes on Linux and macOS, and in `private_dir` on Windows and in a Flatpak. It stays until the sandbox ends, because a mod can start the game again with the same options.
+- In a sandbox, which needs `local_programs` for this on Linux and macOS, it is where only that sandbox can read: with the pipes on Linux and macOS, and in `private_dir` on Windows and in a Flatpak. It stays until the sandbox ends, because a mod can start the game again with the same options.
 - Without a sandbox the player's real token is in there. It is then in `secrets_dir`, where only this person and no sandbox can read, and `CommandLine` deletes it as soon as it has read it. Call `minecraft::forget_secrets` when your launcher starts, for games that never got that far.
 
 What a game puts on the command line of a program that it starts itself is not hidden.

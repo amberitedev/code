@@ -61,8 +61,9 @@ impl SandboxCommand {
 
         // A sandbox could have left a link here. Making it anew does not follow that.
         remove(file)?;
-        let mut writer = create(file)?;
+        // Before the writer, which Windows has to close before this can delete the file.
         let secrets = SecretsFile(file.to_path_buf());
+        let mut writer = create(file)?;
         let main_args =
             main.iter().map(|arg| arg.as_os_str().as_encoded_bytes());
         let all: Vec<_> = options

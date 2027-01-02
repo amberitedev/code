@@ -50,7 +50,7 @@ pub struct MinecraftCommand {
     pub private_dir: PathBuf,
     /// Directory for files that the launcher uses to run the game, such as JARs created
     /// by [`create_launcher_jar`]. Required if [`MinecraftCommand::sandbox_api_child`] is
-    /// set.
+    /// set, and for a game without a sandbox, whose secrets go in there.
     ///
     /// The game can't be given write access to this directory, so it must not overlap
     /// with [`instance_path`], [`private_dir`], or the skins in [`assets_path`].
