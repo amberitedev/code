@@ -1,6 +1,7 @@
 //! Real sandboxes, started from this test program, that say what Windows let them do.
 
 use std::{
+    collections::BTreeSet,
     ffi::OsStr,
     io::{BufReader, PipeReader, PipeWriter, Read, Write},
     net::{Ipv4Addr, SocketAddr, SocketAddrV4, TcpListener, UdpSocket},
@@ -76,13 +77,14 @@ use super::{
     sid::{Sid, wide},
 };
 use crate::{
-    LocalPrograms, SandboxChild, SandboxCommand, SandboxEnv, SandboxRules,
-    SandboxStdio, SavedSandbox,
+    KeptPorts, LocalPrograms, SandboxChild, SandboxCommand, SandboxEnv,
+    SandboxRules, SandboxStdio, SavedSandbox,
     api::service::tests::{request_that_says_nothing, service},
     backend::tests::{
         ACTIONS, DENIED, Fixture, INSIDE, LONG, OK, action, local_program,
         next_result, read, write,
     },
+    take_tcp, take_udp,
 };
 
 /// What Windows knows about a [`Fixture`].
@@ -470,6 +472,145 @@ impl Asking {
     fn ask<const N: usize>(&mut self, addresses: [&str; N]) -> [String; N] {
         writeln!(self.input, "{}", addresses.join(" ")).unwrap();
         addresses.map(|_| next_result(&mut self.output))
+    }
+}
+
+impl Asking {
+    /// A Java that shares its ports and does what `tests/Ports.java` says, called `label`.
+    async fn ports(fixture: &Fixture, label: &'static str) -> Self {
+        let java = PathBuf::from(std::env::var_os("JAVA_HOME").unwrap());
+        let folder = fixture.folder(label);
+        let program = folder.join("Ports.java");
+        std::fs::write(&program, include_str!("tests/Ports.java")).unwrap();
+        let mut command = fixture.command(label, &[]);
+        command.is_jvm = true;
+        command.executable = java.join("bin").join("java.exe");
+        command.args =
+            vec!["-Dsun.net.useExclusiveBind=false".into(), program.into()];
+        command.shared_read_only_paths.push(java);
+        command.read_write_paths.push(folder);
+        command.extra_environment = [("NAME".into(), label.into())].into();
+        command.rules = SandboxRules::server();
+        command.helper_dir = fixture.dir.path().join("helper");
+        command.die_with_parent = false;
+        let env = SandboxEnv::with_helper(helper_command).await.unwrap();
+        let mut child = env.spawn(command).await.unwrap();
+        let mut asking = Self {
+            input: child.stdin.take().unwrap(),
+            output: BufReader::new(child.stdout.take().unwrap()),
+            child: Some(child),
+        };
+        assert_eq!(next_result(&mut asking.output), "ready");
+        asking
+    }
+
+    fn act(&mut self, line: &str) -> String {
+        writeln!(self.input, "{line}").unwrap();
+        next_result(&mut self.output)
+    }
+}
+
+/// Without [`KeptPorts`] a server that is stopped or starts loses its players to another one.
+#[ignore = "listens at every address, which the firewall can ask about"]
+#[tokio::test(flavor = "multi_thread")]
+async fn no_sandbox_takes_a_port_that_is_kept_for_another() {
+    let fixture = Fixture::new();
+    let mut server = Asking::ports(&fixture, "server").await;
+    let mut thief = Asking::ports(&fixture, "thief").await;
+    let process = server.child.as_ref().unwrap().id().unwrap();
+    let udp = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).unwrap();
+    udp.connect("192.0.2.1:9").unwrap();
+    let network = udp.local_addr().unwrap().ip().to_string();
+
+    for protocol in ["tcp", "udp"] {
+        let none = BTreeSet::new();
+        let keep = async |port| {
+            let port = BTreeSet::from([port]);
+            let (tcp, udp) = match protocol {
+                "tcp" => (&port, &none),
+                _ => (&none, &port),
+            };
+            KeptPorts::keep(tcp, udp, true).await
+        };
+        for address in ["127.0.0.2", "::1", &network] {
+            for how in ["plain", "reuse"] {
+                let free = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+                let port = free.local_addr().unwrap().port();
+                drop(free);
+                let listen = format!("open {protocol} 0.0.0.0 {port} plain");
+                let steal = format!("open {protocol} {address} {port} {how}");
+
+                let kept = keep(port).await.unwrap();
+                assert_ne!(thief.act(&steal), OK, "{steal}, while it is kept");
+                assert_eq!(server.act(&listen), OK, "{steal}");
+                let handed = kept.hand_over(process);
+                tokio::time::timeout(Duration::from_secs(5), handed)
+                    .await
+                    .unwrap();
+                assert_ne!(thief.act(&steal), OK, "{steal}, after the server");
+                let who =
+                    server.act(&format!("ask {protocol} {address} {port}"));
+                assert_eq!(who, "server", "{steal}");
+                server.act("close");
+
+                assert_eq!(thief.act(&steal), OK, "{steal}, when it is free");
+                let taken = keep(port).await.unwrap_err();
+                assert_eq!(taken.0.ip().to_string(), address);
+                thief.act("close");
+            }
+        }
+    }
+    for mut program in [server, thief] {
+        program.child.take().unwrap().kill().await.unwrap();
+    }
+}
+
+/// For a server that listens everywhere, and for one that only listens at 127.0.0.2, which leaves
+/// 127.0.0.1 open to anybody.
+#[ignore = "listens at every address, which the firewall can ask about"]
+#[tokio::test(flavor = "multi_thread")]
+async fn no_sandbox_takes_127_0_0_1_from_us() {
+    let fixture = Fixture::new();
+    let mut server = Asking::ports(&fixture, "server").await;
+    let mut thief = Asking::ports(&fixture, "thief").await;
+    for protocol in ["tcp", "udp"] {
+        let take = async |port| {
+            let address = (Ipv4Addr::LOCALHOST, port).into();
+            match protocol {
+                "tcp" => take_tcp(address)
+                    .await
+                    .map(|it| Box::new(it.unwrap()) as Box<dyn std::any::Any>),
+                _ => take_udp(address)
+                    .await
+                    .map(|it| Box::new(it.unwrap()) as Box<dyn std::any::Any>),
+            }
+        };
+        for address in ["0.0.0.0", "127.0.0.2"] {
+            for how in ["plain", "reuse"] {
+                let free = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+                let port = free.local_addr().unwrap().port();
+                drop(free);
+                let listen = format!("open {protocol} {address} {port} plain");
+                let steal = format!("open {protocol} 127.0.0.1 {port} {how}");
+
+                let ours = take(port).await.unwrap();
+                assert_ne!(thief.act(&steal), OK, "{steal}, before {address}");
+                assert_eq!(server.act(&listen), OK, "{listen}");
+                assert_ne!(thief.act(&steal), OK, "{steal}, after {address}");
+                let who =
+                    server.act(&format!("ask {protocol} 127.0.0.2 {port}"));
+                assert_eq!(who, "server", "{listen}");
+                server.act("close");
+                drop(ours);
+
+                assert_eq!(thief.act(&steal), OK, "{steal}, when it is free");
+                assert!(take(port).await.is_err(), "{steal}");
+                thief.act("close");
+            }
+        }
+    }
+    for mut program in [server, thief] {
+        program.child.take().unwrap().kill().await.unwrap();
     }
 }
 

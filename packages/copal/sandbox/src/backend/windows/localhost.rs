@@ -9,7 +9,7 @@
 use std::{
     ffi::{OsStr, OsString, c_void},
     io::{self, BufRead, ErrorKind, Write},
-    net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr},
+    net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, SocketAddrV6},
     os::windows::{
         io::{AsRawHandle, OwnedHandle},
         process::CommandExt,
@@ -70,7 +70,7 @@ const MAX_CONNECTIONS: usize = 256;
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(2);
 
 /// Java reaches itself here also when another program has the same port at 127.0.0.1.
-const ITSELF: IpAddr = IpAddr::V4(Ipv4Addr::new(127, 0, 0, 2));
+pub(super) const ITSELF: IpAddr = IpAddr::V4(Ipv4Addr::new(127, 0, 0, 2));
 
 /// A carried packet can go to a closed program that took the port for this long at most.
 const DECIDE_AGAIN: Duration = Duration::from_secs(1);
@@ -429,7 +429,7 @@ async fn carry_packets(
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-enum Protocol {
+pub(super) enum Protocol {
     Tcp,
     Udp,
 }
@@ -451,9 +451,9 @@ enum Decision {
     Carry(SocketAddr),
 }
 
-struct Listener {
-    address: SocketAddr,
-    process: u32,
+pub(super) struct Listener {
+    pub address: SocketAddr,
+    pub process: u32,
 }
 
 /// The processes that get what is sent there. Windows gives it to who listens at exactly this address,
@@ -560,11 +560,16 @@ fn full_path(program: &Path) -> PathBuf {
 /// Whether this computer has the address. Only listening at it says so too, but Windows can ask the
 /// player about that.
 fn is_ours(ip: IpAddr) -> bool {
+    our_addresses().iter().any(|address| address.ip() == ip)
+}
+
+/// Every address that this computer has, with port 0.
+pub(super) fn our_addresses() -> Vec<SocketAddr> {
     let mut table = std::ptr::null_mut();
     // SAFETY: Windows makes the table, and it is freed once.
     unsafe {
         if GetUnicastIpAddressTable(AF_UNSPEC, &mut table) != NO_ERROR {
-            return false;
+            return Vec::new();
         }
         let table = scopeguard::guard(table, |table| {
             FreeMibTable(table.cast_const().cast());
@@ -578,11 +583,24 @@ fn is_ours(ip: IpAddr) -> bool {
                 [IpDadStatePreferred, IpDadStateDeprecated]
                     .contains(&row.DadState)
             })
-            .any(|row| match row.Address.si_family {
-                AF_INET => ip == Ipv4Addr::from(row.Address.Ipv4.sin_addr),
-                AF_INET6 => ip == Ipv6Addr::from(row.Address.Ipv6.sin6_addr),
-                _ => false,
+            .filter_map(|row| match row.Address.si_family {
+                AF_INET => {
+                    let ip = Ipv4Addr::from(row.Address.Ipv4.sin_addr);
+                    Some((ip, 0).into())
+                }
+                AF_INET6 => {
+                    let ip = Ipv6Addr::from(row.Address.Ipv6.sin6_addr);
+                    // Only these need to say which network.
+                    let scope = if ip.is_unicast_link_local() {
+                        row.InterfaceIndex
+                    } else {
+                        0
+                    };
+                    Some(SocketAddrV6::new(ip, 0, 0, scope).into())
+                }
+                _ => None,
             })
+            .collect()
     }
 }
 
@@ -626,7 +644,7 @@ async fn write_ip(
     }
 }
 
-fn listeners(protocol: Protocol) -> io::Result<Vec<Listener>> {
+pub(super) fn listeners(protocol: Protocol) -> io::Result<Vec<Listener>> {
     let get = |family: ADDRESS_FAMILY| {
         let family = u32::from(family.0);
         table(|table, size| {
