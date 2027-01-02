@@ -32,6 +32,7 @@ use ::instances::{
     apply::{Current, FileChange, NewWorld, Old, Plan, Ready, Sources},
     content::names_client_only,
     content_hash::hash_file,
+    content_store::StoredFileHandle,
     io,
     paths::place_on_disk,
     server_files,
@@ -473,9 +474,9 @@ pub(crate) async fn open_folder(dir: &Path) -> crate::Result<Arc<Folder>> {
     Ok(Arc::new(Folder::open(dir)?))
 }
 
-/// A server's pack install, once the instance has the pack's information: keep the pack
-/// in `file`, install it over the server's files, then install the game. Its new worlds are gathered
-/// in `worlds`, for the caller to move in.
+/// A server's pack install, once the instance has the pack's information: install the pack in
+/// `file` over the server's files, then install the game. Its new worlds are gathered in `worlds`,
+/// for the caller to move in.
 pub(super) async fn install_pack(
     state: &Engine,
     instance_id: String,
@@ -484,26 +485,43 @@ pub(super) async fn install_pack(
     details: InstallPhaseDetails,
     worlds: &NewWorlds,
 ) -> crate::Result<String> {
-    let kept = kept_pack(state, &instance_id);
-    // Its config files are needed to tell which settings someone changed.
-    let before = if kept.exists() {
-        Some(pack_in_library(state, &instance_id).await?)
-    } else {
-        None
-    };
-    keep_pack(file, &kept).await?;
     reporter
         .update(InstallPhaseId::DownloadingContent, None, details)
         .await?;
-    install_kept_pack(
-        state,
-        &instance_metadata(state, &instance_id).await?,
-        Some(worlds),
-        Install::Over(before),
-    )
-    .await?;
+    install_new_pack(state, &instance_id, file, worlds).await?;
     state.games.install_for(&instance_id, reporter).await?;
     Ok(instance_id)
+}
+
+async fn install_new_pack(
+    state: &Engine,
+    instance_id: &str,
+    file: &CreatePackFile,
+    worlds: &NewWorlds,
+) -> crate::Result<()> {
+    let kept = kept_pack(state, instance_id);
+    // Its config files are needed to tell which settings someone changed.
+    let before = if kept.exists() {
+        Some(pack_in_library(state, instance_id).await?)
+    } else {
+        None
+    };
+    let store = &state.content_store;
+    let new = match file {
+        CreatePackFile::Bytes(bytes) => {
+            store.store_bytes(bytes.clone()).await?
+        }
+        CreatePackFile::Downloaded(file) => {
+            store.store_file(file.path()).await?
+        }
+        CreatePackFile::Path(path) => store.store_file(path).await?,
+    };
+    let new = hold_pack(state, instance_id, new).await?;
+    let metadata = instance_metadata(state, instance_id).await?;
+    let install = Install::Over(before);
+    install_server_pack(state, &metadata, new, Some(worlds), install).await?;
+    // Only now: an install that is tried again still finds the pack that the files are from.
+    keep_pack(file, &kept).await
 }
 
 async fn keep_pack(file: &CreatePackFile, kept: &Path) -> crate::Result<()> {
@@ -543,32 +561,35 @@ pub(crate) async fn repair_server_pack(
         ) {
             return Err(::instances::ContentProblem::NoPack.into());
         }
-        install_kept_pack(state, &metadata, None, Install::Repair).await
+        let pack = pack_in_library(state, instance_id).await?;
+        let install = Install::Repair;
+        install_server_pack(state, &metadata, pack, None, install).await
     })
     .await
 }
 
-/// Why the pack a server follows is installed.
-#[derive(Clone, Copy, PartialEq, Eq)]
+/// Why a server's pack is installed.
+#[derive(PartialEq, Eq)]
 enum Install {
     /// To have every file as the pack has it.
     Repair,
     /// Over the pack the server had, which is in the library.
-    Over(Option<Sha512>),
+    Over(Option<PackFile>),
 }
 
-async fn install_kept_pack(
+/// `pack` is in the library and held for the server.
+async fn install_server_pack(
     state: &Engine,
     metadata: &InstanceMetadata,
+    pack: PackFile,
     worlds: Option<&NewWorlds>,
     install: Install,
 ) -> crate::Result<()> {
     let id = metadata.instance.id.as_str();
-    let pack = pack_in_library(state, id).await?;
     let result = async {
         let on = content_rows::server_overrides(&state.pool, id).await?;
         let (index, mut files) =
-            read_kept_pack(state, metadata, &on, pack).await?;
+            read_server_pack(state, metadata, &on, pack).await?;
         if follows_share(metadata) {
             // Who may join and how the server runs is its owner's, whatever friends share.
             files.retain(|path, _| {
@@ -584,9 +605,9 @@ async fn install_kept_pack(
             details: EditInstance::default(),
             repair: install == Install::Repair,
         };
-        let before = match install {
+        let before = match &install {
             Install::Repair => None,
-            Install::Over(before) => before,
+            Install::Over(before) => before.as_ref().map(|pack| pack.sha512),
         };
         let aside = aside(&index.version_id);
         change(state, metadata, worlds, wanted, aside, before).await
@@ -647,7 +668,7 @@ async fn place_client_only(
         let mut on = content_rows::server_overrides(&state.pool, id).await?;
         on.paths.insert(path.to_owned());
         let (index, mut files) =
-            read_kept_pack(state, metadata, &on, pack).await?;
+            read_server_pack(state, metadata, &on, pack).await?;
         files.retain(|of_pack, file| {
             of_pack == path && file.state != FileState::NotHere
         });
@@ -672,21 +693,39 @@ async fn place_client_only(
     Ok(released?)
 }
 
+/// A `.mrpack`, in the library unless it is only read.
+#[derive(PartialEq, Eq)]
+struct PackFile {
+    sha512: Sha512,
+    path: PathBuf,
+}
+
 /// Puts the pack the server follows in the library, which its files are read from until they are
 /// placed. The caller lets go of it.
 async fn pack_in_library(
     state: &Engine,
     instance_id: &str,
-) -> crate::Result<Sha512> {
+) -> crate::Result<PackFile> {
     let kept = kept_pack(state, instance_id);
     if !kept.exists() {
         return Err(::instances::ContentProblem::NoPack.into());
     }
-    let store = &state.content_store;
-    let stored = store.store_file(&kept).await?;
+    let stored = state.content_store.store_file(&kept).await?;
+    hold_pack(state, instance_id, stored).await
+}
+
+async fn hold_pack(
+    state: &Engine,
+    instance_id: &str,
+    stored: StoredFileHandle,
+) -> crate::Result<PackFile> {
     let held = [stored.sha512.clone()];
+    let store = &state.content_store;
     store.retain(OWNER_KIND, instance_id, &held).await?;
-    Ok(stored.sha512.parse()?)
+    Ok(PackFile {
+        sha512: stored.sha512.parse()?,
+        path: stored.path().to_owned(),
+    })
 }
 
 /// Where the files go that someone edited and the pack has a new version of: a folder of its own for
@@ -895,8 +934,11 @@ pub(crate) async fn server_pack_files(
         return Ok(None);
     }
     let on = content_rows::server_overrides(&state.pool, id).await?;
-    let pack = hash_file(&kept).await?.sha512.parse()?;
-    let (_, files) = read_kept_pack(state, metadata, &on, pack).await?;
+    let pack = PackFile {
+        sha512: hash_file(&kept).await?.sha512.parse()?,
+        path: kept,
+    };
+    let (_, files) = read_server_pack(state, metadata, &on, pack).await?;
     Ok(Some(
         files
             .into_iter()
@@ -906,27 +948,32 @@ pub(crate) async fn server_pack_files(
     ))
 }
 
-/// The pack the server follows, read again: its index and its files, with `server_on` turned on.
-/// `pack` is its SHA-512. Files the index gives no sides for are looked up on Modrinth by hash; when
+/// What a server takes from `pack`: its index and its files, with `server_on` turned on. Files the index gives no sides for are looked up on Modrinth by hash; when
 /// Modrinth cannot be reached they are taken, as a server is safer with them.
-async fn read_kept_pack(
+async fn read_server_pack(
     state: &Engine,
     metadata: &InstanceMetadata,
     server_on: &ServerOn,
-    pack: Sha512,
+    pack: PackFile,
 ) -> crate::Result<(PackFormat, BTreeMap<String, WantedFile>)> {
-    let path = kept_pack(state, &metadata.instance.id);
     let dir = instance_dir(state, metadata);
     let folder = open_folder(&dir).await?;
     let room = disk_room::room(&dir)?;
     let loader = metadata.applied_content_set.loader;
     let by = pack_kind(&metadata.link);
     let (index, candidates) = tokio::task::spawn_blocking(move || {
-        let mut archive = zip::ZipArchive::new(std::fs::File::open(&path)?)
-            .map_err(|error| PackError::from(ArchiveError::from(error)))?;
+        let mut archive =
+            zip::ZipArchive::new(std::fs::File::open(&pack.path)?)
+                .map_err(|error| PackError::from(ArchiveError::from(error)))?;
         let index = read_server_index(&mut archive)?;
-        let candidates =
-            server_candidates(&index, &mut archive, loader, room, pack, by)?;
+        let candidates = server_candidates(
+            &index,
+            &mut archive,
+            loader,
+            room,
+            pack.sha512,
+            by,
+        )?;
         Ok::<_, crate::Error>((index, candidates))
     })
     .await??;
@@ -978,9 +1025,8 @@ async fn known_files(state: &Engine, sha1s: &[&str]) -> crate::Result<Known> {
         .collect())
 }
 
-/// What a pack install does to a server's folder. Installs and updates both read the pack the
-/// server keeps and run through `install_kept_pack`, which needs no network for these packs: their
-/// downloads are client only or already on disk.
+/// What a pack install does to a server's folder. Needs no network for these packs: their downloads
+/// are client only or already on disk.
 #[cfg(test)]
 mod server_pack_tests {
     use std::collections::BTreeMap;
@@ -996,6 +1042,7 @@ mod server_pack_tests {
         ContentSide, get_linked_modpack_content, repair_content,
         set_content_side, toggle_disable_project,
     };
+    use crate::api::pack::install_from::CreatePackFile;
     use crate::install::new_worlds::NewWorlds;
     use crate::modrinth_content::DownloadedProjectVersion;
     use crate::saved::Freshness;
@@ -1082,29 +1129,19 @@ mod server_pack_tests {
         /// Make the pack with index `files` and archive `entries` the one the server follows,
         /// and install it.
         async fn install(&self, files: &str, entries: &[(&str, &[u8])]) {
-            let kept = self
-                .state
-                .directories
-                .config_dir
-                .join("packs")
-                .join(format!("{ID}.mrpack"));
-            std::fs::create_dir_all(kept.parent().unwrap()).unwrap();
-            let before = if kept.exists() {
-                let before = super::pack_in_library(&self.state, ID).await;
-                Some(before.unwrap())
-            } else {
-                None
-            };
-            std::fs::write(kept, pack(files, entries)).unwrap();
-            let metadata =
-                super::instance_metadata(&self.state, ID).await.unwrap();
-            let worlds = NewWorlds::of(&self.state, ID).await.unwrap();
-            let install = super::Install::Over(before);
-            let gathers = Some(&worlds);
-            super::install_kept_pack(&self.state, &metadata, gathers, install)
-                .await
-                .unwrap();
-            worlds.move_in(&self.state).await.unwrap();
+            self.try_install(files, entries).await.unwrap();
+        }
+
+        async fn try_install(
+            &self,
+            files: &str,
+            entries: &[(&str, &[u8])],
+        ) -> crate::Result<()> {
+            let file = CreatePackFile::Bytes(pack(files, entries).into());
+            let worlds = NewWorlds::of(&self.state, ID).await?;
+            super::install_new_pack(&self.state, ID, &file, &worlds).await?;
+            worlds.move_in(&self.state).await?;
+            Ok(())
         }
 
         fn read(&self, path: &str) -> Option<String> {
@@ -1540,6 +1577,28 @@ mod server_pack_tests {
     }
 
     #[tokio::test(flavor = "multi_thread")]
+    async fn an_update_that_is_tried_again_still_keeps_the_settings() {
+        const A: &str = "config/a.toml";
+        let server = server().await;
+        server
+            .install("", &[("overrides/config/a.toml", b"x = 1\ny = 1\n")])
+            .await;
+        server.write(A, "x = 5\ny = 1\n");
+        let update: [(&str, &[u8]); 2] = [
+            ("overrides/config/a.toml", b"x = 1\ny = 2\n"),
+            ("overrides/config/b.toml", b"new"),
+        ];
+        // A folder where a file of the pack goes, which stops the install.
+        server.write("config/b.toml/mine.txt", "mine");
+        assert!(server.try_install("", &update).await.is_err());
+        assert_eq!(server.read(A).as_deref(), Some("x = 5\ny = 1\n"));
+
+        std::fs::remove_dir_all(server.dir.join("config/b.toml")).unwrap();
+        server.install("", &update).await;
+        assert_eq!(server.read(A).as_deref(), Some("x = 5\ny = 2\n"));
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
     async fn a_pack_installed_again_leaves_an_edited_file_and_a_repair_puts_it_back()
      {
         let server = server().await;
@@ -1641,7 +1700,6 @@ mod server_pack_tests {
     /// A backup holds what the pack writes, and a cancel puts all of that back.
     #[tokio::test(flavor = "multi_thread")]
     async fn a_pack_writes_its_server_files_and_not_the_world_a_server_has() {
-        use crate::api::pack::install_from::CreatePackFile;
         use crate::api::pack::install_mrpack::mrpack_instance_paths;
         use crate::install::runner::undone_paths;
 
