@@ -972,8 +972,9 @@ pub(crate) async fn server_pack_files(
     ))
 }
 
-/// What a server takes from `pack`: its index and its files, with `server_on` turned on. Files the index gives no sides for are looked up on Modrinth by hash; when
-/// Modrinth cannot be reached they are taken, as a server is safer with them.
+/// What a server takes from `pack`: its index and its files, with `server_on` turned on. Files the
+/// index gives no sides for are looked up on Modrinth by hash; when Modrinth cannot be reached they
+/// are taken, as a server is safer with them.
 async fn read_server_pack(
     state: &Engine,
     metadata: &InstanceMetadata,
