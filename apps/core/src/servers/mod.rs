@@ -1085,8 +1085,10 @@ impl Servers {
     async fn create_as(&self, id: &str, name: &str) -> Result<(), ServerError> {
         {
             let _creating = self.creating.lock().await;
+            let taken = self.extra_ports().await?;
             let port = server_rows::next_port(&self.engine, |port| {
-                server_rows::port_free(port, self.local_only)
+                !taken.contains(&port)
+                    && server_rows::port_free(port, self.local_only)
             })
             .await?
             .ok_or(ServerError::NoPorts)?;

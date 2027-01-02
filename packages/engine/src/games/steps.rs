@@ -272,9 +272,13 @@ mod tests {
         .unwrap();
         let folder = directories.loader_installs_dir().join("step");
         std::fs::create_dir_all(&folder).unwrap();
+        // Everything beside it is read, so not `/bin/sh` itself.
+        let java = root.join("java/bin/java");
+        std::fs::create_dir_all(java.parent().unwrap()).unwrap();
+        std::os::unix::fs::symlink("/bin/sh", &java).unwrap();
         let runner = StepRunner {
             env: SandboxEnv::noop(),
-            java: "/bin/sh".into(),
+            java,
             directories,
         };
         // What it leaves running keeps its errors open.

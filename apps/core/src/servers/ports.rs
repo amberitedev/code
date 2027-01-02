@@ -107,6 +107,19 @@ impl Servers {
             .collect())
     }
 
+    /// What the files of all servers have them listen on, besides the ports for Minecraft.
+    pub(super) async fn extra_ports(&self) -> Result<BTreeSet<u16>> {
+        let servers = server_rows::list(&self.db, &self.engine).await?;
+        Ok(servers
+            .iter()
+            .filter_map(|server| {
+                let game = u16::try_from(server.port).ok()?;
+                Some(extra(&self.paths.server(&server.id), game))
+            })
+            .flatten()
+            .collect())
+    }
+
     /// Every port that the server `id` may not listen on, as it starts.
     pub(super) async fn closed_ports(&self, id: &str) -> Result<BTreeSet<u16>> {
         let servers = server_rows::list(&self.db, &self.engine).await?;
