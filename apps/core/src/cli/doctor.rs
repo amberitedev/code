@@ -727,7 +727,7 @@ fn checks(
         if !never_set_up {
             *sandbox = own(
                 "sandbox",
-                CheckState::Warn,
+                CheckState::Fail,
                 sandbox::FORBIDDEN.into(),
                 vec![fix_with("Allow")],
                 Some(Repair::AllowSandbox),
@@ -736,7 +736,7 @@ fn checks(
                 label: "A sandbox".into(),
                 value: sandbox::MEANING.into(),
             }];
-        } else if sandbox.check.state == CheckState::Warn {
+        } else if sandbox.check.state == CheckState::Fail {
             // Setup is what allows it.
             sandbox.check.fix = vec![set_up];
         }
@@ -1335,11 +1335,11 @@ mod tests {
     /// Core says that it does not work, and root, whom Core does not answer, can repair it. When
     /// Core says that it works, it does.
     #[test]
-    fn a_sandbox_the_system_forbids_is_one_warning_that_fix_repairs() {
+    fn a_sandbox_the_system_forbids_is_one_failure_that_fix_repairs() {
         let said = |state| Ok(core(vec![check("sandbox", state, "said")]));
         let repair = [("sandbox".to_owned(), Repair::AllowSandbox)];
         for (core, expected) in [
-            (said(CheckState::Warn), repair.as_slice()),
+            (said(CheckState::Fail), repair.as_slice()),
             (Err(Silent::Root), repair.as_slice()),
             (said(CheckState::Ok), [].as_slice()),
         ] {

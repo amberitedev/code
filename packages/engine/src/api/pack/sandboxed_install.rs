@@ -1639,7 +1639,7 @@ mod server_pack_tests {
 
         assert_eq!(server.read(SCRIPT).as_deref(), Some("one"));
         #[cfg(unix)]
-        assert_eq!(mods(), 0o770, "the server's programs write there");
+        assert_eq!(mods(), 0o770, "its owner let a group in");
         assert_eq!(server.placed().await, [SCRIPT], "the next pack drops it");
         std::fs::remove_file(server.dir.join(SCRIPT)).unwrap();
         repair_content(state, ID).await.unwrap();

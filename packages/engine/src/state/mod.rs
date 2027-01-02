@@ -81,6 +81,8 @@ pub struct EngineConfig {
     /// Where game files go: versions, libraries, loaders and Java. `None` is `data_dir/meta`.
     pub metadata_dir: Option<PathBuf>,
     pub host: Host,
+    /// What games and install steps run in, or why there is none.
+    pub sandbox_env: Result<SandboxEnv, String>,
     pub max_concurrent_downloads: usize,
     pub max_concurrent_writes: usize,
     pub feeds: Feeds,
@@ -346,6 +348,7 @@ impl Engine {
             logs_dir,
             metadata_dir,
             host,
+            sandbox_env,
             max_concurrent_downloads,
             max_concurrent_writes,
             feeds,
@@ -390,27 +393,9 @@ impl Engine {
         tracing::info!("Initializing file watcher");
         let (file_watcher, watcher_events) = instances::watcher::init_watcher();
         let pack_client = crate::util::fetch::pack_client()?;
-        // The sandbox helper re-runs the current binary; only the App's
-        // main handles that.
-        let sandbox_env = match host {
-            Host::App => {
-                #[expect(
-                    clippy::cfg_not_test,
-                    reason = "a test program is its own helper in another way"
-                )]
-                #[cfg(not(test))]
-                let env = SandboxEnv::new();
-                #[cfg(test)]
-                let env = SandboxEnv::with_helper(tests::sandbox_helper);
-                env.await.map_err(|error| {
-                    tracing::error!("Failed to set up sandboxing: {error:?}");
-                    format!("{error:#}")
-                })
-            }
-            Host::Core => {
-                Err("Sandboxing is only available in the App".to_owned())
-            }
-        };
+        if let Err(reason) = &sandbox_env {
+            tracing::error!("Failed to set up sandboxing: {reason}");
+        }
 
         let hooks = hooks.unwrap_or_else(|| Arc::new(NoHooks));
         let sessions = Sessions::new(accounts);
@@ -766,6 +751,9 @@ pub(crate) mod tests {
             logs_dir: None,
             metadata_dir: None,
             host: Host::App,
+            sandbox_env: SandboxEnv::with_helper(sandbox_helper)
+                .await
+                .map_err(|error| format!("{error:#}")),
             max_concurrent_downloads: 10,
             max_concurrent_writes: 10,
             feeds: Feeds::new(),
@@ -784,7 +772,7 @@ pub(crate) mod tests {
     }
 
     /// This test program, in which the test below is what the App does first.
-    pub(super) fn sandbox_helper() -> std::process::Command {
+    fn sandbox_helper() -> std::process::Command {
         let program = std::env::current_exe().unwrap();
         let mut command = std::process::Command::new(program);
         command.args(["--exact", SANDBOX_HELPER]);

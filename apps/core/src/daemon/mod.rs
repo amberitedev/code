@@ -1,7 +1,7 @@
 //! Startup and shutdown of the Core process. `core-cli run` lands here, in the foreground or under
 //! the service manager.
 
-pub mod accounts;
+pub mod account;
 pub mod config;
 pub mod dev;
 pub mod folders;
@@ -33,7 +33,7 @@ use crate::{
     servers::Servers,
     update::Updater,
 };
-use accounts::Accounts;
+use account::Account;
 use config::Config;
 use install::InstallRecord;
 use paths::Paths;
@@ -113,15 +113,13 @@ pub async fn serve(stop: impl Future<Output = ()>) -> Result<Exit> {
     let installed = record.is_some();
     let owner = match record {
         Some(record) => {
-            let accounts = Accounts::find()?.ok_or_else(|| {
-                eyre!(
-                    "the Core's accounts are missing. Run core-cli setup again"
-                )
+            let account = Account::find()?.ok_or_else(|| {
+                eyre!("the Core's account is missing. Run core-cli setup again")
             })?;
-            if !accounts.is_current()? {
+            if !account.is_current()? {
                 bail!(
                     "Core is installed here, so it runs as the {} account. {}",
-                    accounts::CORE,
+                    account::CORE,
                     if cfg!(windows) {
                         "Start the amberite-core service instead"
                     } else {
@@ -131,8 +129,8 @@ pub async fn serve(stop: impl Future<Output = ()>) -> Result<Exit> {
             }
             record.owner
         }
-        // Development: the account running Core is the owner, and servers run as it too.
-        None => accounts::current_id()?,
+        // Development: the account running Core is the owner.
+        None => account::current_id()?,
     };
     folders::create(&paths, None)?;
     logging(&paths, "core");
@@ -180,6 +178,7 @@ pub async fn serve(stop: impl Future<Output = ()>) -> Result<Exit> {
         paths.clone(),
         db.clone(),
         Arc::clone(&engine),
+        config.port,
         config.local_only(),
     )
     .await?;
@@ -338,6 +337,11 @@ pub async fn start_engine(
         logs_dir: None,
         metadata_dir: Some(paths.meta()),
         host: engine::Host::Core,
+        sandbox_env: sandbox::Sandboxes::new(paths.clone())
+            .env()
+            .await
+            .cloned()
+            .map_err(|error| format!("{error:#}")),
         max_concurrent_downloads: 10,
         max_concurrent_writes: 10,
         feeds: engine::Feeds::new(),
@@ -397,18 +401,17 @@ fn logging(paths: &Paths, prefix: &str) {
         .max_log_files(7)
         .build(paths.logs())
         .ok();
-    let _ =
-        tracing_subscriber::registry()
-            .with(EnvFilter::try_from_default_env().unwrap_or_else(|_| {
-                EnvFilter::new("core_cli=info,connect=info")
-            }))
-            .with(tracing_subscriber::fmt::layer())
-            .with(file.map(|file| {
-                tracing_subscriber::fmt::layer()
-                    .with_ansi(false)
-                    .with_writer(file)
-            }))
-            .try_init();
+    let _ = tracing_subscriber::registry()
+        .with(EnvFilter::try_from_default_env().unwrap_or_else(|_| {
+            EnvFilter::new("warn,core_cli=info,connect=info")
+        }))
+        .with(tracing_subscriber::fmt::layer())
+        .with(file.map(|file| {
+            tracing_subscriber::fmt::layer()
+                .with_ansi(false)
+                .with_writer(file)
+        }))
+        .try_init();
 }
 
 /// Hold the lock that keeps a second Core off this data folder, until the process exits.

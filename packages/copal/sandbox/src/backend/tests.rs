@@ -221,12 +221,21 @@ fn act(action: &str) -> std::io::Result<String> {
         #[cfg(target_os = "macos")]
         "listen-udp" => _ = UdpSocket::bind(argument)?,
         #[cfg(target_os = "macos")]
-        "listen-by-connectx" => {
-            use_by_connectx(libc::SOCK_STREAM, argument.parse().unwrap())?;
+        "share-udp" => share_udp(argument.parse().unwrap())?,
+        #[cfg(target_os = "macos")]
+        "remove-folder" => std::fs::remove_dir(argument)?,
+        #[cfg(target_os = "macos")]
+        "move-folder" => {
+            let (from, to) = argument.split_once(' ').unwrap();
+            std::fs::rename(from, to)?;
         }
         #[cfg(target_os = "macos")]
-        "receive-by-connectx" => {
-            use_by_connectx(libc::SOCK_DGRAM, argument.parse().unwrap())?;
+        "start-in-another-group" => {
+            use std::os::unix::process::CommandExt;
+            _ = std::process::Command::new("/bin/sh")
+                .args(["-c", "sleep 20; echo still here"])
+                .process_group(0)
+                .spawn()?;
         }
         "variable" => {
             if std::env::var_os(argument).is_none() {
@@ -253,75 +262,25 @@ fn act(action: &str) -> std::io::Result<String> {
     Ok(OK.into())
 }
 
-/// `connectx` gives a socket its own address too, and it keeps that when it then can't connect. What
-/// comes after is how visitors are then answered: TCP listens, and UDP connects, as a connected one
-/// receives without asking.
+/// Asks for a UDP socket that takes a port which another one has.
 #[cfg(target_os = "macos")]
-fn use_by_connectx(kind: libc::c_int, port: u16) -> std::io::Result<()> {
-    use std::{
-        io::Error,
-        os::fd::{AsRawFd, FromRawFd, OwnedFd},
-        ptr::{from_ref, null, null_mut},
-    };
+fn share_udp(option: libc::c_int) -> std::io::Result<()> {
+    use std::os::fd::AsRawFd;
 
-    let address = |ip: Ipv4Addr, port: u16| libc::sockaddr_in {
-        sin_len: size_of::<libc::sockaddr_in>() as u8,
-        sin_family: libc::AF_INET as libc::sa_family_t,
-        sin_port: port.to_be(),
-        sin_addr: libc::in_addr {
-            s_addr: u32::from(ip).to_be(),
-        },
-        sin_zero: [0; 8],
-    };
-    let length = size_of::<libc::sockaddr_in>() as libc::socklen_t;
-    let own = address(Ipv4Addr::LOCALHOST, port);
-    // TCP refuses a multicast address and UDP port 0, but only after the socket has its own.
-    let target = if kind == libc::SOCK_STREAM {
-        address(Ipv4Addr::new(224, 0, 0, 1), 9)
-    } else {
-        address(Ipv4Addr::LOCALHOST, 0)
-    };
-    let anyone = address(Ipv4Addr::LOCALHOST, 9);
-    let ends = libc::sa_endpoints_t {
-        sae_srcif: 0,
-        sae_srcaddr: from_ref(&own).cast(),
-        sae_srcaddrlen: length,
-        sae_dstaddr: from_ref(&target).cast(),
-        sae_dstaddrlen: length,
-    };
-    let reuse: libc::c_int = 1;
-    unsafe {
-        let socket = libc::socket(libc::AF_INET, kind, 0);
-        if socket < 0 {
-            return Err(Error::last_os_error());
-        }
-        let socket = OwnedFd::from_raw_fd(socket);
-        let fd = socket.as_raw_fd();
+    let socket = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0))?;
+    let on: libc::c_int = 1;
+    // SAFETY: `on` has the size that is said.
+    let result = unsafe {
         libc::setsockopt(
-            fd,
+            socket.as_raw_fd(),
             libc::SOL_SOCKET,
-            libc::SO_REUSEADDR,
-            from_ref(&reuse).cast(),
-            size_of::<libc::c_int>() as libc::socklen_t,
-        );
-        libc::connectx(
-            fd,
-            from_ref(&ends),
-            0,
-            0,
-            null(),
-            0,
-            null_mut(),
-            null_mut(),
-        );
-        let result = if kind == libc::SOCK_STREAM {
-            libc::listen(fd, 1)
-        } else {
-            libc::connect(fd, from_ref(&anyone).cast(), length)
-        };
-        if result != 0 {
-            return Err(Error::last_os_error());
-        }
+            option,
+            std::ptr::from_ref(&on).cast(),
+            size_of_val(&on) as libc::socklen_t,
+        )
+    };
+    if result != 0 {
+        return Err(std::io::Error::last_os_error());
     }
     Ok(())
 }
@@ -820,6 +779,7 @@ async fn java_reaches_only_the_local_programs_it_is_given() {
         command.args.insert(0, program.clone().into());
         command.shared_read_only_paths.push(java.clone());
         command.read_write_paths.push(folder.clone());
+        command.working_directory = Some(folder.clone());
         command.local_programs = local_programs;
         command.extra_environment = [
             ("SAY".into(), "hello".into()),
@@ -857,10 +817,9 @@ async fn a_sandbox_cannot_listen_on_the_port_of_another_program() {
     if udp.connect("192.0.2.1:9").is_ok() {
         addresses.push(udp.local_addr().unwrap().ip().to_string());
     }
-    let mut closed = vec![
-        action("listen-by-connectx", taken),
-        action("receive-by-connectx", taken),
-    ];
+    let mut closed = [libc::SO_REUSEADDR, libc::SO_REUSEPORT]
+        .map(|option| action("share-udp", option))
+        .to_vec();
     for address in addresses {
         for name in ["listen", "listen-udp"] {
             closed.push(action(name, format!("{address}:{taken}")));
@@ -882,4 +841,50 @@ async fn a_sandbox_cannot_listen_on_the_port_of_another_program() {
         let expected = if index < closed.len() { DENIED } else { OK };
         assert_eq!(result, expected, "{action}");
     }
+}
+
+/// The next sandbox would get what a link there leads to.
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn a_sandbox_cannot_take_its_folder_away() {
+    let fixture = Fixture::new();
+    let own = fixture.dir.path().join("own");
+    std::fs::create_dir(&own).unwrap();
+    let other = fixture.folder("other");
+    let moved = format!("{} {}", own.display(), other.join("own").display());
+    let actions = [
+        action("move-folder", moved),
+        action("remove-folder", own.display()),
+        write(&own),
+    ];
+    let mut command = fixture.command("a", &actions);
+    command.read_write_paths = vec![own, other];
+    let mut sandbox = fixture.start(command).await;
+    for (action, expected) in actions.iter().zip([DENIED, DENIED, OK]) {
+        assert_eq!(sandbox.next(), expected, "{action}");
+    }
+    sandbox.finish().await;
+}
+
+/// Linux and Windows end all of a sandbox by themselves.
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn what_leaves_the_group_of_a_sandbox_ends_with_it() {
+    let fixture = Fixture::new();
+    let actions = ["start-in-another-group".to_owned(), "hold".to_owned()];
+    let mut sandbox = fixture.start(fixture.command("a", &actions)).await;
+    assert_eq!(sandbox.next(), OK);
+    sandbox.next();
+    let Running {
+        mut child,
+        stdin: _stdin,
+        mut results,
+    } = sandbox;
+    child.kill().await.unwrap();
+    child.wait().await.unwrap();
+
+    // Ends when nothing has the other side anymore.
+    let mut said = String::new();
+    results.read_to_string(&mut said).unwrap();
+    assert!(!said.contains("still here"), "{said}");
 }
