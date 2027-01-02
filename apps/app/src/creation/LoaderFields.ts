@@ -11,6 +11,7 @@ import * as AsyncResult from 'effect/reactivity/AsyncResult'
 import * as Schema from 'effect/Schema'
 import type { Html } from 'effect/ui/html'
 
+import { causeMessage } from '../causeMessage.ts'
 import { loaderVersionLabel, offeredGameVersions } from '../playing/newInstance.ts'
 import { serverGameVersions } from '../playing/versions.ts'
 
@@ -96,9 +97,10 @@ interface Offer {
 			readonly version: string
 			readonly versionType: string
 			readonly date: Parameters<typeof serverGameVersions>[0][number]['date']
-		}>
+		}>,
+		string
 	>
-	readonly loaderGameVersions: AsyncResult.AsyncResult<ReadonlyArray<string>>
+	readonly loaderGameVersions: AsyncResult.AsyncResult<ReadonlyArray<string>, string>
 	/** The only game versions the picked project runs on; empty for any. */
 	readonly projectVersions: ReadonlyArray<string>
 	readonly server: boolean
@@ -109,24 +111,38 @@ type LoaderVersions = AsyncResult.AsyncResult<
 		readonly id: string
 		readonly stable: boolean
 		readonly channel?: 'ALPHA' | 'BETA' | undefined
-	}>
+	}>,
+	string
 >
+
+/** The list a failed load left as it was last read, if it ever was. */
+const held = <A>(result: AsyncResult.AsyncResult<A, string>) =>
+	AsyncResult.getOrElse(result, () => undefined)
+
+/** Why there is nothing to pick from, when one of `lists` did not load. */
+export const unreadVersions = <M>(
+	h: Html.H<M>,
+	...lists: ReadonlyArray<AsyncResult.AsyncResult<unknown, string>>
+) => {
+	const failed = lists.filter(AsyncResult.isFailure).find((list) => held(list) === undefined)
+	return (
+		failed !== undefined &&
+		h.p.attr('role', 'alert').class('m-0 text-sm text-red').children(causeMessage(failed.cause))
+	)
+}
 
 /** The game versions on offer, newest first. `undefined` while they load. */
 const offered = (choice: LoaderChoice, offer: Offer) => {
-	if (!AsyncResult.isSuccess(offer.gameVersions)) return undefined
-	const all = offer.gameVersions.value
+	const all = held(offer.gameVersions)
+	if (all === undefined) return undefined
 	const { projectVersions } = offer
 	const onlySnapshots =
 		projectVersions.length > 0 &&
 		!all.some((each) => each.versionType === 'release' && projectVersions.includes(each.version))
+	const ofLoader = held(offer.loaderGameVersions)
 	const versions = offeredGameVersions(
 		offer.server ? serverGameVersions(all) : all,
-		choice.loader === 'vanilla'
-			? 'any'
-			: AsyncResult.isSuccess(offer.loaderGameVersions)
-				? new Set(offer.loaderGameVersions.value)
-				: undefined,
+		choice.loader === 'vanilla' ? 'any' : ofLoader && new Set(ofLoader),
 		choice.snapshots || onlySnapshots,
 	)
 	return projectVersions.length === 0
@@ -143,7 +159,7 @@ export const pickedGameVersion = (choice: LoaderChoice, offer: Offer) => {
 		: versions[0]
 }
 
-const listOf = (versions: LoaderVersions) => (AsyncResult.isSuccess(versions) ? versions.value : [])
+const listOf = (versions: LoaderVersions) => held(versions) ?? []
 
 /** The version type in effect: "Stable" gives way to "Latest" when none is stable. */
 const effectiveType = (choice: LoaderChoice, versions: LoaderVersions) =>
@@ -192,6 +208,11 @@ export const GameVersionField = <M>(
 ) => {
 	const t = intl.formatMessage
 	const versions = offered(choice, offer)
+	const unread = unreadVersions(
+		h,
+		offer.gameVersions,
+		...(choice.loader === 'vanilla' ? [] : [offer.loaderGameVersions]),
+	)
 	return h.div.class('flex flex-col gap-2').children(
 		label(h, t(commonMessages.gameVersionLabel)),
 		h.div.class('max-w-72').children(
@@ -201,7 +222,11 @@ export const GameVersionField = <M>(
 					options: (versions ?? []).map((id) => ({ value: id, label: id })),
 					value: pickedGameVersion(choice, offer) ?? null,
 					placeholder: t(messages.searchGameVersion),
-					emptyLabel: t(versions === undefined ? commonMessages.loadingLabel : messages.noVersions),
+					emptyLabel: t(
+						versions === undefined && unread === false
+							? commonMessages.loadingLabel
+							: messages.noVersions,
+					),
 					footer: {
 						label: t(
 							choice.snapshots
@@ -218,6 +243,7 @@ export const GameVersionField = <M>(
 				},
 			}),
 		),
+		unread,
 	)
 }
 
@@ -272,9 +298,9 @@ export const LoaderFields = <M>(
 						value: loaderVersionId(choice, loaderVersions),
 						placeholder: t(paper ? messages.searchBuildNumber : messages.searchLoaderVersion),
 						emptyLabel: t(
-							AsyncResult.isSuccess(loaderVersions)
-								? messages.noVersions
-								: commonMessages.loadingLabel,
+							AsyncResult.isInitial(loaderVersions)
+								? commonMessages.loadingLabel
+								: messages.noVersions,
 						),
 					},
 					onEmit: {
@@ -353,6 +379,7 @@ export const LoaderFields = <M>(
 									}),
 							}),
 						(paper || type === 'other') && picker(),
+						unreadVersions(h, loaderVersions),
 					),
 				},
 			}),

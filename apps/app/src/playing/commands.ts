@@ -25,6 +25,7 @@ import * as Schema from 'effect/Schema'
 import * as Stream from 'effect/Stream'
 import { Command } from 'effect/ui'
 
+import { causeMessage } from '../causeMessage.ts'
 import { engines, onEngine } from '../content/engineCall.ts'
 import { outlivePage } from '../outlivePage.ts'
 import { playAddress } from '../servers/servers.ts'
@@ -43,6 +44,12 @@ export class ActionFailed extends Schema.TaggedError<ActionFailed>()('ActionFail
 }
 
 const failed = (error: { readonly message: string }) => new ActionFailed({ reason: error.message })
+
+/** What a feed of this machine is at now. A refusal is a defect there, as the feeds retry failures. */
+const now = <A, E, R>(feed: Stream.Stream<A, E, R>) =>
+	Stream.runHead(feed).pipe(
+		Effect.catchCause((cause) => Effect.fail(new ActionFailed({ reason: causeMessage(cause) }))),
+	)
 
 /**
  * Starts the instance's game. It fails with `MinecraftAccountRequired` when no Minecraft account
@@ -140,9 +147,7 @@ export class JoinServerProject extends Command.Service<JoinServerProject>()(
 				Effect.mapError(failed),
 			)
 			return Effect.fn('JoinServerProject')(function* ({ projectId, instanceId }) {
-				const instances = yield* engine
-					.WatchInstances()
-					.pipe(Stream.runHead, Effect.mapError(failed))
+				const instances = yield* now(engine.WatchInstances())
 				const instance = Option.getOrElse(instances, () => []).find(({ id, link }) =>
 					instanceId === undefined ? playedProjectOf(link) === projectId : id === instanceId,
 				)
@@ -194,7 +199,7 @@ export class JoinHostedServer extends Command.Service<JoinHostedServer>()(
 					Effect.orElseSucceed(Option.none),
 				)
 			return Effect.fn('JoinHostedServer')(function* ({ serverId }) {
-				const account = yield* desktop.WatchAccount().pipe(Stream.runHead, Effect.mapError(failed))
+				const account = yield* now(desktop.WatchAccount())
 				const listed = Option.match(account, {
 					onNone: () => [],
 					onSome: (state) => (state._tag === 'Known' ? state.cores : []),
@@ -204,9 +209,7 @@ export class JoinHostedServer extends Command.Service<JoinHostedServer>()(
 				})
 				const server = Option.getOrNull(Option.firstSomeOf(found))
 				if (server === null) return null
-				const instances = yield* engine
-					.WatchInstances()
-					.pipe(Stream.runHead, Effect.mapError(failed))
+				const instances = yield* now(engine.WatchInstances())
 				const instance = Option.flatMap(instances, (all) =>
 					Arr.findFirst(
 						all,

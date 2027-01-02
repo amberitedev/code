@@ -34,7 +34,11 @@ export const windowless = (path: string) => path.replace('java.exe', 'javaw.exe'
 /** Why a Java action did not happen, as the user reads it. */
 class JavaFailed extends Schema.TaggedError<JavaFailed>()('JavaFailed', {
 	reason: Schema.String,
-}) {}
+}) {
+	override get message(): string {
+		return this.reason
+	}
+}
 
 const failed = (error: { readonly message: string }) => new JavaFailed({ reason: error.message })
 
@@ -51,7 +55,7 @@ const javaAtPath = (path: string, version: number | null) =>
 						architecture: 'x86',
 					}),
 			}),
-			Effect.orDie,
+			Effect.mapError(failed),
 		),
 	)
 
@@ -59,6 +63,7 @@ const javaAtPath = (path: string, version: number | null) =>
 export class JavaAt extends Query.Service<JavaAt>()('java/JavaAt', {
 	args: { path: Schema.String },
 	success: Schema.NullOr(JavaVersion),
+	error: JavaFailed,
 	staleTime: 'Infinity',
 }) {
 	static readonly layer = this.toLayer(
@@ -68,7 +73,10 @@ export class JavaAt extends Query.Service<JavaAt>()('java/JavaAt', {
 				({ path }) =>
 					desktop
 						.GetJavaAt({ path })
-						.pipe(Effect.catchTags({ NotJava: () => Effect.succeed(null) }), Effect.orDie),
+						.pipe(
+							Effect.catchTags({ NotJava: () => Effect.succeed(null) }),
+							Effect.mapError(failed),
+						),
 		),
 	)
 }
@@ -76,20 +84,22 @@ export class JavaAt extends Query.Service<JavaAt>()('java/JavaAt', {
 /** The Java chosen for each major version. */
 export class JavaVersions extends Query.Service<JavaVersions>()('java/JavaVersions', {
 	success: Schema.Array(JavaVersion),
+	error: JavaFailed,
 	staleTime: 0,
 }) {
 	static readonly layer = this.toLayer(
-		Effect.map(Engine, (engine) => () => engine.GetJavaVersions().pipe(Effect.orDie)),
+		Effect.map(Engine, (engine) => () => engine.GetJavaVersions().pipe(Effect.mapError(failed))),
 	)
 }
 
 /** This computer's memory in KiB, which caps what an instance can be given. */
 export class SystemMemory extends Query.Service<SystemMemory>()('java/SystemMemory', {
 	success: Schema.Number,
+	error: JavaFailed,
 	staleTime: 'Infinity',
 }) {
 	static readonly layer = this.toLayer(
-		Effect.map(Engine, (engine) => () => engine.GetSystemMemory().pipe(Effect.orDie)),
+		Effect.map(Engine, (engine) => () => engine.GetSystemMemory().pipe(Effect.mapError(failed))),
 	)
 }
 
@@ -107,6 +117,7 @@ export class FoundJavaInstalls extends Query.Service<FoundJavaInstalls>()(
 	{
 		args: { version: Schema.NullOr(Schema.Number) },
 		success: Schema.Array(JavaVersion),
+		error: JavaFailed,
 		staleTime: 0,
 	},
 ) {
@@ -115,7 +126,9 @@ export class FoundJavaInstalls extends Query.Service<FoundJavaInstalls>()(
 			Engine,
 			(engine) =>
 				({ version }) =>
-					engine.FindJavaInstalls(version === null ? {} : { version }).pipe(Effect.orDie),
+					engine
+						.FindJavaInstalls(version === null ? {} : { version })
+						.pipe(Effect.mapError(failed)),
 		),
 	)
 }
@@ -171,6 +184,7 @@ export class InstallJava extends Command.Service<InstallJava>()('java/InstallJav
 export class ReadJava extends Command.Service<ReadJava>()('java/ReadJava', {
 	args: { path: Schema.String, version: Schema.NullOr(Schema.Number) },
 	success: JavaVersion,
+	error: JavaFailed,
 }) {
 	static readonly layer = this.toLayer(
 		Effect.map(
@@ -214,6 +228,7 @@ export class CopyJavaPath extends Command.Service<CopyJavaPath>()('java/CopyJava
 export class RecommendedJava extends Query.Service<RecommendedJava>()('java/RecommendedJava', {
 	args: { instanceId: Schema.String },
 	success: Schema.Number,
+	error: JavaFailed,
 	staleTime: '1 hour',
 }) {
 	static readonly layer = this.toLayer(
@@ -221,7 +236,7 @@ export class RecommendedJava extends Query.Service<RecommendedJava>()('java/Reco
 			Engine,
 			(engine) =>
 				({ instanceId }) =>
-					engine.GetRecommendedJavaVersion({ id: instanceId }).pipe(Effect.orDie),
+					engine.GetRecommendedJavaVersion({ id: instanceId }).pipe(Effect.mapError(failed)),
 		),
 	)
 }

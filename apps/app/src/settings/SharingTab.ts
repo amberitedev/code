@@ -15,6 +15,7 @@ import UpdatedIcon from '@modrinth/assets/icons/updated.svg?view'
 import * as Effect from 'effect/Effect'
 import * as Layer from 'effect/Layer'
 import * as Schema from 'effect/Schema'
+import * as Schedule from 'effect/Schedule'
 import * as Stream from 'effect/Stream'
 import { AsyncResult } from 'effect/reactivity'
 import { Command, Component, Query, UiSchema } from 'effect/ui'
@@ -100,6 +101,8 @@ class SharedInstanceIds extends Query.StreamService<SharedInstanceIds>()(
 							),
 						),
 					),
+					// Retries forever, so the error never reaches the entry.
+					Stream.retry(Schedule.spaced('2 seconds')),
 					Stream.orDie,
 				),
 		),

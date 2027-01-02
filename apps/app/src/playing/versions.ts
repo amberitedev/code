@@ -1,12 +1,27 @@
 import { Engine } from '@amberite/client-runtime/engine'
 import { Modrinth } from '@amberite/client-runtime/modrinth'
+import { formatLoaderLabel } from '@amberite/ui/utils/loaders'
 import * as DateTime from 'effect/DateTime'
 import * as Effect from 'effect/Effect'
 import { HttpClient, HttpClientResponse } from 'effect/http'
 import * as Schema from 'effect/Schema'
+import * as AsyncResult from 'effect/reactivity/AsyncResult'
 import { Query } from 'effect/ui'
 
 import { loaderVersionsFor } from './newInstance.ts'
+
+/** Why there are no versions of `name`, for the user. The log has what Modrinth, PaperMC or the engine said. */
+const unread = (name: string) => (error: unknown) =>
+	Effect.andThen(
+		Effect.logWarning(`Could not read the versions of ${name}`, error),
+		Effect.fail(
+			`Could not load the ${name} versions. Check your connection. Amberite keeps trying.`,
+		),
+	)
+
+/** A list that did not load is read again while a page shows it. */
+const readAgain = (result: AsyncResult.AsyncResult<unknown, unknown>) =>
+	AsyncResult.isFailure(result) ? ('15 seconds' as const) : undefined
 
 /** Modrinth's Minecraft versions, newest first. */
 export class GameVersions extends Query.Service<GameVersions>()('playing/GameVersions', {
@@ -17,12 +32,15 @@ export class GameVersions extends Query.Service<GameVersions>()('playing/GameVer
 			date: Schema.DateTimeUtc,
 		}),
 	),
+	error: Schema.String,
 	staleTime: '1 hour',
+	refetchInterval: readAgain,
 }) {
 	static readonly layer = this.toLayer(
 		Effect.map(
 			Modrinth,
-			(modrinth) => () => modrinth.api.tags.getGameVersions().pipe(Effect.orDie),
+			(modrinth) => () =>
+				modrinth.api.tags.getGameVersions().pipe(Effect.catch(unread('Minecraft'))),
 		),
 	)
 }
@@ -44,7 +62,9 @@ export class LoaderGameVersions extends Query.Service<LoaderGameVersions>()(
 	{
 		args: { loader: Schema.String },
 		success: Schema.Array(Schema.String),
+		error: Schema.String,
 		staleTime: '1 hour',
+		refetchInterval: readAgain,
 	},
 ) {
 	static readonly layer = this.toLayer(
@@ -56,11 +76,11 @@ export class LoaderGameVersions extends Query.Service<LoaderGameVersions>()(
 					? http.get(PAPER).pipe(
 							Effect.flatMap(HttpClientResponse.schemaBodyJson(PaperProject)),
 							Effect.map(({ versions }) => Object.values(versions).flat()),
-							Effect.orDie,
+							Effect.catch(unread(formatLoaderLabel(loader))),
 						)
 					: engine.GetLoaderManifest({ loader }).pipe(
 							Effect.map((manifest) => manifest.gameVersions.map((version) => version.id)),
-							Effect.orDie,
+							Effect.catch(unread(formatLoaderLabel(loader))),
 						)
 		}),
 	)
@@ -77,7 +97,9 @@ export class LoaderVersions extends Query.Service<LoaderVersions>()('playing/Loa
 			channel: Schema.optional(PaperChannel),
 		}),
 	),
+	error: Schema.String,
 	staleTime: '1 hour',
+	refetchInterval: readAgain,
 }) {
 	static readonly layer = this.toLayer(
 		Effect.gen(function* () {
@@ -96,11 +118,11 @@ export class LoaderVersions extends Query.Service<LoaderVersions>()('playing/Loa
 										...(isPaperChannel(channel) ? { channel } : {}),
 									})),
 							),
-							Effect.orDie,
+							Effect.catch(unread(formatLoaderLabel(loader))),
 						)
 					: engine.GetLoaderManifest({ loader }).pipe(
 							Effect.map((manifest) => loaderVersionsFor(manifest, gameVersion)),
-							Effect.orDie,
+							Effect.catch(unread(formatLoaderLabel(loader))),
 						)
 		}),
 	)

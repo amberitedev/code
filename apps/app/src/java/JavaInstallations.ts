@@ -8,6 +8,7 @@ import * as Schema from 'effect/Schema'
 import { Command, Component, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
+import { causeMessage } from '../causeMessage.ts'
 import { JAVA_MAJOR_VERSIONS, JavaVersions, SetJavaVersion } from './java.ts'
 import { JavaSelector } from './JavaSelector.ts'
 
@@ -63,6 +64,8 @@ const JavaInstallationsView = Html.component({
 	view: (h) => {
 		const intl = h.reads.intl
 		const { versions } = h.queries
+		if (AsyncResult.isFailure(versions))
+			return h.p.attr('role', 'alert').class('m-0 text-red').children(causeMessage(versions.cause))
 		const chosen = AsyncResult.isSuccess(versions) ? versions.value : []
 		return h.div.class('flex flex-col gap-4').children(
 			JAVA_MAJOR_VERSIONS.map((version) =>

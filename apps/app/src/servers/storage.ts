@@ -1,7 +1,7 @@
 import { Cores } from '@amberite/client-runtime/core'
 import * as Effect from 'effect/Effect'
 import * as Schema from 'effect/Schema'
-import { Query } from 'effect/ui'
+import { Command, Query } from 'effect/ui'
 
 import { onCore } from './onCore.ts'
 
@@ -13,7 +13,7 @@ export class ServerStorage extends Query.Service<ServerStorage>()('servers/Serve
 	args: { coreId: Schema.String, serverId: Schema.String },
 	success: Schema.NullOr(Schema.Number),
 	error: Schema.String,
-	staleTime: '5 minutes',
+	staleTime: '1 minute',
 }) {
 	static readonly layer = this.toLayer(
 		Effect.map(
@@ -29,4 +29,12 @@ export class ServerStorage extends Query.Service<ServerStorage>()('servers/Serve
 					),
 		),
 	)
+}
+
+/** Has the Core measure a server again, such as once its first start has made its world. */
+export class MeasureStorage extends Command.Service<MeasureStorage>()('servers/MeasureStorage', {
+	args: { coreId: Schema.String, serverId: Schema.String },
+	invalidates: (server) => [ServerStorage.entry(server)],
+}) {
+	static readonly layer = this.toLayer(Effect.succeed(() => Effect.void))
 }

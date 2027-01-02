@@ -200,3 +200,20 @@ it.effect('stores what the engine reads, and reads what it stores', () =>
 		}
 	}),
 )
+
+it.effect('says in a sentence that Modrinth was not reached, or broke', () =>
+	Effect.gen(function* () {
+		const said = (answer: Effect.Effect<Response>) =>
+			Effect.gen(function* () {
+				const attempt = yield* Effect.forkChild(Effect.flip(lookup('sodium')))
+				yield* TestClock.adjust('5 minutes')
+				return (yield* Fiber.join(attempt)).message
+			}).pipe(Effect.provide(recording(() => answer).layer()))
+		expect(yield* said(Effect.never)).toBe(
+			'Could not reach Modrinth. Check your connection and try again.',
+		)
+		expect(yield* said(Effect.sync(() => new Response('', { status: 503 })))).toBe(
+			'Modrinth ran into a problem. Try again in a moment.',
+		)
+	}),
+)

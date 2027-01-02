@@ -173,7 +173,7 @@ export const NotificationPanel = <M>(
 											toastProvider
 												.description({
 													element: h.div.class(
-														'col-span-2 max-h-[80vh] overflow-y-auto whitespace-pre-wrap text-sm text-primary',
+														'col-span-2 max-h-[80vh] overflow-y-auto whitespace-pre-wrap break-words text-sm text-primary',
 													),
 													toast,
 												})

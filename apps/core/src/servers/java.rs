@@ -53,12 +53,12 @@ pub enum NotStarted {
     #[error("{0}")]
     NoSandbox(Problem),
     #[error(
-        "{} is not in the folder of a Java, so a sandbox cannot run it. Choose the `java` in the `bin` folder of an installed Java, or let Amberite choose one",
+        "{} is not a Java that a server can run. Choose the java file in the bin folder of an installed Java, or let Amberite choose one",
         .0.display()
     )]
     NotAJava(PathBuf),
     #[error(
-        "the Java at {} is gone. Choose another one, or let Amberite choose",
+        "there is no Java at {}. Choose another one, or let Amberite choose",
         .0.display()
     )]
     NoJava(PathBuf),
@@ -268,14 +268,21 @@ fn for_the_sandbox(command: &mut SandboxCommand, own: &Path) -> Vec<String> {
     }
 }
 
-/// Where the `java` really is, and the folder of the Java that it is from.
-fn installed(java: &Path) -> Result<(PathBuf, PathBuf), NotStarted> {
+/// Where the `java` really is, and the folder of the Java that it is from. Only looks: to run it
+/// for its version would be outside the sandbox.
+pub fn installed(java: &Path) -> Result<(PathBuf, PathBuf), NotStarted> {
     let not_a_java = || NotStarted::NotAJava(java.to_owned());
     let real = dunce::canonicalize(java)
         .map_err(|_| NotStarted::NoJava(java.to_owned()))?;
+    let is_java = real.file_name().is_some_and(|name| {
+        ["java", "java.exe", "javaw.exe"]
+            .iter()
+            .any(|java| name.eq_ignore_ascii_case(java))
+    });
     // The sandbox may read the whole folder, so it has to be a Java and not, say, `/usr`.
     let home = real
         .parent()
+        .filter(|_| is_java)
         .filter(|folder| folder.ends_with("bin"))
         .and_then(Path::parent)
         .filter(|home| {
@@ -345,6 +352,10 @@ mod tests {
         std::fs::write(root.join("usr/lib/modules"), "").unwrap();
         let (real, home) = installed(&java).unwrap();
         assert_eq!((&real, home), (&java, root.join("usr")));
+
+        let other = root.join("usr/bin/keytool");
+        std::fs::write(&other, "").unwrap();
+        assert!(matches!(installed(&other), Err(NotStarted::NotAJava(_))));
 
         #[cfg(unix)]
         {

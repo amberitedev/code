@@ -14,7 +14,7 @@ use crate::{
         GetStartup, GetStartupError, SetJava, SetJavaError, SetStartup,
         SetStartupError,
     },
-    servers::{launch, platform, server_rows},
+    servers::{java, launch, platform, server_rows},
 };
 
 rsfx::import!({ Action, Startup } from "@amberite/contracts/core");
@@ -133,12 +133,19 @@ impl Core {
         let caller = self.on_server(&call, &id).await?;
         if let Some(path) = &path {
             let path = std::path::Path::new(path);
-            if !path.is_absolute() || !path.is_file() {
+            if !path.is_absolute() {
                 return Err(invalid(ApiError::new(
                     ErrorCode::InvalidInput,
                     "A custom Java is an absolute path to its java binary on the Core's machine.",
                 )));
             }
+            // What the next start would refuse, while its owner is still here to choose another.
+            java::installed(path).map_err(|error| {
+                invalid(ApiError::new(
+                    ErrorCode::InvalidInput,
+                    error.to_string(),
+                ))
+            })?;
         }
         super::performance::edit_server(
             self,

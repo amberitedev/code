@@ -1129,9 +1129,25 @@ async fn the_owner_sets_the_servers_name_channel_and_launch_settings_on_its_inst
         .unwrap();
     assert_eq!(performance.memory_mb, 3072);
     assert!(performance.custom_flags);
-    let java = core._dir.path().join("java");
-    std::fs::write(&java, "").unwrap();
-    let java = java.to_str().unwrap().to_owned();
+    let home = core._dir.path().join("jdk");
+    std::fs::create_dir_all(home.join("bin")).unwrap();
+    std::fs::create_dir_all(home.join("lib")).unwrap();
+    let file = |name: &str| {
+        let file = home.join(name);
+        std::fs::write(&file, "").unwrap();
+        file.to_str().unwrap().to_owned()
+    };
+    file("lib/modules");
+    let java = file("bin/java");
+    refused!(
+        owner
+            .call(SetJava {
+                server_id: server.clone(),
+                path: Some(file("bin/notepad.exe")),
+            })
+            .await,
+        SetJavaError::InvalidInput
+    );
     owner
         .call(SetJava {
             server_id: server.clone(),

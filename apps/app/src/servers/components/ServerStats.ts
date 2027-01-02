@@ -1,4 +1,4 @@
-import { Server } from '@amberite/contracts/core'
+import { Server, ServerPower } from '@amberite/contracts/core'
 import { ServerStatCard } from '@amberite/ui/components/servers/ServerStatCard'
 import { ServerStatsSparkline } from '@amberite/ui/components/servers/ServerStatsSparkline'
 import { defineMessages } from '@amberite/ui/composables/i18n'
@@ -15,7 +15,8 @@ import { Html } from 'effect/ui/html'
 
 import { AppRoute } from '../../routes.ts'
 import { DEFAULT_PREFERENCES, ServerPreferences } from '../preferences.ts'
-import { ServerStorage } from '../storage.ts'
+import { isOff } from '../servers.ts'
+import { MeasureStorage, ServerStorage } from '../storage.ts'
 
 const messages = defineMessages({
 	cpu: { id: 'servers.stats.cpu', defaultMessage: 'CPU' },
@@ -47,7 +48,12 @@ const EMPTY = Array.from({ length: GRAPH_SIZE }, () => 0)
 export const ServerStats = Html.component({
 	name: 'ServerStats',
 	props: Schema.Struct({ coreId: Schema.String, server: Server }),
-	model: Schema.Struct({ cpu: Graph, memory: Graph }),
+	model: Schema.Struct({
+		cpu: Graph,
+		memory: Graph,
+		/** What the server did at the last sample. */
+		power: ServerPower,
+	}),
 	message: Message,
 	reads: { intl: I18n },
 	queries: {
@@ -64,12 +70,22 @@ export const ServerStats = Html.component({
 	.make({
 		init: ({ props }) => {
 			const { cpu, memory } = usage(props.server)
-			return { cpu: keep(EMPTY, cpu), memory: keep(EMPTY, memory) }
+			return { cpu: keep(EMPTY, cpu), memory: keep(EMPTY, memory), power: props.server.power }
 		},
 		update: {
 			Sampled: ($) => {
-				const { cpu, memory } = usage($.props.server)
-				return $.evolve({ cpu: keep($.model.cpu, cpu), memory: keep($.model.memory, memory) })
+				const { server, coreId } = $.props
+				const { power } = server
+				const { cpu, memory } = usage(server)
+				const next = $.evolve({
+					cpu: keep($.model.cpu, cpu),
+					memory: keep($.model.memory, memory),
+					power,
+				})
+				// Its world is made by now, or saved. On the way there it would be measured for nothing.
+				return power !== $.model.power && (power === 'running' || isOff(power))
+					? next.run(MeasureStorage.make({ coreId, serverId: server.serverId }))
+					: next
 			},
 		},
 		// As often as a Core measures.
@@ -134,4 +150,4 @@ export const ServerStats = Html.component({
 				)
 		},
 	})
-	.pipe(Component.provide([ServerPreferences.layer, ServerStorage.layer]))
+	.pipe(Component.provide([ServerPreferences.layer, ServerStorage.layer, MeasureStorage.layer]))

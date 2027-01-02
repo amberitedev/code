@@ -1,4 +1,6 @@
 import { explaining } from '@amberite/client-runtime/calls'
+import { Cores } from '@amberite/client-runtime/core'
+import { Desktop } from '@amberite/client-runtime/desktop'
 import { Engine } from '@amberite/client-runtime/engine'
 import { InstanceGroups } from '@amberite/client-runtime/queries/playing/InstanceGroups'
 import { expect, it } from '@effect/vitest'
@@ -15,7 +17,7 @@ import { Html } from 'effect/ui/html'
 import { HtmlPlay } from 'effect/ui/html/testing'
 import { Locator, TestHost } from 'effect/ui/testing'
 
-import { ActionFailed, RemoveInstance, SetGroupMemberships } from './commands.ts'
+import { ActionFailed, JoinHostedServer, RemoveInstance, SetGroupMemberships } from './commands.ts'
 
 const Message = UiSchema.TaggedEnum({ Moved: {}, Done: {} })
 
@@ -98,4 +100,32 @@ it.effect('a delete the engine refuses fails with its reason, not as a crash', (
 		// The handler uses none of the services a running App adds.
 		Effect.provideContext(Context.empty() as Context.Context<Command.FrameworkService>),
 	),
+)
+
+it.effect(
+	'joining a server whose first look is refused fails with the reason, not as a crash',
+	() =>
+		Effect.gen(function* () {
+			const join = yield* JoinHostedServer
+			expect(yield* Effect.flip(join({ serverId: 'survival' }))).toMatchObject({
+				_tag: 'ActionFailed',
+				reason: 'The database is locked.',
+			})
+		}).pipe(
+			Effect.provide(
+				JoinHostedServer.layer.pipe(
+					Layer.provide(
+						Layer.mergeAll(
+							Layer.mock(Engine)({}),
+							Layer.mock(Cores)({}),
+							Layer.succeed(Desktop, {
+								WatchAccount: () => Stream.die('The database is locked.'),
+							} as Partial<Desktop['Service']> as Desktop['Service']),
+						),
+					),
+				),
+			),
+			// The handler uses none of the services a running App adds.
+			Effect.provideContext(Context.empty() as Context.Context<Command.FrameworkService>),
+		),
 )

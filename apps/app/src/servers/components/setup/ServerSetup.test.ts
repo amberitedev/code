@@ -51,3 +51,24 @@ it.effect('a mod picked in Browse asks for a loader first, and Back closes', () 
 		scene.expect(button('Continue')).toExist().click(button('Back')).emitted({ _tag: 'Closed' }),
 	),
 )
+
+it.effect('says why there is no version to pick when the list did not load', () => {
+	const why = 'Could not load the Minecraft versions. Check your connection. Amberite keeps trying.'
+	return Effect.map(
+		HtmlScene.make(ServerSetup, {
+			open: true,
+			reset: null,
+			initial: null,
+			instance: null,
+			project,
+			running: false,
+		}),
+		(scene) =>
+			scene
+				.shared(I18n, englishIntl)
+				.keepPending('loaderGameVersions')
+				.loadFailed('gameVersions', why)
+				.expect(HtmlLocator.role('alert'))
+				.toHaveText(why),
+	)
+})

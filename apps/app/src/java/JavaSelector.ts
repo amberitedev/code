@@ -228,6 +228,13 @@ const Message = UiSchema.TaggedEnum({
 	Focused: {},
 })
 
+/** Chooses the Java a command found, or says why it found none. */
+const read = (title: string) =>
+	Command.match({
+		onSuccess: (java: JavaVersion) => Message.Chose({ java }),
+		onFailure: ({ reason }: { readonly reason: string }) => Message.Failed({ title, reason }),
+	})
+
 const PathInput = Html.ref('JavaSelectorPath', 'input')
 const focusPath = HtmlCommand.focus(PathInput, () => Message.Focused())
 const selectPath = HtmlCommand.select(PathInput, () => Message.Focused())
@@ -292,14 +299,7 @@ const JavaSelectorView = Html.component({
 				? $.model
 				: $.evolve({ menuOpen: false }).run(
 						InstallJava.make({ version: $.props.version }).pipe(
-							Command.match({
-								onSuccess: (java) => Message.Chose({ java }),
-								onFailure: ({ reason }) =>
-									Message.Failed({
-										title: $.reads.intl.formatMessage(commonMessages.errorNotificationTitle),
-										reason,
-									}),
-							}),
+							read($.reads.intl.formatMessage(commonMessages.errorNotificationTitle)),
 						),
 					),
 		ClickedDetect: ($) => $.evolve({ detecting: true }),
@@ -314,7 +314,7 @@ const JavaSelectorView = Html.component({
 				? $.model
 				: $.run(
 						ReadJava.make({ path, version: $.props.version }).pipe(
-							Command.map((java) => Message.Chose({ java })),
+							read($.reads.intl.formatMessage(commonMessages.errorNotificationTitle)),
 						),
 					),
 		ClickedEdit: ($) =>
@@ -328,7 +328,7 @@ const JavaSelectorView = Html.component({
 			if (path === '') return done.emit(JavaSelectorEvents.Cleared())
 			return done.run(
 				ReadJava.make({ path, version: $.props.version }).pipe(
-					Command.map((java) => Message.Chose({ java })),
+					read($.reads.intl.formatMessage(commonMessages.errorNotificationTitle)),
 				),
 			)
 		},

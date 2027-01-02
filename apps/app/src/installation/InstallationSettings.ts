@@ -27,6 +27,7 @@ import * as Stream from 'effect/Stream'
 import { Component, Subscription, UiSchema, type View } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
+import { unreadVersions } from '../creation/LoaderFields.ts'
 import { AppRoute } from '../routes.ts'
 import {
 	loaderVersionLabel,
@@ -620,9 +621,10 @@ export const InstallationSettings = Html.component({
 				const supported =
 					draft.loader === 'vanilla'
 						? 'any'
-						: AsyncResult.isSuccess(h.queries.loaderGameVersions)
-							? new Set(h.queries.loaderGameVersions.value)
-							: undefined
+						: AsyncResult.getOrElse(
+								AsyncResult.map(h.queries.loaderGameVersions, (versions) => new Set(versions)),
+								() => undefined,
+							)
 				const all = AsyncResult.getOrElse(h.queries.gameVersions, () => [])
 				const offered =
 					offeredGameVersions(
@@ -650,10 +652,19 @@ export const InstallationSettings = Html.component({
 					(draft.loader !== 'vanilla' && loaderVersion !== installed.loaderVersion)
 				const valid =
 					draft.gameVersion !== '' && (draft.loader === 'vanilla' || loaderVersion !== null)
-				const field = <R = never>(label: string, control: View.Content<Message, R>) =>
+				const field = <R = never>(
+					label: string,
+					control: View.Content<Message, R>,
+					unread: View.Content<Message> | false = false,
+				) =>
 					h.div
 						.class('flex flex-col gap-2.5')
-						.children(h.span.class('font-semibold text-contrast').children(label), control)
+						.children(h.span.class('font-semibold text-contrast').children(label), control, unread)
+				const unreadGameVersions = unreadVersions(
+					h,
+					h.queries.gameVersions,
+					...(draft.loader === 'vanilla' ? [] : [h.queries.loaderGameVersions]),
+				)
 				return section(
 					heading(t(messages.edit)),
 					h.div
@@ -684,7 +695,8 @@ export const InstallationSettings = Html.component({
 										value: draft.gameVersion === '' ? null : draft.gameVersion,
 										placeholder: t(commonMessages.selectVersionPlaceholder),
 										emptyLabel: t(
-											AsyncResult.isInitial(h.queries.gameVersions) || supported === undefined
+											AsyncResult.isInitial(h.queries.gameVersions) ||
+												(supported === undefined && unreadGameVersions === false)
 												? commonMessages.loadingLabel
 												: commonMessages.noResultsFoundLabel,
 										),
@@ -707,6 +719,7 @@ export const InstallationSettings = Html.component({
 										FooterClicked: () => edit({ snapshots: !draft.snapshots }),
 									},
 								}),
+								unreadGameVersions,
 							),
 							draft.loader !== 'vanilla' &&
 								field(
@@ -733,6 +746,7 @@ export const InstallationSettings = Html.component({
 											FooterClicked: () => undefined,
 										},
 									}),
+									unreadVersions(h, h.queries.loaderVersions),
 								),
 							h.div.class('flex flex-wrap gap-2').children(
 								explained(
