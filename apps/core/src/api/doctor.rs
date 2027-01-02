@@ -348,19 +348,19 @@ fn ports(checked: Option<&Checked>, router: CheckState) -> DoctorCheck {
     }
 }
 
-/// A warning only: servers do not run in it yet.
+/// Servers run only in one, so none starts without it.
 async fn sandbox(state: &CoreState) -> DoctorCheck {
-    match crate::daemon::sandbox::check(state.servers.paths()).await {
+    match state.servers.sandboxes().check().await {
         Ok(()) => check(
             "sandbox",
             CheckState::Ok,
-            "servers can run in one on this computer",
+            "servers run in one, away from the rest of this computer",
             vec![],
             vec![],
         ),
         Err(problem) => check(
             "sandbox",
-            CheckState::Warn,
+            CheckState::Fail,
             problem.what,
             std::iter::once(detail(
                 "A sandbox",

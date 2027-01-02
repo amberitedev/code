@@ -32,6 +32,15 @@ use clap::{CommandFactory, FromArgMatches, error::ErrorKind};
 use cli::{Cli, Command};
 
 fn main() -> ExitCode {
+    // A copy of this program looks after the sandboxes on Windows.
+    match copal_sandbox::helper::run_default() {
+        Ok(true) => return ExitCode::SUCCESS,
+        Ok(false) => {}
+        Err(error) => {
+            eprintln!("Error: the sandbox helper failed: {error:#}");
+            return ExitCode::FAILURE;
+        }
+    }
     // Read before parsing, so a command line clap refuses still answers in JSON, and its
     // help has no colour.
     let json = std::env::args_os().any(|arg| arg == "--json");

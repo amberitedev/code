@@ -49,6 +49,11 @@ pub fn open_plain(path: &Path) -> io::Result<File> {
     open_with(File::options().read(true), path)
 }
 
+/// The same, to write at its end.
+pub fn append_plain(path: &Path) -> io::Result<File> {
+    open_with(File::options().append(true), path)
+}
+
 /// Refuses a link, which would lead to another file of ours, and a pipe, which would never end.
 fn open_with(options: &mut OpenOptions, path: &Path) -> io::Result<File> {
     #[cfg(unix)]

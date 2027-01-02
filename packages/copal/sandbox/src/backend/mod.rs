@@ -25,6 +25,8 @@ use crate::{
 mod linux;
 #[cfg(all(target_os = "macos", feature = "os-sandbox"))]
 mod macos;
+#[cfg(all(target_os = "macos", feature = "os-sandbox"))]
+pub(crate) use macos::end_all;
 pub mod noop;
 pub(super) mod pathset;
 #[cfg(unix)]
@@ -40,6 +42,8 @@ mod windows;
 pub(crate) use windows::{
     Helpers, SavedAppContainer, appcontainer::sid, lock::create_private,
 };
+#[cfg(windows)]
+pub use windows::{KeptPorts, PortTaken, take_tcp, take_udp};
 
 #[cfg(unix)]
 pub(crate) use relay::SavedRelay;
@@ -368,6 +372,18 @@ pub fn run_helper(args: impl IntoIterator<Item = OsString>) -> Result<bool> {
         drop(args);
         Ok(false)
     }
+}
+
+/// For what takes as long as a sandbox runs. A thread of Tokio's would keep the program from ending for
+/// that long.
+pub(crate) fn on_a_thread_of_its_own<T: Send + 'static>(
+    run: impl FnOnce() -> T + Send + 'static,
+) -> tokio::sync::oneshot::Receiver<T> {
+    let (sender, receiver) = tokio::sync::oneshot::channel();
+    std::thread::spawn(move || {
+        _ = sender.send(run());
+    });
+    receiver
 }
 
 /// We use our own thread for spawning commands instead of tokio::spawn_blocking since

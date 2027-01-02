@@ -1,7 +1,7 @@
 //! What a server prints. Java writes it to a file by itself; `Output.java` keeps that file small.
 
 use std::{
-    io::{self, SeekFrom},
+    io::{self, SeekFrom, Write},
     mem,
     path::{Path, PathBuf},
 };
@@ -11,7 +11,7 @@ use tokio::{
     io::{AsyncReadExt, AsyncSeekExt},
 };
 
-use crate::files::{blocking, found, open_plain};
+use crate::files::{append_plain, blocking, found, open_plain};
 
 /// The only folder in a run folder where Java writes.
 pub const JAVA_FOLDER: &str = "java";
@@ -46,6 +46,12 @@ impl Output {
     /// The file with everything the server in `run_folder` prints.
     pub fn file(run_folder: &Path) -> PathBuf {
         run_folder.join(JAVA_FOLDER).join(OUTPUT)
+    }
+
+    /// Adds a line of yours to what the server in `run_folder` prints, also while it runs.
+    pub async fn add(run_folder: &Path, line: &str) -> io::Result<()> {
+        let (file, line) = (Self::file(run_folder), format!("{line}\n"));
+        blocking(move || append_plain(&file)?.write_all(line.as_bytes())).await
     }
 
     /// Starts `lines` lines before the end of what the server in `run_folder` printed so far, or
@@ -208,6 +214,20 @@ mod tests {
             .open(folder.join(OUTPUT))
             .unwrap();
         file.write_all(text.as_bytes()).unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_line_of_ours_comes_after_what_is_there() {
+        let run_folder = std::env::temp_dir()
+            .join(format!("copal-run-output-add-{}", std::process::id()));
+        let folder = run_folder.join(JAVA_FOLDER);
+        fs::create_dir_all(&folder).unwrap();
+        print(&folder, "one\n");
+        Output::add(&run_folder, "ours").await.unwrap();
+        print(&folder, "two\n");
+        let mut output = Output::last(&run_folder, 9).await.unwrap();
+        assert_eq!(output.read().await.unwrap(), ["one", "ours", "two"]);
+        fs::remove_dir_all(&run_folder).unwrap();
     }
 
     #[tokio::test]

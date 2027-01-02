@@ -51,6 +51,8 @@ use windows::Win32::{
 };
 use windows::core::HRESULT;
 
+pub use ports::{KeptPorts, PortTaken, take_tcp, take_udp};
+
 use crate::{
     SandboxArg, SandboxExitStatus, SandboxStdio,
     backend::{Pipes, SandboxChildOp},
@@ -66,6 +68,7 @@ mod keep;
 mod keeper;
 mod localhost;
 pub(super) mod lock;
+mod ports;
 mod relay;
 pub(crate) mod runas;
 mod sid;
@@ -501,7 +504,7 @@ impl SandboxChildOp for WindowsChild {
         }
 
         let process_handle = self.process()?;
-        let code = tokio::task::spawn_blocking(move || unsafe {
+        let code = super::on_a_thread_of_its_own(move || unsafe {
             let process_handle = HANDLE(process_handle.as_raw_handle());
             let wait = windows::Win32::System::Threading::WaitForSingleObject(
                 process_handle,
