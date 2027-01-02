@@ -96,8 +96,20 @@ impl GameOptionsDocument {
         Ok(Some(document))
     }
 
-    /// Gives a file without a version the one of `new`, from [`Self::for_instance`]. Minecraft reads
-    /// such a file as its oldest format, and starts with default settings when that fails.
+    /// The version Minecraft converts this file from, which is its oldest format without one.
+    pub(super) fn data_version(&self) -> i32 {
+        self.value("version")
+            .and_then(|version| version.parse().ok())
+            .unwrap_or(0)
+    }
+
+    /// Whether Minecraft converts this file, when `new` has the version it writes itself.
+    pub(super) fn is_older_than(&self, new: &Self) -> bool {
+        self.data_version() < new.data_version()
+    }
+
+    /// Gives an older file the version of `new`, from [`Self::for_instance`]. Minecraft's own
+    /// conversion fails on the modern values sync wrote, and then starts with default settings.
     /// Minecraft before 1.10 has no versions, so nothing changes there.
     pub(super) fn take_version(
         &mut self,
@@ -405,11 +417,11 @@ mod tests {
     }
 
     #[test]
-    fn a_modern_file_without_a_version_only_gets_the_line() {
+    fn a_modern_file_without_a_version_keeps_its_values() {
         let file = "key_key.forward:key.keyboard.w\nao:true\nlang:de_de\n";
         assert_eq!(
             with_version(file, "1.20.1", "3465"),
-            format!("{file}version:3465\n")
+            format!("{file}onboardAccessibility:false\nversion:3465\n")
         );
     }
 
@@ -446,13 +458,65 @@ mod tests {
     // Minecraft applies any other preset at every start, over the player's own render distance.
     #[test]
     fn an_old_graphics_mode_does_not_become_a_preset() {
-        for old in ["fancyGraphics:true\n", "graphicsMode:1\n", ""] {
+        let split = |leaves, weather, vignette, transparency| {
+            format!(
+                "cutoutLeaves:{leaves}\nweatherRadius:{weather}\n\
+                vignette:{vignette}\nimprovedTransparency:{transparency}\n"
+            )
+        };
+        for (old, split) in [
+            ("fancyGraphics:false\n", split(false, 5, false, false)),
+            ("graphicsMode:1\n", split(true, 10, true, false)),
+            ("graphicsMode:2\n", split(true, 10, true, true)),
+            ("", String::new()),
+        ] {
             let file = format!("{old}renderDistance:20\n");
             assert_eq!(
                 with_version(&file, "1.21.11", "4671"),
-                format!("{file}graphicsPreset:\"custom\"\nversion:4671\n")
+                format!(
+                    "{file}graphicsPreset:\"custom\"\n{split}\
+                    onboardAccessibility:false\nversion:4671\n"
+                )
             );
         }
+    }
+
+    #[test]
+    fn the_chat_background_stays_as_strong_as_the_chat_was() {
+        assert_eq!(
+            with_version("chatOpacity:0.4\n", "1.14.4", "1976"),
+            "chatOpacity:0.4\ntextBackgroundOpacity:0.23\nversion:1976\n"
+        );
+    }
+
+    #[test]
+    fn a_menu_blur_from_1_20_6_keeps_its_strength() {
+        for (old, new) in [("0.5", "5"), ("1.0", "10"), ("0.34", "3")] {
+            assert_eq!(
+                with_version(
+                    &format!("menuBackgroundBlurriness:{old}\n"),
+                    "1.21.1",
+                    "3955"
+                ),
+                format!(
+                    "menuBackgroundBlurriness:{new}\n\
+                    onboardAccessibility:false\nversion:3955\n"
+                )
+            );
+        }
+    }
+
+    #[test]
+    fn programmer_art_stays_on_through_its_new_name() {
+        assert_eq!(
+            with_version(
+                "resourcePacks:[\"vanilla\",\"programer_art\"]\n",
+                "1.20.1",
+                "3465"
+            ),
+            "resourcePacks:[\"vanilla\",\"programmer_art\"]\n\
+            onboardAccessibility:false\nversion:3465\n"
+        );
     }
 
     #[test]

@@ -76,7 +76,8 @@ pub(crate) async fn load_shared_game_options(
     let rows = sqlx::query!(
         r#"
 		SELECT option_id, kind, raw_key, canonical_value_json,
-			seeded AS "seeded!: bool", revision AS "revision!: i64"
+			seeded AS "seeded!: bool", revision AS "revision!: i64",
+			source_game_version
 		FROM synced_game_option_values
 		"#,
     )
@@ -101,6 +102,7 @@ pub(crate) async fn load_shared_game_options(
                 value,
                 seeded: row.seeded,
                 revision: row.revision.max(0) as u64,
+                source_game_version: row.source_game_version,
             },
         );
     }
