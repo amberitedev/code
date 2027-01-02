@@ -104,6 +104,11 @@ const messages = defineMessages({
 		defaultMessage:
 			'Reinstalls the loader and Minecraft dependencies without deleting your content. This may resolve issues if your server is not starting correctly.',
 	},
+	repairServerPackDescription: {
+		id: 'installation-settings.repair.server-pack-description',
+		defaultMessage:
+			"Puts all of the modpack's files back, also the ones you edited. Mods and files you added stay.",
+	},
 	editWarningInstance: {
 		id: 'installation-settings.edit.warning-instance',
 		defaultMessage:
@@ -389,7 +394,13 @@ export const InstallationSettings = Html.component({
 					h.span
 						.class('text-primary')
 						.children(
-							t(isServer ? messages.repairServerDescription : messages.repairInstanceDescription),
+							t(
+								!isServer
+									? messages.repairInstanceDescription
+									: pack !== null && pack.kind !== 'instance'
+										? messages.repairServerPackDescription
+										: messages.repairServerDescription,
+							),
 						),
 				)
 
@@ -551,11 +562,13 @@ export const InstallationSettings = Html.component({
 								),
 						),
 					),
-					h.span.class('text-primary').children(
-						isServer
-							? t(messages.reinstallServerDescription)
-							: t(messages.reinstallDescription, { type: t(messages.instances) }),
-					),
+					h.span
+						.class('text-primary')
+						.children(
+							isServer
+								? t(messages.reinstallServerDescription)
+								: t(messages.reinstallDescription, { type: t(messages.instances) }),
+						),
 				)
 
 			const shown = () =>
@@ -763,7 +776,7 @@ export const InstallationSettings = Html.component({
 				],
 				(pack === null
 					? installed.loader !== 'vanilla' && installed.loader !== null
-					: pack.kind !== 'file') && repair(),
+					: isServer || pack.kind !== 'file') && repair(),
 				h.slots.extra,
 				ConfirmInstallation(h, {
 					key: 'confirm',

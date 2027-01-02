@@ -27,6 +27,11 @@ const messages = defineMessages({
 		defaultMessage:
 			'Repairing reinstalls the loader and Minecraft dependencies without deleting your content. This may resolve issues if your server is not starting correctly.',
 	},
+	repairServerPack: {
+		id: 'instance.confirm-repair.body.server-pack',
+		defaultMessage:
+			"Puts all of the modpack's files back, also the ones you edited. Mods and files you added stay.",
+	},
 	repair: { id: 'instance.confirm-repair.repair-button', defaultMessage: 'Repair' },
 	instance: { id: 'instance.confirm-repair.instance-label', defaultMessage: 'instance' },
 	server: { id: 'instance.confirm-repair.server-label', defaultMessage: 'server' },
@@ -209,7 +214,15 @@ export const ConfirmInstallation = Html.component({
 						? h.span
 								.key('repair')
 								.class('text-primary')
-								.children(t(isServer ? messages.repairServer : messages.repairInstance))
+								.children(
+									t(
+										!isServer
+											? messages.repairInstance
+											: packTitle !== null && !followsInstance
+												? messages.repairServerPack
+												: messages.repairServer,
+									),
+								)
 						: h.div
 								.key('warned')
 								.class('flex flex-col gap-6')
