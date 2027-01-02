@@ -49,6 +49,7 @@
 		"@crowdin/crowdin-api-client": "^1.60.0",
 		"@effect/platform-node": "4.2.2",
 		"@effect/tsgo": "0.79.0",
+		"@effect/ui-devtools": "4.2.2",
 		"@effect/vitest": "4.2.2",
 		"@formatjs/icu-messageformat-parser": "^3.5.23",
 		"@oxlint/plugins": "1.98.0",

@@ -216,6 +216,9 @@ importers:
       '@effect/tsgo':
         specifier: 0.79.0
         version: 0.79.0
+      '@effect/ui-devtools':
+        specifier: 4.2.2
+        version: 4.2.2(@effect/platform-node@4.2.2(effect@4.2.2)(redis@6.4.0))(effect@4.2.2)
       '@effect/vitest':
         specifier: 4.2.2
         version: 4.2.2(effect@4.2.2)(vitest@5.2.0-beta.3)
@@ -289,6 +292,12 @@ importers:
         specifier: ^2.17.1
         version: 2.17.1
     devDependencies:
+      '@effect/platform-node':
+        specifier: 4.2.2
+        version: 4.2.2(effect@4.2.2)(redis@6.4.0)
+      '@effect/ui-devtools':
+        specifier: 4.2.2
+        version: 4.2.2(@effect/platform-node@4.2.2(effect@4.2.2)(redis@6.4.0))(effect@4.2.2)
       '@tailwindcss/vite':
         specifier: 4.3.5
         version: 4.3.5(@voidzero-dev/vite-plus-core@8.4.4001(@types/node@24.19.5)(@volar/typescript@2.4.15(typescript@7.0.2))(@vue/language-core@3.3.14)(esbuild@0.28.2)(jiti@2.7.0)(sass@1.108.2)(terser@5.46.0)(typescript@7.0.2)(yaml@2.9.1))
@@ -981,6 +990,16 @@ packages:
   '@effect/tsgo@0.79.0':
     resolution: {integrity: sha512-+9FsYe09SKjfN1SGisNFQpmg8D2pR/n/hVpswrS0NSP8ehJMKMG215/JyBYFPGQsLyYjm48u4FPuY4m3IrnXcg==}
     hasBin: true
+
+  '@effect/ui-devtools@4.2.2':
+    resolution: {integrity: sha512-HduWQ/q8k29Sp44oo6lyrWt8DlN1Q3VQ4C4hFTo2JIqI1q9x50hJjJeLwltQqHXPmpfq/1VeBwxZbKkz4iL/FA==}
+    hasBin: true
+    peerDependencies:
+      '@effect/platform-node': ^4.2.2
+      effect: ^4.2.2
+    peerDependenciesMeta:
+      '@effect/platform-node':
+        optional: true
 
   '@effect/vitest@4.2.2':
     resolution: {integrity: sha512-AGtOutaOrjsVsRKEcx+1cn8Q+uySJNGrXS30QlHWEs0RpphJ7oWw6Z8KC0oB2frQk/Te0zwwSBBcr307nvYpzw==}
@@ -4928,6 +4947,12 @@ snapshots:
       '@effect/tsgo-linux-x64': 0.79.0
       '@effect/tsgo-win32-arm64': 0.79.0
       '@effect/tsgo-win32-x64': 0.79.0
+
+  '@effect/ui-devtools@4.2.2(@effect/platform-node@4.2.2(effect@4.2.2)(redis@6.4.0))(effect@4.2.2)':
+    dependencies:
+      effect: 4.2.2
+    optionalDependencies:
+      '@effect/platform-node': 4.2.2(effect@4.2.2)(redis@6.4.0)
 
   '@effect/vitest@4.2.2(effect@4.2.2)(vitest@5.2.0-beta.3)':
     dependencies:

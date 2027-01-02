@@ -29,6 +29,7 @@ import {
 	connectRunner,
 	current,
 	devLogPath,
+	devtoolsUrl,
 	NOT_RUNNING,
 	Runner,
 	statuses,
@@ -43,6 +44,7 @@ const BASE_PORTS = {
 	app: 1420,
 	backend: 8787,
 	core: 16662,
+	devtools: 4774,
 } as const
 const MAX_HASH_OFFSET = 3000
 const MAX_PORT = 65_535
@@ -69,6 +71,8 @@ export type DevPorts = {
 	readonly backend: number
 	/** The first Core's port. Any further Core takes a free one when it starts. */
 	readonly core: number
+	/** The Effect UI devtools, which the frontend serves. */
+	readonly devtools: number
 }
 
 type PortAvailabilityCheck = (port: number, hosts: ReadonlyArray<string>) => Promise<boolean>
@@ -154,6 +158,7 @@ export function portsForOffset(offset: number): DevPorts {
 		app: BASE_PORTS.app + offset,
 		backend: BASE_PORTS.backend + offset,
 		core: BASE_PORTS.core + offset,
+		devtools: BASE_PORTS.devtools + offset,
 	}
 }
 
@@ -196,7 +201,7 @@ export async function findFirstAvailableOffset(input: {
 	readonly checkPort?: PortAvailabilityCheck
 	readonly startOffset: number
 }): Promise<number> {
-	const requiredPorts = ['app', 'backend', 'core'] as const
+	const requiredPorts = ['app', 'backend', 'core', 'devtools'] as const
 	const checkPort = input.checkPort ?? portIsAvailable
 
 	for (let offset = input.startOffset; offset <= MAX_PORT; offset += 1) {
@@ -222,6 +227,7 @@ export function createRuntimeEnvironment(input: {
 	delete env.PORT
 	env.ACCOUNT_API_URL = `http://127.0.0.1:${input.ports.backend}`
 	env.VITE_ACCOUNT_API_URL = env.ACCOUNT_API_URL
+	env.DEVTOOLS_PORT = String(input.ports.devtools)
 	return env
 }
 
@@ -1485,6 +1491,7 @@ function printStatus(paths: WorktreePaths, status: Status): boolean {
 		runnerLog('info', `app:${app.index} (${app.name})${note(`app:${app.index}`)}`)
 		runnerLog('info', `  tab: ${app.tabUrl}`)
 	}
+	if (status.programs['app-frontend']) runnerLog('info', `devtools ${devtoolsUrl(status)}`)
 	runnerLog('info', `log ${devLogPath(paths.data)}`)
 	return ready
 }
