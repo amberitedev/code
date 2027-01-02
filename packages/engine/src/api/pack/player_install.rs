@@ -27,8 +27,8 @@ use crate::state::{
     PackServers,
 };
 use crate::util::fetch::{DownloadMeta, DownloadReason};
-use ::instances::apply::{Placed, placed_files, set_placed_file};
 use ::instances::RecordError;
+use ::instances::apply::{Placed, placed_files, set_placed_file};
 
 /// The largest list of servers or `options.txt` of a pack that settings sync gets.
 const MAX_SYNCED: u64 = 16 * 1024 * 1024;
