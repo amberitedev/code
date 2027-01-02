@@ -19,7 +19,8 @@ import java.util.List;
 /**
  * For each line {@code open <tcp|udp> <address> <port> <plain|reuse>} says {@code ok} or why not, and from then on its
  * {@code NAME} to everybody who comes there. {@code ask <tcp|udp> <address> <port>} says who answers.
- * {@code switch <tcp|udp> <port>} has the port everywhere, then only at 127.0.0.2, and so on until {@code close}.
+ * {@code switch <tcp|udp> <port>} has the port everywhere, then only at 127.0.0.2, then not at all, and so on until
+ * {@code close}.
  */
 public class Ports {
     private static final int TIMEOUT_MILLIS = 1000;
@@ -102,6 +103,11 @@ public class Ports {
                 } catch (Exception e) {
                     // Somebody else has it
                 }
+            }
+            try {
+                Thread.sleep(3 * SWITCH_MILLIS);
+            } catch (InterruptedException e) {
+                return;
             }
         }
     }
