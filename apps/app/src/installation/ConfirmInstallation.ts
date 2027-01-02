@@ -32,6 +32,11 @@ const messages = defineMessages({
 		defaultMessage:
 			"Puts all of the modpack's files back, also the ones you edited. Mods and files you added stay.",
 	},
+	repairFollower: {
+		id: 'instance.confirm-repair.body.server-following',
+		defaultMessage:
+			"Reinstalls the loader and Minecraft dependencies. If the instance has a modpack, this puts all of the modpack's files back, even the ones you edited. Mods and files you added stay.",
+	},
 	repair: { id: 'instance.confirm-repair.repair-button', defaultMessage: 'Repair' },
 	instance: { id: 'instance.confirm-repair.instance-label', defaultMessage: 'instance' },
 	server: { id: 'instance.confirm-repair.server-label', defaultMessage: 'server' },
@@ -218,9 +223,11 @@ export const ConfirmInstallation = Html.component({
 									t(
 										!isServer
 											? messages.repairInstance
-											: packTitle !== null
-												? messages.repairServerPack
-												: messages.repairServer,
+											: followsInstance
+												? messages.repairFollower
+												: packTitle !== null
+													? messages.repairServerPack
+													: messages.repairServer,
 									),
 								)
 						: h.div
