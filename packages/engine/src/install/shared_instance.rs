@@ -693,7 +693,7 @@ fn replaces(data: &SharedInstanceInstallData, path: &str) -> bool {
 /// [`shared_modpack_toggles`] of a server, which leaves out what only players need and may have its
 /// own version of a file.
 async fn server_modpack_changes(
-    metadata: &crate::state::InstanceMetadata,
+    metadata: &::instances::InstanceMetadata,
     data: &SharedInstanceInstallData,
     inherited: Vec<sharing::install::ModpackFile>,
     state: &Engine,

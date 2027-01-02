@@ -1921,7 +1921,7 @@ impl PackFollower {
             .await;
         ::instances::commands::set_instance_install_stage(
             id,
-            crate::state::InstanceInstallStage::Installed,
+            ::instances::InstanceInstallStage::Installed,
             &engine.pool,
         )
         .await
@@ -2015,7 +2015,7 @@ async fn a_server_on_a_pack_share_is_whole_after_a_failed_update_and_its_cancel(
     let server = PackFollower::new("pack-share-cancel").await;
     server.take(Some("one")).await.unwrap();
     let (engine, id) = (&server.engine, server.id);
-    let link = crate::state::InstanceLink::SharedInstance {
+    let link = ::instances::InstanceLink::SharedInstance {
         modpack_project_id: Some("p".into()),
         modpack_version_id: Some("one".into()),
     };
