@@ -114,8 +114,6 @@ export default defineConfig({
 			'*.tsbuildinfo',
 			// tombi owns TOML formatting; formatting it here too makes CI's tombi check fail.
 			'**/*.toml',
-			// Server profiles written by apps/server-meta.
-			'meta/**',
 		],
 		sortPackageJson: {},
 	},

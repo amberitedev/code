@@ -46,77 +46,6 @@ impl MavenCoordinate {
             "maven/{group_id}/{artifact_id}/{version}/{artifact_id}-{version}{classifier}.{extension}"
         )
     }
-
-    pub fn from_maven_path(path: &str) -> Result<Self, BadArtifact> {
-        let bad = |reason| BadArtifact {
-            artifact: path.to_owned(),
-            reason,
-        };
-        let relative = path
-            .strip_prefix("maven/")
-            .ok_or_else(|| bad("missing maven/ prefix"))?;
-        let (directories, filename) = relative
-            .rsplit_once('/')
-            .ok_or_else(|| bad("missing artifact filename"))?;
-        let (directories, version) = directories
-            .rsplit_once('/')
-            .ok_or_else(|| bad("missing version directory"))?;
-        let (group, artifact_id) = directories
-            .rsplit_once('/')
-            .ok_or_else(|| bad("missing artifact directory"))?;
-        for segment in group.split('/') {
-            segment
-                .parse::<CoordinatePart>()
-                .map_err(|_| bad("invalid group directory"))?;
-            if segment.contains('.') {
-                return Err(bad("a group directory contains a dot"));
-            }
-        }
-        let group_id = group
-            .replace('/', ".")
-            .parse::<CoordinatePart>()
-            .map_err(|_| bad("invalid group ID"))?;
-        let artifact_id: CoordinatePart = artifact_id
-            .parse::<CoordinatePart>()
-            .map_err(|_| bad("invalid artifact ID"))?;
-        let version: CoordinatePart = version
-            .parse::<CoordinatePart>()
-            .map_err(|_| bad("invalid version"))?;
-        let prefix = format!("{artifact_id}-{version}");
-        let suffix = filename.strip_prefix(&prefix).ok_or_else(|| {
-            bad("filename does not match artifact and version")
-        })?;
-        let (classifier, extension) =
-            if let Some(extension) = suffix.strip_prefix('.') {
-                (None, extension)
-            } else {
-                let suffix = suffix
-                    .strip_prefix('-')
-                    .ok_or_else(|| bad("invalid artifact filename suffix"))?;
-                let (classifier, extension) = suffix
-                    .rsplit_once('.')
-                    .ok_or_else(|| bad("missing artifact extension"))?;
-                (
-                    Some(
-                        classifier
-                            .parse::<CoordinatePart>()
-                            .map_err(|_| bad("invalid classifier"))?,
-                    ),
-                    extension,
-                )
-            };
-        Ok(Self {
-            group_id,
-            artifact_id,
-            version,
-            classifier,
-            extension: Some(
-                extension
-                    .parse::<CoordinatePart>()
-                    .map_err(|_| bad("invalid extension"))?,
-            ),
-        })
-    }
 }
 
 impl std::fmt::Display for MavenCoordinate {
@@ -235,7 +164,7 @@ mod tests {
     use super::{CoordinatePart, MavenCoordinate};
 
     #[test]
-    fn maven_paths_round_trip() {
+    fn a_coordinate_has_the_path_a_maven_gives_it() {
         for (input, path) in [
             (
                 "net.fabricmc:intermediary:1.14.2 Pre-Release 4",
@@ -268,30 +197,6 @@ mod tests {
         ] {
             let coordinate: MavenCoordinate = input.parse().unwrap();
             assert_eq!(coordinate.to_maven_path(), path);
-            assert_eq!(
-                MavenCoordinate::from_maven_path(path)
-                    .unwrap()
-                    .to_maven_path(),
-                path
-            );
-        }
-    }
-
-    #[test]
-    fn invalid_maven_paths_are_rejected() {
-        for path in [
-            "maven/../tool/1/tool-1.jar",
-            "maven/com//example/tool/1/tool-1.jar",
-            "maven/com.example/tool/1/tool-1.jar",
-            "maven/com/example/tool/1/other-1.jar",
-            "maven/com/example/tool/1/tool-1-.jar",
-            "maven/com/example/tool/1/tool-1",
-            "/maven/com/example/tool/1/tool-1.jar",
-        ] {
-            assert!(
-                MavenCoordinate::from_maven_path(path).is_err(),
-                "accepted {path:?}"
-            );
         }
     }
 
