@@ -28,7 +28,7 @@ use crate::state::{
 };
 use crate::util::fetch::{DownloadMeta, DownloadReason};
 use ::instances::apply::{Placed, placed_files, set_placed_file};
-use ::instances::{InstanceMetadata, RecordError};
+use ::instances::RecordError;
 
 /// The largest list of servers or `options.txt` of a pack that settings sync gets.
 const MAX_SYNCED: u64 = 16 * 1024 * 1024;
@@ -95,14 +95,23 @@ async fn place(
     }
 
     let metadata = instance_metadata(state, id).await?;
+    let placed = placed_files(&state.pool, id).await?;
+    let is_noted = placed.values().any(|file| PLACED.contains(&file.by));
     let old = match over.old {
         Some(old) => {
             let file = hold_pack_file(state, id, &old.file).await?;
-            adopt(state, &metadata, &file, &old.description).await?;
+            if !is_noted {
+                let old = read(state, &file, &old.description, false).await?;
+                adopt(state, id, old.files).await?;
+            }
             Some(file.sha512)
         }
         None => None,
     };
+    // Else a file that is as the pack has it counts as their own, and the next pack leaves it.
+    if over.repair && !is_noted {
+        adopt(state, id, wanted.files.clone()).await?;
+    }
     let meta = download_meta(&wanted, &description, over.reason);
     change(
         state,
@@ -140,20 +149,13 @@ fn download_meta(
     })
 }
 
-/// Writes down which files the pack `old` placed, when nobody did, as after an import from a launcher
-/// that says which pack it is: those that are still as the pack has them.
+/// Writes down that the pack with `files` placed those that are still as it has them. For when nobody
+/// did, as after an import from a launcher that says which pack it is.
 async fn adopt(
     state: &Engine,
-    metadata: &InstanceMetadata,
-    old: &PackFile,
-    description: &CreatePackDescription,
+    id: &str,
+    files: BTreeMap<String, WantedFile>,
 ) -> crate::Result<()> {
-    let id = metadata.instance.id.as_str();
-    let placed = placed_files(&state.pool, id).await?;
-    if placed.values().any(|placed| PLACED.contains(&placed.by)) {
-        return Ok(());
-    }
-    let files = read(state, old, description, false).await?.files;
     let asked = files.keys().cloned().collect();
     let current = state.content_files.current(id, &asked).await?;
     let placed: Vec<_> = files
