@@ -596,7 +596,7 @@ await part('a Core for this computer alone', async () => {
 	if (windows) await refusedWhile('127.0.0.1')
 })
 
-await part('what the Core wrote' async () => {
+await part('what the Core wrote', async () => {
 	console.log(sh(core, ['logs', '--debug', '-n', '80']).out)
 })
 
