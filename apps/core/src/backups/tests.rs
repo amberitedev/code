@@ -1091,6 +1091,65 @@ async fn a_restore_keeps_a_world_the_server_no_longer_uses() {
     assert!(kept, "{now:#?}");
 }
 
+/// Copies what is in `from`, but for the lock that a running transaction holds.
+fn copy_all(from: &Path, to: &Path) {
+    std::fs::create_dir_all(to).unwrap();
+    for entry in std::fs::read_dir(from).unwrap() {
+        let path = entry.unwrap().path();
+        let to = to.join(path.file_name().unwrap());
+        if path.is_dir() {
+            copy_all(&path, &to);
+        } else if let Err(error) = std::fs::copy(&path, to) {
+            assert_eq!(std::fs::metadata(&path).unwrap().len(), 0, "{error}");
+        }
+    }
+}
+
+/// Only the engine knows that it was done, and Core would undo it.
+#[tokio::test]
+async fn a_restore_keeps_an_install_that_stopped_once_it_was_done() {
+    for done in [true, false] {
+        let setup = setup().await;
+        let id = backed_up(&setup).await;
+        let dir = setup.paths.server(&setup.server);
+        let stopped = tempfile::tempdir().unwrap();
+        // Ends here, as Windows does not delete a folder that is open.
+        let install = {
+            let files = TxFileSystem::builder(Folder::open(&dir).unwrap())
+                .verify_commit(|_: copal_files::TxId| async { Ok(true) })
+                .make()
+                .await
+                .unwrap();
+            let install = files.with_transaction(async |tx| {
+                tx.remove("mods/a.jar").await?;
+                tx.write_file("mods/b.jar", "new".as_bytes()).await?;
+                let id = tx.apply().await?;
+                copy_all(&dir, stopped.path());
+                Ok::<_, TxError>(id)
+            });
+            install.await.unwrap()
+        };
+        std::fs::remove_dir_all(&dir).unwrap();
+        copy_all(stopped.path(), &dir);
+        assert!(
+            TxFileSystem::is_half_done(&Folder::open(&dir).unwrap()).unwrap()
+        );
+        sqlx::query("INSERT INTO file_transactions VALUES (?, ?)")
+            .bind(&setup.server)
+            .bind(done.then(|| install.to_string()))
+            .execute(setup.backups.servers.engine().pool())
+            .await
+            .unwrap();
+
+        let restore = setup.backups.restore(&setup.server, &id, None).await;
+        setup.backups.wait(restore.unwrap()).await.unwrap();
+        let now = tree(&dir);
+        assert_eq!(now.contains_key("mods/b.jar"), done, "{now:#?}");
+        assert_eq!(now.contains_key("mods/a.jar"), !done, "{now:#?}");
+        assert!(!now.contains_key(copal_files::TX_FOLDER), "{now:#?}");
+    }
+}
+
 /// Windows does not move a folder while a file in it is open.
 #[cfg(windows)]
 #[tokio::test]

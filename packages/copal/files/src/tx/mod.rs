@@ -67,7 +67,7 @@ pub enum TxError {
     /// folder may be half old and half new, so do not use it. [`Builder::make`] and the next
     /// transaction try again first, and fail with this until it works.
     #[error("the changes to the folder are half done: {0}")]
-    Unfinished(PlatformError),
+    Unfinished(#[source] PlatformError),
 }
 
 impl TxError {

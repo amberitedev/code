@@ -90,7 +90,7 @@ impl<'a> InstanceContent<'a> {
                     .await?
                     .ok_or(RecordError::NoInstance)?;
             let content_set_id = instance.applied_content_set_id.clone();
-            content.content_store.recover(Some(instance_id)).await?;
+            crate::apply::settle(content, &instance).await?;
             work(Self {
                 content,
                 instance,

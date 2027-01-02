@@ -113,6 +113,21 @@ pub fn file_path_on_disk(relative_path: &str, enabled: bool) -> String {
     }
 }
 
+/// The folders `path` is in, outermost first.
+pub fn folders_of(path: &str) -> impl Iterator<Item = &str> {
+    path.match_indices('/').map(|(end, _)| &path[..end])
+}
+
+/// Where the file at `path` is while it is on, or turned off. Only an addon can be off: in the name of
+/// any other file, `.disabled` is a part like the rest.
+pub fn place_on_disk(path: &str, on: bool) -> String {
+    if is_content_path(path.trim_end_matches(".disabled")) {
+        file_path_on_disk(path, on)
+    } else {
+        path.to_owned()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::is_content_path;

@@ -201,6 +201,31 @@ CREATE TABLE instance_files (
 	FOREIGN KEY (instance_id) REFERENCES instances(id) ON DELETE CASCADE
 );
 
+-- What a pack or a share last placed in an instance, by the path each file has while it is on. A file
+-- on disk with another hash was edited.
+CREATE TABLE placed_files (
+	instance_id TEXT NOT NULL,
+	path TEXT NOT NULL,
+	sha1 TEXT NOT NULL,
+	source_kind TEXT NOT NULL,
+	project_id TEXT NULL,
+	-- As it came. Otherwise someone turned it on or off since.
+	enabled INTEGER NOT NULL,
+
+	PRIMARY KEY (instance_id, path),
+	FOREIGN KEY (instance_id) REFERENCES instances(id) ON DELETE CASCADE
+) WITHOUT ROWID;
+
+-- The instances whose files change now, or changed when the program stopped. The id of the change is
+-- stored with its rows: without it, the files go back.
+CREATE TABLE file_transactions (
+	instance_id TEXT NOT NULL,
+	committed_id TEXT NULL,
+
+	PRIMARY KEY (instance_id),
+	FOREIGN KEY (instance_id) REFERENCES instances(id) ON DELETE CASCADE
+) WITHOUT ROWID;
+
 CREATE TABLE instance_content_entries (
 	id TEXT NOT NULL,
 	instance_id TEXT NOT NULL,

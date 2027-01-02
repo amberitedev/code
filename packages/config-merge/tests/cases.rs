@@ -63,6 +63,36 @@ fn line(name: &str, merged: &Merged<String>) -> String {
 
 const CASES: &[Case] = &[
     Case {
+        what: "your [section] goes into the pack's { }",
+        file: "config/a.toml",
+        old: "s = {}\nz = 1\n",
+        yours: "z = 1\n\n[s.child]\n# mine\nx = 2\n",
+        new: "s = {}\nz = 2\n",
+        want: Some((
+            "s = { child = { x = 2 } }\nz = 2\n",
+            &["you: s.child.x = 2, not nothing"],
+        )),
+    },
+    Case {
+        what: "your [[list]] goes into the pack's { }",
+        file: "config/a.toml",
+        old: "s = { r = [] }\nz = 1\n",
+        yours: "z = 1\n\n[[s.r]]\nx = 1\n\n[[s.r]]\nx = 2\n",
+        new: "s = { r = [] }\nz = 2\n",
+        want: Some((
+            "s = { r = [{ x = 1 }, { x = 2 }] }\nz = 2\n",
+            &["you: s.r = [{ x = 1 }, { x = 2 }], not nothing"],
+        )),
+    },
+    Case {
+        what: "your empty [section] in place of a value",
+        file: "config/a.toml",
+        old: "s = 1\nz = 1\n",
+        yours: "z = 1\n\n[s]\n",
+        new: "s = 1\nz = 2\n",
+        want: Some(("s = {}\nz = 2\n", &["you: s = {}, not nothing"])),
+    },
+    Case {
         what: "the same pack again: your file stays, with what the mod wrote and you removed",
         file: "config/c2me.toml",
         old: "version = 3\nthreads = 4\n[io]\nasync = true\ncache = 1\n",
