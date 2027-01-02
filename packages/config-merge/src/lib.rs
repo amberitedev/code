@@ -56,7 +56,8 @@ impl Format {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MergedFile {
-    /// What to put in the instance: the pack's new file, with your settings in it.
+    /// What to put in the instance: the pack's new file, with your settings in it. Your file as it
+    /// is when the pack changed no setting, such as the same pack installed again.
     pub text: String,
     /// Every setting where you and the pack differ, as written in the files. When there are any,
     /// keep a copy of your file. Empty: you changed no setting that the new file does not have.
@@ -73,10 +74,19 @@ pub fn merge_file(
     yours: &str,
     new: &str,
 ) -> Option<MergedFile> {
-    let [old, yours, body] =
+    let [old, your_body, body] =
         [old, yours, new].map(|text| text.strip_prefix(BOM).unwrap_or(text));
-    let [old_values, your_values, mut expected] =
-        [format.read(old)?, format.read(yours)?, format.read(body)?];
+    let [old_values, your_values, mut expected] = [
+        format.read(old)?,
+        format.read(your_body)?,
+        format.read(body)?,
+    ];
+    if old_values == expected {
+        return Some(MergedFile {
+            text: yours.to_owned(),
+            settings: BTreeMap::new(),
+        });
+    }
     let merged = merge(
         &old_values,
         &your_values,
@@ -94,7 +104,7 @@ pub fn merge_file(
     let text = if take.is_empty() {
         new.to_owned()
     } else {
-        let text = format.write(body, yours, &take)?;
+        let text = format.write(body, your_body, &take)?;
         if format.read(&text)? != expected {
             return None;
         }

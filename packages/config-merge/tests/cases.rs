@@ -50,6 +50,28 @@ fn line(name: &str, merged: &Merged<String>) -> String {
 
 const CASES: &[Case] = &[
     Case {
+        what: "the same pack again: your file stays, with what the mod wrote and you removed",
+        file: "config/c2me.toml",
+        old: "version = 3\nthreads = 4\n[io]\nasync = true\ncache = 1\n",
+        yours: "# by C2ME\nversion = 4\nthreads = 12\n\n[io]\n\tasync = true\n\textra = \"default\"\n",
+        new: "version = 3\nthreads = 4\n[io]\nasync = true\ncache = 1\n",
+        want: Some((
+            "# by C2ME\nversion = 4\nthreads = 12\n\n[io]\n\tasync = true\n\textra = \"default\"\n",
+            &[],
+        )),
+    },
+    Case {
+        what: "the same pack again, where only the date on top is new",
+        file: "config/ferritecore.mixin.properties",
+        old: "#Mon\nreplaceNeighborLookup = true\ndedupQuads = true\n",
+        yours: "# Replace the blockstate neighbor table\nreplaceNeighborLookup = false\n",
+        new: "#Tue\nreplaceNeighborLookup = true\ndedupQuads = true\n",
+        want: Some((
+            "# Replace the blockstate neighbor table\nreplaceNeighborLookup = false\n",
+            &[],
+        )),
+    },
+    Case {
         what: "you changed one setting and the pack three others: you get all four",
         file: "config/a.json",
         old: r#"{"a": 1, "b": 1, "c": {"d": 1, "e": 1}}"#,
@@ -142,9 +164,9 @@ const CASES: &[Case] = &[
         file: "a.json",
         old: r#"{"a": 1}"#,
         yours: r#"{"a": 2, "version": 4}"#,
-        new: r#"{"a": 1}"#,
+        new: r#"{"a": 1, "b": 1}"#,
         want: Some((
-            r#"{"a": 2}"#,
+            r#"{"a": 2, "b": 1}"#,
             &["you: a = 2, not nothing", "pack: version = nothing, not 4"],
         )),
     },
@@ -208,8 +230,11 @@ const CASES: &[Case] = &[
         file: "a.json",
         old: r#"{"a": 1}"#,
         yours: r#"{"a": 2}"#,
-        new: "\u{feff}{\"a\": 1}",
-        want: Some(("\u{feff}{\"a\": 2}", &["you: a = 2, not nothing"])),
+        new: "\u{feff}{\"a\": 1, \"b\": 1}",
+        want: Some((
+            "\u{feff}{\"a\": 2, \"b\": 1}",
+            &["you: a = 2, not nothing"],
+        )),
     },
     Case {
         what: "a setting that is there twice",
