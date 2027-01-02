@@ -665,6 +665,10 @@ mod tests {
     use ::instances::apply::set_placed_file;
 
     use super::*;
+    use crate::install::plan::plan;
+    use crate::install::wanted::{
+        self, FileState, Replaces, Wanted, WantedFile,
+    };
     use crate::state::tests::{add_instance, engine, link_dir};
 
     const FROM: &str = "local:from";
@@ -814,6 +818,76 @@ mod tests {
             of_pack,
             BTreeMap::from([("config/a.toml".to_owned(), placed)])
         );
+    }
+
+    /// A file without a row in `placed_files` counts as the person's own, and no update takes it.
+    #[tokio::test]
+    async fn an_update_of_a_copy_takes_what_the_pack_dropped_and_leaves_their_own()
+     {
+        const DROPPED: &str = "mods/dropped.jar";
+        const KEPT: &str = "mods/kept.jar";
+        const OWN: &str = "mods/own.jar";
+        let all = [(DROPPED, "dropped"), (KEPT, "kept"), (OWN, "own")];
+        let copying = Copying::of(&all).await;
+        let pool = &copying.engine.pool;
+        let by = ContentSourceKind::ModrinthModpack;
+        let sha1_of = |text: &str| sha1_smol::Sha1::from(text).hexdigest();
+        for (path, text) in [(DROPPED, "dropped"), (KEPT, "kept")] {
+            let row = TrackedFile {
+                relative_path: path.into(),
+                source_kind: by,
+                sha1: sha1_of(text),
+                size: text.len() as u64,
+                project_id: None,
+                version_id: None,
+            };
+            let placed = Placed {
+                sha1: sha1_of(text),
+                by,
+                project_id: None,
+                on: true,
+            };
+            let set = format!("content-set:{FROM}");
+            upsert_tracked_file(pool, FROM, &set, &row).await.unwrap();
+            pool.with_transaction(async |tx| {
+                set_placed_file(&mut *tx, FROM, path, Some(&placed)).await
+            })
+            .await
+            .unwrap();
+        }
+        copying.copy(&copying.source().await).await.unwrap();
+
+        let kept = WantedFile {
+            from: wanted::Source::Here,
+            sha1: sha1_of("kept"),
+            size: None,
+            by,
+            project: None,
+            state: FileState::AsTheyLeftIt,
+        };
+        let new = Wanted {
+            files: BTreeMap::from([(KEPT.to_owned(), kept)]),
+            replaces: Replaces {
+                placed: vec![by],
+                these: Vec::new(),
+            },
+            details: Default::default(),
+            repair: false,
+        };
+        let content = &copying.engine.content_files;
+        let update = move |current: &Current| -> crate::Result<Plan> {
+            plan(current, &new, "aside")
+                .try_map(|path, _| unreachable!("{path} is there already"))
+        };
+        content
+            .apply_plan(TO, BTreeSet::from([KEPT.to_owned()]), update)
+            .await
+            .unwrap();
+
+        let files = copying.files("To");
+        let paths: Vec<_> = files.keys().map(String::as_str).collect();
+        assert_eq!(paths, [KEPT, OWN]);
+        assert_eq!(copying.files("From").len(), all.len());
     }
 
     #[tokio::test]
