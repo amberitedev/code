@@ -20,8 +20,8 @@ use ::instances::{
 };
 use copal_sandbox::SandboxEnv;
 use std::path::PathBuf;
-use std::sync::Arc;
-use tokio::sync::{Mutex, Semaphore};
+use std::sync::{Arc, Weak};
+use tokio::sync::{Mutex, Semaphore, watch};
 use uuid::Uuid;
 
 use crate::self_hosted::accounts::AccountEndpoints;
@@ -70,6 +70,17 @@ pub mod db_backup;
 pub enum Host {
     App,
     Core,
+}
+
+/// Which servers a Core runs. An engine on a Core has no other way to know: it only makes the
+/// command that starts one.
+pub trait ServerRuns: Send + Sync {
+    /// Runs `list`, which lists an install of the server, unless the server runs, starts or stops.
+    /// The host starts no server in between, and none that has an install listed.
+    fn unless_running(&self, id: &str, list: &mut dyn FnMut());
+
+    /// Waits until the server does not run, for an install that is listed.
+    fn stopped<'a>(&'a self, id: &'a str) -> BoxFuture<'a, ()>;
 }
 
 pub struct EngineConfig {
@@ -300,6 +311,9 @@ pub struct Engine {
 
     hooks: Arc<dyn InstanceHooks>,
 
+    /// `None` on a Core until [`Engine::set_server_runs`], and always in the App.
+    server_runs: watch::Sender<Option<Weak<dyn ServerRuns>>>,
+
     /// Created from [`SandboxEnv::new`], or the reason sandboxing is
     /// unavailable on this system.
     pub sandbox_env: Result<SandboxEnv, String>,
@@ -329,6 +343,47 @@ impl Engine {
 
     pub fn hooks(&self) -> &dyn InstanceHooks {
         &*self.hooks
+    }
+
+    /// A Core calls this once it knows which servers run. Installs that an earlier Core left
+    /// part-way go on from then.
+    pub fn set_server_runs(&self, runs: Weak<dyn ServerRuns>) {
+        self.server_runs.send_replace(Some(runs));
+    }
+
+    /// Runs `list`, which lists an install of the instance, unless the instance runs. From then on
+    /// a Core does not start it.
+    pub(crate) fn unless_running<T>(
+        &self,
+        instance_id: &str,
+        list: impl FnOnce() -> T,
+    ) -> crate::Result<T> {
+        let (mut list, mut listed) = (Some(list), None);
+        let mut list = || listed = list.take().map(|list| list());
+        if !self.process_manager.is_running(instance_id) {
+            let runs = self.server_runs.borrow().as_ref().map(Weak::upgrade);
+            match runs.flatten() {
+                Some(runs) => runs.unless_running(instance_id, &mut list),
+                None => list(),
+            }
+        }
+        listed.ok_or_else(|| crate::ErrorKind::InstanceRunning.into())
+    }
+
+    /// Waits until a Core does not run the instance, whose install is listed. Only one that an
+    /// earlier Core left can find it running, such as after its database was put back.
+    pub(crate) async fn server_stopped(&self, instance_id: &str) {
+        if self.host == Host::App {
+            return;
+        }
+        let mut known = self.server_runs.subscribe();
+        let runs = match known.wait_for(Option::is_some).await {
+            Ok(runs) => runs.as_ref().and_then(Weak::upgrade),
+            Err(_) => None,
+        };
+        if let Some(runs) = runs {
+            runs.stopped(instance_id).await;
+        }
     }
 
     /// The fallible part of `new`; it spawns nothing.
@@ -564,6 +619,7 @@ impl Engine {
                 games,
                 pack_client,
                 hooks,
+                server_runs: watch::Sender::new(None),
                 sandbox_env,
                 sandbox_env_noop: SandboxEnv::noop(),
             }
@@ -674,6 +730,30 @@ pub(crate) mod tests {
     /// A player's instance.
     pub(crate) async fn add_instance(state: &Engine, id: &str, path: &str) {
         add(state, InstanceKind::Client(ClientConfig {}), id, path).await;
+    }
+
+    /// A Core's servers, where `running` runs.
+    pub(crate) struct Servers {
+        pub(crate) running: Option<&'static str>,
+    }
+
+    impl ServerRuns for Servers {
+        fn unless_running(&self, id: &str, list: &mut dyn FnMut()) {
+            if self.running != Some(id) {
+                list();
+            }
+        }
+
+        fn stopped<'a>(&'a self, id: &'a str) -> BoxFuture<'a, ()> {
+            assert_ne!(self.running, Some(id), "nothing stops it");
+            Box::pin(async {})
+        }
+    }
+
+    /// Lets the installs of an engine on a Core go on, as a Core with no server that runs does.
+    pub(crate) fn no_server_runs(engine: &Engine) {
+        let runs: Weak<Servers> = Weak::new();
+        engine.set_server_runs(runs);
     }
 
     pub(crate) async fn add_server(

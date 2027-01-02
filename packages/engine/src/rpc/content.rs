@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use futures::{Stream, StreamExt, TryStreamExt, stream};
 use rsfx::import;
 use rsfx::rpc::{Failure, RpcContext, RpcServerBuilder};
@@ -31,6 +33,7 @@ use super::engine_rpcs::{
 use super::shared::{
     cause, die, fail, from_wire, to_engine_project_type, to_wire,
 };
+use super::workflows::instance_running;
 use super::{EngineRpcs, Handlers, inside_instance, streams, unary};
 use crate::modrinth_content::no_preferences;
 use crate::saved::Freshness;
@@ -641,14 +644,30 @@ impl Handlers {
     ) -> Result<(), Failure<RepairContentError>> {
         self.on_served_instance(&call, &instance_id, "RepairContent")
             .await?;
-        instance::repair_content(&self.engine, &instance_id)
+        // To its end also when the caller leaves: its change of the files does, and a Core starts the
+        // server once the repair is over.
+        let (engine, id) = (Arc::clone(&self.engine), instance_id.clone());
+        let repair = tokio::spawn(async move {
+            instance::repair_content(&engine, &id).await
+        });
+        repair
             .await
+            .map_err(|error| die(error.to_string()))?
             .map_err(|error| {
                 let instance_id = instance_id.clone();
-                if error_kinds(&error)
-                    .any(|kind| matches!(kind, ErrorKind::InstallPaused))
-                {
-                    return fail(EarlierInstallFailed { instance_id });
+                for kind in error_kinds(&error) {
+                    match kind {
+                        ErrorKind::InstallPaused => {
+                            return fail(EarlierInstallFailed { instance_id });
+                        }
+                        ErrorKind::InstanceRunning => {
+                            return fail(instance_running(
+                                &self.engine,
+                                instance_id,
+                            ));
+                        }
+                        _ => {}
+                    }
                 }
                 match content_problem(&error) {
                     Some(ContentProblem::NoPack) => {

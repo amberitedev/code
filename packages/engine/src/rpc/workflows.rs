@@ -11,8 +11,8 @@ use super::shared::{die, fail};
 use super::{
     EngineError, EngineRpcs, Forbidden, Handlers, SessionEnded, streams, unary,
 };
-use crate::Engine;
 use crate::workflows::Kind;
+use crate::{Engine, ErrorKind, Host};
 
 rsfx::import!({
     EarlierInstallFailed, HostAccess, InstanceRunning, WorkflowRun, WorkflowRunNotFound
@@ -113,8 +113,8 @@ impl<K: Kind, E> BeforeStart<K, E> for List {
     }
 }
 
-/// As [`List`], but refuses a new run while its instance's game is open, or while an earlier run
-/// on it failed and waits. The run's own step refuses the game opened in between.
+/// As [`List`], but says why when a new run is refused: its instance runs, or an earlier run on it
+/// failed and waits. The run's own step refuses a game opened in between.
 #[derive(Clone)]
 struct UnlessBusy(List);
 
@@ -125,15 +125,29 @@ where
 {
     async fn before_start(&self, payload: &K) -> Result<(), Failure<E>> {
         let List(engine) = &self.0;
-        let instance_id = payload.instance_id().to_owned();
-        let running = engine.process_manager.is_running(&instance_id);
-        if running {
-            return Err(fail(InstanceRunning { instance_id }));
-        }
-        if engine.workflows.runs.paused(&instance_id) {
-            return Err(fail(EarlierInstallFailed { instance_id }));
-        }
-        self.0.before_start(payload).await
+        let begun = engine.workflows.begin(engine, payload).await;
+        begun.map_err(|error| {
+            let instance_id = payload.instance_id().to_owned();
+            match error.downcast_ref::<ErrorKind>() {
+                Some(ErrorKind::InstanceRunning) => {
+                    fail(instance_running(engine, instance_id))
+                }
+                Some(ErrorKind::InstallPaused) => {
+                    fail(EarlierInstallFailed { instance_id })
+                }
+                _ => die(format!("{error:#}")),
+            }
+        })
+    }
+}
+
+pub(super) fn instance_running(
+    engine: &Engine,
+    instance_id: String,
+) -> InstanceRunning {
+    InstanceRunning {
+        instance_id,
+        is_server: engine.host == Host::Core,
     }
 }
 

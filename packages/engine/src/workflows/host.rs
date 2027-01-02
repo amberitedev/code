@@ -82,18 +82,21 @@ async fn start<K: Kind>(engine: &Engine, payload: K) -> crate::Result<String> {
     Ok(engine.workflows.engine.execute_discard(payload).await)
 }
 
-/// Whether a run works on the instance, a failed one waiting for a resume or a cancel included.
+/// Whether a run or a repair works on the instance, a failed run waiting for a resume or a cancel
+/// included.
 pub fn installing(engine: &Engine, instance_id: &str) -> bool {
-    !engine.workflows.runs.for_instance(instance_id).is_empty()
+    let runs = &engine.workflows.runs;
+    !runs.for_instance(instance_id).is_empty() || runs.is_repairing(instance_id)
 }
 
-/// Waits until no run works on the instance but failed ones, which wait for a resume or a cancel.
+/// Waits until nothing works on the instance but failed runs, which wait for a resume or a cancel.
 pub async fn idle(engine: &Engine, instance_id: &str) {
-    engine
-        .workflows
-        .runs
-        .until(|runs| (!working(runs, instance_id)).then_some(()))
-        .await;
+    let runs = &engine.workflows.runs;
+    while working(runs, instance_id) || runs.is_repairing(instance_id) {
+        runs.until(|runs| (!working(runs, instance_id)).then_some(()))
+            .await;
+        runs.repaired(instance_id).await;
+    }
 }
 
 fn working(runs: &Runs, instance_id: &str) -> bool {

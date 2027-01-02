@@ -119,7 +119,8 @@ impl Workflows {
 
     /// Lists a new run before it is called, so a cancel right after finds it. A run that makes
     /// its instance must take a free id: cancelling the run deletes the instance, unless it has
-    /// a world. No run starts while an earlier one on its instance failed and waits.
+    /// a world. No run starts while its instance runs, or while an earlier one on it failed and
+    /// waits.
     pub(crate) async fn begin<K: Kind>(
         &self,
         engine: &Engine,
@@ -143,8 +144,8 @@ impl Workflows {
             return Err(crate::ErrorKind::InstallPaused.into());
         }
         let execution_id = self.engine.execution_id(payload);
-        self.runs.begin(payload.row(&execution_id));
-        Ok(())
+        let row = payload.row(&execution_id);
+        engine.unless_running(payload.instance_id(), || self.runs.begin(row))
     }
 
     /// Cancels the runs working on `instance_id`, without waiting for them: the caller may be
@@ -207,6 +208,7 @@ async fn register<K: Kind>(engine: &Arc<Engine>) {
                 let steps = Steps { runs, execution_id };
                 let mut listed = engine.workflows.listed.subscribe();
                 let _ = listed.wait_for(|listed| *listed).await;
+                engine.server_stopped(&instance_id).await;
                 loop {
                     let turn = engine.instance_locks.install(
                         &instance_id,

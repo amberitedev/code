@@ -2570,6 +2570,7 @@ async fn a_cancelled_update_of_a_server_restores_its_plugins_and_not_its_world()
     let mut config = config(dir.path().to_path_buf()).await;
     config.host = crate::Host::Core;
     let engine = Engine::new(config).await.unwrap();
+    crate::state::tests::no_server_runs(&engine);
     let client = serve(Arc::clone(&engine), Arc::new(Host));
     let id = "local:plugins";
     add_server(&engine, id, "plugins", 25565).await;

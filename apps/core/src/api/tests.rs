@@ -35,7 +35,7 @@ rsfx::import!({
     Action, BackupStatus, LinkedPackState, OperationState, OperationType,
     PowerAction, ServerState,
 } from "@amberite/contracts/core");
-rsfx::import!({ Instance, InstanceInstallStage, ReleaseChannel } from "@amberite/contracts/engine");
+rsfx::import!({ BulkUpdateContent, Instance, InstanceInstallStage, ReleaseChannel } from "@amberite/contracts/engine");
 
 type Client = RpcClient<CoreRpcs>;
 
@@ -1426,7 +1426,11 @@ async fn a_push_while_the_server_stops_for_another_starts_it_again() {
 }
 
 rsfx::import!({ EngineRpcs } from "@amberite/contracts/engine");
-use engine_rpcs::{ApplyShareResume, WatchInstances, WatchWorkflows};
+use engine_rpcs::{
+    ApplyShareResume, BulkUpdateContentDiscard, BulkUpdateContentDiscardError,
+    InstallExistingInstanceResume, RepairContent, RepairContentError,
+    WatchInstances, WatchWorkflows,
+};
 
 /// The owner's client of the server's engine, and the install it works on.
 async fn engine_run(core: &Core) -> (RpcClient<EngineRpcs>, String) {
@@ -1446,6 +1450,84 @@ async fn retry_update(core: &Core) {
         .call(ApplyShareResume { execution_id })
         .await
         .unwrap();
+}
+
+fn bulk_update(server: &str) -> BulkUpdateContent {
+    BulkUpdateContent {
+        run_id: crate::util::new_id(),
+        instance_id: server.to_owned(),
+        updates: Vec::new(),
+    }
+}
+
+/// The App turns its buttons off, but a second App or another device may not know yet.
+#[tokio::test]
+async fn the_engines_calls_do_not_change_a_server_that_runs() {
+    let core = core().await;
+    let token = core.sign_in("owner").await;
+    let client = rpc_socket::<EngineRpcs>(&core.router, Some(&token))
+        .await
+        .unwrap();
+    core.state.servers.pretend_running(&core.server);
+
+    let update = BulkUpdateContentDiscard(bulk_update(&core.server));
+    refused!(
+        client.call(update).await,
+        BulkUpdateContentDiscardError::InstanceRunning
+    );
+    let repair = RepairContent {
+        instance_id: core.server.clone(),
+    };
+    refused!(
+        client.call(repair).await,
+        RepairContentError::InstanceRunning
+    );
+    assert!(!core.state.servers.engine_installing(&core.server));
+}
+
+/// As after a rollback of Core, whose older database has an install that the server is long past.
+#[tokio::test]
+async fn an_install_left_from_before_waits_for_a_server_that_runs() {
+    let core = core().await;
+    let token = core.sign_in("owner").await;
+    let client = rpc_socket::<EngineRpcs>(&core.router, Some(&token))
+        .await
+        .unwrap();
+    let servers = &core.state.servers;
+    let engine = &core.state.engine;
+    let other = servers.create("B").await.unwrap().id;
+    let mut left = Vec::new();
+    for id in [&core.server, &other] {
+        stub::installs(id, [Install::Fail, Install::Succeed]);
+        let execution_id =
+            engine::install::install_existing_instance(engine, id, false)
+                .await
+                .unwrap();
+        let failed = engine::install::settled(engine, &execution_id).await;
+        assert!(failed.is_err());
+        left.push(execution_id);
+    }
+    servers.pretend_running(&core.server);
+    for execution_id in &left {
+        let execution_id = execution_id.clone();
+        client
+            .call(InstallExistingInstanceResume { execution_id })
+            .await
+            .unwrap();
+    }
+    let done = async |execution_id: &str| {
+        engine::install::resumed(engine, execution_id).await;
+        engine::install::settled(engine, execution_id)
+            .await
+            .unwrap();
+    };
+    // By then the first would be done too.
+    done(&left[1]).await;
+    assert_eq!(stub::left(&core.server), 1);
+
+    servers.pretend_ended(&core.server);
+    done(&left[0]).await;
+    assert_eq!(stub::left(&core.server), 0);
 }
 
 #[tokio::test]

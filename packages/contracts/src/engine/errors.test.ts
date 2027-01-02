@@ -166,7 +166,13 @@ describe('the content calls', () => {
 		['ListPackExportCandidates', ['InvalidPath']],
 		[
 			'RepairContent',
-			['EarlierInstallFailed', 'FollowsNoPack', 'ModrinthUnavailable', 'NotForThisKind'],
+			[
+				'EarlierInstallFailed',
+				'FollowsNoPack',
+				'InstanceRunning',
+				'ModrinthUnavailable',
+				'NotForThisKind',
+			],
 		],
 		[
 			'SetSide',

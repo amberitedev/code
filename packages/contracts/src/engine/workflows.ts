@@ -38,12 +38,15 @@ export class InstallFailed extends Schema.TaggedError<InstallFailed>()('InstallF
 	}
 }
 
-/** The instance's game is open, so a run that changes the instance was not started. */
+/** The instance's game is open, or the server runs, so what changes its files was not started. */
 export class InstanceRunning extends Schema.TaggedError<InstanceRunning>()('InstanceRunning', {
 	instanceId: Schema.String,
+	isServer: Schema.Boolean,
 }) {
 	override get message(): string {
-		return 'Close the game before installing this instance.'
+		return this.isServer
+			? 'Stop the server first.'
+			: 'Close the game before installing this instance.'
 	}
 }
 
@@ -274,7 +277,7 @@ export const BulkUpdateContent = install(
 /**
  * A workflow's call and its `Discard`, as `WorkflowProxy` makes them, also failing with
  * `InstanceRunning` and `EarlierInstallFailed`: a run on an instance that exists is refused before
- * it starts while the instance's game is open or an earlier run on it failed and waits.
+ * it starts while the instance's game or server runs or an earlier run on it failed and waits.
  */
 const refusedWhileBusy = <
 	Tag extends string,

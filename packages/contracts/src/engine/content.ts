@@ -21,7 +21,7 @@ import {
 	Remote,
 	SessionEnded,
 } from './shared'
-import { EarlierInstallFailed } from './workflows'
+import { EarlierInstallFailed, InstanceRunning } from './workflows'
 
 /** What a project is installed as. */
 export const ContentType = Schema.Literals([
@@ -609,6 +609,7 @@ export const ContentRpcs = RpcGroup.make(
 			NotForThisKind,
 			FollowsNoPack,
 			EarlierInstallFailed,
+			InstanceRunning,
 		]),
 	}).annotate(Remote, true),
 	/** The instance's content groups in the order they are shown, now and after each change. */

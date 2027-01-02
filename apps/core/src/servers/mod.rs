@@ -33,7 +33,7 @@ use std::{
 use color_eyre::eyre::Result;
 rsfx::import!({ Action, ActionUser } from "@amberite/contracts/core");
 use copal_run::{End, FindError, Output, RemoteError, Server, State};
-use engine::Engine;
+use engine::{Engine, ServerRuns, access::BoxFuture};
 use sqlx::SqlitePool;
 use tokio::sync::{broadcast, watch as notify};
 use tracing::{info, warn};
@@ -270,6 +270,8 @@ impl Servers {
         });
         servers.finish_removals().await?;
         servers.take_over().await?;
+        let runs: Weak<dyn ServerRuns> = Arc::<Self>::downgrade(&servers);
+        servers.engine.set_server_runs(runs);
         tokio::spawn(Self::sample_usage(Arc::downgrade(&servers)));
         tokio::spawn(Self::forward_changes(
             Arc::downgrade(&servers),
@@ -585,6 +587,11 @@ impl Servers {
             {
                 continue;
             }
+            // One that began since is waited for, or refuses this, as above. None begins once this
+            // start is in `live` (see `ServerRuns`).
+            if self.engine_installing(id) {
+                continue;
+            }
             // Under the lock owner actions take, so one that came first wins.
             match again {
                 None => {
@@ -662,8 +669,8 @@ impl Servers {
         self.after_crash(id, run_id, generation).await;
     }
 
-    /// Whether an install works on the server, such as one the engine took up again after Core
-    /// restarted, or one that failed and waits for a resume or a cancel.
+    /// Whether an install or a repair works on the server, such as an install the engine took up
+    /// again after Core restarted, or one that failed and waits for a resume or a cancel.
     pub fn engine_installing(&self, id: &str) -> bool {
         engine::install::installing(&self.engine, id)
     }
@@ -1184,6 +1191,25 @@ impl Servers {
     }
 }
 
+impl ServerRuns for Servers {
+    fn unless_running(&self, id: &str, list: &mut dyn FnMut()) {
+        // Until it is listed, or a start could look for installs in between.
+        let live = self.live();
+        if is_stopped(live.get(id)) {
+            list();
+        }
+    }
+
+    fn stopped<'a>(&'a self, id: &'a str) -> BoxFuture<'a, ()> {
+        Box::pin(self.until(move |servers| is_stopped(servers.live().get(id))))
+    }
+}
+
+/// Whether a server in this phase has no Java, and gets none.
+fn is_stopped(phase: Option<&Phase>) -> bool {
+    matches!(phase, None | Some(Phase::Installing))
+}
+
 #[cfg(test)]
 impl Servers {
     /// A Core's servers in `paths`, on loopback, with an engine of their own.
@@ -1366,6 +1392,58 @@ mod tests {
         let mode = std::fs::metadata(&store).unwrap().permissions().mode();
         assert_eq!(mode & 0o7777, 0o750);
         assert_eq!(servers.phase(&server.id), None);
+    }
+
+    #[tokio::test]
+    async fn no_install_begins_on_a_server_that_runs_starts_or_stops() {
+        let (_dir, servers) = servers().await;
+        let id = servers.create("A").await.unwrap().id;
+        let begins = || {
+            let mut begins = false;
+            servers.unless_running(&id, &mut || {
+                // A start that looked in between would find neither.
+                assert!(servers.live.try_lock().is_err());
+                begins = true;
+            });
+            begins
+        };
+        for phase in [Phase::Starting, Phase::Running, Phase::Stopping] {
+            servers.live().insert(id.clone(), phase);
+            assert!(!begins(), "{phase:?}");
+            let install = engine::install::install_existing_instance(
+                &servers.engine,
+                &id,
+                false,
+            );
+            assert!(install.await.is_err(), "{phase:?}");
+            assert!(!servers.engine_installing(&id));
+        }
+        servers.live().remove(&id);
+        assert!(begins());
+        // Core's own installs hold the server first.
+        let _hold = servers.hold(&id).unwrap();
+        assert!(begins());
+    }
+
+    #[tokio::test]
+    async fn a_server_an_install_works_on_does_not_start() {
+        use engine::install::{self, stub};
+
+        let (_dir, servers) = servers().await;
+        let id = servers.create("A").await.unwrap().id;
+        stub::installs(&id, [stub::Install::Hang]);
+        let install =
+            install::install_existing_instance(&servers.engine, &id, false)
+                .await
+                .unwrap();
+        assert!(matches!(
+            servers.start(&id).await,
+            Err(ServerError::Installing)
+        ));
+        assert_eq!(servers.phase(&id), None);
+        install::cancel(&servers.engine, &install).await;
+        // The EULA stops the start, so it tried.
+        assert!(matches!(servers.start(&id).await, Err(ServerError::Eula)));
     }
 
     #[tokio::test]

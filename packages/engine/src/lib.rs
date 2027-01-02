@@ -59,7 +59,7 @@ pub use state::INSTANCES_FOLDER_NAME;
 pub use state::{
     BackendSession, BackendSessionKind, Engine, EngineConfig,
     GameOptionsPackSource, Host, InstanceHooks, ModrinthSession, PackOverrides,
-    PackServers, ProcessManager, Sessions,
+    PackServers, ProcessManager, ServerRuns, Sessions,
 };
 pub use util::fetch::{
     DownloadReason, FetchSemaphore, INSECURE_REQWEST_CLIENT, fetch_advanced,

@@ -521,7 +521,8 @@ async fn keep_pack(file: &CreatePackFile, kept: &Path) -> crate::Result<()> {
 }
 
 /// Install the pack the server follows again, placing every file of it that is missing or
-/// changed. Waits for an install that runs, and is refused while a failed one waits.
+/// changed. Waits for an install that runs, and is refused while a failed one waits or the server
+/// runs.
 pub(crate) async fn repair_server_pack(
     state: &Engine,
     instance_id: &str,
@@ -531,6 +532,9 @@ pub(crate) async fn repair_server_pack(
         if state.workflows.runs.paused(instance_id) {
             return Err(crate::ErrorKind::InstallPaused.into());
         }
+        let _repairing = state.unless_running(instance_id, || {
+            state.workflows.runs.repairing(instance_id)
+        })?;
         let metadata = instance_metadata(state, instance_id).await?;
         // The pack stays kept after the server moved on from it, and would replace what it has now.
         if matches!(
@@ -999,7 +1003,8 @@ mod server_pack_tests {
     use crate::install::new_worlds::NewWorlds;
     use crate::modrinth_content::DownloadedProjectVersion;
     use crate::saved::Freshness;
-    use crate::state::tests::{add_server, config};
+    use crate::state::ServerRuns;
+    use crate::state::tests::{Servers, add_server, config, no_server_runs};
     use crate::util::fetch::DownloadedFile;
     use ::instances::{
         ContentSourceKind, EditInstance, InstanceLink, ProjectType,
@@ -1023,6 +1028,7 @@ mod server_pack_tests {
         })
         .await
         .unwrap();
+        no_server_runs(&state);
         add_server(&state, ID, "srv", 25565).await;
         let link = InstanceLink::ImportedModpack {
             project_id: None,
@@ -1076,6 +1082,52 @@ mod server_pack_tests {
             writer.write_all(bytes).unwrap();
         }
         writer.finish().unwrap().into_inner()
+    }
+
+    /// Nobody starts the server while the repair works, as it counts as an install until its end.
+    #[tokio::test]
+    async fn a_repair_is_refused_while_the_server_runs_and_listed_while_it_works()
+     {
+        /// Keeps whether the repair was listed by the time a start could look.
+        struct Listed(Arc<Engine>, std::sync::atomic::AtomicBool);
+
+        impl ServerRuns for Listed {
+            fn unless_running(&self, id: &str, list: &mut dyn FnMut()) {
+                list();
+                let listed = crate::install::installing(&self.0, id);
+                self.1.store(listed, std::sync::atomic::Ordering::Relaxed);
+            }
+
+            fn stopped<'a>(
+                &'a self,
+                _: &'a str,
+            ) -> crate::access::BoxFuture<'a, ()> {
+                Box::pin(async {})
+            }
+        }
+
+        let server = server().await;
+        server
+            .install("", &[("overrides/config/a.txt", b"pack")])
+            .await;
+        server.write("config/a.txt", "broken");
+        let running: Arc<dyn ServerRuns> =
+            Arc::new(Servers { running: Some(ID) });
+        server.state.set_server_runs(Arc::downgrade(&running));
+        let refused = super::repair_server_pack(&server.state, ID).await;
+        assert!(matches!(
+            refused.unwrap_err().downcast_ref::<crate::ErrorKind>(),
+            Some(crate::ErrorKind::InstanceRunning)
+        ));
+        assert_eq!(server.read("config/a.txt").as_deref(), Some("broken"));
+        assert!(!crate::install::installing(&server.state, ID));
+
+        let stopped = Arc::new(Listed(Arc::clone(&server.state), false.into()));
+        let runs: Arc<dyn ServerRuns> = stopped.clone();
+        server.state.set_server_runs(Arc::downgrade(&runs));
+        super::repair_server_pack(&server.state, ID).await.unwrap();
+        assert!(stopped.1.load(std::sync::atomic::Ordering::Relaxed));
+        assert!(!crate::install::installing(&server.state, ID));
     }
 
     impl Server {

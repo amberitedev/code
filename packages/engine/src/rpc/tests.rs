@@ -250,6 +250,7 @@ async fn engine_with_mine(
         Side::Server => crate::Host::Core,
     };
     let engine = Engine::new(config).await.unwrap();
+    crate::state::tests::no_server_runs(&engine);
     match side {
         Side::Client => add_instance(&engine, "mine", "mine").await,
         Side::Server => add_server(&engine, "mine", "mine", 25565).await,

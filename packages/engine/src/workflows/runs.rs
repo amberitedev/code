@@ -1,6 +1,6 @@
 //! `WatchWorkflows`' list: rsfx's live runs, with what the download manager shows of each.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -36,13 +36,29 @@ type Describe = Arc<
 #[derive(Clone)]
 pub(crate) struct Runs {
     rows: SubscriptionRef<BTreeMap<String, WorkflowRun>>,
+    /// The servers whose pack is repaired now, which is no run.
+    repairs: SubscriptionRef<BTreeSet<String>>,
     describers: Arc<Mutex<BTreeMap<&'static str, Describe>>>,
+}
+
+/// A repair of a server's pack, until dropped.
+pub(crate) struct Repairing {
+    repairs: SubscriptionRef<BTreeSet<String>>,
+    instance_id: String,
+}
+
+impl Drop for Repairing {
+    fn drop(&mut self) {
+        self.repairs
+            .update(|repairs| repairs.remove(&self.instance_id));
+    }
 }
 
 impl Default for Runs {
     fn default() -> Self {
         Self {
             rows: SubscriptionRef::new(BTreeMap::new()),
+            repairs: SubscriptionRef::new(BTreeSet::new()),
             describers: Arc::default(),
         }
     }
@@ -76,6 +92,30 @@ impl Runs {
             row.instance_id.as_deref() == Some(instance_id)
                 && matches!(row.status, WorkflowStatus::Failed { .. })
         })
+    }
+
+    /// Lists a repair of the instance's pack. For a caller that holds its install lock.
+    pub(crate) fn repairing(&self, instance_id: &str) -> Repairing {
+        self.repairs
+            .update(|repairs| repairs.insert(instance_id.to_owned()));
+        Repairing {
+            repairs: self.repairs.clone(),
+            instance_id: instance_id.to_owned(),
+        }
+    }
+
+    pub(super) fn is_repairing(&self, instance_id: &str) -> bool {
+        self.repairs.get().contains(instance_id)
+    }
+
+    /// Waits until no repair works on the instance.
+    pub(super) async fn repaired(&self, instance_id: &str) {
+        let mut changes = self.repairs.changes();
+        while let Some(repairs) = changes.next().await {
+            if !repairs.contains(instance_id) {
+                return;
+            }
+        }
     }
 
     pub(super) fn status(&self, execution_id: &str) -> Option<WorkflowStatus> {
@@ -178,11 +218,13 @@ impl Runs {
         }
         // The rows read now, not `listed`: a run may have begun or moved while payloads were read.
         self.rows.update_some(|rows| {
+            // Newer than what is followed: a Core starts a server whose run leaves the list.
+            let live = engine.runs().get();
             let mut next = rows.clone();
-            next.retain(|id, _| live.contains_key(id));
             for (id, row) in found {
                 next.entry(id).or_insert(row);
             }
+            next.retain(|id, _| live.contains_key(id));
             for (id, row) in &mut next {
                 row.status = status(&live[id].status, row.phase.clone());
             }

@@ -199,6 +199,9 @@ pub enum ErrorKind {
     )]
     InstallPaused,
 
+    #[error("the instance is running; stop it first")]
+    InstanceRunning,
+
     #[error("join handle error: {0}")]
     JoinError(#[from] tokio::task::JoinError),
 
@@ -364,6 +367,7 @@ impl ErrorKind {
             Self::SharedInstanceOwnerBehind => "shared_instance_owner_behind",
             Self::SharedInstanceLimitReached => "shared_instance_limit_reached",
             Self::InstallPaused => "install_paused",
+            Self::InstanceRunning => "already_running",
             Self::HashError(_, _) => "hash_error",
             Self::LoginCanceled => "login_canceled",
             Self::NotLoggedIn => "not_logged_in",
@@ -660,6 +664,7 @@ mod tests {
             ErrorKind::SharedInstanceOwnerBehind,
             ErrorKind::SharedInstanceLimitReached,
             ErrorKind::InstallPaused,
+            ErrorKind::InstanceRunning,
             ErrorKind::HashError(String::new(), String::new()),
             ErrorKind::LoginCanceled,
             ErrorKind::NotLoggedIn,
