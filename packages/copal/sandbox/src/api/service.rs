@@ -1669,19 +1669,16 @@ pub(crate) mod tests {
             let other = service.clone().start(Uuid::nil()).unwrap();
             assert!(!knows(other.get_address(), &saved).await);
 
-            let resumed = service.resume(saved.clone()).unwrap();
+            let resumed = service.clone().resume(saved.clone()).unwrap();
             assert!(knows(resumed.get_address(), &saved).await);
             assert!(knows(other.get_address(), &other.save().unwrap()).await);
 
-            let address = resumed.get_address();
             drop(resumed);
             assert!(!knows(other.get_address(), &saved).await);
-            if cfg!(unix) {
-                drop(other);
-                tokio::task::yield_now().await;
-                std::net::TcpListener::bind(address)
-                    .expect("nobody needs its port any more");
-            }
+            drop(other);
+            tokio::task::yield_now().await;
+            // Not by taking its port: a program that another test starts has that too for a moment.
+            assert_eq!(service.inner.lock().port, None, "nobody needs it");
         });
     }
 }
