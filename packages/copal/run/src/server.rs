@@ -907,6 +907,62 @@ mod tests {
         assert_eq!(pause, format!("1 {resumed}"));
     }
 
+    /// What is left of a record after a power cut, a full disk or a cleanup tool.
+    #[tokio::test]
+    async fn a_server_whose_record_is_lost_still_runs() {
+        let folder = std::env::temp_dir()
+            .join(format!("copal-run-lost-{}", std::process::id()));
+        let run_folder = folder.join("run");
+        let record = run_folder.join("process");
+        // Runs until we close its input.
+        let (program, args) = if cfg!(windows) {
+            ("findstr", ["x"].as_slice())
+        } else {
+            ("cat", [].as_slice())
+        };
+        let java = Arc::new(Mutex::new(None));
+        let started = Arc::clone(&java);
+        Start::game("java", &folder, &run_folder)
+            .start_with(move |launch| {
+                let child = Command::new(program)
+                    .args(args)
+                    .stdin(Stdio::piped())
+                    .stdout(launch.output.try_clone()?)
+                    .stderr(launch.output)
+                    .spawn()?;
+                let pid = child.id();
+                *held(&started) = Some(child);
+                Ok(pid)
+            })
+            .await
+            .unwrap();
+        let mut java = held(&java).take().unwrap();
+        let whole = fs::read_to_string(&record).unwrap();
+        let cut_off = &whole[..whole.len() - 2];
+        let find = async || Server::find(&run_folder).await.unwrap();
+
+        let mut runs = Vec::new();
+        for left in [Some(""), Some(cut_off), Some("\0\0\0"), None] {
+            remove(&record).unwrap();
+            if let Some(left) = left {
+                fs::write(&record, left).unwrap();
+            }
+            runs.push((left, find().await.is_some()));
+        }
+        fs::create_dir(&record).unwrap();
+        runs.push((Some("a folder"), find().await.is_some()));
+        let second = Start::game("java", &folder, &run_folder)
+            .start_with(|_| Err(io::Error::other("it starts a second one")));
+        let second = second.await.err().unwrap();
+
+        drop(java.stdin.take());
+        java.wait().unwrap();
+        assert!(runs.iter().all(|(_, runs)| *runs), "{runs:?}");
+        assert!(matches!(second, StartError::AlreadyRunning), "{second}");
+        assert!(find().await.is_none());
+        fs::remove_dir_all(&folder).unwrap();
+    }
+
     #[tokio::test]
     async fn paths_mean_to_java_what_they_mean_to_us() {
         let folder = std::env::temp_dir()

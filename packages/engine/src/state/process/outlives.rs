@@ -544,6 +544,44 @@ async fn a_game_that_kept_running_is_a_normal_one_again() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_game_whose_record_is_lost_is_a_normal_one_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let dir = dir.path();
+    leave_a_game(dir, false).await;
+    lose_record(dir);
+
+    let engine = engine(dir.to_owned()).await;
+    assert!(engine.process_manager.is_running("local:a"));
+    games(&engine, |games| games.len() == 1).await;
+    printed(&engine, "game started").await;
+
+    engine.process_manager.stop("local:a", false).await.unwrap();
+    games(&engine, <[_]>::is_empty).await;
+    assert!(instance(dir).join("saved").exists());
+    assert!(!engine.process_manager.is_running("local:a"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[cfg_attr(target_os = "linux", ignore = "needs Bubblewrap")]
+async fn a_sandboxed_game_whose_record_is_lost_is_a_normal_one_again() {
+    let dir = sandbox_dir();
+    let dir = dir.path();
+    leave_a_sandboxed_game(dir).await;
+    lose_record(dir);
+
+    let engine = engine(dir.to_owned()).await;
+    games(&engine, |games| games.len() == 1).await;
+    engine.process_manager.stop("local:a", false).await.unwrap();
+    games(&engine, <[_]>::is_empty).await;
+    assert!(instance(dir).join("saved").exists());
+}
+
+fn lose_record(dir: &Path) {
+    let run_folder = crate::state::dirs::run_folder(dir, "local:a");
+    std::fs::remove_file(run_folder.join("process")).unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_game_that_ended_meanwhile_still_counts() {
     let dir = tempfile::tempdir().unwrap();
     let dir = dir.path();
