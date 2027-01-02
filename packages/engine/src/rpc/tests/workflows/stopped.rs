@@ -6,7 +6,7 @@
 
 use std::collections::BTreeSet;
 use std::fs;
-use std::io::ErrorKind;
+use std::io::{ErrorKind, Write as _};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::{Mutex, mpsc};
@@ -27,9 +27,10 @@ const PLAYED: &str = "local:played";
 const MADE: &str = "local:made";
 /// How many cases run at once.
 const AT_ONCE: usize = 4;
-/// How long a run may take. Up to 24 engines share the disk here, so a slow one is no hang.
+/// How long each wait for a run may take. Up to 24 engines share the disk here, so a slow one is
+/// no hang.
 const LIMIT: Duration = Duration::from_secs(180);
-/// A child is named in the output each time it took this much longer.
+/// A child is named each time it took this much longer, also one that hangs outside such a wait.
 const SLOW: Duration = Duration::from_secs(15);
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -266,7 +267,11 @@ fn run(child: &Child) -> Option<Seen> {
                 == Err(mpsc::RecvTimeoutError::Timeout)
             {
                 waited += SLOW;
-                println!("{job:?} {act:?} {at} still runs after {waited:?}");
+                // Past the test's own output, which only shows once the test failed.
+                let _ = writeln!(
+                    std::io::stderr(),
+                    "{job:?} {act:?} {at} still runs after {waited:?}"
+                );
             }
         });
         let output = program.output();
