@@ -179,6 +179,15 @@ fn java_home(java: &Path) -> crate::Result<&Path> {
         .with_context(|| format!("{} is in no folder", java.display()))?)
 }
 
+fn read_end(mut errors: File) -> io::Result<String> {
+    let size = errors.seek(SeekFrom::End(0))?;
+    errors.seek(SeekFrom::Start(size.saturating_sub(MAX_ERRORS)))?;
+    let mut end = Vec::new();
+    // What still runs could go on writing.
+    errors.take(MAX_ERRORS).read_to_end(&mut end)?;
+    Ok(String::from_utf8_lossy(&end).into_owned())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
