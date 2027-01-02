@@ -505,6 +505,19 @@ async fn a_backup_waits_for_an_install_to_end() {
     assert_eq!(copied, "whole");
 }
 
+/// The install waits for the server to stop, so the backup would wait for that too, and hold up
+/// those of every other server.
+#[tokio::test]
+async fn a_backup_of_a_server_that_runs_waits_for_no_install() {
+    let setup = setup().await;
+    let (backups, server) = (&setup.backups, &setup.server);
+    let _install = install(&setup, Install::Hang).await;
+    backups.servers.pretend_running(server);
+    let zip = setup.paths.root().join("running.zip");
+    // It gets as far as asking the game to save, and this one has no Java.
+    assert!(backups.snapshot(server, &zip, |_| {}).await.is_err());
+}
+
 /// An install lets go of its server once it is done, which can be before the copy is: a start
 /// waits for a server that is taken.
 #[tokio::test]

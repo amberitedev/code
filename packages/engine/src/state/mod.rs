@@ -370,8 +370,9 @@ impl Engine {
         listed.ok_or_else(|| crate::ErrorKind::InstanceRunning.into())
     }
 
-    /// Waits until a Core does not run the instance, whose install is listed. Only one that an
-    /// earlier Core left can find it running, such as after its database was put back.
+    /// Waits until a Core does not run the instance, whose install is listed. Hardly any finds it
+    /// running: one an earlier Core left, such as after its database was put back, or one that left
+    /// the list for a moment before rsfx knew its run.
     pub(crate) async fn server_stopped(&self, instance_id: &str) {
         if self.host == Host::App {
             return;

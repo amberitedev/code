@@ -563,66 +563,70 @@ impl Servers {
             let server = server_rows::get(&self.db, &self.engine, id)
                 .await?
                 .ok_or_else(|| ServerError::NotFound(id.into()))?;
-            let mut live = self.live();
-            let installing = live.get(id) == Some(&Phase::Installing);
-            if installing && again.is_some()
-                || !installing && self.is_copying(id)
+            // In a block of its own, as the lock must not be held over a wait.
             {
-                continue;
-            }
-            // Under the lock that an install is listed under (see `ServerRuns`), so none begins
-            // between this and `Starting`.
-            if self.engine_installing(id) {
-                drop(live);
-                if again.is_some() {
-                    // An update came first: wait for how it ends. One that an earlier Core began
-                    // does not hold the server.
-                    engine::install::idle(&self.engine, id).await;
-                    if self.phase(id) == Some(Phase::Installing)
-                        || !self.engine_installing(id)
-                    {
-                        continue;
-                    }
-                    self.take_retry(id);
-                    if updated {
-                        self.take_start_after(id).await?;
-                    }
+                let mut live = self.live();
+                let installing = live.get(id) == Some(&Phase::Installing);
+                if installing && again.is_some()
+                    || !installing && self.is_copying(id)
+                {
+                    continue;
                 }
-                return Err(ServerError::Installing);
-            }
-            // Under the lock owner actions take, so one that came first wins.
-            match again {
-                None => {
-                    self.owner_acted_locked(id);
-                }
-                Some(Again::Crashed(run)) => {
-                    let retry = self.take_retry(id);
-                    if retry != Some((run.to_owned(), self.generation(id))) {
-                        return Ok(());
+                // Under the lock that an install is listed under (see `ServerRuns`), so none begins
+                // between this and `Starting`.
+                if !self.engine_installing(id) {
+                    // Under the lock owner actions take, so one that came first wins.
+                    match again {
+                        None => {
+                            self.owner_acted_locked(id);
+                        }
+                        Some(Again::Crashed(run)) => {
+                            let retry = self.take_retry(id);
+                            if retry
+                                != Some((run.to_owned(), self.generation(id)))
+                            {
+                                return Ok(());
+                            }
+                        }
+                        Some(Again::Updated) => {
+                            if self.generation(id) != generation {
+                                continue;
+                            }
+                            self.take_retry(id);
+                        }
                     }
-                }
-                Some(Again::Updated) => {
-                    if self.generation(id) != generation {
-                        continue;
+                    if installing {
+                        return Err(self.held_because(id).map_or(
+                            ServerError::Installing,
+                            ServerError::StartFailed,
+                        ));
                     }
-                    self.take_retry(id);
+                    if live.contains_key(id) {
+                        return Err(ServerError::AlreadyRunning);
+                    }
+                    if self.deleted.lock().expect("not poisoned").contains(id) {
+                        return Err(ServerError::NotFound(id.into()));
+                    }
+                    live.insert(id.into(), Phase::Starting);
+                    self.killed.lock().expect("not poisoned").remove(id);
+                    break server;
                 }
             }
-            if installing {
-                return Err(self.held_because(id).map_or(
-                    ServerError::Installing,
-                    ServerError::StartFailed,
-                ));
+            if again.is_some() {
+                // An update came first: wait for how it ends. One that an earlier Core began does
+                // not hold the server.
+                engine::install::idle(&self.engine, id).await;
+                if self.phase(id) == Some(Phase::Installing)
+                    || !self.engine_installing(id)
+                {
+                    continue;
+                }
+                self.take_retry(id);
+                if updated {
+                    self.take_start_after(id).await?;
+                }
             }
-            if live.contains_key(id) {
-                return Err(ServerError::AlreadyRunning);
-            }
-            if self.deleted.lock().expect("not poisoned").contains(id) {
-                return Err(ServerError::NotFound(id.into()));
-            }
-            live.insert(id.into(), Phase::Starting);
-            self.killed.lock().expect("not poisoned").remove(id);
-            break server;
+            return Err(ServerError::Installing);
         };
         // Not before, so a Core that stops while the start waits still knows of it. An update pushed
         // in this very moment is applied once the server stops, but does not start it again.

@@ -609,15 +609,21 @@ impl Backups {
         destination: &Path,
         progress: impl Fn(f64) + Send + 'static,
     ) -> Result<u64, Error> {
-        // First, so waiting for an install does not hold up copies of other servers. One on a server
-        // that runs waits for it to stop, which may be never.
-        if self.servers.phase(server_id) != Some(Phase::Running) {
+        // An install on a server that is on waits for it to stop, which may be never.
+        let is_on = || {
+            matches!(
+                self.servers.phase(server_id),
+                Some(Phase::Starting | Phase::Running)
+            )
+        };
+        // First, so waiting for an install does not hold up copies of other servers.
+        if !is_on() {
             engine::install::idle(self.servers.engine(), server_id).await;
         }
         let _copying = self.copying.lock().await;
         let snapshot = self.snapshot_now(server_id, destination, progress);
-        // No install starts on a server that runs, and it must not wait to save.
-        if self.servers.phase(server_id) == Some(Phase::Running) {
+        // No install works on a server that is on, and it must not wait to save.
+        if is_on() {
             return snapshot.await;
         }
         engine::install::between(self.servers.engine(), server_id, snapshot)
