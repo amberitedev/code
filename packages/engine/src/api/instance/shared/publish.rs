@@ -646,7 +646,9 @@ async fn keep_applied(
     state: &Engine,
 ) -> crate::Result<()> {
     let files = &version.manifest.external_files;
-    set_applied_files(instance_id, version.version, files, &state.pool).await
+    set_applied_files(instance_id, version.version, files, &state.pool).await?;
+    let removed = &version.manifest.content.removed_files;
+    set_removed_files(instance_id, removed, &state.pool).await
 }
 
 /// Records whether the owner's copy is ahead of the latest version. False when that is already
@@ -1042,6 +1044,8 @@ pub(super) async fn publish_current_content(
             let version = pushed.version;
             let files = &pushed.manifest.external_files;
             set_applied_files(instance_id, version, files, &state.pool).await?;
+            let removed = &pushed.manifest.content.removed_files;
+            set_removed_files(instance_id, removed, &state.pool).await?;
             hold_pushed(
                 shared_instance_id,
                 &name,

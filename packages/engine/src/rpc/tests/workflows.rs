@@ -1755,6 +1755,19 @@ async fn a_small_share_update_leaves_a_linked_folder_of_the_pack_alone() {
         .unwrap();
     let scripts = dir.path().join("my-scripts");
     link_away(&instance, "kubejs", &scripts);
+    let placed = ::instances::apply::Placed {
+        sha1: "0".repeat(40),
+        by: ContentSourceKind::ModrinthModpack,
+        project_id: None,
+        on: true,
+    };
+    let (script, pool) = ("kubejs/own.js", &engine.pool);
+    pool.with_transaction(async |tx| {
+        ::instances::apply::set_placed_file(&mut *tx, id, script, Some(&placed))
+            .await
+    })
+    .await
+    .unwrap();
 
     let execution_id = client.call(ApplyShareDiscard(update)).await.unwrap();
     let rows = watch_until(&client, |rows| {
@@ -1765,8 +1778,13 @@ async fn a_small_share_update_leaves_a_linked_folder_of_the_pack_alone() {
     let failed = failed_with(&rows, &execution_id);
     assert!(failed.is_none(), "{failed:?}");
     assert!(is_link(&instance.join("kubejs")));
-    let script = std::fs::read_to_string(scripts.join("own.js")).unwrap();
-    assert_eq!(script, "mine");
+    let text = std::fs::read_to_string(scripts.join("own.js")).unwrap();
+    assert_eq!(text, "mine");
+    let known = ::instances::apply::placed_files(pool, id).await.unwrap();
+    assert!(
+        known.contains_key(script),
+        "the next pack takes it for theirs"
+    );
 }
 
 /// A server with version `one` of a share that is built on a modpack, and a mod the share adds.

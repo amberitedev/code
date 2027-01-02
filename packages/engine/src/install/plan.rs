@@ -150,7 +150,11 @@ impl<'a> Planning<'a> {
             placed: (current.placed.iter())
                 .map(|(path, placed)| (current.key(path), (&**path, placed)))
                 .collect(),
-            named: comes().map(|(path, _)| current.key(path)).collect(),
+            named: comes()
+                .map(|(path, _)| path)
+                .chain(&wanted.replaces.not)
+                .map(|path| current.key(path))
+                .collect(),
             projects: projects.map(|(project, _)| &**project).collect(),
             level_name,
             properties,

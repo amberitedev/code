@@ -8,7 +8,7 @@ use super::new_worlds::NewWorlds;
 use super::ready::OWNER_KIND;
 use super::recovery::without_linked;
 use super::runner::{linked_pack, linked_version, missing_pack_version_error};
-use super::wanted::{WantedFile, share};
+use super::wanted::{Source, Wanted, WantedFile, share};
 use crate::api::pack::install_from::{
     CreatePack, CreatePackLocation, generate_pack_from_version_id_with_reporter,
 };
@@ -23,9 +23,10 @@ use crate::instances::files::InstanceFileWriter;
 use crate::state::{Engine, PackOverrides, PackServers};
 use crate::util::fetch::DownloadReason;
 use crate::workflows::RunProgress;
+use ::instances::apply::placed_files;
 use ::instances::{
     ContentSetSyncStatus, ContentSourceKind, InstanceLink, InstanceMetadata,
-    SharedInstanceAttachmentInput, SharedInstanceRole,
+    ModLoader, SharedInstanceAttachmentInput, SharedInstanceRole,
 };
 use rsfx::sql_sqlite::SqliteClient;
 use std::collections::HashSet;
@@ -290,17 +291,7 @@ async fn apply(
     }
 
     let mut wanted = share::wanted(state, &metadata, data, modpack).await?;
-    if !changes_pack {
-        // Such an update is not refused for a folder of the modpack that someone linked away.
-        let of_pack = wanted.files.iter().filter(|(_, file)| !is_shares(file));
-        let of_pack = of_pack.map(|(path, _)| path.clone()).collect();
-        let folder = instance_dir(state, &metadata);
-        let free = without_linked(&folder, of_pack).await?;
-        let free: HashSet<String> = free.into_iter().collect();
-        wanted
-            .files
-            .retain(|path, file| is_shares(file) || free.contains(path));
-    }
+    leave_linked(state, &metadata, changes_pack, &mut wanted).await?;
     let worlds = NewWorlds::of(state, instance_id).await?;
     if changes_pack {
         state.before_pack_update(instance_id).await?;
@@ -342,8 +333,37 @@ async fn apply(
     worlds.move_in(state).await
 }
 
-fn is_shares(file: &WantedFile) -> bool {
-    file.by == ContentSourceKind::SharedInstance
+/// Takes the files behind a link out of `wanted` that the update does not change, as it is refused for
+/// the others.
+async fn leave_linked(
+    state: &Engine,
+    metadata: &InstanceMetadata,
+    changes_pack: bool,
+    wanted: &mut Wanted,
+) -> crate::Result<()> {
+    let placed = placed_files(&state.pool, &metadata.instance.id).await?;
+    let stays = |path: &String, file: &WantedFile| {
+        if file.by != ContentSourceKind::SharedInstance {
+            return !changes_pack;
+        }
+        matches!(file.from, Source::Here)
+            || placed.get(path).is_some_and(|placed| {
+                placed.sha1.eq_ignore_ascii_case(&file.sha1)
+            })
+    };
+    let files = wanted.files.iter();
+    let same: Vec<String> = files
+        .filter(|(path, file)| stays(path, file))
+        .map(|(path, _)| path.clone())
+        .collect();
+    let folder = instance_dir(state, metadata);
+    let free = without_linked(&folder, same.clone()).await?;
+    let free: HashSet<String> = free.into_iter().collect();
+    for path in same.into_iter().filter(|path| !free.contains(path)) {
+        wanted.files.remove(&path);
+        wanted.replaces.not.push(path);
+    }
+    Ok(())
 }
 
 async fn get_pack(
@@ -390,11 +410,22 @@ pub(super) fn shared_instance_update_requires_full_apply(
         .as_ref()
         .map(|modpack| modpack.version_id.as_str());
 
+    // A share can leave the version open. One of a vanilla modpack comes as Fabric then.
+    let has = &metadata.applied_content_set;
+    let loader_changes = match &data.loader_version {
+        Some(version) => {
+            has.loader != data.loader
+                || has.loader_version.as_ref() != Some(version)
+        }
+        None => {
+            has.loader != data.loader
+                && !(has.loader == ModLoader::Vanilla && data.modpack.is_some())
+        }
+    };
     current_modpack_project_id != next_modpack_project_id
         || current_modpack_version_id != next_modpack_version_id
         || metadata.applied_content_set.game_version != data.game_version
-        || metadata.applied_content_set.loader != data.loader
-        || metadata.applied_content_set.loader_version != data.loader_version
+        || loader_changes
 }
 
 pub(super) fn shared_instance_pack_location(

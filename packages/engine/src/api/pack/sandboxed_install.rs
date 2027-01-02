@@ -1039,6 +1039,9 @@ async fn read_server_pack(
             zip::ZipArchive::new(std::fs::File::open(&pack.path)?)
                 .map_err(|error| PackError::from(ArchiveError::from(error)))?;
         let index = read_server_index(&mut archive)?;
+        // The instance can still have the loader of the pack before.
+        let loader = versions(&index.dependencies)
+            .map_or(loader, |(_, loader, _)| loader);
         let candidates = server_candidates(
             &index,
             &mut archive,

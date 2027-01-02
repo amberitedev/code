@@ -46,6 +46,8 @@ pub(crate) struct Replaces {
     /// These files, which may be the person's own, as when an owner restores a share. One that
     /// [`Wanted::files`] does name is replaced also where someone edited it.
     pub these: Vec<String>,
+    /// None of these, and what is known about them stays too: they are behind a link.
+    pub not: Vec<String>,
 }
 
 impl Replaces {

@@ -133,7 +133,7 @@ pub(crate) async fn wanted(
             these: replaces_these(state, instance_id, data, &rows).await?,
             ..replaces(metadata, data)
         },
-        details: shared_details(state, data, side, details).await?,
+        details: shared_details(state, metadata, data, side, details).await?,
         repair: false,
     })
 }
@@ -171,6 +171,7 @@ fn replaces(
         placed,
         content_of,
         these: Vec::new(),
+        not: Vec::new(),
     }
 }
 
@@ -590,6 +591,7 @@ async fn replaces_these(
 /// The share's name, link and versions over what its modpack gives the instance.
 async fn shared_details(
     state: &Engine,
+    metadata: &InstanceMetadata,
     data: &SharedInstanceInstallData,
     side: Side,
     modpack: EditInstance,
@@ -606,7 +608,12 @@ async fn shared_details(
     let loader_version = if on_launcher_meta(loader).is_some() {
         let same = of_modpack.filter(|of| of.loader == Some(loader));
         let same = same.and_then(|of| of.loader_version.as_ref()?.as_deref());
-        let wanted = data.loader_version.as_deref().or(same);
+        // One that the share leaves open stays, or every update would bring a newer one.
+        let has = &metadata.applied_content_set;
+        let has = (has.loader == loader && has.game_version == *game_version)
+            .then_some(has.loader_version.as_deref())
+            .flatten();
+        let wanted = data.loader_version.as_deref().or(same).or(has);
         let wanted = wanted.unwrap_or("latest");
         let found =
             pack::loader_version(state, game_version, loader, wanted, side)
