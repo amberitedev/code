@@ -31,21 +31,22 @@ use super::{
 const LOOK_EVERY: Duration = Duration::from_millis(100);
 /// What we or another one had for a run before can still be closing for this long.
 const CLOSED_WITHIN: Duration = Duration::from_secs(1);
-/// What we still have this long after Minecraft listens belongs to a mod that is turned off.
-const MODS_LISTEN_WITHIN: Duration = Duration::from_mins(10);
+/// What nobody listens on for this long may belong to something that is turned off, so we look less often.
+const OFTEN_WITHIN: Duration = Duration::from_mins(10);
+const LOOK_LATER_EVERY: Duration = Duration::from_secs(5);
 
 #[derive(Debug, Error)]
 #[error("another program has port {} at {}, or Windows keeps it", .0.port(), .0.ip())]
 pub struct PortTaken(pub SocketAddr);
 
 /// See [`keep`](Self::keep). Dropping it lets go of them.
-#[derive(Debug)]
+#[derive(Debug, Default)]
 pub struct KeptPorts(Vec<Kept>);
 
 #[derive(Debug)]
 struct Kept {
     protocol: Protocol,
-    port: u16,
+    address: SocketAddr,
     _socket: Socket,
 }
 
@@ -91,8 +92,8 @@ impl KeptPorts {
         Ok(Self(kept))
     }
 
-    /// Lets go of each port once `process` listens there on every address. Returns when that is all of
-    /// them, or when it has ended.
+    /// Lets go of each address once `process` listens there. Returns when that is all of them, or when it
+    /// has ended. A Java that only uses IPv4 never listens at the others, so those stay with us.
     pub async fn hand_over(mut self, process: u32) {
         let Some(running) = lock::open(process) else {
             tracing::warn!(
@@ -100,34 +101,39 @@ impl KeptPorts {
             );
             return;
         };
-        let mut until = None;
-        while !self.0.is_empty()
-            && until.is_none_or(|until| Instant::now() < until)
-        {
+        let often_until = Instant::now() + OFTEN_WITHIN;
+        let mut next_look = Instant::now();
+        let mut is_blind = false;
+        while !self.0.is_empty() {
             // SAFETY: the handle is open.
             let waited = unsafe {
                 WaitForSingleObject(HANDLE(running.as_raw_handle()), 0)
             };
-            if waited == WAIT_OBJECT_0 {
+            let now = Instant::now();
+            if waited == WAIT_OBJECT_0 || (is_blind && now >= often_until) {
                 return;
             }
-            if waited != WAIT_TIMEOUT && until.is_none() {
+            if waited != WAIT_TIMEOUT && !is_blind {
                 tracing::warn!(
                     "unable to see whether process {process} still runs: {}",
                     io::Error::last_os_error()
                 );
-                until = Some(Instant::now() + MODS_LISTEN_WITHIN);
+                is_blind = true;
             }
-            self.0.retain(|kept| {
-                find(kept.protocol, |at, by| {
-                    by == process
-                        && at.port() == kept.port
-                        && at.ip().is_unspecified()
-                })
-                .is_none()
-            });
-            if !self.0.iter().any(|kept| kept.protocol == Protocol::Tcp) {
-                until.get_or_insert(Instant::now() + MODS_LISTEN_WITHIN);
+            if now >= next_look {
+                self.0.retain(|kept| {
+                    find(kept.protocol, |at, by| {
+                        by == process
+                            && at.port() == kept.address.port()
+                            && at.ip().is_unspecified()
+                            // Java has both kinds on one that says IPv6.
+                            && (at.is_ipv6() || kept.address.is_ipv4())
+                    })
+                    .is_none()
+                });
+                if now >= often_until {
+                    next_look = now + LOOK_LATER_EVERY;
+                }
             }
             sleep(LOOK_EVERY).await;
         }
@@ -154,7 +160,7 @@ async fn keep_one(
                 };
                 kept.extend(socket.map(|socket| Kept {
                     protocol,
-                    port,
+                    address: *address,
                     _socket: socket,
                 }));
             }

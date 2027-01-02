@@ -594,7 +594,8 @@ pub(crate) fn end_all(own: &Path) -> Result<()> {
     let path = |path: &Path| CString::new(path.as_os_str().as_bytes());
     let other = path(&own.with_added_extension("other"))?;
     let own = path(own)?;
-    // One can start another while we look.
+    // One can start another while we look, and end before we see either.
+    let mut clean = 0;
     for _ in 0..200 {
         let mut ended = false;
         for pid in processes()? {
@@ -607,7 +608,8 @@ pub(crate) fn end_all(own: &Path) -> Result<()> {
                 ended |= unsafe { libc::kill(pid, libc::SIGKILL) } == 0;
             }
         }
-        if !ended {
+        clean = if ended { 0 } else { clean + 1 };
+        if clean == 3 {
             return Ok(());
         }
         std::thread::sleep(std::time::Duration::from_millis(10));
