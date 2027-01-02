@@ -5,8 +5,8 @@ import { afterEach, describe, expect, vi } from 'vite-plus/test'
 
 import { heavyStepsAtOnce, runAll, summarize } from './check-steps.ts'
 
-const pass = (name: string) => ({ name, ok: true, reused: false })
-const fail = (name: string) => ({ name, ok: false, reused: false })
+const pass = (name: string) => ({ name, ok: true, reused: false, seconds: 1 })
+const fail = (name: string) => ({ name, ok: false, reused: false, seconds: 1 })
 
 describe('summarize', () => {
 	it('passes when every step passes', () => {
@@ -47,7 +47,7 @@ describe('runAll', () => {
 						if (step.name === 'a') throw new Error('could not spawn')
 						return pass(step.name)
 					}),
-				1,
+				() => 1,
 			)
 			expect(results.map((result) => result.ok)).toEqual([false, true])
 			expect(summarize(results, [], []).exitCode).toBe(1)
@@ -62,22 +62,25 @@ describe('runAll', () => {
 			}))
 			let running = 0
 			let most = 0
+			const twoRun = yield* Deferred.make<void>()
 			const lightDone = yield* Deferred.make<void>()
 			const results = yield* runAll(
 				[...heavy, { name: 'lint' }],
 				(step) =>
 					Effect.gen(function* () {
 						if (step.name === 'lint') {
+							yield* Deferred.await(twoRun)
 							yield* Deferred.succeed(lightDone, undefined)
 							return pass(step.name)
 						}
 						most = Math.max(most, ++running)
+						if (running === 2) yield* Deferred.succeed(twoRun, undefined)
 						// Ends only if the light step runs beside the heavy ones.
 						yield* Deferred.await(lightDone)
 						running--
 						return step.name === 'typecheck a' ? fail(step.name) : pass(step.name)
 					}),
-				2,
+				() => 2 - running,
 			)
 			expect(most).toBe(2)
 			expect(results.map((result) => result.name)).toEqual([
@@ -90,8 +93,29 @@ describe('runAll', () => {
 })
 
 describe('heavyStepsAtOnce', () => {
-	it('always runs one, and never more than four', () => {
-		const gb = 2 ** 30
-		expect([0, 3, 6, 64].map((free) => heavyStepsAtOnce(free * gb))).toEqual([1, 1, 2, 4])
-	})
+	it.effect('starts one with no memory free, and never more than four', () =>
+		Effect.gen(function* () {
+			for (const [freeGb, expected] of [
+				[0, 1],
+				[6, 2],
+				[64, 4],
+			] as const) {
+				let running = 0
+				let most = 0
+				const steps = Array.from({ length: 6 }, (_, index) => ({ name: `${index}`, heavy: true }))
+				yield* runAll(
+					steps,
+					(step) =>
+						Effect.gen(function* () {
+							most = Math.max(most, ++running)
+							yield* Effect.yieldNow
+							running--
+							return pass(step.name)
+						}),
+					() => heavyStepsAtOnce(freeGb * 2 ** 30) - running,
+				)
+				expect(most).toBe(expected)
+			}
+		}),
+	)
 })
