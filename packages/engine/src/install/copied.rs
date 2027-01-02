@@ -620,7 +620,9 @@ fn changes(
                 moved_from: None,
                 old: Old::Aside,
             }),
-            Some(OnDisk::Other) | None => Some(FileChange::Add { path, file }),
+            Some(OnDisk::Folder | OnDisk::Other) | None => {
+                Some(FileChange::Add { path, file })
+            }
         }
     };
     files.iter().filter_map(change).collect()

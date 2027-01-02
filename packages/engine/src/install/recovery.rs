@@ -21,6 +21,7 @@ use ::instances::{
     content_store::ContentStore,
     io::{IoSemaphore, sync_files},
     paths::{PathError, file_path_on_disk, is_content_path},
+    server_files::PROPERTIES,
 };
 use anyhow::{Context, bail};
 use async_walkdir::WalkDir;
@@ -36,6 +37,8 @@ const SHARED_INSTANCE_ROLLBACK_FILE: &str = "rollback.json";
 const SHARED_INSTANCE_ROLLBACK_INSTANCE_DIR: &str = "instance";
 /// The pack the server followed, in its backup.
 const KEPT_PACK: &str = "pack.mrpack";
+/// The SHA-1 of the `server.properties` that the install made, in the backup.
+const MADE_PROPERTIES: &str = "properties.sha1";
 
 #[derive(Deserialize, Serialize)]
 struct SharedInstanceUpdateRollback {
@@ -423,6 +426,43 @@ pub(crate) async fn discard_instance_update_backup(
     // What the install got, also when it was cancelled.
     state.content_store.release(OWNER_KIND, instance_id).await?;
     Ok(())
+}
+
+/// Call this right before an install makes a `server.properties` with the SHA-1 `new` out of `now`.
+/// Undoing it puts back `now`, with what someone set since the backup, and only as long as the file is
+/// still the one the install made.
+pub(crate) async fn note_properties(
+    state: &Engine,
+    instance_id: &str,
+    now: Option<&[u8]>,
+    new: &str,
+) -> crate::Result<()> {
+    let note = async {
+        for run in state.workflows.runs.for_instance(instance_id) {
+            let staging = instance_update_backup_dir(&run, &state.directories);
+            if instance_update_backup_is_complete(&staging).await? {
+                note_in_backup(&staging, now, new).await?;
+            }
+        }
+        Ok(())
+    };
+    state.instance_locks.content(instance_id, note).await
+}
+
+async fn note_in_backup(
+    staging_dir: &Path,
+    now: Option<&[u8]>,
+    new: &str,
+) -> crate::Result<()> {
+    let copy = staging_dir
+        .join(SHARED_INSTANCE_ROLLBACK_INSTANCE_DIR)
+        .join(PROPERTIES);
+    if let Some(now) = now
+        && file_bytes(&copy).await?.as_deref() != Some(now)
+    {
+        ::instances::io::write(&copy, now).await?;
+    }
+    Ok(::instances::io::write(staging_dir.join(MADE_PROPERTIES), new).await?)
 }
 
 /// A file or folder a user put in an instance.
@@ -858,7 +898,12 @@ pub(crate) async fn restore_instance_update(
                 let target = instance_path.join(path);
                 if metadata.instance.kind.is_server()
                     && is_properties(path)
-                    && is_edited_since(&target, &backup_path.join(path)).await?
+                    && is_edited_since(
+                        &target,
+                        &backup_path.join(path),
+                        &staging_dir.join(MADE_PROPERTIES),
+                    )
+                    .await?
                 {
                     continue;
                 }
@@ -1224,16 +1269,31 @@ fn is_folder(metadata: &std::fs::Metadata) -> bool {
     metadata.is_dir() || link
 }
 
-/// Whether someone changed the settings at `path` after an install, which only adds some at the end of
-/// the file it made the `backup` of.
-async fn is_edited_since(path: &Path, backup: &Path) -> crate::Result<bool> {
-    if symlink_metadata(path).await?.is_none()
-        || symlink_metadata(backup).await?.is_none()
-    {
+/// Whether the settings at `path` are neither those of the `backup` nor those an install `made`.
+async fn is_edited_since(
+    path: &Path,
+    backup: &Path,
+    made: &Path,
+) -> crate::Result<bool> {
+    let Some(now) = file_bytes(path).await? else {
+        return Ok(false);
+    };
+    if file_bytes(backup).await?.as_ref() == Some(&now) {
         return Ok(false);
     }
-    let now = ::instances::io::read(path).await?;
-    Ok(!now.starts_with(&::instances::io::read(backup).await?))
+    let sha1 = sha1_smol::Sha1::from(&now).hexdigest();
+    let made = file_bytes(made).await?;
+    Ok(made.as_deref() != Some(sha1.as_bytes()))
+}
+
+/// What is in the file at `path`, or `None` when there is no file.
+async fn file_bytes(path: &Path) -> crate::Result<Option<Vec<u8>>> {
+    match symlink_metadata(path).await? {
+        Some(found) if found.is_file() => {
+            Ok(Some(::instances::io::read(path).await?))
+        }
+        _ => Ok(None),
+    }
 }
 
 /// Removes a file, folder or symlink without following symlinks.
@@ -1403,7 +1463,7 @@ pub(crate) async fn reset_orphaned_install_stages(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::state::tests::{add_instance, engine};
+    use crate::state::tests::{add_instance, add_server, engine};
 
     /// Keeps the file at `path` from being deleted until the answer drops.
     #[cfg(windows)]
@@ -1579,6 +1639,57 @@ mod tests {
                 content_rows::is_instance_file_locked(id, jar, &engine.pool);
             assert!(locked.await.unwrap());
         }
+    }
+
+    /// A whitelist would turn itself off.
+    #[tokio::test]
+    async fn a_setting_someone_adds_while_an_update_waits_survives_its_undo() {
+        crate::install_crypto_provider();
+        let dir = tempfile::tempdir().unwrap();
+        let engine = engine(dir.path().to_path_buf()).await;
+        let id = "local:settings";
+        add_server(&engine, id, "srv", 25565).await;
+        let metadata =
+            ::instances::commands::get_instance_metadata(id, &engine.pool)
+                .await
+                .unwrap()
+                .unwrap();
+        let folder = engine.directories.instances_dir().join("srv");
+        std::fs::create_dir_all(&folder).unwrap();
+        let properties = folder.join("server.properties");
+        let write = |text: &str| std::fs::write(&properties, text).unwrap();
+        let made = |text: &str| sha1_smol::Sha1::from(text).hexdigest();
+        let old = "motd=a\n";
+        let set = "motd=a\nwhite-list=true\n";
+        let installed = "motd=a\nwhite-list=true\npvp=false\n";
+        write(old);
+        let scope = Some(vec!["server.properties".into()]);
+        let backup =
+            prepare_instance_update_backup("run", &metadata, scope, &engine)
+                .await
+                .unwrap();
+        let undo = async || {
+            restore_instance_update(&backup, &metadata, &engine)
+                .await
+                .unwrap();
+            std::fs::read_to_string(&properties).unwrap()
+        };
+
+        // The install's own line goes.
+        let first = "motd=a\npvp=false\n";
+        note_in_backup(&backup, Some(old.as_bytes()), &made(first))
+            .await
+            .unwrap();
+        write(first);
+        assert_eq!(undo().await, old);
+        // Theirs stays, also once another try added a line after it.
+        write(set);
+        assert_eq!(undo().await, set);
+        note_in_backup(&backup, Some(set.as_bytes()), &made(installed))
+            .await
+            .unwrap();
+        write(installed);
+        assert_eq!(undo().await, set);
     }
 
     #[tokio::test]

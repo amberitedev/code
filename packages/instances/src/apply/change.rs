@@ -24,7 +24,7 @@ use crate::content_store::{
 };
 use crate::instances::{check_edit, write_edit};
 use crate::io::{before_change, open_instance_folder};
-use crate::paths::{is_content_path, place_on_disk};
+use crate::paths::{folders_of, is_content_path, place_on_disk};
 use crate::{Instance, RecordError, changes};
 
 /// How often a change is planned again because someone changed a file it is about.
@@ -387,7 +387,10 @@ fn nothing_is_lost(current: &Current, plan: &Plan) -> Result<(), ContentError> {
     let mut taken = BTreeSet::new();
     for (path, _) in plan.taken() {
         let key = current.key(path);
-        if current.disk.get(&key) == Some(&OnDisk::Other) {
+        if matches!(
+            current.disk.get(&key),
+            Some(OnDisk::Folder | OnDisk::Other)
+        ) {
             return Err(ContentError::InTheWay(path.to_owned()));
         }
         taken.insert(key);
@@ -408,6 +411,15 @@ fn nothing_is_lost(current: &Current, plan: &Plan) -> Result<(), ContentError> {
     for path in files.chain(worlds) {
         if current.is_there(&path) && !taken.contains(&current.key(&path)) {
             return Err(ContentError::InTheWay(path));
+        }
+        for above in folders_of(&path) {
+            let key = current.key(above);
+            let found = current.disk.get(&key);
+            if matches!(found, Some(OnDisk::File { .. } | OnDisk::Other))
+                && !taken.contains(&key)
+            {
+                return Err(ContentError::InTheWay(above.to_owned()));
+            }
         }
     }
     Ok(())
@@ -491,7 +503,7 @@ async fn unchanged(
                 Some(OnDisk::File { size, modified, .. }) => {
                     Some(Some((*size, *modified)))
                 }
-                Some(OnDisk::Other) => Some(None),
+                Some(OnDisk::Folder | OnDisk::Other) => Some(None),
                 None => None,
             };
             read.push((path, was));
