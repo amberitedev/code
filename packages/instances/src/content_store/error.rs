@@ -32,10 +32,6 @@ pub enum StoreError {
     /// it may still be there.
     #[error("{0} needs repair or re-import")]
     Damaged(String),
-    #[error(
-        "both {source_path} and {target} exist; resolve the duplicate before continuing"
-    )]
-    Duplicate { source_path: String, target: String },
     #[error("content destination already exists")]
     DestinationExists,
     /// Another program changed a file of an instance, and going on would lose that.

@@ -602,7 +602,7 @@ async fn look(engine: &Engine, client: &RpcClient<crate::EngineRpcs>) -> Value {
          ORDER BY f.instance_id, f.relative_path, e.version_id",
         "SELECT json_array(instance_id, version, files)
          FROM shared_instance_applied_files ORDER BY instance_id",
-        "SELECT json_array('unfinished', instance_id) FROM store_operations",
+        "SELECT json_array('unfinished', instance_id) FROM file_transactions",
     ] {
         let found: Vec<String> = sqlx::query_scalar(query)
             .fetch_all(&engine.pool)

@@ -407,8 +407,7 @@ pub(crate) fn settle<'a>(
                 rows::end(&content.pool, &instance.id).await?;
             }
         }
-        let store = &content.content_store;
-        Ok(store.recover(Some(&instance.id)).await?)
+        Ok(())
     })
 }
 

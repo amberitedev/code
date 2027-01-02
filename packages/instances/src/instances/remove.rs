@@ -20,7 +20,6 @@ impl Instances {
                         if self.running.is_running(instance_id) {
                             return Err(InstanceError::Running);
                         }
-                        self.store.recover(Some(instance_id)).await?;
 
                         let row = instance_rows::delete_instance_by_id(
                             &instance.id,

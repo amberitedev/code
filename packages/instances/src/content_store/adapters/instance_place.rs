@@ -92,25 +92,8 @@ impl InstancePlace {
         .await
     }
 
-    /// Moves the file to `target`, unless something is there.
-    pub(in crate::content_store) async fn move_to(
-        &self,
-        target: &Self,
-    ) -> Result<(), StoreError> {
-        let metadata = self.metadata().await?.ok_or_else(not_found)?;
-        if metadata.is_dir() {
-            return Err(StoreError::NotAFile(
-                "refusing to move a directory as content",
-            ));
-        }
-        if target.metadata().await?.is_some() {
-            return Err(StoreError::DestinationExists);
-        }
-        self.replace(target).await
-    }
-
     /// Moves what is here to `target`, over what is there. On this task: after a cancel another
-    /// thread would still do it, while the undo runs.
+    /// thread would still do it.
     pub(crate) async fn replace(
         &self,
         target: &Self,
@@ -121,36 +104,12 @@ impl InstancePlace {
         target.sync().await
     }
 
-    /// Removes the file or link. On this task, like [`replace`](Self::replace).
-    pub(in crate::content_store) async fn remove(
-        &self,
-    ) -> Result<(), StoreError> {
-        let metadata = self.metadata().await?.ok_or_else(not_found)?;
-        if metadata.is_dir() {
-            return Err(StoreError::NotAFile(
-                "refusing to remove a directory as content",
-            ));
-        }
-        io::before_change();
-        let (folder, name) = self
-            .path
-            .rsplit_once('/')
-            .ok_or(StoreError::Broken("content is in no folder"))?;
-        // Not `Folder::remove`, which would empty a folder put here since.
-        self.folder.open_dir(Some(folder))?.remove_file(name)?;
-        self.sync().await
-    }
-
     async fn sync(&self) -> Result<(), StoreError> {
         Ok(self.blocking(Folder::sync_beside).await?)
     }
 }
 
-fn not_found() -> std::io::Error {
-    ErrorKind::NotFound.into()
-}
-
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
     use std::path::Path;
@@ -162,30 +121,7 @@ mod tests {
         }
     }
 
-    #[tokio::test]
-    async fn a_file_is_moved_and_removed_but_nothing_else_is() {
-        let dir = tempfile::tempdir().unwrap();
-        let mods = dir.path().join("mine/mods");
-        std::fs::create_dir_all(mods.join("folder.jar")).unwrap();
-        std::fs::write(mods.join("a.jar"), "a").unwrap();
-        std::fs::write(mods.join("b.jar"), "b").unwrap();
-        let at = |name| place(dir.path(), &format!("mine/mods/{name}"));
-
-        let error = at("a.jar").move_to(&at("b.jar")).await.unwrap_err();
-        assert!(matches!(error, StoreError::DestinationExists));
-        let error = at("folder.jar").remove().await.unwrap_err();
-        assert!(matches!(error, StoreError::NotAFile(_)));
-
-        at("a.jar").move_to(&at("a.jar.disabled")).await.unwrap();
-        assert!(at("a.jar").metadata().await.unwrap().is_none());
-        at("a.jar.disabled").remove().await.unwrap();
-        at("b.jar").remove().await.unwrap();
-        let left = std::fs::read_dir(mods).unwrap().count();
-        assert_eq!(left, 1, "only the folder");
-    }
-
     // Windows gives the file its room at once.
-    #[cfg(unix)]
     #[tokio::test]
     async fn a_file_larger_than_the_mod_is_not_read() {
         let dir = tempfile::tempdir().unwrap();
@@ -201,7 +137,6 @@ mod tests {
         assert_eq!(error.kind(), ErrorKind::FileTooLarge);
     }
 
-    #[cfg(unix)]
     #[tokio::test]
     async fn a_link_or_a_pipe_the_game_put_there_is_not_followed() {
         let dir = tempfile::tempdir().unwrap();
@@ -218,9 +153,7 @@ mod tests {
 
         let content = linked.content(1).await.unwrap();
         assert!(matches!(content, InstancePathContent::Conflict));
-        linked.remove().await.unwrap_err();
-        linked.move_to(&inside).await.unwrap_err();
-        inside.move_to(&linked).await.unwrap_err();
+        linked.replace(&inside).await.unwrap_err();
         inside.replace(&linked).await.unwrap_err();
         assert!(mine.join("mods/a.jar").is_file());
         assert!(outside.path().join("a.jar").is_file());

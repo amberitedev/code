@@ -362,13 +362,6 @@ CREATE TABLE store_retained_refs (
 	PRIMARY KEY (owner_kind, owner_id, blob_sha512)
 );
 
-CREATE TABLE store_operations (
-	id TEXT PRIMARY KEY NOT NULL,
-	instance_id TEXT NOT NULL,
-	payload TEXT NOT NULL,
-	created_at INTEGER NOT NULL DEFAULT (unixepoch())
-);
-
 CREATE TABLE shared_instance_applied_files (
 	instance_id TEXT NOT NULL,
 	version INTEGER NOT NULL,
@@ -462,8 +455,6 @@ CREATE INDEX instance_content_group_memberships_group_id
 	ON instance_content_group_memberships(group_id);
 
 CREATE INDEX store_instance_files_blob ON store_instance_files(blob_sha512);
-
-CREATE INDEX store_operations_instance ON store_operations(instance_id);
 
 INSERT INTO engine_metadata (key, value, updated_at)
 VALUES ('store_cache_limit_bytes', '5368709120', unixepoch());

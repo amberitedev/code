@@ -14,7 +14,6 @@ pub use adapters::sqlite::retained_owners;
 pub use adapters::sqlite::{
     instance_storage, set_file_storage, set_setting, setting,
 };
-pub use commands::PendingFileChange;
 pub use domain::{
     PathError, content_file_path, file_path_on_disk, validate_instance_path,
     validate_relative,
@@ -24,7 +23,7 @@ pub use domain::{
     validate_digest,
 };
 pub use error::StoreError;
-pub use model::{FileChangeRequest, InstanceFileStatus};
+pub use model::InstanceFileStatus;
 pub use model::{FileStorageKind, InstanceFileStorage};
 pub use store::ContentStore;
 pub use store::{
