@@ -7,6 +7,7 @@
 
 #![deny(clippy::large_futures)]
 
+pub(crate) mod configs;
 pub(crate) mod control;
 pub(crate) mod diagnostics;
 pub mod events;

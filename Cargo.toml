@@ -44,6 +44,7 @@ color-eyre = "0.6.5"
 connect = { path = "packages/connect" }
 copal-files = { path = "packages/copal/files" }
 copal-install = { path = "packages/copal/install" }
+config-merge = { path = "packages/config-merge" }
 copal-library = { path = "packages/copal/library" }
 copal-run = { path = "packages/copal/run" }
 copal-sandbox = { path = "packages/copal/sandbox" }

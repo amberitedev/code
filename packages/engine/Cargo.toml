@@ -14,6 +14,7 @@ chrono = { workspace = true, features = ["serde"] }
 connect = { workspace = true }
 copal-files = { workspace = true }
 copal-install = { workspace = true }
+config-merge = { workspace = true }
 copal-library = { workspace = true }
 copal-run = { workspace = true }
 copal-sandbox = { workspace = true }

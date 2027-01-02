@@ -13,6 +13,7 @@ use tokio_util::sync::CancellationToken;
 
 use super::install_from::{CreatePackFile, PackFormat};
 use crate::Engine;
+use crate::install::configs::MergedConfigs;
 use crate::install::new_worlds::NewWorlds;
 use crate::install::plan::{is_properties, plan};
 use crate::install::ready::{NotReady, OWNER_KIND, get_ready};
@@ -483,7 +484,14 @@ pub(super) async fn install_pack(
     details: InstallPhaseDetails,
     worlds: &NewWorlds,
 ) -> crate::Result<String> {
-    keep_pack(file, &kept_pack(state, &instance_id)).await?;
+    let kept = kept_pack(state, &instance_id);
+    // Its config files are needed to tell which settings someone changed.
+    let before = if kept.exists() {
+        Some(pack_in_library(state, &instance_id).await?)
+    } else {
+        None
+    };
+    keep_pack(file, &kept).await?;
     reporter
         .update(InstallPhaseId::DownloadingContent, None, details)
         .await?;
@@ -491,7 +499,7 @@ pub(super) async fn install_pack(
         state,
         &instance_metadata(state, &instance_id).await?,
         Some(worlds),
-        false,
+        Install::Over(before),
     )
     .await?;
     state.games.install_for(&instance_id, reporter).await?;
@@ -535,16 +543,25 @@ pub(crate) async fn repair_server_pack(
         ) {
             return Err(::instances::ContentProblem::NoPack.into());
         }
-        install_kept_pack(state, &metadata, None, true).await
+        install_kept_pack(state, &metadata, None, Install::Repair).await
     })
     .await
+}
+
+/// Why the pack a server follows is installed.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Install {
+    /// To have every file as the pack has it.
+    Repair,
+    /// Over the pack the server had, which is in the library.
+    Over(Option<Sha512>),
 }
 
 async fn install_kept_pack(
     state: &Engine,
     metadata: &InstanceMetadata,
     worlds: Option<&NewWorlds>,
-    repair: bool,
+    install: Install,
 ) -> crate::Result<()> {
     let id = metadata.instance.id.as_str();
     let pack = pack_in_library(state, id).await?;
@@ -565,13 +582,18 @@ async fn install_kept_pack(
                 these: Vec::new(),
             },
             details: EditInstance::default(),
-            repair,
+            repair: install == Install::Repair,
         };
-        change(state, metadata, worlds, wanted, aside(&index.version_id)).await
+        let before = match install {
+            Install::Repair => None,
+            Install::Over(before) => before,
+        };
+        let aside = aside(&index.version_id);
+        change(state, metadata, worlds, wanted, aside, before).await
     }
     .await;
     // After an install that failed, a retry finds what it got. Its cancel lets go of that.
-    if result.is_ok() || repair {
+    if result.is_ok() || install == Install::Repair {
         state.content_store.release(OWNER_KIND, id).await?;
     }
     result
@@ -593,7 +615,7 @@ pub(crate) async fn remove_server_pack(
         details: EditInstance::default(),
         repair: false,
     };
-    change(state, metadata, Some(worlds), wanted, aside("")).await
+    change(state, metadata, Some(worlds), wanted, aside(""), None).await
 }
 
 /// Places a client-only file of the pack the server follows, which someone turned on for the server.
@@ -641,7 +663,8 @@ async fn place_client_only(
             details: EditInstance::default(),
             repair: false,
         };
-        change(state, metadata, None, wanted, aside(&index.version_id)).await
+        let aside = aside(&index.version_id);
+        change(state, metadata, None, wanted, aside, None).await
     }
     .await;
     let released = state.content_store.release(OWNER_KIND, id).await;
@@ -688,14 +711,16 @@ fn follows_share(metadata: &InstanceMetadata) -> bool {
 }
 
 /// Makes the files and rows of the server what `wanted` says, all at once. Given `worlds`, its new
-/// worlds are only gathered there: an install moves them in once the game is installed too. Do not
-/// hold the instance's content lock.
+/// worlds are only gathered there: an install moves them in once the game is installed too. `before`
+/// is the pack it had, when the settings someone changed in its configs are to be kept. Do not hold
+/// the instance's content lock.
 async fn change(
     state: &Engine,
     metadata: &InstanceMetadata,
     worlds: Option<&NewWorlds>,
     wanted: Wanted,
     aside: String,
+    before: Option<Sha512>,
 ) -> crate::Result<()> {
     let id = metadata.instance.id.as_str();
     let folder = open_folder(&instance_dir(state, metadata)).await?;
@@ -731,7 +756,22 @@ async fn change(
     });
     let content = &state.content_files;
     for tries_left in (0..TRIES).rev() {
-        let plan = make_plan(&content.current(id, &asked).await?);
+        let current = content.current(id, &asked).await?;
+        let mut plan = make_plan(&current);
+        let ready =
+            get_ready(state, &metadata.instance, &plan, None, &|_| {}).await?;
+        let ready = Arc::new(ready);
+        let merged = match before {
+            Some(before) => {
+                let store = &state.content_store;
+                MergedConfigs::of(
+                    store, &folder, before, &current, &plan, &ready,
+                )
+                .await?
+            }
+            None => MergedConfigs::default(),
+        };
+        merged.put_in(&mut plan, &current);
         let puts_aside = plan.files.iter().any(|change| {
             matches!(
                 change,
@@ -744,9 +784,6 @@ async fn change(
                 }
             )
         });
-        let ready =
-            get_ready(state, &metadata.instance, &plan, None, &|_| {}).await?;
-        let ready = Arc::new(ready);
         if let Some(worlds) = worlds {
             let new = ready.fill(plan)?.worlds;
             gather(state, id, worlds, &folder, new).await?;
@@ -755,6 +792,7 @@ async fn change(
         let changed = content
             .apply_plan(id, asked.clone(), move |current| {
                 let mut plan = again(current);
+                merged.put_in(&mut plan, current);
                 if gathers {
                     plan.worlds.clear();
                 }
@@ -1051,12 +1089,19 @@ mod server_pack_tests {
                 .join("packs")
                 .join(format!("{ID}.mrpack"));
             std::fs::create_dir_all(kept.parent().unwrap()).unwrap();
+            let before = if kept.exists() {
+                let before = super::pack_in_library(&self.state, ID).await;
+                Some(before.unwrap())
+            } else {
+                None
+            };
             std::fs::write(kept, pack(files, entries)).unwrap();
             let metadata =
                 super::instance_metadata(&self.state, ID).await.unwrap();
             let worlds = NewWorlds::of(&self.state, ID).await.unwrap();
+            let install = super::Install::Over(before);
             let gathers = Some(&worlds);
-            super::install_kept_pack(&self.state, &metadata, gathers, false)
+            super::install_kept_pack(&self.state, &metadata, gathers, install)
                 .await
                 .unwrap();
             worlds.move_in(&self.state).await.unwrap();
@@ -1462,6 +1507,36 @@ mod server_pack_tests {
                 .contains(&"config/dropped.toml".into()),
             "an edit the pack dropped is the owner's"
         );
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn an_update_keeps_the_settings_the_owner_changed() {
+        const A: &str = "config/a.toml";
+        let server = server().await;
+        let install = async |text: &str| {
+            let entries = [("overrides/config/a.toml", text.as_bytes())];
+            server.install("", &entries).await;
+        };
+        install("x = 1\ny = 1\n").await;
+        server.write(A, "x = 5\ny = 1\n");
+        install("x = 1\ny = 2\n").await;
+        assert_eq!(server.read(A).as_deref(), Some("x = 5\ny = 2\n"));
+        assert_eq!(server.kept(A).as_deref(), Some("x = 5\ny = 1\n"));
+
+        // The next one still sees what they changed.
+        install("x = 3\ny = 3\n").await;
+        assert_eq!(server.read(A).as_deref(), Some("x = 5\ny = 3\n"));
+        assert_eq!(server.kept(A).as_deref(), Some("x = 5\ny = 2\n"));
+
+        repair_content(&server.state, ID).await.unwrap();
+        assert_eq!(server.read(A).as_deref(), Some("x = 3\ny = 3\n"));
+
+        // A comment does not get into the merged file.
+        server.write(A, "# mine\nx = 3\ny = 3\n");
+        install("x = 4\ny = 3\n").await;
+        assert_eq!(server.read(A).as_deref(), Some("x = 4\ny = 3\n"));
+        let kept = server.kept(A);
+        assert_eq!(kept.as_deref(), Some("# mine\nx = 3\ny = 3\n"));
     }
 
     #[tokio::test(flavor = "multi_thread")]

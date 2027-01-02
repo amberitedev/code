@@ -79,7 +79,11 @@ impl ReadyFiles {
         plan.try_map(|path, file| self.take(path, file))
     }
 
-    fn take(&self, path: &str, file: WantedFile) -> Result<Ready, NotReady> {
+    pub(crate) fn take(
+        &self,
+        path: &str,
+        file: WantedFile,
+    ) -> Result<Ready, NotReady> {
         if let Source::Text(text) = file.from {
             return Ok(Ready {
                 size: text.len() as u64,
