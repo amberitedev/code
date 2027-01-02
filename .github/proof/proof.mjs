@@ -494,7 +494,8 @@ const refusedWhile = async (host) => {
 
 await part('a program that waits for the port', async () => {
 	if (!windows) return
-	await until('it to stop', async () => (await power()) === 'stopped', 90)
+	// A start that was refused counts as a crash.
+	await until('it to stop', async () => /stopped|crashed/.test(await power()), 90)
 	const lan = Object.values(os.networkInterfaces()).flat().find((it) => it.family === 'IPv4' && !it.internal).address
 	for (const host of ['127.0.0.1', '127.0.0.2', '::1', lan]) await refusedWhile(host)
 	await setPower('start')
