@@ -67,7 +67,7 @@ impl Core {
         .map_err(|error| fail(engine::rpc::failure(&error)))?;
         let hold = match self.servers.hold(&id) {
             Ok(hold) => Some(hold),
-            Err(ServerError::AlreadyRunning) => None,
+            Err(ServerError::AlreadyRunning | ServerError::CannotTell) => None,
             Err(error) => return Err(busy(&id, error)),
         };
         // A version still waiting from an earlier push is superseded.

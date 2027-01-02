@@ -60,7 +60,7 @@ impl Process {
     }
 
     pub fn from_text(text: &str) -> Option<Self> {
-        let (pid, started) = text.split_once(' ')?;
+        let (pid, started) = text.trim().split_once(' ')?;
         Some(Self {
             pid: pid.parse().ok()?,
             started: started.to_owned(),

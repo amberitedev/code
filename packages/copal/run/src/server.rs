@@ -439,9 +439,7 @@ impl Server {
     }
 
     fn find_now(run_folder: &Path) -> Result<Option<Self>, CannotTell> {
-        // One that got cut off has no line break.
-        let process = record(run_folder)
-            .and_then(|text| Process::from_text(text.strip_suffix('\n')?));
+        let process = recorded(run_folder);
         Ok(runs(run_folder, process.as_ref())?
             .then(|| Self::new(run_folder.to_owned(), process)))
     }
@@ -575,16 +573,21 @@ impl Server {
     /// Ends the server and everything it started at once, without saving. Fails when the record of its
     /// process is lost: then it can only be stopped.
     pub async fn kill(&self) -> io::Result<()> {
-        let Some(process) = self.process.clone() else {
-            return if self.is_running().map_err(io::Error::other)? {
-                Err(io::Error::other(
-                    "the record of which process this is got lost, so it cannot be ended by force. Stop it normally, close Minecraft yourself, or restart this computer",
-                ))
-            } else {
-                Ok(())
-            };
-        };
-        blocking(move || process.kill()).await
+        let run_folder = self.run_folder.clone();
+        let process = self.process.clone();
+        blocking(move || {
+            // Another program may only have been in the way when we looked.
+            if let Some(process) = process.or_else(|| recorded(&run_folder)) {
+                return process.kill();
+            }
+            if !runs(&run_folder, None).map_err(io::Error::other)? {
+                return Ok(());
+            }
+            Err(io::Error::other(
+                "the record of which process this is got lost, so it cannot be ended by force. Stop it normally, close Minecraft yourself, or restart this computer",
+            ))
+        })
+        .await
     }
 
     /// Brings a player who connected to your program to a server in a [`sandbox`](Start::sandbox),
@@ -703,6 +706,11 @@ impl Server {
 /// What we wrote down about the last start. `None` when that is lost: gone, or not to be read.
 fn record(run_folder: &Path) -> Option<String> {
     read_plain(&run_folder.join("process")).ok()
+}
+
+fn recorded(run_folder: &Path) -> Option<Process> {
+    // One that got cut off has no line break.
+    Process::from_text(record(run_folder)?.strip_suffix('\n')?)
 }
 
 /// Whether this process runs, or without one, whatever started here last.
@@ -956,6 +964,8 @@ mod tests {
         } else {
             Command::new("cat")
         };
+        #[cfg(unix)]
+        std::os::unix::process::CommandExt::process_group(&mut waits, 0);
         let java = Arc::new(Mutex::new(None));
         let started = Arc::clone(&java);
         Start::game("java", &folder, &run_folder)
@@ -992,13 +1002,20 @@ mod tests {
             .start_with(|_| Err(io::Error::other("it starts a second one")));
         let second = second.await.err().unwrap();
 
-        let killed = found.unwrap().kill().await;
+        let found = found.unwrap();
+        let killed = found.kill().await;
+        remove(&record).unwrap();
+        fs::write(&record, &whole).unwrap();
+        let killed_later = found.kill().await;
 
         drop(java.stdin.take());
         java.wait().unwrap();
         killed.unwrap_err();
+        killed_later.unwrap();
         assert!(runs.iter().all(|(_, runs)| *runs), "{runs:?}");
         assert!(matches!(second, StartError::AlreadyRunning), "{second}");
+        assert!(find().await.is_none());
+        remove(&record).unwrap();
         assert!(find().await.is_none());
         fs::remove_dir_all(&folder).unwrap();
     }

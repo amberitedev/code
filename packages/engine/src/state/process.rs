@@ -1450,7 +1450,10 @@ impl ProcessManager {
         let id = metadata.uuid;
         if force {
             self.killed.insert(id);
-            self.kill(instance_id, &server).await?;
+            if let Err(error) = self.kill(instance_id, &server).await {
+                self.killed.remove(&id);
+                return Err(error);
+            }
         } else if metadata.stop == Stop::Ask {
             self.set_stop(id, Stop::Asked);
             let manager = Arc::clone(self);

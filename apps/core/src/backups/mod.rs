@@ -236,7 +236,11 @@ impl Backups {
                 .await;
             match self.servers.hold_for_core(&server_id) {
                 Ok(hold) => break hold,
-                Err(ServerError::AlreadyRunning | ServerError::Installing) => {}
+                Err(
+                    ServerError::AlreadyRunning
+                    | ServerError::CannotTell
+                    | ServerError::Installing,
+                ) => {}
                 Err(error) => {
                     warn!(server = %server_id, %error, "could not hold a server to undo its restore");
                     return;

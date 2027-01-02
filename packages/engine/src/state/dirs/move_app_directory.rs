@@ -546,7 +546,7 @@ pub(crate) async fn move_app_directory(
         // When the system does not say, the game may well run.
         if !matches!(copal_run::Server::find(&run_folder).await, Ok(None)) {
             bail!(ErrorKind::InputError(
-                "close Minecraft instances before moving the app directory"
+                "close Minecraft instances before moving the app directory. If none is open, restart the computer"
                     .to_string(),
             ));
         }

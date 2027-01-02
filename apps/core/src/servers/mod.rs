@@ -70,9 +70,10 @@ pub enum ServerError {
     AlreadyRunning,
     #[error("the server is not running")]
     NotRunning,
-    /// It counts as running until Core can. See [`Servers::look_again`].
+    /// Whether it runs, and then it counts as running until Core can ([`Servers::look_again`]). Or
+    /// which process it is, and then only ending it by force fails.
     #[error(
-        "Core cannot tell whether the server still runs, so nothing may change it. If this stays, restart the computer that Core runs on"
+        "Core lost track of the process of this server, so nothing may change it until it ends. Stop it, or restart the computer that Core runs on"
     )]
     CannotTell,
     #[error("the server is still starting")]
@@ -109,7 +110,13 @@ impl From<sqlx::Error> for ServerError {
 
 impl From<FindError> for ServerError {
     fn from(error: FindError) -> Self {
-        Self::Other(error.into())
+        match error {
+            FindError::CannotTell(error) => {
+                warn!(%error, "could not tell whether a server runs");
+                Self::CannotTell
+            }
+            FindError::Io(error) => error.into(),
+        }
     }
 }
 
@@ -639,8 +646,8 @@ impl Servers {
                     ServerError::StartFailed,
                 ));
             }
-            if live.contains_key(id) {
-                return Err(ServerError::AlreadyRunning);
+            if let Some(phase) = live.get(id) {
+                return Err(self.in_the_way(id, *phase));
             }
             if self.deleted.lock().expect("not poisoned").contains(id) {
                 return Err(ServerError::NotFound(id.into()));
@@ -778,6 +785,17 @@ impl Servers {
             Some(Phase::Running | Phase::Stopping) => {
                 self.java(id).ok_or(ServerError::CannotTell)
             }
+        }
+    }
+
+    /// Why nothing may change a server in this phase.
+    fn in_the_way(&self, id: &str, phase: Phase) -> ServerError {
+        match phase {
+            Phase::Installing => ServerError::Installing,
+            Phase::Running | Phase::Stopping if self.java(id).is_none() => {
+                ServerError::CannotTell
+            }
+            _ => ServerError::AlreadyRunning,
         }
     }
 
@@ -924,7 +942,13 @@ impl Servers {
         self.killed.lock().expect("not poisoned").insert(id.into());
         let killed = async {
             let java = self.minecraft(id)?;
-            Ok(java::kill(&java, self.paths.saved_sandbox(id)).await?)
+            match java::kill(&java, self.paths.saved_sandbox(id)).await {
+                Err(error) if java.pid().is_none() => {
+                    warn!(server = %id, %error, "could not kill a server");
+                    Err(ServerError::CannotTell)
+                }
+                killed => Ok(killed?),
+            }
         };
         match killed.await {
             Err(error) => {
@@ -1135,8 +1159,10 @@ impl Servers {
         let live = self.live();
         self.owner_acted_locked(id);
         // One that waits for someone to repair its world can go.
-        if live.contains_key(id) && self.held_because(id).is_none() {
-            return Err(ServerError::AlreadyRunning);
+        if let Some(phase) = live.get(id)
+            && self.held_because(id).is_none()
+        {
+            return Err(self.in_the_way(id, *phase));
         }
         self.deleted.lock().expect("not poisoned").insert(id.into());
         Ok(())
@@ -1193,10 +1219,8 @@ impl Servers {
         mut live: Tracked<'_, HashMap<String, Phase>>,
         id: &str,
     ) -> Result<Hold, ServerError> {
-        match live.get(id) {
-            Some(Phase::Installing) => return Err(ServerError::Installing),
-            Some(_) => return Err(ServerError::AlreadyRunning),
-            None => {}
+        if let Some(phase) = live.get(id) {
+            return Err(self.in_the_way(id, *phase));
         }
         if self.deleted.lock().expect("not poisoned").contains(id) {
             return Err(ServerError::NotFound(id.into()));
@@ -1520,12 +1544,14 @@ mod tests {
         let phase = servers.phase("a");
         let held = servers.hold("a").err();
         let deleted = servers.hold_for_deletion("a").err();
+        let killed = servers.kill("a").await;
         drop(java.stdin.take());
         java.wait().unwrap();
         assert_eq!(runs, ["a"]);
         assert_eq!(phase, Some(Phase::Running));
         assert!(matches!(held, Some(ServerError::AlreadyRunning)));
         assert!(matches!(deleted, Some(ServerError::AlreadyRunning)));
+        assert!(matches!(killed, Err(ServerError::CannotTell)));
         servers.until(|servers| servers.phase("a").is_none()).await;
         assert!(server_rows::open_runs(&db, "a").await.unwrap().is_empty());
     }
@@ -1553,6 +1579,7 @@ mod tests {
             servers.stop("a").await,
             Err(ServerError::CannotTell)
         ));
+        assert!(matches!(servers.hold("a"), Err(ServerError::CannotTell)));
         std::fs::remove_file(&in_the_way).unwrap();
         servers.until(|servers| servers.phase("a").is_none()).await;
         assert!(server_rows::open_runs(&db, "a").await.unwrap().is_empty());

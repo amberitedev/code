@@ -183,9 +183,9 @@ impl Core {
         call: RpcContext,
     ) -> Result<(), Failure<DeleteServerError>> {
         let caller = self.dangerous_on_server(&call, &id).await?;
-        if self.servers.hold_for_deletion(&id).is_err() {
-            return Err(busy(&id, ServerError::AlreadyRunning));
-        }
+        self.servers
+            .hold_for_deletion(&id)
+            .map_err(|error| busy(&id, error))?;
         if let Err(error) = remove_server(self, &caller, &id).await {
             self.servers.release(&id);
             return Err(died(error));

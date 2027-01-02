@@ -32,7 +32,7 @@ export const onServer = [...owner, ServerNotFound] as const
 export const ServerState = Schema.Literals([
 	'running',
 	'notRunning',
-	/** It may still run, so it counts as running. */
+	/** Whether it runs, and then it counts as running, or which process it is, and then it cannot be killed. */
 	'cannotTell',
 	'starting',
 	'installing',
@@ -46,7 +46,7 @@ const busy: Record<ServerState, string> = {
 	running: 'Stop the server first.',
 	notRunning: 'The server is not running.',
 	cannotTell:
-		'The Core cannot tell whether the server still runs, so nothing may change it. If this stays, restart the computer that the Core runs on.',
+		'The Core lost track of the process of this server, so nothing may change it until it ends. Stop it, or restart the computer that the Core runs on.',
 	starting: 'The server is still starting.',
 	installing:
 		'An install of the server is not done. Wait for it, or retry or cancel it if it failed.',

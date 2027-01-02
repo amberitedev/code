@@ -342,6 +342,7 @@ async fn install_modpack(
             server_id: id.clone(),
         }),
         ServerError::AlreadyRunning => busy(ServerState::Running).into(),
+        ServerError::CannotTell => busy(ServerState::CannotTell).into(),
         ServerError::Starting => busy(ServerState::Starting).into(),
         ServerError::Installing => busy(ServerState::Installing).into(),
         ServerError::BackingUp => busy(ServerState::BackingUp).into(),
