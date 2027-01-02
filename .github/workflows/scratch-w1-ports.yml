@@ -27,7 +27,6 @@ jobs:
           echo "COPAL_RUN_SERVERS=$RUNNER_TEMP\\servers" >> "$GITHUB_ENV"
       - run: cargo test -p copal-sandbox --all-features --locked --no-fail-fast -- --include-ignored
   core:
-    if: false
     strategy: { fail-fast: false, matrix: { os: [windows-latest, ubuntu-latest], part: [lint, core] } }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 90
@@ -75,7 +74,7 @@ jobs:
           jar --create --file ../../../spy.jar -C out .
       - run: |
           cp target/debug/core-cli.exe core-cli.exe
-          export PROOF_ONLY='start,a program that waits for the port,its ports are kept during the whole start,a program that keeps switching,a Core for this computer alone,what the Core wrote'
+          export PROOF_ONLY='start,a program that waits for the port,its ports are kept during the whole start,what the Core wrote'
           PROOF_JAVA="$JAVA_HOME" node .github/proof/proof.mjs core-cli.exe
   mac:
     if: false

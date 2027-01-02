@@ -511,10 +511,12 @@ await part('a program that waits for the port', async () => {
 
 	const rcon = (custom) => call('SetProperties', { serverId, known: {}, custom })
 	await rcon({ 'enable-rcon': 'true', 'rcon.port': '25599', 'rcon.password': 'proof' })
-	const end = await listensAt('127.0.0.2', 25599)
-	const said = await setPower('start').then(() => 'it started', String)
-	check("the start is refused while another has rcon's port", /has port 25599/.test(said) && said.includes('rcon'), said.slice(0, 400))
-	await end()
+	for (const host of ['127.0.0.2', '127.0.0.1']) {
+		const end = await listensAt(host, 25599)
+		const said = await setPower('start').then(() => 'it started', String)
+		check(`the start is refused while another has rcon's port at ${host}`, said.includes(`has port 25599 at ${host}`) && said.includes('rcon'), said.slice(0, 400))
+		await end()
+	}
 	await until('it to stop', async () => /stopped|crashed/.test(await power()), 90)
 	await setPower('start')
 	await ready()
@@ -522,6 +524,24 @@ await part('a program that waits for the port', async () => {
 	await until('rcon to listen', async () => who() !== '', 30)
 	check('only the server has it then', who().split(/\r?\n/).every((one) => one.endsWith(` ${javaOf(serverId).pid}`)), who())
 	await joins('and a player can join', serverId)
+	check("the Core lets go of rcon's port at 127.0.0.1", await new Promise((done) => {
+		const visitor = net.connect(25599, '127.0.0.1', () => (visitor.destroy(), done(true)))
+		visitor.once('error', () => done(false))
+	}))
+
+	// Another program takes the port between a crash and the Core's own start after it.
+	const before = javaOf(serverId).pid
+	killOutside(before)
+	const freed = await until('the port to be free', () => listensAt('127.0.0.2').catch(() => false), 10)
+	// The Core starts it again after 5 s, and after 10 s. A third one refused would be the last.
+	await sleep(7500)
+	check('it is off while another has its port', !javaOf(serverId))
+	await freed()
+	const back = await until('it to start again by itself', () => javaOf(serverId) && javaOf(serverId).pid !== before, 30).then(() => true, () => false)
+	check('the Core tries again after a start of its own was refused', back)
+	if (!back) await setPower('start')
+	await ready()
+	await joins('and a player can join then', serverId)
 	await rcon({ 'enable-rcon': 'false' })
 	await setPower('stop')
 	await until('it to stop', async () => (await power()) === 'stopped', 90)
