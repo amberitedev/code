@@ -12,11 +12,12 @@ env:
   CARGO_INCREMENTAL: 0
 jobs:
   compile:
-    name: Compile and test (${{ matrix.os }})
+    name: ${{ matrix.part }} (${{ matrix.os }})
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest, macos-15-intel]
+        part: [lint, core, engine]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 90
     steps:
@@ -39,28 +40,29 @@ jobs:
           cache: false
       - shell: bash
         run: corepack enable && pnpm install --frozen-lockfile
-      - if: runner.os == 'Linux'
+      - if: ${{ (runner.os == 'Linux') && matrix.part == 'lint' }}
         run: cargo fmt --all --check
       - name: Clippy
+        if: ${{ matrix.part == 'lint' }}
         id: clippy
         run: cargo clippy -p amberite-core -p copal-files -p copal-sandbox -p copal-run -p engine --all-targets --locked --keep-going -- -D warnings
       - name: App
-        if: ${{ !cancelled() && runner.os == 'Windows' }}
+        if: ${{ (!cancelled() && runner.os == 'Windows') && matrix.part == 'lint' }}
         run: cargo check -p amberite-app --locked
       - name: Tests
-        if: ${{ !cancelled() }}
+        if: ${{ (!cancelled()) && matrix.part == 'core' }}
         run: cargo test -p amberite-core -p copal-files --bins --lib --tests --locked --no-fail-fast
       - name: Relay
-        if: ${{ !cancelled() && runner.os == 'Windows' }}
+        if: ${{ (!cancelled() && runner.os == 'Windows') && matrix.part == 'core' }}
         run: cargo test -p copal-run --lib --locked relay
       - name: Sandbox
-        if: ${{ !cancelled() && runner.os == 'macOS' }}
+        if: ${{ (!cancelled() && runner.os == 'macOS') && matrix.part == 'engine' }}
         run: cargo test -p copal-sandbox --all-features --locked --no-fail-fast -- --include-ignored
       - name: Sandbox, what needs none
-        if: ${{ !cancelled() && runner.os == 'Linux' }}
+        if: ${{ (!cancelled() && runner.os == 'Linux') && matrix.part == 'engine' }}
         run: cargo test -p copal-sandbox --all-features --locked --no-fail-fast a_java_has
       - name: Games and install steps
-        if: ${{ !cancelled() }}
+        if: ${{ (!cancelled()) && matrix.part == 'engine' }}
         shell: bash
         run: |
           cargo test -p engine --features copal-sandbox/os-sandbox --lib --locked steps
