@@ -51,7 +51,7 @@ use windows::Win32::{
 };
 use windows::core::HRESULT;
 
-pub use ports::{KeptPorts, PortTaken};
+pub use ports::{KeptPorts, PortTaken, take_tcp, take_udp};
 
 use crate::{
     SandboxArg, SandboxExitStatus, SandboxStdio,
