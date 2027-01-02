@@ -8,7 +8,7 @@ import { Rpc, RpcGroup } from 'effect/rpc'
 import { Nullable, Num, Remote } from '../engine/shared'
 import { StoreUsage } from '../engine/store'
 import { UpdateChannel } from '../settings'
-import { dangerous, owner } from './shared'
+import { dangerous, onServer, owner } from './shared'
 
 export const Reach = Schema.Literals(['reachable', 'unverified', 'unreachable'])
 export type Reach = typeof Reach.Type
@@ -217,6 +217,15 @@ export const CoreMachineRpcs = RpcGroup.make(
 	Rpc.make('GetDoctor', { success: Doctor, error: Schema.Union(owner) }),
 	/** What takes up space on the Core's disk, measured now. */
 	Rpc.make('GetDiskUsage', { success: DiskUsage, error: Schema.Union(owner) }),
+	/**
+	 * The bytes of one server's folder, measured now: its `world` and `otherFiles` in `DiskUsage`.
+	 * A call while that server is measured gets the same answer.
+	 */
+	Rpc.make('GetServerStorage', {
+		payload: { serverId: Schema.String },
+		success: Num.u64,
+		error: Schema.Union(onServer),
+	}),
 	Rpc.make('GetStorage', { success: StorageStatus, error: Schema.Union(owner) }),
 	/** The end of the Core's own log, or its lines between two times. */
 	Rpc.make('GetLogs', {

@@ -298,6 +298,7 @@ async fn core() -> (tempfile::TempDir, Arc<CoreState>, Client) {
             Arc::new(tokio::sync::Notify::new()),
         )),
         consoles: Arc::default(),
+        measures: crate::api::disk::Measures::default(),
         db,
     });
     let router =

@@ -124,6 +124,7 @@ pub struct CoreState {
     pub network: Arc<crate::network::forward::Network>,
     pub storage: Arc<crate::storage::Storage>,
     pub consoles: Arc<Consoles>,
+    pub measures: disk::Measures,
 }
 
 /// What every handler holds. Each module adds its handlers as methods.

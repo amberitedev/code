@@ -4,7 +4,6 @@ import {
 	type Backup,
 	type BackupOperation,
 	type BackupsQueue,
-	type DiskUsage,
 	type PlayerLists,
 	PROTOCOL_VERSION,
 	Properties,
@@ -111,33 +110,6 @@ const fresh = server('new', 'New server', {
 	gameVersion: null,
 })
 const stopped = server('stopped', 'Stopped server')
-
-const disk: DiskUsage = {
-	total: 536_870_912_000,
-	free: 107_374_182_400,
-	servers: [
-		{
-			id: 'running',
-			name: 'Running server',
-			world: 1_288_490_188,
-			otherFiles: 100_000_000,
-			backups: 52_428_800,
-			backupCount: 1,
-			oldestBackup: at('2026-12-24T09:00:00Z'),
-			oldBackups: 0,
-			oldBackupIds: [],
-		},
-	],
-	content: {
-		uniqueBytes: 0,
-		sharedBytes: 0,
-		unusedCacheBytes: 0,
-		estimatedSavedBytes: 0,
-		privateCopyBytes: 0,
-		cacheLimitBytes: 0,
-	},
-	shared: 0,
-}
 
 const LOG = [
 	'[12:00:00] [ServerMain/INFO]: Starting minecraft server version 1.21.1',
@@ -504,7 +476,7 @@ const world = (fields: Fields = {}): World => ({
 				customFlags: false,
 				restarts: { crash: true, schedule: null, smartAfterHours: null },
 			}),
-		GetDiskUsage: () => Effect.succeed(disk),
+		GetServerStorage: () => Effect.succeed(1_388_490_188),
 		GetStorage: () =>
 			Effect.succeed({
 				enabled: true,

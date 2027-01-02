@@ -5,13 +5,10 @@ import { Command, Query } from 'effect/ui'
 
 import { onCore } from './onCore.ts'
 
-/**
- * The bytes of a server's own folder, without its backups and the mods it shares with other
- * servers. A Core measures every server's for it, so this is kept for a while.
- */
+/** The bytes of a server's own folder, without its backups and the mods it shares with others. */
 export class ServerStorage extends Query.Service<ServerStorage>()('servers/ServerStorage', {
 	args: { coreId: Schema.String, serverId: Schema.String },
-	success: Schema.NullOr(Schema.Number),
+	success: Schema.Number,
 	error: Schema.String,
 	// For a switch between tabs. No first start makes a world in less.
 	staleTime: '10 seconds',
@@ -21,11 +18,7 @@ export class ServerStorage extends Query.Service<ServerStorage>()('servers/Serve
 			Cores,
 			(cores) =>
 				({ coreId, serverId }) =>
-					onCore(cores, coreId, (core) => core.GetDiskUsage()).pipe(
-						Effect.map(({ servers }) => {
-							const usage = servers.find(({ id }) => id === serverId)
-							return usage === undefined ? null : usage.world + usage.otherFiles
-						}),
+					onCore(cores, coreId, (core) => core.GetServerStorage({ serverId })).pipe(
 						Effect.mapError((error) => error.message),
 					),
 		),

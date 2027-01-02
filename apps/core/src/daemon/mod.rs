@@ -223,6 +223,7 @@ pub async fn serve(stop: impl Future<Output = ()>) -> Result<Exit> {
         network: Arc::clone(&network),
         storage: Arc::clone(&storage),
         consoles: Arc::default(),
+        measures: api::disk::Measures::default(),
     });
     let updates = api::follow::apply_on_stop(Arc::clone(&state));
     let rpc = api::rpcs(&state)?;

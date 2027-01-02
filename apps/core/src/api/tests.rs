@@ -133,6 +133,7 @@ async fn core_with_backend(backend: Option<&str>) -> Core {
         update,
         storage,
         consoles: Arc::default(),
+        measures: crate::api::disk::Measures::default(),
     });
     Core {
         _dir: dir,
@@ -1712,12 +1713,27 @@ async fn the_doctor_and_disk_usage_are_the_owners() {
     assert!(!doctor.installed);
     let disk = owner.call(GetDiskUsage {}).await.unwrap();
     assert_eq!(disk.servers[0].name, "A");
+    let storage = |server: &str| GetServerStorage {
+        server_id: server.to_owned(),
+    };
+    assert_eq!(
+        owner.call(storage(&core.server)).await.unwrap().0,
+        disk.servers[0].world + disk.servers[0].other_files
+    );
+    refused!(
+        owner.call(storage("nobody's")).await,
+        GetServerStorageError::ServerNotFound
+    );
 
     let stranger = core.stranger().await;
     refused!(stranger.call(GetDoctor {}).await, GetDoctorError::Forbidden);
     refused!(
         stranger.call(GetDiskUsage {}).await,
         GetDiskUsageError::Forbidden
+    );
+    refused!(
+        stranger.call(storage(&core.server)).await,
+        GetServerStorageError::Forbidden
     );
 }
 

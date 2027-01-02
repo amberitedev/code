@@ -2,8 +2,17 @@
 //! and backups, the engine's content store (game files and Java too), and the sharing store.
 //! The content store's own settings are the engine's (`CleanStore`, `SetStoreCacheLimit`).
 
-use std::{collections::HashSet, io, path::Path};
+use std::{
+    collections::{HashMap, HashSet},
+    io,
+    path::Path,
+    sync::{Arc, Mutex},
+};
 
+use futures::{
+    FutureExt as _,
+    future::{BoxFuture, Shared},
+};
 use rsfx::rpc::{Failure, RpcContext, RpcServerBuilder};
 use walkdir::WalkDir;
 
@@ -12,7 +21,10 @@ use crate::{
     CoreRpcs,
     access::at,
     backups::records::{self, State as BackupState},
-    core_rpcs::{GetDiskUsage, GetDiskUsageError},
+    core_rpcs::{
+        GetDiskUsage, GetDiskUsageError, GetServerStorage,
+        GetServerStorageError, GetServerStorageSuccess,
+    },
     daemon::paths::Paths,
     servers::server_rows,
 };
@@ -54,7 +66,40 @@ pub fn register(
     builder: RpcServerBuilder<CoreRpcs>,
     core: &Core,
 ) -> RpcServerBuilder<CoreRpcs> {
-    unary!(builder, core, [get_disk_usage])
+    unary!(builder, core, [get_disk_usage, get_server_storage])
+}
+
+type Measure = Shared<BoxFuture<'static, Result<u64, String>>>;
+
+/// The servers that are measured now.
+#[derive(Clone, Default)]
+pub struct Measures(Arc<Mutex<HashMap<String, Measure>>>);
+
+impl Measures {
+    /// What `measure` finds, or the one of `server` that already runs. It runs to its end when
+    /// nobody waits any more, as reading a disk cannot be stopped halfway.
+    fn join(
+        &self,
+        server: &str,
+        measure: impl Future<Output = Result<u64, String>> + Send + 'static,
+    ) -> Measure {
+        let mut running = self.0.lock().expect("not poisoned");
+        if let Some(measure) = running.get(server) {
+            return measure.clone();
+        }
+        let (measures, id) = (self.clone(), server.to_owned());
+        let task = tokio::spawn(async move {
+            let found = measure.await;
+            measures.0.lock().expect("not poisoned").remove(&id);
+            found
+        });
+        let measure = task
+            .map(|found| found.unwrap_or_else(|error| Err(error.to_string())))
+            .boxed()
+            .shared();
+        running.insert(server.to_owned(), measure.clone());
+        measure
+    }
 }
 
 impl Core {
@@ -110,6 +155,37 @@ impl Core {
         .map_err(die)?
         .map_err(die)
     }
+
+    async fn get_server_storage(
+        &self,
+        GetServerStorage { server_id }: GetServerStorage,
+        call: RpcContext,
+    ) -> Result<GetServerStorageSuccess, Failure<GetServerStorageError>> {
+        self.on_server(&call, &server_id).await?;
+        let (engine, folder) = (
+            Arc::clone(&self.engine),
+            self.servers.paths().server(&server_id),
+        );
+        let id = server_id.clone();
+        self.measures
+            .join(&server_id, async move {
+                let linked = engine
+                    .files
+                    .store_paths(&id)
+                    .await
+                    .map_err(|error| format!("{error:#}"))?;
+                tokio::task::spawn_blocking(move || {
+                    folder_usage(&folder, &linked)
+                })
+                .await
+                .map_err(|error| error.to_string())?
+                .map(|(world, other_files)| world + other_files)
+                .map_err(|error| error.to_string())
+            })
+            .await
+            .map(GetServerStorageSuccess)
+            .map_err(die)
+    }
 }
 
 /// The size of the disk that holds `path`, and its bytes this account may still write.
@@ -138,22 +214,21 @@ fn usage(
     })
 }
 
-fn server_usage(
-    paths: &Paths,
-    server: Server,
-    now: i64,
-) -> io::Result<ServerUsage> {
-    let folder = paths.server(&server.id);
-    let level = instances::server_files::level_name_at(&folder);
+/// The bytes of a server's world, and of the rest of its `folder` without what it links to.
+fn folder_usage(
+    folder: &Path,
+    linked: &HashSet<String>,
+) -> io::Result<(u64, u64)> {
+    let level = instances::server_files::level_name_at(folder);
     let worlds = [format!("{level}_nether"), format!("{level}_the_end"), level];
     let (mut world, mut other_files) = (0, 0);
-    each_file(&folder, |path, bytes| {
-        let relative = path.strip_prefix(&folder).unwrap_or(path);
+    each_file(folder, |path, bytes| {
+        let relative = path.strip_prefix(folder).unwrap_or(path);
         let parts: Vec<_> = relative
             .components()
             .map(|part| part.as_os_str().to_string_lossy())
             .collect();
-        if server.linked.contains(&parts.join("/")) {
+        if linked.contains(&parts.join("/")) {
             return;
         }
         match parts.first() {
@@ -165,6 +240,16 @@ fn server_usage(
             _ => other_files += bytes,
         }
     })?;
+    Ok((world, other_files))
+}
+
+fn server_usage(
+    paths: &Paths,
+    server: Server,
+    now: i64,
+) -> io::Result<ServerUsage> {
+    let (world, other_files) =
+        folder_usage(&paths.server(&server.id), &server.linked)?;
     let old = old_backups(&server.backups, |(_, at)| *at, now);
     let old_bytes = old
         .iter()
@@ -283,6 +368,18 @@ mod tests {
         assert_eq!(server.world, 135);
         assert_eq!(server.other_files, 7 + 15 + 3 + 2);
         assert!(usage.total >= usage.free && usage.free > 0);
+    }
+
+    #[tokio::test]
+    async fn a_server_is_measured_once_at_a_time() {
+        let measures = Measures::default();
+        let (end, ended) = tokio::sync::oneshot::channel();
+        let first = measures.join("a", async move { Ok(ended.await.unwrap()) });
+        let second = measures.join("a", async { Ok(2) });
+        assert_eq!(measures.join("b", async { Ok(3) }).await, Ok(3));
+        end.send(1).unwrap();
+        assert_eq!((first.await, second.await), (Ok(1), Ok(1)));
+        assert_eq!(measures.join("a", async { Ok(4) }).await, Ok(4));
     }
 
     #[test]
