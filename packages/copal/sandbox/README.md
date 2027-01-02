@@ -90,6 +90,7 @@ The backends only translate the rules. Each one names every rule, so a new one d
 
 - Windows can't keep a sandbox from the `desktop`, and `this_computer` is only for Java. See below.
 - Linux can't tell `internet` from `this_computer`, so a start with only one of them fails.
+- macOS can't keep a program with `internet` from `this_computer` when it writes the address as `::ffff:127.0.0.1`, as Java does. Only a rule against all of IPv6 would.
 
 # One sandbox cannot reach another
 
@@ -110,9 +111,13 @@ What every sandbox on Windows still shares:
 - Read-only files passed as shared, such as Java and the game's libraries.
 - Folders that are given to several of them, such as the skins every Minecraft instance downloads into.
 
-On Windows a sandbox can't connect to a program outside of it on the same computer, also not by the computer's network address. For the few it needs, such as the launcher itself, put them in `local_programs` and use the address that `LocalPrograms::allow` returns. Our Java agent listens at that address inside of the sandbox, and passes each connection on over a pipe that only this sandbox can open. Another sandbox can connect to that address too if it knows it, so let these programs check who they talk to. So this works only for a program with `is_jvm`, and for as long as the program that started the sandbox runs. The next run of that program can only make its own service work again, with `SavedSandbox::resume`.
+A sandbox often can't connect to a program outside of it on the same computer: not without `this_computer`, and on Windows also not by the computer's network address. For the few it needs, such as the launcher itself, put them in `local_programs` and use the address that `LocalPrograms::allow` returns. Our Java agent listens at that address inside of the sandbox, and passes each connection on over pipes that only this sandbox can open. So when the launcher closes while a game runs, another game can't take its place and hear what this one says. Another sandbox can connect to that address too if it knows it, so let these programs check who they talk to. This works only for a program with `is_jvm`, and for as long as the program that started the sandbox runs. The next run of that program can only make its own service work again, with `SavedSandbox::resume`. In a Flatpak, where no game outlives the launcher, these are plain addresses of the computer.
 
-With `SandboxRules::this_computer`, Java in a sandbox reaches every other program on the computer too, over TCP and UDP. Our agent changes the places in Java that connections and packets go through, and asks a process of ours beside the sandbox about each connection to this computer, over such a pipe too. A program that Java talks to over UDP has an address inside of the sandbox that stands for it, and Java still hears the real one. That process:
+On Linux and macOS the pipes are named pipes in a folder, and not Unix sockets, which Java 8 can't open. The sandbox can't change the folder, and only asks the launcher for new ones.
+
+Every program on macOS can read the command line of each other one, also from a sandbox, and no rule changes that. So with `local_programs`, the secrets of a game are in that folder too: every option that starts with `-Dmodrinth.`, the main class and what it gets. What a game puts on the command line of a program that it starts itself is not hidden.
+
+On Windows, with `SandboxRules::this_computer`, Java in a sandbox reaches every other program on the computer too, over TCP and UDP. Our agent changes the places in Java that connections and packets go through, and asks a process of ours beside the sandbox about each connection to this computer, over such a pipe too. A program that Java talks to over UDP has an address inside of the sandbox that stands for it, and Java still hears the real one. That process:
 
 - is a copy of the launcher's own program in `helper_dir`, started with `helper::run_default`. It is a copy because Windows can't replace a program that runs. It runs from the start of the sandbox to its end, so connections stay when the launcher closes. When it crashes, only these connections stop.
 - decides alone, because mods run in the same Java as the agent. It never connects to another computer, nor to one of `closed_programs`. It looks up who listens for each connection, and every second for UDP, as a program can come back on another port.

@@ -29,6 +29,12 @@ public final class Pipe implements Closeable {
         }
     }
 
+    /** For two files that do the same on other systems. */
+    public Pipe(InputStream in, OutputStream out) {
+        this.in = in;
+        this.out = out;
+    }
+
     /** Only for the thread that reads. This order ends a write that both sides are stuck in. */
     @Override
     public void close() throws IOException {

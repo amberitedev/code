@@ -368,11 +368,27 @@ pub(crate) mod tests {
     use super::*;
     use crate::util::rpc::RpcServer;
 
+    /// Tests have a runtime each, and the service would stop with that of the first one that uses it.
+    static SERVED: LazyLock<(tokio::runtime::Runtime, SandboxApiChild)> =
+        LazyLock::new(|| {
+            crate::install_crypto_provider();
+            let runtime = tokio::runtime::Runtime::new().unwrap();
+            let child = {
+                let _runtime = runtime.enter();
+                SERVICE.clone().start(Uuid::nil()).unwrap()
+            };
+            (runtime, child)
+        });
+
+    pub(crate) fn serve_every_test() {
+        LazyLock::force(&SERVED);
+    }
+
     /// What a launch of the instance runs, with `main_class` in its folder as Minecraft.
     pub(crate) fn command_for(
         directories: &DirectoryInfo,
         (instance_id, instance_path): (&str, PathBuf),
-        java: PathBuf,
+        (java, java_version): (PathBuf, u32),
         main_class: &str,
         rpc_server: &RpcServer,
         sandboxed: bool,
@@ -414,14 +430,16 @@ pub(crate) mod tests {
         let session =
             prepare_session(Uuid::nil(), "token".to_owned(), sandboxed)
                 .unwrap();
+        let game_args =
+            vec!["--accessToken".to_owned(), session.access_token.clone()];
         prepare_command(
             session,
             CommandInput {
                 instance_id,
                 directories,
                 java: &JavaVersion {
-                    parsed_version: 21,
-                    version: "21".to_owned(),
+                    parsed_version: java_version,
+                    version: java_version.to_string(),
                     architecture: "test".to_owned(),
                     path: java.to_string_lossy().into_owned(),
                 },
@@ -433,7 +451,7 @@ pub(crate) mod tests {
                 rpc_token: rpc_server.token(),
                 instance_path,
                 jvm_args: Vec::new(),
-                game_args: Vec::new(),
+                game_args,
                 granted_paths: GrantedPaths::default(),
                 // Only Windows can ask a game without it to close.
                 allow_network: !cfg!(windows),
