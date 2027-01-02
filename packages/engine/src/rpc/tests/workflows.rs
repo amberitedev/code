@@ -401,6 +401,46 @@ async fn a_failed_create_waits_for_a_resume_or_a_cancel() {
 }
 
 #[tokio::test]
+async fn a_retry_and_a_cancel_of_a_create_leave_a_folder_someone_made() {
+    let dir = tempfile::tempdir().unwrap();
+    let engine = engine(dir.path().to_path_buf()).await;
+    let client = serve(Arc::clone(&engine), Arc::new(Host));
+    let payload = create("local:theirs", Some("missing.png"));
+    let execution_id =
+        client.call(CreateInstanceDiscard(payload)).await.unwrap();
+    watch_until(&client, |rows| failed_with(rows, &execution_id).is_some())
+        .await;
+    // While it waits, under the name it picked.
+    let theirs = engine.directories.instances_dir().join("Fresh/mods/a.jar");
+    std::fs::create_dir_all(theirs.parent().unwrap()).unwrap();
+    std::fs::write(&theirs, "mine").unwrap();
+
+    client
+        .call(CreateInstanceResume {
+            execution_id: execution_id.clone(),
+        })
+        .await
+        .unwrap();
+    watch_until(&client, |rows| {
+        failed_with(rows, &execution_id).is_some_and(|error| {
+            error.cause.0.to_string().contains("already in use")
+        })
+    })
+    .await;
+    assert_eq!(std::fs::read_to_string(&theirs).unwrap(), "mine");
+
+    client
+        .call(CancelWorkflow {
+            execution_id: execution_id.clone(),
+        })
+        .await
+        .unwrap();
+    watch_until(&client, gone(&execution_id)).await;
+    assert!(!exists(&engine, "local:theirs").await);
+    assert_eq!(std::fs::read_to_string(&theirs).unwrap(), "mine");
+}
+
+#[tokio::test]
 async fn a_cancel_mid_create_leaves_no_folder() {
     let dir = tempfile::tempdir().unwrap();
     let engine = engine(dir.path().to_path_buf()).await;

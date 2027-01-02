@@ -2,6 +2,7 @@
 //! unless someone put a world in it.
 
 use std::future::ready;
+use std::io::ErrorKind;
 use std::path::Path;
 use std::sync::Arc;
 
@@ -34,11 +35,12 @@ pub(super) async fn make<K: Kind>(
         .activity("folder", steps.step(free_folder(engine, &instance.name)))
         .await?;
     // Before `create`: a cancel drops a step mid-way, and only a stored step compensates.
-    let (undo, id, kept) =
-        (Arc::clone(engine), instance_id.to_owned(), folder.clone());
+    let (undo, owner) =
+        (Arc::clone(engine), workflow.execution_id().to_owned());
+    let (id, made) = (instance_id.to_owned(), folder.clone());
     workflow
         .with_compensation(ready(Ok::<_, InstallFailed>(())), move |(), _| {
-            delete(undo, id, kept)
+            delete(undo, owner, id, made)
         })
         .await?;
     workflow
@@ -67,14 +69,10 @@ async fn create(
     {
         return Ok(());
     }
-    // A run stopped mid-way may have made the folder; it was free when this run picked it.
+    // A run stopped mid-way may have made the folder, with nothing in it yet.
     let full = engine.directories.instances_dir().join(folder);
-    if full.exists()
-        && instance_rows::get_instance_by_path(folder, &engine.pool)
-            .await?
-            .is_none()
-    {
-        io::remove_dir_all(&full).await?;
+    if belongs_to_none(engine, folder, &full).await? {
+        remove_empty(&full).await?;
     }
     NewInstance {
         name: instance.name.trim().to_owned(),
@@ -85,40 +83,86 @@ async fn create(
     .map(drop)
 }
 
-async fn delete(engine: Arc<Engine>, instance_id: String, folder: String) {
+async fn delete(
+    engine: Arc<Engine>,
+    owner: String,
+    instance_id: String,
+    folder: String,
+) {
     super::cleanup("delete the cancelled instance", || {
-        remove(&engine, &instance_id, &folder)
+        remove(&engine, &owner, &instance_id, &folder)
     })
     .await;
 }
 
-/// Deletes the instance, and its folder whether or not its row is left. One with a world of someone's
-/// stays, not installed.
+/// Deletes the instance with its folder. One with a world of someone's stays, not installed, and so
+/// does a folder that this run did not make.
 async fn remove(
     engine: &Engine,
+    owner: &str,
     instance_id: &str,
     folder: &str,
 ) -> crate::Result<()> {
     #[cfg(any(test, feature = "testing"))]
     super::stub::removal(instance_id)?;
+    // The row goes before the files. From then on only this tells the folder from someone's.
+    let backups = engine.directories.install_backups_dir();
+    let mark = backups.join(format!("{owner}.deleting"));
     if let Some(instance) =
         instance_rows::get_instance_by_id(instance_id, &engine.pool).await?
     {
         let root = engine.directories.instances_dir().join(&instance.path);
         if has_worlds(&root).await? {
-            return keep(engine, &instance, &root).await;
+            keep(engine, &instance, &root).await?;
+            return remove_mark(&mark).await;
+        }
+        if instance.path == folder {
+            io::create_dir_all(&backups).await?;
+            io::write(&mark, []).await?;
         }
     }
     crate::api::instance::remove(engine, instance_id).await?;
     let full = engine.directories.instances_dir().join(folder);
-    if full.exists()
+    if belongs_to_none(engine, folder, &full).await? {
+        if !tokio::fs::try_exists(&mark).await? {
+            remove_empty(&full).await?;
+        } else if !has_worlds(&full).await? {
+            io::remove_dir_all(&full).await?;
+        }
+    }
+    remove_mark(&mark).await
+}
+
+async fn remove_mark(mark: &Path) -> crate::Result<()> {
+    match io::remove_file(mark).await {
+        Err(error) if error.kind() != ErrorKind::NotFound => Err(error.into()),
+        _ => Ok(()),
+    }
+}
+
+/// Deletes the folder at `full`, unless there is something in it: then it is someone's.
+async fn remove_empty(full: &Path) -> crate::Result<()> {
+    use ErrorKind::{DirectoryNotEmpty, NotADirectory};
+    match io::remove_dir(full).await {
+        Err(error)
+            if !matches!(error.kind(), DirectoryNotEmpty | NotADirectory) =>
+        {
+            Err(error.into())
+        }
+        _ => Ok(()),
+    }
+}
+
+/// Whether `folder` is there, at `full`, and no instance has it.
+async fn belongs_to_none(
+    engine: &Engine,
+    folder: &str,
+    full: &Path,
+) -> crate::Result<bool> {
+    Ok(full.exists()
         && instance_rows::get_instance_by_path(folder, &engine.pool)
             .await?
-            .is_none()
-    {
-        io::remove_dir_all(&full).await?;
-    }
-    Ok(())
+            .is_none())
 }
 
 async fn keep(
