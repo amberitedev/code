@@ -8,10 +8,20 @@ import java.io.File;
 import java.io.IOException;
 import java.lang.instrument.Instrumentation;
 import java.lang.reflect.Method;
+import java.nio.file.FileStore;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
+import java.nio.file.NoSuchFileException;
+import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.nio.file.attribute.AclFileAttributeView;
+import java.nio.file.attribute.BasicFileAttributeView;
 import java.nio.file.attribute.BasicFileAttributes;
+import java.nio.file.attribute.DosFileAttributeView;
+import java.nio.file.attribute.FileAttributeView;
+import java.nio.file.attribute.FileOwnerAttributeView;
+import java.nio.file.attribute.FileStoreAttributeView;
+import java.nio.file.attribute.UserDefinedFileAttributeView;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashSet;
@@ -19,6 +29,7 @@ import java.util.ListIterator;
 import java.util.Map;
 import java.util.Set;
 import java.util.function.BiFunction;
+import java.util.function.Function;
 
 /**
  * Only an administrator could let the sandbox list the top of a drive, the folder with all users, or another folder of an
@@ -35,13 +46,15 @@ public class ClosedFolderTransformation {
     /** What NTFS, ReFS, FAT32 and exFAT all allow. */
     private static final int LONGEST_NAME = 255;
     /** What this Java still has to be changed in. Another version could have other code there. */
-    private static final Set<String> UNCHANGED = new HashSet<>(Arrays.asList("getRealPath", "getNameMax", "checkAccess", "getSpace"));
+    private static final Set<String> UNCHANGED = new HashSet<>(Arrays.asList("getRealPath", "getNameMax", "checkAccess", "getSpace", "getFileStore"));
 
     public static void register(TransformerMap transformerMap) {
         transformerMap.registerMethod(LINK_SUPPORT, "getRealPath", "(Lsun/nio/fs/WindowsPath;Z)Ljava/lang/String;",
                 (it, isStatic) -> isChanged("getRealPath", isStatic && transformRealPath(it)));
         transformerMap.registerMethod(PROVIDER, "checkAccess", "(Ljava/nio/file/Path;[Ljava/nio/file/AccessMode;)V",
                 (it, isStatic) -> isChanged("checkAccess", transformCheckAccess(it)));
+        transformerMap.registerMethod(PROVIDER, "getFileStore", "(Ljava/nio/file/Path;)Ljava/nio/file/FileStore;",
+                (it, isStatic) -> isChanged("getFileStore", !isStatic && transformFileStore(it)));
         transformerMap.registerMethod(FILE_SYSTEM, "getNameMax", "(Ljava/lang/String;)I",
                 (it, isStatic) -> isChanged("getNameMax", transformNameMax(it)));
         // Java 8 has no such method, and does not ask the drive before it makes a temporary file
@@ -172,6 +185,24 @@ public class ClosedFolderTransformation {
         return true;
     }
 
+    // Returns what `Drive` has to say first, if anything. Java's own code runs otherwise, and throws what it always did.
+    private static boolean transformFileStore(ListIterator<AbstractInsnNode> it) {
+        String store = "java/nio/file/FileStore";
+        LabelNode isUnknown = new LabelNode();
+        Transformation.createHandlerForSystemClassloader(it, DriveOf.class, Function.class);
+        it.add(new VarInsnNode(Opcodes.ALOAD, 1));
+        it.add(new MethodInsnNode(Opcodes.INVOKEINTERFACE, "java/util/function/Function", "apply",
+                "(Ljava/lang/Object;)Ljava/lang/Object;"));
+        it.add(new TypeInsnNode(Opcodes.CHECKCAST, store));
+        it.add(new InsnNode(Opcodes.DUP));
+        it.add(new JumpInsnNode(Opcodes.IFNULL, isUnknown));
+        it.add(new InsnNode(Opcodes.ARETURN));
+        it.add(isUnknown);
+        Transformation.addFrame(it, store);
+        it.add(new InsnNode(Opcodes.POP));
+        return true;
+    }
+
     // Replaces a 0, which Java also returns when it could not ask, and which looks like a full disk
     private static boolean transformSpace(ListIterator<AbstractInsnNode> it) {
         boolean isChanged = false;
@@ -278,6 +309,121 @@ public class ClosedFolderTransformation {
             } catch (Throwable t) {
                 return 0L;
             }
+        }
+    }
+
+    /** Java's own answer about the drive of a path, or ours when the sandbox can't look at the top of that drive. */
+    public static class DriveOf implements Function<Path, FileStore> {
+        @Override
+        public FileStore apply(Path path) {
+            try {
+                Method create = Class.forName("sun.nio.fs.WindowsFileStore", true, null)
+                        .getDeclaredMethod("create", Class.forName("sun.nio.fs.WindowsPath", false, null));
+                create.setAccessible(true);
+                return (FileStore) create.invoke(null, path);
+            } catch (Throwable t) {
+                Path absolute = path.toAbsolutePath();
+                return absolute.getRoot() != null && new Space().apply(absolute.toFile(), Drive.TOTAL) > 0
+                        ? new Drive(absolute)
+                        : null;
+            }
+        }
+    }
+
+    /** A drive of which we only know how much space it has. */
+    private static class Drive extends FileStore {
+        private static final int TOTAL = 0;
+        private static final int FREE = 1;
+        private static final int USABLE = 2;
+
+        private final Path path;
+
+        Drive(Path path) {
+            this.path = path;
+        }
+
+        private long space(int kind) throws IOException {
+            if (!Files.exists(path)) {
+                throw new NoSuchFileException(path.toString());
+            }
+            return new Space().apply(path.toFile(), kind);
+        }
+
+        @Override
+        public String name() {
+            return "";
+        }
+
+        /** What Windows is on, and nearly every other drive. */
+        @Override
+        public String type() {
+            return "NTFS";
+        }
+
+        @Override
+        public boolean isReadOnly() {
+            return false;
+        }
+
+        @Override
+        public long getTotalSpace() throws IOException {
+            return space(TOTAL);
+        }
+
+        @Override
+        public long getUnallocatedSpace() throws IOException {
+            return space(FREE);
+        }
+
+        @Override
+        public long getUsableSpace() throws IOException {
+            return space(USABLE);
+        }
+
+        @Override
+        public boolean supportsFileAttributeView(Class<? extends FileAttributeView> type) {
+            return type == BasicFileAttributeView.class || type == DosFileAttributeView.class
+                    || type == AclFileAttributeView.class || type == FileOwnerAttributeView.class
+                    || type == UserDefinedFileAttributeView.class;
+        }
+
+        @Override
+        public boolean supportsFileAttributeView(String name) {
+            return Arrays.asList("basic", "dos", "acl", "owner", "user").contains(name);
+        }
+
+        @Override
+        public <V extends FileStoreAttributeView> V getFileStoreAttributeView(Class<V> type) {
+            return null;
+        }
+
+        @Override
+        public Object getAttribute(String attribute) throws IOException {
+            switch (attribute) {
+                case "totalSpace":
+                    return getTotalSpace();
+                case "unallocatedSpace":
+                    return getUnallocatedSpace();
+                case "usableSpace":
+                    return getUsableSpace();
+                default:
+                    throw new UnsupportedOperationException("'" + attribute + "' not recognized");
+            }
+        }
+
+        @Override
+        public boolean equals(Object other) {
+            return other instanceof Drive && path.getRoot().equals(((Drive) other).path.getRoot());
+        }
+
+        @Override
+        public int hashCode() {
+            return path.getRoot().hashCode();
+        }
+
+        @Override
+        public String toString() {
+            return "(" + path.getRoot() + ")";
         }
     }
 }

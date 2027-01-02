@@ -6,6 +6,7 @@ use std::{
     io::{BufReader, PipeReader, PipeWriter, Read, Write},
     net::{Ipv4Addr, SocketAddr, SocketAddrV4, TcpListener, UdpSocket},
     os::windows::{
+        fs::OpenOptionsExt,
         io::{AsRawHandle, OwnedHandle},
         process::CommandExt,
     },
@@ -369,6 +370,9 @@ async fn java_finds_its_files_below_a_folder_of_an_administrator() {
     assert_eq!(sandbox.next(), "true", "a temporary file");
     assert_eq!(sandbox.next(), "true", "free space");
     assert_eq!(sandbox.next(), "0", "free space of a missing file");
+    assert_eq!(sandbox.next(), "true", "free space of the drive");
+    assert_eq!(sandbox.next(), "true", "free space of the current folder");
+    assert_eq!(sandbox.next(), "NoSuchFileException");
     assert_eq!(sandbox.next(), "true", "writing a zip");
     assert_eq!(sandbox.next(), "false", "writing to Java itself");
     for what in ["a link in", "another file in", "the names in"] {
@@ -1645,6 +1649,7 @@ fn outlives_its_starter(die_with_parent: bool, ending: Ending) -> bool {
     if matches!(ending, Ending::ConsoleEnds) {
         actions.push("end-console");
     }
+    let errors = fixture.dir.path().join("errors.txt");
     let mut starter = Command::new(std::env::current_exe().unwrap())
         .args(["--exact", INSIDE, "--nocapture", "--test-threads=1"])
         .env(ACTIONS, actions.join("\n"))
@@ -1652,6 +1657,7 @@ fn outlives_its_starter(die_with_parent: bool, ending: Ending) -> bool {
         .creation_flags(CREATE_NO_WINDOW.0)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
+        .stderr(std::fs::File::create(&errors).unwrap())
         .spawn()
         .unwrap();
     let mut output = BufReader::new(starter.stdout.take().unwrap());
@@ -1683,6 +1689,13 @@ fn outlives_its_starter(die_with_parent: bool, ending: Ending) -> bool {
     let ended = starter.wait().unwrap();
     if matches!(ending, Ending::ConsoleEnds) {
         assert!(!ended.success(), "the console did not end it: {ended}");
+    }
+    if !die_with_parent {
+        std::fs::OpenOptions::new()
+            .write(true)
+            .share_mode(0)
+            .open(&errors)
+            .expect("what it left running holds its output");
     }
 
     // Only one that still runs can end with a code of ours.

@@ -21,6 +21,9 @@ public class Paths {
         say(() -> File.createTempFile("test", null).toPath().toRealPath().getFileName() != null);
         say(() -> folder.toFile().getUsableSpace() > 0);
         say(() -> folder.resolve("missing.txt").toFile().getUsableSpace());
+        say(() -> Files.getFileStore(folder).getUsableSpace() > 0);
+        say(() -> Files.getFileStore(Path.of("")).getTotalSpace() > 0);
+        say(() -> Files.getFileStore(folder.resolve("missing.txt")));
         say(() -> {
             try (FileSystem zip = FileSystems.newFileSystem(folder.resolve("made.zip"), Map.of("create", "true"))) {
                 Files.writeString(zip.getPath("file.txt"), "made");

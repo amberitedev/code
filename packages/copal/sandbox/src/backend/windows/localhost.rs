@@ -160,7 +160,9 @@ fn run_copy(
         .stdout(output())
         .stderr(Stdio::null());
     let mut start = |flags: PROCESS_CREATION_FLAGS| {
-        command.creation_flags((CREATE_NO_WINDOW | flags).0).spawn()
+        copal_run::spawn_without_our_output(
+            command.creation_flags((CREATE_NO_WINDOW | flags).0),
+        )
     };
     // Like the sandbox itself: a job that this program is in may end the helper with it.
     start(CREATE_BREAKAWAY_FROM_JOB)

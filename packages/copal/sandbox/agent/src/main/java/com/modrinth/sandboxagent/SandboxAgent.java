@@ -62,6 +62,7 @@ public class SandboxAgent {
         boolean hasClosedFolders = System.getProperty(ClosedFolderTransformation.CLOSED_FOLDERS) != null;
         if (hasClosedFolders) {
             ClosedFolderTransformation.register(transformerMap);
+            HardwareTransformation.register(transformerMap);
         }
 
         boolean asksForLocalhost = System.getProperty(Localhost.PIPE) != null;

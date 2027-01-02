@@ -801,18 +801,30 @@ fn spawn_detached(command: &mut Command) -> io::Result<Child> {
 /// Out of our console and process group, so closing or interrupting us does not reach the server.
 #[cfg(windows)]
 fn spawn_detached(command: &mut Command) -> io::Result<Child> {
-    use std::{os::windows::process::CommandExt, sync::Mutex};
+    use std::os::windows::process::CommandExt;
+
+    use windows_sys::Win32::System::Threading::{
+        CREATE_NEW_PROCESS_GROUP, CREATE_NO_WINDOW,
+    };
+
+    spawn_without_our_output(
+        command.creation_flags(CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW),
+    )
+}
+
+/// Starts a process that outlives this one. Windows hands a child every inheritable handle, even ones
+/// it does not use. If our own output is a pipe, its reader would then wait for that process to end,
+/// and nobody could open a file that is for one program at a time.
+#[cfg(windows)]
+pub fn spawn_without_our_output(command: &mut Command) -> io::Result<Child> {
+    use std::sync::Mutex;
 
     use windows_sys::Win32::{
         Foundation::{
             GetHandleInformation, HANDLE_FLAG_INHERIT, SetHandleInformation,
         },
-        System::{
-            Console::{
-                GetStdHandle, STD_ERROR_HANDLE, STD_INPUT_HANDLE,
-                STD_OUTPUT_HANDLE,
-            },
-            Threading::{CREATE_NEW_PROCESS_GROUP, CREATE_NO_WINDOW},
+        System::Console::{
+            GetStdHandle, STD_ERROR_HANDLE, STD_INPUT_HANDLE, STD_OUTPUT_HANDLE,
         },
     };
 
@@ -820,8 +832,6 @@ fn spawn_detached(command: &mut Command) -> io::Result<Child> {
     static SWITCHING: Mutex<()> = Mutex::new(());
     let _guard = SWITCHING.lock().unwrap_or_else(|error| error.into_inner());
 
-    // Windows hands a child every inheritable handle, even ones it does not use. If our own output
-    // is a pipe, its reader would then wait for the server to end.
     // SAFETY: these calls accept any handle, and fail on one that is not valid.
     let ours: Vec<_> = [STD_INPUT_HANDLE, STD_OUTPUT_HANDLE, STD_ERROR_HANDLE]
         .into_iter()
@@ -840,9 +850,7 @@ fn spawn_detached(command: &mut Command) -> io::Result<Child> {
         }
     };
     inherit(0);
-    let child = command
-        .creation_flags(CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW)
-        .spawn();
+    let child = command.spawn();
     inherit(HANDLE_FLAG_INHERIT);
     child
 }
