@@ -564,6 +564,48 @@ async fn no_sandbox_takes_a_port_that_is_kept_for_another() {
     }
 }
 
+#[ignore]
+#[tokio::test(flavor = "multi_thread")]
+async fn measure_close() {
+    let fixture = Fixture::new();
+    let java = PathBuf::from(std::env::var_os("JAVA_HOME").unwrap());
+    let program = java.join("bin").join("java.exe");
+    let folder = fixture.folder("close");
+    let source = folder.join("Close.java");
+    std::fs::write(&source, include_str!("tests/Close.java")).unwrap();
+    for way in ["server-channel", "udp-channel", "server-socket", "udp-socket"] {
+        for _ in 0..3 {
+            let outside = Command::new(&program)
+                .arg(&source)
+                .args([way, "1000"])
+                .current_dir(&folder)
+                .output()
+                .unwrap();
+            let mut command = fixture.command("close", &[]);
+            command.is_jvm = true;
+            command.executable = program.clone();
+            command.args =
+                vec![source.clone().into(), way.into(), "1000".into()];
+            command.shared_read_only_paths.push(java.clone());
+            command.read_write_paths.push(folder.clone());
+            command.rules = SandboxRules::server();
+            let env = SandboxEnv::with_helper(helper_command).await.unwrap();
+            let mut child = env.spawn(command).await.unwrap();
+            let mut said = String::new();
+            BufReader::new(child.stdout.take().unwrap())
+                .read_to_string(&mut said)
+                .unwrap();
+            let ended = child.wait().await.unwrap();
+            let why = said.lines().find(|line| line.contains("EXCEPTION"));
+            println!(
+                "CLOSE {way} | outside {} | sandbox {ended:?} {} {why:?}",
+                outside.status.success(),
+                said.contains("result:done")
+            );
+        }
+    }
+}
+
 /// Says everything back over UDP.
 fn local_udp_program(port: u16) -> SocketAddr {
     let program = UdpSocket::bind((Ipv4Addr::LOCALHOST, port)).unwrap();

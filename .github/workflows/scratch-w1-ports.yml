@@ -13,6 +13,8 @@ jobs:
       - uses: actions/setup-java@b843ebf9b913146b38da2eaa7aeddf76074ae1ad
         with: { distribution: microsoft, java-version: "17\n21" }
       - run: cargo test -p copal-sandbox --all-features --locked kept_for_another -- --nocapture --include-ignored
+      - if: ${{ !cancelled() }}
+        run: cargo test -p copal-sandbox --all-features --locked measure_close -- --nocapture --include-ignored
   sandbox:
     runs-on: windows-latest
     timeout-minutes: 60
@@ -48,7 +50,7 @@ jobs:
       - if: matrix.part == 'lint' && !cancelled()
         run: cargo clippy -p copal-sandbox --all-features --all-targets --locked -- -D warnings
       - if: matrix.part == 'core'
-        run: cargo test -p amberite-core --bins --lib --tests --locked --no-fail-fast
+        run: cargo test -p amberite-core --bins --tests --locked --no-fail-fast
   proof:
     runs-on: windows-latest
     timeout-minutes: 100
