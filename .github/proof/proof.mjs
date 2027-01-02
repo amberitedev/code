@@ -618,7 +618,7 @@ const switching = (port) => {
 			it.listen(${port}, host, () => (held++, setTimeout(() => it.close(done), 5)))
 		})
 		process.stdin.on('end', () => (console.log(held, visitors), process.exit())).resume()
-		for (;;) { await hold('0.0.0.0'); await hold('127.0.0.2') }`
+		for (;;) { await hold('0.0.0.0'); await hold('127.0.0.2'); await new Promise((done) => setTimeout(done, 300)) }`
 	const it = spawn(process.execPath, ['--input-type=module', '-e', program], { stdio: ['pipe', 'pipe', 'inherit'] })
 	let said = ''
 	it.stdout.on('data', (data) => (said += data))
