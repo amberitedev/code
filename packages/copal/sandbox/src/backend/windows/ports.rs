@@ -30,7 +30,7 @@ const LOOK_EVERY: Duration = Duration::from_millis(100);
 const MODS_LISTEN_WITHIN: Duration = Duration::from_mins(10);
 
 #[derive(Debug, Error)]
-#[error("another program has port {} at {}", .0.port(), .0.ip())]
+#[error("another program has port {} at {}, or Windows keeps it", .0.port(), .0.ip())]
 pub struct PortTaken(pub SocketAddr);
 
 /// See [`keep`](Self::keep). Dropping it lets go of them.

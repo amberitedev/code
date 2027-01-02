@@ -15,6 +15,7 @@ use std::{
 
 use color_eyre::eyre::{Result, eyre};
 use copal_run::{Output, Server};
+use copal_sandbox::{PortTaken, take_tcp, take_udp};
 use ring::rand::{SecureRandom, SystemRandom};
 use tokio::{
     net::{TcpListener, TcpSocket, TcpStream, UdpSocket},
@@ -292,17 +293,20 @@ impl Servers {
             return Ok(Doorway::default());
         }
         let here = |port| SocketAddr::from((Ipv4Addr::LOCALHOST, port));
-        let taken = |taken| {
-            ServerError::StartFailed(NotStarted::PortTaken(taken).to_string())
-        };
         let game = u16::try_from(server.port).map_err(|error| eyre!(error))?;
+        let taken = |PortTaken(at)| {
+            let error = NotStarted::PortTaken {
+                at,
+                is_minecrafts: at.port() == game,
+            };
+            ServerError::StartFailed(error.to_string())
+        };
         let mut doorway = Doorway {
-            game: copal_sandbox::take_tcp(here(game)).await.map_err(taken)?,
+            game: take_tcp(here(game)).await.map_err(taken)?,
             udp: BTreeMap::new(),
         };
         for port in self.door_udp(&server.id, &dir, game).await? {
-            let socket =
-                copal_sandbox::take_udp(here(port)).await.map_err(taken)?;
+            let socket = take_udp(here(port)).await.map_err(taken)?;
             doorway.udp.extend(socket.map(|socket| (port, socket)));
         }
         Ok(doorway)
