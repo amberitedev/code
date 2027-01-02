@@ -27,6 +27,7 @@ export const pageOf = (route: typeof AppRoute.Type): string => {
 		case 'Version':
 		case 'Gallery':
 			return `project/${route.params.id}`
+		case 'InstanceOverview':
 		case 'InstanceContent':
 		case 'InstanceWorlds':
 		case 'InstanceShare':

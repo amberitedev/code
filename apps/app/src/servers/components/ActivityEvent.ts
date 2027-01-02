@@ -104,7 +104,37 @@ const messages = defineMessages({
 		defaultMessage: 'Removed <player></player> as an operator',
 	},
 	unknown: { id: 'servers.audit-log.event.unknown', defaultMessage: 'Unknown event' },
+	namedServerCreated: {
+		id: 'servers.audit-log.event.named-server-created',
+		defaultMessage: 'Created {server}',
+	},
+	namedServerStarted: {
+		id: 'servers.audit-log.event.named-server-started',
+		defaultMessage: 'Started {server}',
+	},
+	namedServerStopped: {
+		id: 'servers.audit-log.event.named-server-stopped',
+		defaultMessage: 'Stopped {server}',
+	},
+	namedServerRestarted: {
+		id: 'servers.audit-log.event.named-server-restarted',
+		defaultMessage: 'Restarted {server}',
+	},
+	namedServerKilled: {
+		id: 'servers.audit-log.event.named-server-killed',
+		defaultMessage: 'Killed {server}',
+	},
+	onServer: { id: 'servers.audit-log.event.on-server', defaultMessage: 'on {server}' },
 })
+
+/** What happens to the server as a whole, which names it in place of "server". */
+const ofServer = {
+	ServerCreated: [messages.serverCreated, messages.namedServerCreated],
+	ServerStarted: [messages.serverStarted, messages.namedServerStarted],
+	ServerStopped: [messages.serverStopped, messages.namedServerStopped],
+	ServerRestarted: [messages.serverRestarted, messages.namedServerRestarted],
+	ServerKilled: [messages.serverKilled, messages.namedServerKilled],
+} as const
 
 const cut = 'max-w-full min-w-0 break-words @[800px]:truncate'
 
@@ -121,12 +151,15 @@ export const activityEvent = <M>(
 		serverId,
 		backups,
 		intl,
+		server,
 	}: {
 		readonly key: string
 		readonly action: Action
 		readonly serverId: string
 		readonly backups: ReadonlyMap<string, string>
 		readonly intl: VIntl
+		/** The server's name, to say which one it was. */
+		readonly server?: string | undefined
 	},
 ) => {
 	const words = (message: MessageDescriptor) => intl.formatMessage(message)
@@ -166,15 +199,13 @@ export const activityEvent = <M>(
 	const content = () => {
 		switch (action._tag) {
 			case 'ServerCreated':
-				return words(messages.serverCreated)
 			case 'ServerStarted':
-				return words(messages.serverStarted)
 			case 'ServerStopped':
-				return words(messages.serverStopped)
 			case 'ServerRestarted':
-				return words(messages.serverRestarted)
-			case 'ServerKilled':
-				return words(messages.serverKilled)
+			case 'ServerKilled': {
+				const [alone, named] = ofServer[action._tag]
+				return server === undefined ? words(alone) : intl.formatMessage(named, { server })
+			}
 			case 'SettingsChanged':
 				return words(messages.settingsChanged)
 			case 'ContentChanged':
@@ -238,6 +269,11 @@ export const activityEvent = <M>(
 				.class(
 					'inline-flex max-w-full min-w-0 flex-wrap items-center gap-x-1 align-middle leading-7 @[800px]:flex-nowrap @[800px]:whitespace-nowrap',
 				)
-				.children(content()),
+				.children(
+					content(),
+					server !== undefined &&
+						!(action._tag in ofServer) &&
+						h.span.children(intl.formatMessage(messages.onServer, { server })),
+				),
 		)
 }

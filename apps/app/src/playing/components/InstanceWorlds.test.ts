@@ -126,12 +126,12 @@ const scene = (
 		),
 	)
 
-describe('the Quickplay tab', () => {
-	it.effect('opens on Worlds when there are no servers', () =>
+describe('the Worlds tab', () => {
+	it.effect('opens on Singleplayer when there are no servers', () =>
 		scene([world], (s) =>
 			s
 				.expectMount(FocusInputOnClick({}))
-				.expect(HtmlLocator.role('tab', { name: 'Worlds' }))
+				.expect(HtmlLocator.role('tab', { name: 'Singleplayer' }))
 				.toExist(),
 		),
 	)

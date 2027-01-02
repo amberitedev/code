@@ -128,6 +128,7 @@ export const layOut = ({
 	retained,
 	createdGroups,
 	sides = false,
+	servers = false,
 }: {
 	readonly where: Where
 	readonly instance: Pick<Instance, 'loader' | 'sharedInstance'> | null
@@ -144,6 +145,8 @@ export const layOut = ({
 	readonly createdGroups: ReadonlyArray<string>
 	/** Each file can be turned on or off for the server and for its players. */
 	readonly sides?: boolean
+	/** Servers run it beside the players, so each file says when it is for one of them only. */
+	readonly servers?: boolean
 }) => {
 	const base = baseTypes(where, instance)
 	const types = [
@@ -202,6 +205,7 @@ export const layOut = ({
 		sort,
 		sortFields: sortFields(items),
 		sides,
+		servers,
 		/** What the search and filters leave, in order. */
 		shown,
 		groupable,

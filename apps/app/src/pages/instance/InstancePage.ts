@@ -6,6 +6,7 @@ import { InstanceFrame, type InstanceTab } from '../../playing/components/Instan
 import { InstanceLogs } from '../../playing/components/InstanceLogs.ts'
 import { InstanceWorlds } from '../../playing/components/InstanceWorlds.ts'
 import { Screenshots } from '../../playing/components/Screenshots.ts'
+import { InstanceOverview } from '../../servers/components/InstanceOverview.ts'
 import { ProvideInstanceSettings } from '../../playing/openInstanceSettings.ts'
 import { AppRoute } from '../../routes.ts'
 import type { SettingsTab } from '../../settings/message.ts'
@@ -19,6 +20,7 @@ type InstanceRoute = Extract<
 	typeof AppRoute.Type,
 	{
 		readonly _tag:
+			| 'InstanceOverview'
 			| 'InstanceContent'
 			| 'InstanceContentFilter'
 			| 'InstanceFiles'
@@ -64,6 +66,11 @@ export const InstancePage = <M, F>(
 			}),
 		})
 	switch (route._tag) {
+		case 'InstanceOverview':
+			return tab(
+				'overview',
+				InstanceOverview(h, { key: `overview:${id}`, fallback, props: { instanceId: id } }),
+			)
 		case 'InstanceContent':
 		case 'InstanceContentFilter':
 			return tab(

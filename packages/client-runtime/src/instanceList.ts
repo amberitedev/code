@@ -15,10 +15,9 @@ export type ServerOnCore = {
 	readonly server: Server
 }
 
-/** One entry of the instance list. Its `id` is the instance's, the server's or the share's. */
+/** One entry of the instance list. Its `id` is the instance's or the share's. */
 export type ListedInstance =
 	| { readonly _tag: 'Local'; readonly id: string; readonly instance: Instance }
-	| ({ readonly _tag: 'Server'; readonly id: string } & ServerOnCore)
 	/** A share the account can install that this machine does not have: an "Install" card. */
 	| { readonly _tag: 'Share'; readonly id: string; readonly share: AccessibleShare }
 
@@ -60,23 +59,20 @@ export const serversOnCores = (
 		})
 
 /**
- * Every instance the account has, wherever it lives: this machine's, each Core's servers, then the
- * shares it can install and has not installed here. Only a screen sees all three, so each client
- * puts its list together with this; one without an engine, such as the website, has no `local`.
+ * Every instance the account has: this machine's, then the shares it can install and has not
+ * installed here. Only a screen sees both, so each client puts its list together with this; one
+ * without an engine, such as the website, has no `local`. A server is listed inside its instance.
  */
 export const instanceList = ({
 	local,
-	servers,
 	shares,
 }: {
 	readonly local: ReadonlyArray<Instance>
-	readonly servers: ReadonlyArray<ServerOnCore>
 	readonly shares: ReadonlyArray<AccessibleShare>
 }): ReadonlyArray<ListedInstance> => {
 	const installed = new Set(local.flatMap((instance) => instance.sharedInstance?.id ?? []))
 	return [
 		...local.map((instance) => ({ _tag: 'Local' as const, id: instance.id, instance })),
-		...servers.map((each) => ({ _tag: 'Server' as const, id: each.server.serverId, ...each })),
 		...shares
 			.filter((share) => !installed.has(share.id))
 			.map((share) => ({ _tag: 'Share' as const, id: share.id, share })),

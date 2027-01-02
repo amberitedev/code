@@ -42,6 +42,7 @@ import { DeleteServer } from '../deleteServer.ts'
 import { isUp } from '../servers.ts'
 import { Activity } from './Activity.ts'
 import { Backups } from './Backups.ts'
+import { OverviewColumns } from './OverviewColumns.ts'
 import { PlayerAccess } from './PlayerAccess.ts'
 import { ConfigPushPrompt } from './ConfigPushPrompt.ts'
 import { ServerBanners } from './ServerBanners.ts'
@@ -53,6 +54,7 @@ import { ServerPlay } from './ServerPlay.ts'
 import { ServerSettingsModal, ServerSettingsTab } from './ServerSettingsModal.ts'
 import { ServerSetupModal } from './ServerSetupModal.ts'
 import { ServerStats } from './ServerStats.ts'
+import { ServersInside, ServerSwitch } from './ServerSwitch.ts'
 
 export const ServerTab = Schema.Literals([
 	'overview',
@@ -94,7 +96,6 @@ export class RetryServers extends Command.Service<RetryServers>()('servers/Retry
 const messages = defineMessages({
 	overview: { id: 'servers.manage.tab.overview', defaultMessage: 'Overview' },
 	play: { id: 'servers.manage.tab.play', defaultMessage: 'Play' },
-	console: { id: 'servers.manage.console', defaultMessage: 'Console' },
 	content: { id: 'servers.manage.tab.content', defaultMessage: 'Content' },
 	files: { id: 'servers.manage.tab.files', defaultMessage: 'Files' },
 	backups: { id: 'servers.manage.tab.backups', defaultMessage: 'Backups' },
@@ -196,10 +197,14 @@ export const historyOf = (
 		: { where: 'Local' as const, instanceId: linked.id }
 }
 
-/** Goes to the server list, with no way back to the server that is gone. */
-const leave = Router.replace(AppRoute, { _tag: 'Servers', params: {}, search: {} }).pipe(
-	Command.asNoop,
-)
+/** Goes to the instance's other servers, or Home, with no way back to the server that is gone. */
+const leave = ({ inside }: { readonly inside?: typeof ServersInside.Type | undefined }) =>
+	Router.replace(
+		AppRoute,
+		inside === undefined
+			? { _tag: 'Home', params: {}, search: {} }
+			: { _tag: 'InstanceWorlds', params: { id: inside.instanceId }, search: {} },
+	).pipe(Command.asNoop)
 
 type Feeds = ReadonlyArray<{
 	readonly args: { readonly coreId: string }
@@ -236,7 +241,8 @@ export const serverError = <M>(h: Html.H<M>, intl: VIntl, unreachable: boolean, 
 	)
 
 /**
- * A server's page under its header and tabs. It finds the server among the Cores' live lists, so
+ * A server's page under its header and tabs, or with `inside` what one tab of its instance's page
+ * shows of it, under the switch between the instance's servers. It finds the server among the Cores' live lists, so
  * a rename or a start shows at once, and passes its Core to each tab.
  */
 export const ServerManage = Html.component({
@@ -250,6 +256,7 @@ export const ServerManage = Html.component({
 		files: FilesPlace,
 		/** What the link that led here opens. */
 		open: Schema.optional(ServerOpens),
+		inside: Schema.optional(ServersInside),
 	}),
 	model: Schema.Struct({
 		/** The tab the settings window opens on. It stays while the window closes. */
@@ -318,7 +325,12 @@ export const ServerManage = Html.component({
 						? { settingUp: true }
 						: open === 'invite'
 							? { inviting: true }
-							: { settings: { open: true, tab: 'installation' } },
+							: {
+									settings: {
+										open: true,
+										tab: open === 'installation' ? 'installation' : 'general',
+									},
+								},
 				).run(
 					Router.replace(AppRoute, {
 						_tag: 'ServerManageOverview',
@@ -337,12 +349,12 @@ export const ServerManage = Html.component({
 						}),
 					),
 				),
-			Deleted: ($) => $.run(leave),
+			Deleted: ($) => $.run(leave($.props)),
 			FailedDelete: ($, { reason }) => {
 				// The Core can delete a server and still fail to remove its files.
 				const deleted = findServer($.queries.servers, $.props.serverId) === null
 				return deleted
-					? $.run(leave)
+					? $.run(leave($.props))
 					: $.send(
 							Notifications,
 							NotificationChange.Added({
@@ -392,7 +404,7 @@ export const ServerManage = Html.component({
 				AsyncResult.isSuccess(h.queries.installs) &&
 				h.queries.installs.value.some(({ status }) => status._tag === 'Failed')
 			const settingUp = server.needsSetup && !server.installing && !failedInstall
-			const tab = h.props.tab
+			const { tab, inside } = h.props
 			const coreName = h.props.cores.find((core) => core.id === coreId)?.name ?? ''
 			const where = { _tag: 'Core' as const, coreId, name: coreName }
 			const userId = AsyncResult.isSuccess(h.queries.accounts)
@@ -405,199 +417,210 @@ export const ServerManage = Html.component({
 				userId,
 				AsyncResult.isSuccess(h.queries.instances) ? h.queries.instances.value : [],
 			)
-			// The console fills what is left of the page; the other tabs grow past it.
-			const fill = tab === 'overview'
-			const page = h.div.class(
-				'relative mx-auto box-border flex w-full min-w-0 flex-col gap-4 px-6 pb-6',
-				fill ? 'flex-1' : 'min-h-[calc(100svh-100px)]',
-			)
-			return h.div.class('w-full pt-6', fill ? 'flex min-h-full flex-col' : 'h-full').children(
-				page.children(
-					!settingUp &&
-						h.div.class('w-full', fill && 'shrink-0').children(
-							ServerHeader(h, {
-								key: `header-${server.serverId}`,
-								props: {
-									coreId,
-									coreName,
-									server,
+			const header = (onlyActions: boolean) =>
+				ServerHeader(h, {
+					key: `header-${server.serverId}`,
+					props: { coreId, coreName, server, isOwner, live, busy, onlyActions },
+					onEmit: { OpenedSettings: () => Message.OpenedSettings({ tab: 'general' }) },
+				})
+			const named = [{ coreId, serverId: server.serverId, name: server.name }]
+			return h.div.class('h-full w-full', inside === undefined && 'pt-6').children(
+				h.div
+					.class(
+						'relative mx-auto box-border flex w-full min-w-0 flex-col gap-4',
+						inside === undefined && 'min-h-[calc(100svh-100px)] px-6 pb-6',
+					)
+					.children(
+						inside !== undefined &&
+							tab !== 'history' &&
+							h.div.class('flex flex-wrap items-center justify-between gap-2').children(
+								// The one server of an instance needs no switch where the instance has no page.
+								inside.servers.length > 1 ||
+									tab === 'content' ||
+									tab === 'files' ||
+									tab === 'access'
+									? ServerSwitch(h, {
+											intl: h.reads.intl,
+											inside,
+											page: tab,
+											picked: server.serverId,
+										})
+									: h.h2.class('m-0 text-2xl font-semibold text-contrast').children(server.name),
+								!settingUp && header(true),
+							),
+						inside === undefined && !settingUp && h.div.class('w-full').children(header(false)),
+						settingUp &&
+							h.div.class('mt-16').children(
+								ServerOnboarding(h, {
+									intl: h.reads.intl,
 									isOwner,
-									live,
-									busy,
-								},
-								onEmit: { OpenedSettings: () => Message.OpenedSettings({ tab: 'general' }) },
-							}),
-						),
-					settingUp &&
-						h.div.class(fill ? 'my-auto' : 'mt-16').children(
-							ServerOnboarding(h, {
-								intl: h.reads.intl,
-								isOwner,
-								onSetUp: Message.ClickedSetUp(),
-							}),
-						),
-					!settingUp &&
-						h.div.class('-mb-3', fill && 'shrink-0').children(
-							NavTabs(h, {
-								key: 'tabs',
-								props: {
-									links: tabs(t, h.props.serverId, history !== null),
-									replace: true,
-									pageNav: true,
-									route: routes[tab].href({ params: { id: h.props.serverId } }),
-								},
-							}),
-						),
-					!settingUp &&
-						h.div.class('flex w-full flex-1 flex-col gap-4').children(
-							!live &&
-								h.div
-									.attr('role', 'status')
-									.class(
-										'flex w-full flex-row items-center gap-4 rounded-2xl bg-bg-orange p-4 text-sm text-contrast',
-									)
-									.children(
-										LoaderCircleIcon(h).class('size-5 shrink-0').attr('aria-hidden', 'true'),
-										t(messages.reconnecting),
-									),
-							ServerBanners(h, {
-								key: `banners-${server.serverId}`,
-								props: { coreId, server, isOwner },
-							}),
-							tab === 'overview' &&
-								h.div.class('relative flex flex-1 select-none flex-col gap-4').children(
-									ServerStats(h, { key: `stats-${server.serverId}`, props: { coreId, server } }),
-									h.div.class('flex flex-1 flex-col gap-2').children(
-										h.span
-											.class('shrink-0 text-2xl font-semibold text-contrast')
-											.children(t(messages.console)),
-										InstanceLogs(h, {
-											key: `console-${server.serverId}`,
-											props: {
-												instanceId: server.serverId,
-												server: {
-													coreId,
-													power: server.power,
-													connected: live,
+									onSetUp: Message.ClickedSetUp(),
+								}),
+							),
+						inside === undefined &&
+							!settingUp &&
+							h.div.class('-mb-3').children(
+								NavTabs(h, {
+									key: 'tabs',
+									props: {
+										links: tabs(t, h.props.serverId, history !== null),
+										replace: true,
+										pageNav: true,
+										route: routes[tab].href({ params: { id: h.props.serverId } }),
+									},
+								}),
+							),
+						!settingUp &&
+							h.div.class('flex w-full flex-1 flex-col gap-4').children(
+								!live &&
+									h.div
+										.attr('role', 'status')
+										.class(
+											'flex w-full flex-row items-center gap-4 rounded-2xl bg-bg-orange p-4 text-sm text-contrast',
+										)
+										.children(
+											LoaderCircleIcon(h).class('size-5 shrink-0').attr('aria-hidden', 'true'),
+											t(messages.reconnecting),
+										),
+								ServerBanners(h, {
+									key: `banners-${server.serverId}`,
+									props: { coreId, server, isOwner },
+								}),
+								tab === 'overview' &&
+									h.div.class('flex flex-col gap-4').children(
+										ServerStats(h, {
+											key: `stats-${server.serverId}`,
+											props: { servers: [{ coreId, server }] },
+										}),
+										OverviewColumns(h, {
+											intl: h.reads.intl,
+											console: InstanceLogs(h, {
+												key: `console-${server.serverId}`,
+												props: {
+													instanceId: server.serverId,
+													server: {
+														coreId,
+														power: server.power,
+														connected: live,
+													},
 												},
-											},
+											}),
+											activity: Activity(h, {
+												key: `activity-${server.serverId}`,
+												props: { servers: named, alwaysTable: true },
+											}),
 										}),
 									),
-								),
-							tab === 'play' &&
-								ServerPlay(h, {
-									key: `play-${server.serverId}`,
-									props: {
-										coreId,
-										server,
-										isOwner,
-										...(unchangeable === null ? {} : { busy: unchangeable }),
-									},
-								}),
-							tab === 'backups' &&
-								Backups(h, {
-									key: `backups-${server.serverId}`,
-									props: {
-										coreId,
-										serverId: server.serverId,
-										name: server.name,
-										running: up,
-										installing: server.installing,
-									},
-								}),
-							tab === 'access' && [
-								PlayerAccess(h, {
-									key: `players-${server.serverId}`,
-									props: { coreId, serverId: server.serverId, online: server.players ?? [] },
-								}),
-								Activity(h, {
-									key: `activity-${server.serverId}`,
-									props: { coreId, serverId: server.serverId },
-								}),
-							],
-							tab === 'history' &&
-								history !== null &&
-								ShareHistory(h, {
-									key: `history-${server.serverId}`,
-									props: {
-										where: history.where === 'Local' ? { _tag: 'Local' } : where,
-										instanceId: history.instanceId,
-									},
-								}),
-							tab === 'content' &&
-								hasPackCard(server) &&
-								ServerPackCard(h, {
-									key: `pack-${server.serverId}`,
-									props: {
-										coreId,
-										server,
-										isOwner,
-										...(unchangeable === null ? {} : { busy: unchangeable }),
-									},
-									onEmit: {
-										OpenedInstallation: () => Message.OpenedSettings({ tab: 'installation' }),
-									},
-								}),
-							tab === 'content' &&
-								ContentList(h, {
-									key: `content-${server.serverId}`,
-									props: {
-										where,
-										instanceId: server.serverId,
-										...(h.props.projectType === undefined
-											? {}
-											: { projectType: h.props.projectType }),
-										provided: hasPackCard(server),
-										// Its instance decides where each file goes.
-										sides: server.linkedInstance === null,
-										...(unchangeable === null ? {} : { busy: unchangeable }),
-									},
-									onEmit: {
-										OpenedInstallation: () => Message.OpenedSettings({ tab: 'installation' }),
-									},
-								}),
-							tab === 'files' && [
-								FileList(h, {
-									key: `files-${server.serverId}`,
-									props: {
-										where,
-										instanceId: server.serverId,
-										...h.props.files,
-										...(unchangeable === null ? {} : { busy: unchangeable }),
-									},
-									onEmit: { Wrote: ({ path }) => Message.WroteFile({ path }) },
-								}),
-								ConfigPushPrompt(h, {
-									key: `config-push-${server.serverId}`,
-									props: { coreId, server, isOwner, wrote: model.wrote },
-									onEmit: { Closed: () => Message.AnsweredPush() },
-								}),
-							],
-						),
-					ServerSetupModal(h, {
-						key: 'setup',
-						props: { open: model.settingUp, coreId, coreName, server },
-						onEmit: {
-							// Players of a server that follows an instance get that instance's share instead.
-							Done: ({ plan }) => (plan._tag === 'Instance' ? undefined : Message.FinishedSetup()),
-							Closed: () => Message.ClosedSetup(),
-						},
-					}),
-					model.inviting &&
-						ServerInviteLink(h, {
-							key: 'invite',
-							props: { coreId, server },
-							onEmit: { Closed: () => Message.ClosedInvite() },
+								tab === 'play' &&
+									ServerPlay(h, {
+										key: `play-${server.serverId}`,
+										props: {
+											coreId,
+											server,
+											isOwner,
+											...(unchangeable === null ? {} : { busy: unchangeable }),
+										},
+									}),
+								tab === 'backups' &&
+									Backups(h, {
+										key: `backups-${server.serverId}`,
+										props: {
+											coreId,
+											serverId: server.serverId,
+											name: server.name,
+											running: up,
+											installing: server.installing,
+										},
+									}),
+								tab === 'access' &&
+									PlayerAccess(h, {
+										key: `players-${server.serverId}`,
+										props: { coreId, serverId: server.serverId, online: server.players ?? [] },
+									}),
+								tab === 'history' &&
+									history !== null &&
+									ShareHistory(h, {
+										key: `history-${server.serverId}`,
+										props: {
+											where: history.where === 'Local' ? { _tag: 'Local' } : where,
+											instanceId: history.instanceId,
+										},
+									}),
+								tab === 'content' &&
+									hasPackCard(server) &&
+									ServerPackCard(h, {
+										key: `pack-${server.serverId}`,
+										props: {
+											coreId,
+											server,
+											isOwner,
+											...(unchangeable === null ? {} : { busy: unchangeable }),
+										},
+										onEmit: {
+											OpenedInstallation: () => Message.OpenedSettings({ tab: 'installation' }),
+										},
+									}),
+								tab === 'content' &&
+									ContentList(h, {
+										key: `content-${server.serverId}`,
+										props: {
+											where,
+											instanceId: server.serverId,
+											...(h.props.projectType === undefined
+												? {}
+												: { projectType: h.props.projectType }),
+											provided: hasPackCard(server),
+											// Its instance decides where each file goes.
+											sides: server.linkedInstance === null,
+											...(unchangeable === null ? {} : { busy: unchangeable }),
+										},
+										onEmit: {
+											OpenedInstallation: () => Message.OpenedSettings({ tab: 'installation' }),
+										},
+									}),
+								tab === 'files' && [
+									FileList(h, {
+										key: `files-${server.serverId}`,
+										props: {
+											where,
+											instanceId: server.serverId,
+											...h.props.files,
+											...(unchangeable === null ? {} : { busy: unchangeable }),
+										},
+										onEmit: { Wrote: ({ path }) => Message.WroteFile({ path }) },
+									}),
+									ConfigPushPrompt(h, {
+										key: `config-push-${server.serverId}`,
+										props: { coreId, server, isOwner, wrote: model.wrote },
+										onEmit: { Closed: () => Message.AnsweredPush() },
+									}),
+								],
+							),
+						ServerSetupModal(h, {
+							key: 'setup',
+							props: { open: model.settingUp, coreId, coreName, server },
+							onEmit: {
+								// Players of a server that follows an instance get that instance's share instead.
+								Done: ({ plan }) =>
+									plan._tag === 'Instance' ? undefined : Message.FinishedSetup(),
+								Closed: () => Message.ClosedSetup(),
+							},
 						}),
-					ServerSettingsModal(h, {
-						key: 'settings',
-						props: { ...model.settings, coreId, coreName, server },
-						onEmit: {
-							Closed: () => Message.ClosedSettings(),
-							Deleting: () => Message.ConfirmedDelete({ coreId }),
-						},
-					}),
-				),
+						model.inviting &&
+							ServerInviteLink(h, {
+								key: 'invite',
+								props: { coreId, server },
+								onEmit: { Closed: () => Message.ClosedInvite() },
+							}),
+						ServerSettingsModal(h, {
+							key: 'settings',
+							props: { ...model.settings, coreId, coreName, server },
+							onEmit: {
+								Closed: () => Message.ClosedSettings(),
+								Deleting: () => Message.ConfirmedDelete({ coreId }),
+							},
+						}),
+					),
 			)
 		},
 	})

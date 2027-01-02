@@ -1,4 +1,3 @@
-import { CoreOffline } from '@amberite/client-runtime/instances'
 import type { AccessibleShare, JoinPreview } from '@amberite/client-runtime/queries/sharing'
 import type { ListedCore } from '@amberite/contracts/backend'
 import type { Instance } from '@amberite/contracts/engine'
@@ -36,7 +35,7 @@ import {
 import { SaveLibraryView } from '../keptLibraryView.ts'
 import { defaultLibraryView, type LibraryView, UNGROUPED } from '../library.ts'
 import { LibraryMessage } from '../libraryMessage.ts'
-import { instance, onCore, share } from '../testInstance.ts'
+import { instance, share } from '../testInstance.ts'
 import { MeasureJumpColumns } from './JumpIn.ts'
 import { LibraryEvents, LibraryNoDeps } from './Library.ts'
 
@@ -362,18 +361,6 @@ it.effect('moves the dropped cards to the group, all in one go', () =>
 				},
 			},
 		},
-	),
-)
-
-it.effect("shows a Core's servers as last seen while the Core is off", () =>
-	scene((s) =>
-		listed(s, [instance('Survival')])
-			.loaded('servers', { coreId: 'home' }, [onCore('Lobby').server])
-			.loadFailed('servers', { coreId: 'home' }, new CoreOffline({ coreId: 'home' }))
-			.expect(card('Lobby'))
-			.toExist()
-			.expect(Locator.text('Offline · Home'))
-			.toExist(),
 	),
 )
 

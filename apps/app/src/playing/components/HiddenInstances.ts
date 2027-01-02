@@ -642,12 +642,9 @@ const hiddenEntries = ({
 	if (!AsyncResult.isSuccess(instances) || !AsyncResult.isSuccess(hidden)) return []
 	const entries = instanceList({
 		local: instances.value,
-		servers: [],
 		shares: AsyncResult.isSuccess(account) ? accessibleShares(account.value) : [],
 	})
-	return hidden.value.flatMap((id) =>
-		entries.flatMap((entry) => (entry.id === id && entry._tag !== 'Server' ? [entry] : [])),
-	)
+	return hidden.value.flatMap((id) => entries.filter((entry) => entry.id === id))
 }
 
 /** A row that opens or installs what it shows, with its actions behind the button at its end. */

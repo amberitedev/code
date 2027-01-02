@@ -2,6 +2,7 @@ import { Button } from '@amberite/ui/components/base/buttons/Button'
 import { ButtonLink } from '@amberite/ui/components/base/buttons/ButtonLink'
 import { IconButton } from '@amberite/ui/components/base/buttons/IconButton'
 import { SplitButton } from '@amberite/ui/components/base/buttons/SplitButton'
+import { DropdownFilterBar } from '@amberite/ui/components/base/DropdownFilterBar'
 import { GroupMenu } from '@amberite/ui/components/base/GroupMenu'
 import { ListToolbar } from '@amberite/ui/components/base/ListToolbar'
 import { SortMenu } from '@amberite/ui/components/base/SortMenu'
@@ -82,7 +83,7 @@ export const sortChoices = (intl: VIntl, fields: ReadonlyArray<ContentSortField>
 		kind: field === 'updated' || field === 'added' ? ('date' as const) : ('alphabetical' as const),
 	}))
 
-/** The rows above the list: its tabs and what adds or updates content, then search and filters. */
+/** The rows above the list: its tabs and filters, then search, order and what adds or updates content. */
 export const ContentToolbar = (
 	h: Html.H<ContentMessage>,
 	{
@@ -96,7 +97,6 @@ export const ContentToolbar = (
 		updates,
 		refreshing,
 		creatingGroup,
-		wraps,
 	}: {
 		readonly intl: VIntl
 		readonly list: ReturnType<typeof layOut>
@@ -111,8 +111,6 @@ export const ContentToolbar = (
 		readonly updates: ReadonlyArray<UpdateItem>
 		readonly refreshing: boolean
 		readonly creatingGroup: boolean
-		/** Whether its buttons move below the tabs when they don't fit, as a server's do. */
-		readonly wraps: boolean
 	},
 ) => {
 	const t = intl.formatMessage
@@ -125,56 +123,40 @@ export const ContentToolbar = (
 		disabled: locked || cannotAdd !== undefined,
 	} as const
 	return h.div.class('flex flex-col gap-4').children(
-		h.div
-			.class('flex min-h-[42px] items-center justify-between gap-2', wraps && 'flex-wrap')
-			.children(
-				list.types.length > 1 &&
-					TypeTabs(h, {
-						key: 'types',
-						intl,
-						types: list.types,
-						value: list.type,
-						onSelect: (type) => ContentMessage.SelectedType({ type }),
-					}),
-				h.div.class('ml-auto flex items-center gap-2').children(
-					updates.length > 0 &&
-						Tooltip(h, {
-							key: 'update-all',
-							text: refused,
-							trigger: Button(h, {
-								size: 'lg',
-								disabled: locked,
-							})
-								.on('click', ContentMessage.ClickedUpdateAll({ items: updates }))
-								.children(DownloadIcon(h).attr('aria-hidden', 'true'), t(messages.updateAll)),
-						}),
-					// Around both halves, which are joined only while they are side by side.
-					HoverTip(h, {
-						key: 'add',
-						text: refused ?? cannotAdd,
-						labelled: false,
-						trigger: SplitButton(h, {
-							key: 'add',
-							...add,
-							primary: ButtonLink(h, { ...add, href: browseHref }).children(
-								PlusIcon(h).attr('aria-hidden', 'true'),
-								t(messages.addContent),
-							),
-							menuLabel: t(messages.moreAddOptions),
-							open: addMenuOpen,
-							onOpenChange: (open) => ContentMessage.ToggledAddMenu({ open }),
-							options: [
-								{
-									id: 'upload',
-									label: t(messages.uploadFiles),
-									icon: UploadIcon,
-									onPick: ContentMessage.ClickedUpload({ type: list.type }),
-								},
-							],
-						}),
-					}),
-				),
-			),
+		h.div.class('flex min-h-[42px] flex-wrap items-center gap-x-4 gap-y-2').children(
+			list.types.length > 1 &&
+				TypeTabs(h, {
+					key: 'types',
+					intl,
+					types: list.types,
+					value: list.type,
+					onSelect: (type) => ContentMessage.SelectedType({ type }),
+				}),
+			DropdownFilterBar(h, {
+				key: 'filters',
+				props: {
+					label: t(commonMessages.filtersLabel),
+					value: list.filters,
+					categories: filterCategories(intl, list.filterOptions),
+					quickFilters: QUICK_FILTERS.map(({ key, value }) => ({
+						key,
+						value,
+						label: t(key === 'updates' ? messages.updates : stateLabels.disabled),
+						icon: key === 'updates' ? DownloadIcon : HistoryIcon,
+					})),
+					compact: true,
+					showIcon: false,
+					showClear: false,
+					addLabel: t(commonMessages.addFilterButton),
+				},
+				onEmit: {
+					Changed: ({ key, values }) => ContentMessage.ChangedFilter({ key, values }),
+					ClearedAll: () => undefined,
+					Toggled: () => undefined,
+					Hovered: () => undefined,
+				},
+			}),
+		),
 		ListToolbar(h, {
 			key: 'toolbar',
 			intl,
@@ -227,18 +209,43 @@ export const ContentToolbar = (
 						.on('click', ContentMessage.ClickedRefresh())
 						.children(RefreshCwIcon(h)),
 				}),
+				updates.length > 0 &&
+					Tooltip(h, {
+						key: 'update-all',
+						text: refused,
+						trigger: Button(h, {
+							size: 'lg',
+							disabled: locked,
+						})
+							.on('click', ContentMessage.ClickedUpdateAll({ items: updates }))
+							.children(DownloadIcon(h).attr('aria-hidden', 'true'), t(messages.updateAll)),
+					}),
+				// Around both halves, which are joined only while they are side by side.
+				HoverTip(h, {
+					key: 'add',
+					text: refused ?? cannotAdd,
+					labelled: false,
+					trigger: SplitButton(h, {
+						key: 'add',
+						...add,
+						primary: ButtonLink(h, { ...add, href: browseHref }).children(
+							PlusIcon(h).attr('aria-hidden', 'true'),
+							t(messages.addContent),
+						),
+						menuLabel: t(messages.moreAddOptions),
+						open: addMenuOpen,
+						onOpenChange: (open) => ContentMessage.ToggledAddMenu({ open }),
+						options: [
+							{
+								id: 'upload',
+								label: t(messages.uploadFiles),
+								icon: UploadIcon,
+								onPick: ContentMessage.ClickedUpload({ type: list.type }),
+							},
+						],
+					}),
+				}),
 			],
-			filters: {
-				value: list.filters,
-				onChange: (key, values) => ContentMessage.ChangedFilter({ key, values }),
-				categories: filterCategories(intl, list.filterOptions),
-				quickFilters: QUICK_FILTERS.map(({ key, value }) => ({
-					key,
-					value,
-					label: t(key === 'updates' ? messages.updates : stateLabels.disabled),
-					icon: key === 'updates' ? DownloadIcon : HistoryIcon,
-				})),
-			},
 		}),
 	)
 }

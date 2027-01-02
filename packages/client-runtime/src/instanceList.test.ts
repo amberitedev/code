@@ -37,16 +37,14 @@ describe('serversOnCores', () => {
 })
 
 describe('instanceList', () => {
-	it('lists instances, servers, then only the shares no instance here follows', () => {
+	it('lists instances, then only the shares no instance here follows', () => {
 		const list = instanceList({
 			local: [instance('mine', null), instance('joined', 'installed')],
-			servers: [{ coreId: 'on', coreName: 'Core on', online: true, server: server('lobby') }],
 			shares: [share('installed'), share('other')],
 		})
 		expect(list.map((each) => [each._tag, each.id])).toEqual([
 			['Local', 'mine'],
 			['Local', 'joined'],
-			['Server', 'lobby'],
 			['Share', 'other'],
 		])
 	})

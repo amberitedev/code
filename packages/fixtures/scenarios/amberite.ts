@@ -17,7 +17,7 @@ export interface Amberite {
 	 * is `stack(...)`. Returns what `build` returns, so the test keeps its Apps, Cores and ids.
 	 */
 	readonly seed: <T>(build: () => Promise<T>) => Promise<T>
-	/** Opens `app`'s tab, signed in, at a route of the App such as `/hosting/manage/`. */
+	/** Opens `app`'s tab, signed in, at a route of the App such as `/skins`. */
 	readonly open: (app: App, path?: string) => Promise<void>
 	/** Stops an App or a Core, as when its machine is off. */
 	readonly stop: (program: App | Core) => Promise<void>

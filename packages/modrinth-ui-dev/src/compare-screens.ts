@@ -268,7 +268,6 @@ export const SCREENS: ReadonlyArray<Screen> = [
 		shows: 'Joined',
 	},
 
-	{ name: 'servers', path: '/hosting/manage', shows: 'Running server' },
 	{ name: 'server-overview', path: server, shows: 'CPU' },
 	{ name: 'server-content', path: `${server}/content`, shows: 'Lithium' },
 	{ name: 'server-files', path: `${server}/files`, shows: 'mods' },

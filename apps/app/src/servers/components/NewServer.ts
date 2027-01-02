@@ -48,7 +48,7 @@ const Message = UiSchema.TaggedEnum({
 	RequestedClose: {},
 })
 
-export const NewServerEvents = UiSchema.TaggedEnum({
+const NewServerEvents = UiSchema.TaggedEnum({
 	/** The server is on `coreId`. When setting it up failed, it is there and empty. */
 	Created: { coreId: Schema.String, serverId: Schema.String },
 	/** The user backed out. The parent sets `open` false. */

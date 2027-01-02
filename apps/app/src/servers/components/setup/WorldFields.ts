@@ -2,7 +2,7 @@ import { Accordion } from '@amberite/ui/components/base/Accordion'
 import { Combobox } from '@amberite/ui/components/base/Combobox'
 import { Input } from '@amberite/ui/components/base/inputs/Input'
 import { Textarea } from '@amberite/ui/components/base/inputs/Textarea'
-import { SegmentedControl } from '@amberite/ui/components/base/SegmentedControl'
+import { TabFrame } from '@amberite/ui/components/base/TabFrame'
 import { Toggle } from '@amberite/ui/components/base/Toggle'
 import { defineMessages, type VIntl } from '@amberite/ui/composables/i18n'
 import SettingsIcon from '@modrinth/assets/icons/settings.svg?view'
@@ -167,9 +167,10 @@ export const WorldFields = <M>(
 	const play = [
 		field(
 			t(messages.gamemode),
-			SegmentedControl(h, {
+			TabFrame(h, {
 				label: t(messages.gamemode),
-				items: GAMEMODES.map((mode) => ({
+				layout: 'full',
+				tabs: GAMEMODES.map((mode) => ({
 					value: mode,
 					label: t(gamemodeLabel[mode]),
 				})),
@@ -180,9 +181,10 @@ export const WorldFields = <M>(
 		world.gamemode !== 'hardcore' &&
 			field(
 				t(messages.difficulty),
-				SegmentedControl(h, {
+				TabFrame(h, {
 					label: t(messages.difficulty),
-					items: DIFFICULTIES.map((value) => ({
+					layout: 'full',
+					tabs: DIFFICULTIES.map((value) => ({
 						value,
 						label: t(difficultyLabel[value]),
 					})),

@@ -143,8 +143,7 @@ export class ServerInstalls extends Query.StreamService<ServerInstalls>()(
 }
 
 const ActivityArgs = Schema.Struct({
-	coreId: Schema.String,
-	serverId: Schema.String,
+	servers: Schema.Array(Schema.Struct({ coreId: Schema.String, serverId: Schema.String })),
 	actions: Schema.NullOr(Schema.Array(Schema.String)),
 	users: Schema.NullOr(Schema.Array(Schema.String)),
 	from: Schema.NullOr(Schema.DateTimeUtc),
@@ -155,15 +154,19 @@ const ActivityArgs = Schema.Struct({
 /** The most entries a Core answers with at once. */
 const ACTIVITY_PAGE = 100
 
-/** What people did on a server, by time, a page at a time. The rest narrow it; null means all. */
+/**
+ * What people did on the servers, by time, a page of each at a time. The rest narrow it; null means
+ * all. A Core that is off leaves its servers out, unless every one is.
+ */
 export class ServerActivity extends Query.InfiniteService<ServerActivity>()(
 	'servers/ServerActivity',
 	{
 		args: ActivityArgs.fields,
-		reactivityKeys: ({ coreId }) => coreKeys(coreId),
+		reactivityKeys: ({ servers }) => ({ core: servers.map(({ coreId }) => coreId) }),
 		page: ActivityPage,
 		items: (page) => page.entries,
-		key: (entry) => String(entry.id),
+		// Each Core counts its entries from one.
+		key: (entry) => `${entry.serverId}:${entry.id}`,
 		error: ServerFeedLost,
 		cursor: Schema.Number,
 		next: (page) => Option.fromNullishOr(page.nextOffset),
@@ -171,23 +174,38 @@ export class ServerActivity extends Query.InfiniteService<ServerActivity>()(
 	},
 ) {
 	static readonly layer = this.toLayer(
-		Effect.map(
-			Cores,
-			(cores) => (args: typeof ActivityArgs.Type, offset: Option.Option<number>) =>
-				Effect.scoped(
-					Effect.flatMap(cores.client(args.coreId), (core) =>
-						core.ListActivity({
-							serverId: args.serverId,
-							users: args.users,
-							actions: args.actions,
-							limit: ACTIVITY_PAGE,
-							offset: Option.getOrNull(offset),
-							order: args.order,
-							from: args.from,
-							to: args.to,
-						}),
-					),
-				).pipe(Effect.mapError(lost)),
+		Effect.map(Cores, (cores) =>
+			Effect.fn('ServerActivity.page')(function* (
+				args: typeof ActivityArgs.Type,
+				offset: Option.Option<number>,
+			) {
+				const [pages, failures] = yield* Effect.partition(
+					args.servers,
+					({ coreId, serverId }) =>
+						Effect.scoped(
+							Effect.flatMap(cores.client(coreId), (core) =>
+								core.ListActivity({
+									serverId,
+									users: args.users,
+									actions: args.actions,
+									limit: ACTIVITY_PAGE,
+									offset: Option.getOrNull(offset),
+									order: args.order,
+									from: args.from,
+									to: args.to,
+								}),
+							),
+						).pipe(Effect.mapError(lost)),
+					{ concurrency: 'unbounded' },
+				)
+				const [failure] = failures
+				if (failure !== undefined && pages.length === 0) return yield* failure
+				return {
+					entries: pages.flatMap((page) => page.entries),
+					nextOffset: pages.find((page) => page.nextOffset !== null)?.nextOffset ?? null,
+					users: Object.fromEntries(pages.flatMap((page) => Object.entries(page.users))),
+				}
+			}),
 		),
 	)
 }

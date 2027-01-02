@@ -5,16 +5,15 @@ import { Launching } from '@amberite/client-runtime/queries/playing/Launching'
 import { LocalInstances } from '@amberite/client-runtime/queries/playing/LocalInstances'
 import { Processes } from '@amberite/client-runtime/queries/playing/Processes'
 import { CoreServers } from '@amberite/client-runtime/servers'
-import { DesyncServerMode, WorldKind } from '@amberite/contracts/engine'
+import { DesyncServerMode, type Instance, WorldKind } from '@amberite/contracts/engine'
 import type { MinecraftAccountRequired } from '@amberite/contracts/playing'
 import { Button } from '@amberite/ui/components/base/buttons/Button'
-import { ButtonLink } from '@amberite/ui/components/base/buttons/ButtonLink'
 import { IconButton } from '@amberite/ui/components/base/buttons/IconButton'
-import { EmptyState } from '@amberite/ui/components/base/EmptyState'
+import { SplitButton } from '@amberite/ui/components/base/buttons/SplitButton'
 import { ListToolbar } from '@amberite/ui/components/base/ListToolbar'
 import { ReadyTransition } from '@amberite/ui/components/base/ReadyTransition'
 import { ToolbarTabs } from '@amberite/ui/components/base/ToolbarTabs'
-import { ActionMenu, type ActionMenuOption } from '@amberite/ui/components/floating/ActionMenu'
+import type { ActionMenuOption } from '@amberite/ui/components/floating/ActionMenu'
 import { Tooltip } from '@amberite/ui/components/floating/Tooltip'
 import { defineMessages, type VIntl } from '@amberite/ui/composables/i18n'
 import { I18n } from '@amberite/ui/providers/i18n'
@@ -22,19 +21,19 @@ import { NotificationChange, Notifications } from '@amberite/ui/providers/notifi
 import { commonMessages } from '@amberite/ui/utils/common-messages'
 import ClipboardCopyIcon from '@modrinth/assets/icons/clipboard-copy.svg?view'
 import CompassIcon from '@modrinth/assets/icons/compass.svg?view'
-import DropdownIcon from '@modrinth/assets/icons/dropdown.svg?view'
+import DatabaseBackupIcon from '@modrinth/assets/icons/database-backup.svg?view'
 import EditIcon from '@modrinth/assets/icons/edit.svg?view'
 import ExternalIcon from '@modrinth/assets/icons/external.svg?view'
 import FolderOpenIcon from '@modrinth/assets/icons/folder-open.svg?view'
 import GlobeIcon from '@modrinth/assets/icons/globe.svg?view'
-import PlusIcon from '@modrinth/assets/icons/plus.svg?view'
 import RefreshCwIcon from '@modrinth/assets/icons/refresh-cw.svg?view'
-import ServerIcon from '@modrinth/assets/icons/server.svg?view'
+import PlayIcon from '@modrinth/assets/icons/play.svg?view'
 import ServerPlusIcon from '@modrinth/assets/icons/server-plus.svg?view'
 import SettingsIcon from '@modrinth/assets/icons/settings.svg?view'
+import StopCircleIcon from '@modrinth/assets/icons/stop-circle.svg?view'
 import TrashIcon from '@modrinth/assets/icons/trash.svg?view'
 import UpdatedIcon from '@modrinth/assets/icons/updated.svg?view'
-import WorldIcon from '@modrinth/assets/icons/world.svg?view'
+import UsersIcon from '@modrinth/assets/icons/users.svg?view'
 import XIcon from '@modrinth/assets/icons/x.svg?view'
 import * as Layer from 'effect/Layer'
 import * as Option from 'effect/Option'
@@ -46,8 +45,9 @@ import { Html } from 'effect/ui/html'
 
 import { CopyText } from '../../CopyText.ts'
 import { AppRoute } from '../../routes.ts'
-import { joinAddress, playAddress } from '../../servers/servers.ts'
-import { coresOf } from '../../sharing/linked-servers.ts'
+import { SetServerPower } from '../../servers/components/ServerHeader.ts'
+import { isUp, joinAddress, playAddress } from '../../servers/servers.ts'
+import { coresOf, serversOf } from '../../sharing/linked-servers.ts'
 import {
 	ActionFailed,
 	CreateShortcut,
@@ -89,13 +89,13 @@ import {
 import { CreateServerFromInstanceView } from './CreateServerFromInstance.ts'
 import { LaunchErrorModal } from './LaunchErrorModal.ts'
 import { MinecraftRequiredModal } from './MinecraftRequiredModal.ts'
+import { NoServers, NoWorlds } from './NoServers.ts'
 import { managedByProject, worldCard, type WorldLink } from './WorldCard.ts'
 import { WorldDialog, WorldDialogs } from './WorldDialogs.ts'
 import { stopOf } from '../stop.ts'
 
 const messages = defineMessages({
-	tabs: { id: 'app.instance.worlds.tabs-label', defaultMessage: 'Quickplay types' },
-	worlds: { id: 'app.instance.worlds.tab.worlds', defaultMessage: 'Worlds' },
+	tabs: { id: 'app.instance.worlds.tabs-label', defaultMessage: 'World types' },
 	searchServers: {
 		id: 'app.instance.worlds.search-servers-label',
 		defaultMessage: 'Search servers',
@@ -114,20 +114,10 @@ const messages = defineMessages({
 	online: { id: 'app.instance.worlds.filter-online', defaultMessage: 'Online' },
 	offline: { id: 'app.instance.worlds.filter-offline', defaultMessage: 'Offline' },
 	refreshing: { id: 'label.refreshing', defaultMessage: 'Refreshing...' },
-	addServer: { id: 'app.instance.worlds.add-server', defaultMessage: 'Add server' },
+	moreWays: { id: 'app.instance.worlds.more-ways', defaultMessage: 'More ways to add a server' },
 	addByAddress: { id: 'app.instance.worlds.add-by-address', defaultMessage: 'Add by address' },
 	createServer: { id: 'app.instance.worlds.create-server', defaultMessage: 'Create server' },
 	browseServers: { id: 'app.instance.worlds.browse-servers', defaultMessage: 'Browse servers' },
-	noServers: { id: 'app.instance.worlds.no-servers-heading', defaultMessage: 'No servers added' },
-	noServersAbout: {
-		id: 'app.instance.worlds.no-servers-description',
-		defaultMessage: 'Add a server by its address or browse servers to get started.',
-	},
-	noWorlds: { id: 'app.instance.worlds.no-worlds-heading', defaultMessage: 'No worlds yet' },
-	noWorldsAbout: {
-		id: 'app.instance.worlds.no-worlds-description',
-		defaultMessage: 'Singleplayer worlds you create in this instance will appear here.',
-	},
 	linkedUpdating: {
 		id: 'app.instance.worlds.linked.updating',
 		defaultMessage: 'Updating from this instance',
@@ -138,7 +128,11 @@ const messages = defineMessages({
 	},
 	linkedFailed: { id: 'app.instance.worlds.linked.failed', defaultMessage: 'Update failed' },
 	coreOffline: { id: 'app.instance.worlds.linked.core-offline', defaultMessage: 'Core offline' },
-	manageServer: { id: 'instance.worlds.manage_server', defaultMessage: 'Manage server' },
+	startServer: { id: 'instance.worlds.start-server', defaultMessage: 'Start server' },
+	stopServer: { id: 'instance.worlds.stop-server', defaultMessage: 'Stop server' },
+	serverSettings: { id: 'instance.worlds.server-settings', defaultMessage: 'Server settings' },
+	backups: { id: 'instance.worlds.server-backups', defaultMessage: 'Backups' },
+	howToJoin: { id: 'instance.worlds.how-to-join', defaultMessage: 'How friends join' },
 	copyAddress: { id: 'instance.worlds.copy_address', defaultMessage: 'Copy address' },
 	desync: { id: 'instance.worlds.desync_server', defaultMessage: 'Desync' },
 	worldInUse: { id: 'instance.worlds.world_in_use', defaultMessage: 'World is in use' },
@@ -181,6 +175,11 @@ const Message = UiSchema.TaggedEnum({
 	ClickedShortcut: { name: Schema.String, world: WorldKind },
 	CreatedShortcut: { path: Schema.NullOr(Schema.String) },
 	FailedShortcut: { reason: Schema.String },
+	ClickedServerPower: {
+		coreId: Schema.String,
+		serverId: Schema.String,
+		action: Schema.Literals(['start', 'stop']),
+	},
 	ClickedCreateServer: {},
 	ClosedCreateServer: {},
 	OpenedDialog: { dialog: WorldDialog },
@@ -299,7 +298,7 @@ export const serverRows = (
 
 const isModded = ({ world }: ServerRow) => world.kind.contentKind === 'modpack'
 
-/** The Quickplay tab: the instance's servers and singleplayer worlds, each played directly. */
+/** The Worlds tab: the instance's servers and singleplayer worlds, each played directly. */
 export const InstanceWorldsNoDeps = Html.component({
 	name: 'InstanceWorlds',
 	props: Schema.Struct({
@@ -450,6 +449,20 @@ export const InstanceWorldsNoDeps = Html.component({
 					),
 		FailedShortcut: ($, { reason }) =>
 			$.send(Notifications, failure(reason, $.reads.intl.formatMessage(messages.shortcutFailed))),
+		ClickedServerPower: ($, server) =>
+			$.run(
+				SetServerPower.make({
+					coreId: server.coreId,
+					serverId: server.serverId,
+					action: server.action,
+				}).pipe(
+					Command.map((answer) =>
+						answer._tag === 'FailedPower'
+							? Message.FailedAction({ reason: answer.message })
+							: Message.FinishedAction(),
+					),
+				),
+			),
 		ClickedCreateServer: ($) => $.evolve({ creatingServer: true }),
 		ClosedCreateServer: ($) => $.evolve({ creatingServer: false }),
 		OpenedDialog: ($, { dialog }) => $.evolve({ dialog: () => dialog, dialogOpen: true }),
@@ -598,39 +611,33 @@ export const InstanceWorldsNoDeps = Html.component({
 				h.isRunning(JoinServerProject)
 			const gameVersions = heldOr(queries.gameVersions, []).map(({ version }) => version)
 			return h.div.class('flex flex-col gap-4').children(
-				any &&
-					h.div.class('flex flex-col gap-4').children(
-						h.div.class('flex items-center justify-between gap-2').children(
-							ToolbarTabs(h, {
-								label: intl.formatMessage(messages.tabs),
-								tabs: [
-									{ value: 'servers', label: intl.formatMessage(commonMessages.serversLabel) },
-									{ value: 'worlds', label: intl.formatMessage(messages.worlds) },
-								],
-								value: tab,
-								onSelect: (tab) => Message.PickedTab({ tab }),
-							}),
-							tab === 'servers' &&
-								servers.length > 0 &&
-								h.div
-									.class('ml-auto flex gap-2')
-									.children(
-										browseServers(h, intl, instanceId, 'base'),
-										addServer(h, intl, model.menu, canCreateServer, 'colored'),
-									),
-						),
-						count > 0 &&
-							toolbar(h, intl, {
-								tab,
-								count,
-								search: model.search,
-								filters: tab === 'servers' ? offered : [],
-								picked,
-								refreshing: queries.pings.some(
-									({ result }) => AsyncResult.isSuccess(result) && result.waiting,
-								),
-							}),
+				h.div.class('flex flex-col gap-4').children(
+					h.div.class('flex min-h-[42px] items-center justify-between gap-2').children(
+						ToolbarTabs(h, {
+							label: intl.formatMessage(messages.tabs),
+							tabs: [
+								{ value: 'servers', label: intl.formatMessage(commonMessages.serversLabel) },
+								{ value: 'worlds', label: intl.formatMessage(commonMessages.singleplayerLabel) },
+							],
+							value: tab,
+							onSelect: (tab) => Message.PickedTab({ tab }),
+						}),
+						tab === 'servers' &&
+							servers.length > 0 &&
+							addServer(h, intl, model.menu, instanceId, canCreateServer),
 					),
+					count > 0 &&
+						toolbar(h, intl, {
+							tab,
+							count,
+							search: model.search,
+							filters: tab === 'servers' ? offered : [],
+							picked,
+							refreshing: queries.pings.some(
+								({ result }) => AsyncResult.isSuccess(result) && result.waiting,
+							),
+						}),
+				),
 				count > 0
 					? h.div
 							.key(tab)
@@ -679,20 +686,14 @@ export const InstanceWorldsNoDeps = Html.component({
 									),
 							)
 					: tab === 'servers'
-						? EmptyState(h, {
-								icon: ServerIcon,
-								heading: intl.formatMessage(messages.noServers),
-								description: intl.formatMessage(messages.noServersAbout),
-								actions: [
-									addServer(h, intl, model.menu, canCreateServer, 'base'),
-									browseServers(h, intl, instanceId, 'colored'),
-								],
+						? NoServers(h, {
+								intl,
+								instanceName: instance.name,
+								browseHref: browseHref(instanceId),
+								onCreate: canCreateServer ? Message.ClickedCreateServer() : undefined,
+								onAddByAddress: addByAddress,
 							})
-						: EmptyState(h, {
-								icon: WorldIcon,
-								heading: intl.formatMessage(messages.noWorlds),
-								description: intl.formatMessage(messages.noWorldsAbout),
-							}),
+						: NoWorlds(h, intl),
 			)
 		}
 		return h.div.children(
@@ -760,17 +761,18 @@ const changedStatus = ({
 const failure = (text: string, title: string) =>
 	NotificationChange.Added({ notification: { title, text, type: 'error' } })
 
-/** The servers on the account's Cores that follow the instance. */
+/** The instance's servers on the account's Cores. */
 const linkedTo = (
 	instanceId: string,
 	queries: {
+		readonly instances: Result<ReadonlyArray<Instance>>
 		readonly cores: Parameters<typeof coresOf>[0]
 		readonly servers: Parameters<typeof serversOnCores>[1]
 	},
-) =>
-	serversOnCores(coresOf(queries.cores), queries.servers).filter(
-		({ server }) => server.linkedInstance?.id === instanceId,
-	)
+) => {
+	const instance = heldOr(queries.instances, []).find(({ id }) => id === instanceId)
+	return instance === undefined ? [] : serversOf(instance, queries.cores, queries.servers)
+}
 
 const linkOf = (intl: VIntl, { online, server }: ServerOnCore): WorldLink => {
 	const t = intl.formatMessage
@@ -825,42 +827,32 @@ const passes = (row: ServerRow, picked: ReadonlyArray<Filter>, pings: Pings) => 
 	)
 }
 
-const browseServers = (
-	h: Html.H<Message>,
-	intl: VIntl,
-	instanceId: string,
-	type: 'base' | 'colored',
-) =>
-	ButtonLink(h, {
-		href: AppRoute.Browse.href({ params: { projectType: 'server' }, search: { i: instanceId } }),
-		size: 'lg',
-		...(type === 'colored' ? { type, color: 'brand' } : { type }),
-	}).children(
-		CompassIcon(h).attr('aria-hidden', 'true'),
-		intl.formatMessage(messages.browseServers),
-	)
+const browseHref = (instanceId: string) =>
+	AppRoute.Browse.href({ params: { projectType: 'server' }, search: { i: instanceId } })
 
-/** Adds a server by its address or, once the instance is installed, makes one on a Core. */
+const addByAddress = Message.OpenedDialog({
+	dialog: { _tag: 'AddServer', name: '', address: '', packStatus: 'enabled' },
+})
+
+/** Makes a server on a Core, once the instance is installed, with the other ways in its menu. */
 const addServer = (
 	h: Html.H<Message>,
 	intl: VIntl,
 	menu: string | null,
+	instanceId: string,
 	canCreateServer: boolean,
-	type: 'base' | 'colored',
 ) => {
-	const label = intl.formatMessage(messages.addServer)
-	const byAddress = Message.OpenedDialog({
-		dialog: { _tag: 'AddServer', name: '', address: '', packStatus: 'enabled' },
-	})
-	const button = Button(h, {
-		size: 'lg',
-		...(type === 'colored' ? { type, color: 'brand' } : { type }),
-	})
-	const plus = PlusIcon(h).attr('aria-hidden', 'true')
-	if (!canCreateServer) return button.on('click', byAddress).children(plus, label)
-	return ActionMenu(h, {
+	const look = { type: 'colored', color: 'brand', size: 'lg' } as const
+	return SplitButton(h, {
 		key: 'add-server',
-		label,
+		...look,
+		primary: Button(h, { ...look, disabled: !canCreateServer })
+			.on('click', Message.ClickedCreateServer())
+			.children(
+				ServerPlusIcon(h).attr('aria-hidden', 'true'),
+				intl.formatMessage(messages.createServer),
+			),
+		menuLabel: intl.formatMessage(messages.moreWays),
 		open: menu === 'add-server',
 		onOpenChange: (open) => Message.ToggledMenu({ id: 'add-server', open }),
 		options: [
@@ -868,17 +860,15 @@ const addServer = (
 				id: 'add-by-address',
 				label: intl.formatMessage(messages.addByAddress),
 				icon: GlobeIcon,
-				onPick: byAddress,
+				onPick: addByAddress,
 			},
 			{
-				id: 'create-server',
-				label: intl.formatMessage(messages.createServer),
-				icon: ServerPlusIcon,
-				onPick: Message.ClickedCreateServer(),
+				id: 'browse-servers',
+				label: intl.formatMessage(messages.browseServers),
+				icon: CompassIcon,
+				href: browseHref(instanceId),
 			},
 		],
-		view: (triggers) =>
-			triggers.button(button).children(plus, label, DropdownIcon(h).attr('aria-hidden', 'true')),
 	})
 }
 
@@ -937,6 +927,44 @@ const toolbar = (
 	})
 }
 
+/** What can be done with the instance's own server from its card, which itself opens the overview. */
+const serverOptions = (
+	intl: VIntl,
+	{ coreId, online, server }: ServerOnCore,
+): ReadonlyArray<ActionMenuOption<Message>> => {
+	const t = intl.formatMessage
+	const { serverId } = server
+	const up = isUp(server.power)
+	const params = { params: { id: serverId } }
+	return [
+		{
+			id: 'power',
+			label: t(up ? messages.stopServer : messages.startServer),
+			icon: up ? StopCircleIcon : PlayIcon,
+			disabled: !online || server.installing || server.power === 'stopping',
+			onPick: Message.ClickedServerPower({ coreId, serverId, action: up ? 'stop' : 'start' }),
+		},
+		{
+			id: 'server-settings',
+			label: t(messages.serverSettings),
+			icon: SettingsIcon,
+			href: AppRoute.ServerManageOverview.href({ ...params, search: { open: 'settings' } }),
+		},
+		{
+			id: 'backups',
+			label: t(messages.backups),
+			icon: DatabaseBackupIcon,
+			href: AppRoute.ServerManageBackups.href(params),
+		},
+		{
+			id: 'how-to-join',
+			label: t(messages.howToJoin),
+			icon: UsersIcon,
+			href: AppRoute.ServerManagePlay.href(params),
+		},
+	]
+}
+
 const rowOptions = (
 	intl: VIntl,
 	{ world, managed, linked }: ServerRow | SavedRow,
@@ -950,12 +978,7 @@ const rowOptions = (
 	const name = worldName(world)
 	const hidden = world.displayStatus === 'hidden'
 	const options: ReadonlyArray<ActionMenuOption<Message> | false | null> = [
-		linked !== undefined && {
-			id: 'manage-server',
-			label: t(messages.manageServer),
-			icon: SettingsIcon,
-			href: AppRoute.ServerManageOverview.href({ params: { id: linked.server.serverId } }),
-		},
+		...(linked === undefined ? [] : serverOptions(intl, linked)),
 		server && {
 			id: 'refresh',
 			label: t(commonMessages.refreshButton),
@@ -1047,6 +1070,7 @@ export const InstanceWorlds = InstanceWorldsNoDeps.pipe(
 			PlayInstance.layer,
 			JoinServerProject.layer,
 			StopInstance.layer,
+			SetServerPower.layer,
 			UseInstanceFolder.layer,
 			CreateShortcut.layer,
 			CopyText.layer,

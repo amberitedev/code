@@ -17,7 +17,7 @@ const messages = defineMessages({
 		id: 'app.instance.missing-hint',
 		defaultMessage: 'It may have been deleted, or the link is out of date.',
 	},
-	backServers: { id: 'app.instance.missing-back-servers', defaultMessage: 'Back to servers' },
+	backHome: { id: 'app.instance.missing-back-home', defaultMessage: 'Back to Home' },
 })
 
 /**
@@ -46,8 +46,8 @@ export const LoadFailed = <M>(
 					type: 'colored',
 					color: 'brand',
 					size: 'lg',
-					href: AppRoute.Servers.href(),
-				}).children(intl.formatMessage(messages.backServers)),
+					href: AppRoute.Home.href(),
+				}).children(intl.formatMessage(messages.backHome)),
 			],
 		})
 	if (retry !== undefined)

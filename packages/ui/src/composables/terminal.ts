@@ -129,7 +129,9 @@ export const openTerminal = Effect.fn('Terminal.open')(function* (
 	yield* Effect.promise(() => Promise.resolve())
 	const fitToContainer = () => {
 		const dims = fit.proposeDimensions()
-		if (dims) term.resize(dims.cols, dims.rows)
+		// Both are NaN while the terminal is hidden.
+		if (dims && Number.isInteger(dims.cols) && Number.isInteger(dims.rows))
+			term.resize(dims.cols, dims.rows)
 	}
 	fitToContainer()
 

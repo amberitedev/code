@@ -19,15 +19,14 @@ import {
 	UNGROUPED,
 	visibleEntries,
 } from './library.ts'
-import { instance, onCore, share } from './testInstance.ts'
+import { instance, share } from './testInstance.ts'
 
 const noGroups = { groups: [], memberships: {} }
 
 const names = (groups: ReturnType<typeof libraryGroups>) =>
 	groups.map((group) => [group.name, group.entries.map((entry) => entry.id)])
 
-const local = (instances: ReadonlyArray<Instance>) =>
-	instanceList({ local: instances, servers: [], shares: [] })
+const local = (instances: ReadonlyArray<Instance>) => instanceList({ local: instances, shares: [] })
 
 const byName: LibraryDisplay = {
 	sort: { field: 'name', direction: 'asc' },
@@ -174,24 +173,20 @@ describe('libraryGroups', () => {
 
 	const everything = instanceList({
 		local: [instance('Survival')],
-		servers: [onCore('Lobby', { loader: null, gameVersion: null })],
 		shares: [share('Theirs', { loader: 'forge' }), share('Mine', { owned: true })],
 	})
 
 	it('lists what is installed on one tab and the shares to install on the other', () => {
 		expect(
 			names(libraryGroups(everything, viewing({ groupBy: 'instanceType' }), noGroups)),
-		).toEqual([
-			['custom', ['Survival']],
-			['server', ['Lobby']],
-		])
+		).toEqual([['custom', ['Survival']]])
 		expect(
 			names(libraryGroups(everything, viewing({ groupBy: 'loader' }, { tab: 'cloud' }), noGroups)),
 		).toEqual([
 			['Fabric', ['Mine']],
 			['Forge', ['Theirs']],
 		])
-		expect(filterValues(tabEntries(everything, 'installed'), 'loader')).toEqual(['fabric', ''])
+		expect(filterValues(tabEntries(everything, 'installed'), 'loader')).toEqual(['fabric'])
 	})
 
 	it('filters shares by who owns them, and never by an instance type', () => {

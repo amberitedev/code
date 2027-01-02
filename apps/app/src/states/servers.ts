@@ -529,8 +529,8 @@ const world = (fields: Fields = {}): World => ({
 	desktop: fields.desktop ?? {},
 })
 
-const LIST = '/hosting/manage'
-const PAGE = `${LIST}/running`
+const SERVERS = '/hosting/manage'
+const PAGE = `${SERVERS}/running`
 
 /** The running server's page, or one of its tabs, with `fields` in place of the plain world's. */
 const page = (fields: Fields = {}, tab = '') => ({ at: `${PAGE}${tab}`, world: world(fields) })
@@ -582,34 +582,10 @@ export const diff = {
 	newVersionName: null,
 }
 
-/** Each state of the Servers pages, by the name `states.html` opens it with. */
+/** Each state of a server's pages, by the name `states.html` opens it with. */
 export const SERVER_STATES: Readonly<Record<string, State>> = {
-	servers: { at: LIST, world: world() },
-	'servers-empty': { at: LIST, world: world({ servers: [] }) },
-	'servers-no-core': { at: LIST, world: world({ account: known([]) }) },
-	'servers-signed-out': { at: LIST, world: world({ account: { _tag: 'SignedOut' } }) },
-	'servers-loading': { at: LIST, world: world({ core: { WatchServers: () => Stream.never } }) },
-	'servers-unreachable': {
-		at: LIST,
-		world: world({ reach: 'offline', core: { WatchServers: () => Stream.never } }),
-	},
-	'servers-last-seen': { at: LIST, world: world({ reach: 'offline' }) },
-	'servers-long-names': {
-		at: LIST,
-		world: world({
-			servers: [
-				running({ name: 'The very long name of a server that nobody wanted to shorten at all' }),
-				stopped,
-			],
-		}),
-	},
-	'servers-pack': {
-		at: LIST,
-		world: world({ servers: [running({ upstream: { projectId: '1KVo5zza', versionId: 'x' } })] }),
-	},
-
-	new: { at: `${LIST}/new`, world: world() },
-	missing: { at: `${LIST}/nowhere`, world: world() },
+	new: { at: `${SERVERS}/new`, world: world() },
+	missing: { at: `${SERVERS}/nowhere`, world: world() },
 	'browse-setup': { at: '/browse/modpack?i=new&core=home&from=onboarding', world: world() },
 	'browse-setup-mods': { at: '/browse/mod?i=new&core=home&from=onboarding', world: world() },
 	'browse-reset': { at: '/browse/modpack?i=stopped&core=home&from=reset-server', world: world() },

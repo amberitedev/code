@@ -22,7 +22,7 @@ import { type ContentEntry, isOn } from '../content.ts'
 import { type ContentSide, sidesOf } from '../sides.ts'
 import { CompactVersion, ContentSummary, ContentVersion, summarize } from './ContentSummary.ts'
 import { DeleteContentButton } from './DeleteContentButton.ts'
-import { EnabledFor } from './EnabledFor.ts'
+import { EnabledFor, OnlyFor } from './EnabledFor.ts'
 
 const messages = defineMessages({
 	selectProject: { id: 'content.card.select-project', defaultMessage: 'Select {project}' },
@@ -148,6 +148,15 @@ export const SIDES_LAYOUT: ContentLayout = {
 	header: 'h-12',
 }
 
+/** The same for an instance, whose rows can have more actions. */
+export const INSTANCE_SIDES_LAYOUT: ContentLayout = {
+	...SIDES_LAYOUT,
+	columns:
+		'grid grid-cols-[minmax(0,1fr)_auto] @[640px]:grid-cols-[minmax(0,1.2fr)_minmax(110px,0.4fr)_180px] @[900px]:grid-cols-[minmax(0,1.2fr)_minmax(110px,0.4fr)_minmax(0,1fr)_180px] items-center gap-x-4 px-3',
+	project: 'col-span-2 @[640px]:col-span-1',
+	row: 'gap-y-2 py-3 @[640px]:h-[74px] @[640px]:py-0',
+}
+
 /**
  * One file of the content list. While it is `disabled` it can't be selected or changed; a file a
  * shared instance manages can be selected and grouped, but not changed. One `installing` is
@@ -177,6 +186,7 @@ export const ContentRow = <M>(
 		onShowFile,
 		onSwitchVersion,
 		onSide,
+		showSide = false,
 	}: {
 		readonly entry: ContentEntry
 		readonly intl: VIntl
@@ -204,6 +214,8 @@ export const ContentRow = <M>(
 		readonly onShowFile: M
 		/** Set when it can move to another version. */
 		readonly onSwitchVersion: M | undefined
+		/** Says when only players or only servers use it. */
+		readonly showSide?: boolean
 		/** Set in a list with the Enabled for column. */
 		readonly onSide: ((side: ContentSide, enabled: boolean) => M) | undefined
 	},
@@ -318,6 +330,7 @@ export const ContentRow = <M>(
 								onChange: onSide,
 							}),
 					),
+				showSide && h.div.class('min-w-0').children(OnlyFor(h, { intl, entry })),
 				h.div.class('min-w-0', layout.wideOnly).children(ContentVersion(h, content)),
 				h.div.class('flex shrink-0 items-center justify-end gap-2').children(
 					actions.version &&
