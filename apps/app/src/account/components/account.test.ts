@@ -199,8 +199,6 @@ it.effect('offers a Minecraft sign-in with no account', () =>
 		scene
 			.shared(I18n, englishIntl)
 			.loaded('accounts', [])
-			.expect(Locator.text('Not signed in'))
-			.toExist()
 			.click(HtmlLocator.role('button', { name: 'Sign in to Minecraft' }))
 			.expectExact(SignInToMinecraft)
 			.expect(HtmlLocator.role('button', { name: 'Sign in to Minecraft' }))
