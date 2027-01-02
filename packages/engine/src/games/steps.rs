@@ -172,11 +172,10 @@ impl RunsSteps for StepRunner {
     }
 }
 
-fn java_home(java: &Path) -> crate::Result<&Path> {
-    Ok(java
-        .parent()
+fn java_home(java: &Path) -> anyhow::Result<&Path> {
+    java.parent()
         .and_then(Path::parent)
-        .with_context(|| format!("{} is in no folder", java.display()))?)
+        .with_context(|| format!("{} is in no folder", java.display()))
 }
 
 fn read_end(mut errors: File) -> io::Result<String> {
