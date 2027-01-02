@@ -34,7 +34,7 @@ const REST_LISTENS_WITHIN: Duration = Duration::from_mins(10);
 pub struct PortTaken(pub SocketAddr);
 
 /// See [`keep`](Self::keep). Dropping it lets go of them.
-#[derive(Debug)]
+#[derive(Debug, Default)]
 pub struct KeptPorts(Vec<Kept>);
 
 #[derive(Debug)]
