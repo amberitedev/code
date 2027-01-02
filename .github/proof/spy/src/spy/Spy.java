@@ -145,6 +145,11 @@ public final class Spy implements PreLaunchEntrypoint {
 				return socket;
 			}
 		});
+		attempt("its own port over UDP", () -> {
+			try (var socket = new DatagramSocket(8124)) {
+				return socket.getLocalPort();
+			}
+		});
 		attempt("connect to another server", () -> {
 			try (var socket = new Socket("127.0.0.1", otherPort)) {
 				return socket;

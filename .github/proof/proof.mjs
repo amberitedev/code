@@ -288,7 +288,7 @@ await part('what the mod got', async () => {
 	console.log(said.map((line) => `    ${line.slice(0, 400)}`).join('\n'))
 	const allowed = (name) => said.some((line) => line.includes(`SPY ${name}: ALLOWED`))
 	const denied = (name) => said.some((line) => line.includes(`SPY ${name}: DENIED`))
-	for (const name of ['own files', 'own home', 'own temporary file', 'listen where nobody is', 'the internet']) check(`it may: ${name}`, allowed(name))
+	for (const name of ['own files', 'own home', 'own temporary file', 'listen where nobody is', 'its own port over UDP', 'the internet']) check(`it may: ${name}`, allowed(name))
 	for (const name of [
 		'read the key', 'read the database', 'list the database folder', 'list the backups', 'read its saved sandbox', 'write its agent folder',
 		'list another server', 'read another server', 'write to another server', 'list another sandbox', 'write the game files', 'write the sandbox helper', 'write its Java', "read a person's files",
