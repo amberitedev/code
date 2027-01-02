@@ -40,6 +40,7 @@ export class SharedInstanceUnavailable extends Schema.TaggedError<SharedInstance
 export const EngineFailureKind = Schema.Literals([
 	'network',
 	'filesystem',
+	'fileInUse',
 	'permissionDenied',
 	'java',
 	'archive',

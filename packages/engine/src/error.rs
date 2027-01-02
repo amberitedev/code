@@ -611,10 +611,9 @@ fn install_error_code(error: &InstallError) -> &'static str {
         }
         InstallError::Download(DownloadError::WrongHash { .. }) => "hash_error",
         InstallError::Download(
-            DownloadError::DiskFull(_)
-            | DownloadError::Disk { .. }
-            | DownloadError::InUse { .. },
+            DownloadError::DiskFull(_) | DownloadError::Disk { .. },
         ) => "filesystem_error",
+        InstallError::Download(DownloadError::InUse { .. }) => "file_in_use",
         InstallError::ServerStart { source, .. } => install_error_code(source),
         InstallError::Json { .. } | InstallError::Answer { .. } => {
             "parse_error"

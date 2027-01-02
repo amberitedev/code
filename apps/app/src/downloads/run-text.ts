@@ -163,6 +163,10 @@ const failures = defineMessages({
 		id: 'app.action-bar.install.summary.could-not-save-files',
 		defaultMessage: "Couldn't save files",
 	},
+	fileInUse: {
+		id: 'app.action-bar.install.summary.file-in-use',
+		defaultMessage: 'Close running games and servers, then try again',
+	},
 	invalidFilePath: {
 		id: 'app.action-bar.install.summary.invalid-file-path',
 		defaultMessage: 'File path is invalid',
@@ -204,6 +208,7 @@ const failureByKind: Partial<Record<EngineFailureKind, (typeof failures)[keyof t
 		parse: failures.invalidModpack,
 		hash: failures.corruptDownload,
 		filesystem: failures.couldNotSaveFiles,
+		fileInUse: failures.fileInUse,
 		diskFull: failures.couldNotSaveFiles,
 		permissionDenied: failures.noWritePermission,
 		path: failures.invalidFilePath,

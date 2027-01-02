@@ -66,7 +66,7 @@ pub enum DownloadError {
     Disk { path: PathBuf, source: io::Error },
     /// Windows lets nobody replace a file that Java runs from.
     #[error(
-        "could not replace {}, because another program has it open. Close the games and servers that use it and try again",
+        "could not read or replace {}, because another program has it open. Close the games and servers that use it and try again",
         path.display()
     )]
     InUse { path: PathBuf, source: io::Error },
@@ -99,7 +99,7 @@ impl DownloadError {
 pub enum Existing {
     /// It stays as it is, even when it is not the file that was downloaded.
     Keep,
-    /// The download takes its place, such as in a repair. A file with the right hash stays.
+    /// The download takes its place, such as in a repair. A file with the right SHA-1 stays.
     Replace,
 }
 
@@ -227,14 +227,23 @@ pub(crate) async fn write(
     existing: Existing,
 ) -> Result<(), DownloadError> {
     let folder = folder_of(to).await?.to_owned();
-    let file = blocking(to, move || {
-        let mut file = tempfile::NamedTempFile::new_in(folder)?;
-        io::copy(&mut from, &mut file)?;
-        file.as_file().sync_all()?;
-        Ok(file.into_temp_path())
-    })
-    .await?;
+    let file = blocking(to, move || on_disk(&mut from, &folder)).await?;
     place(file, to, existing).await
+}
+
+/// [`write`] in place of what is there, for a thread that may wait.
+pub(crate) fn write_now(from: &mut impl io::Read, to: &Path) -> io::Result<()> {
+    let folder = to.parent().unwrap_or(to);
+    std::fs::create_dir_all(folder)?;
+    replace(on_disk(from, folder)?, to)
+}
+
+/// Writes what `from` holds to a new file in `folder`.
+fn on_disk(from: &mut impl io::Read, folder: &Path) -> io::Result<TempPath> {
+    let mut file = tempfile::NamedTempFile::new_in(folder)?;
+    io::copy(from, &mut file)?;
+    file.as_file().sync_all()?;
+    Ok(file.into_temp_path())
 }
 
 async fn folder_of(path: &Path) -> Result<&Path, DownloadError> {

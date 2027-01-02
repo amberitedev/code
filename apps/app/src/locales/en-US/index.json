@@ -56,6 +56,9 @@
   "app.action-bar.install.summary.download-failed": {
     "message": "Download couldn't finish"
   },
+  "app.action-bar.install.summary.file-in-use": {
+    "message": "Close running games and servers, then try again"
+  },
   "app.action-bar.install.summary.instance-error": {
     "message": "Couldn't prepare instance"
   },

@@ -6,11 +6,12 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use futures::{StreamExt, TryStreamExt, stream};
 use url::Url;
-use zip::result::ZipError;
+use zip::result::{ZipError, ZipResult};
 
 use crate::InstallError;
 use crate::download::{
     DownloadError, Downloads, Existing, Hash, Source, copy, download, is_right,
+    write_now,
 };
 use crate::folders::Folders;
 use crate::meta::minecraft::{
@@ -339,7 +340,7 @@ async fn run(
         None => natives.insert(job.source.url.clone()),
     });
     if existing == Existing::Replace {
-        // All of them first: one that is broken and in use stops a repair before it replaces any.
+        // All of them first: a broken one in use stops a repair before it replaces the others.
         jobs = stream::iter(jobs)
             .map(|job| async move {
                 let needed = job.is_needed().await?;
@@ -418,19 +419,16 @@ async fn finish(
 }
 
 /// Unpacks native code. A jar that cannot be unpacked is only logged: some versions list natives
-/// they start without. A full disk is an error.
+/// they start without. A full disk is an error, and so is a broken file in use.
 async fn unpack(
     jar: tempfile::TempPath,
     folder: PathBuf,
     url: String,
 ) -> Result<(), InstallError> {
     tokio::task::spawn_blocking(move || {
-        let unpacked = std::fs::File::open(&jar)
-            .map_err(Into::into)
-            .and_then(zip::ZipArchive::new)
-            .and_then(|mut archive| archive.extract(&folder));
-        let error = match unpacked {
-            Ok(()) => return Ok(()),
+        let error = match unpack_files(&jar, &folder) {
+            Ok(Ok(())) => return Ok(()),
+            Ok(Err(error)) => error,
             Err(ZipError::Io(error)) => DownloadError::disk(&folder, error),
             Err(error) => {
                 tracing::error!(
@@ -439,13 +437,39 @@ async fn unpack(
                 return Ok(());
             }
         };
-        if matches!(error, DownloadError::DiskFull(_)) {
+        if matches!(
+            error,
+            DownloadError::DiskFull(_) | DownloadError::InUse { .. }
+        ) {
             return Err(error.into());
         }
         tracing::error!("Could not unpack the natives in {url}: {error:?}");
         Ok(())
     })
     .await?
+}
+
+/// Puts every file of `jar` in `folder`, whole. One that a running game has loaded stays when it is
+/// right. The inner error is about writing one.
+fn unpack_files(
+    jar: &Path,
+    folder: &Path,
+) -> ZipResult<Result<(), DownloadError>> {
+    let mut archive = zip::ZipArchive::new(std::fs::File::open(jar)?)?;
+    for index in 0..archive.len() {
+        let mut entry = archive.by_index(index)?;
+        let name = entry.enclosed_name().ok_or(ZipError::InvalidArchive(
+            "a file is outside its folder".into(),
+        ))?;
+        if entry.is_dir() {
+            continue;
+        }
+        let to = folder.join(name);
+        if let Err(error) = write_now(&mut entry, &to) {
+            return Ok(Err(DownloadError::disk(&to, error)));
+        }
+    }
+    Ok(Ok(()))
 }
 
 fn exists(path: &Path) -> Result<bool, DownloadError> {

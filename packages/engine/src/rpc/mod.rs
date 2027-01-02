@@ -369,6 +369,7 @@ pub(crate) fn failure_kind(error: &crate::Error) -> EngineFailureKind {
     match crate::error_code(error) {
         "network_error" => EngineFailureKind::Network,
         "filesystem_error" => EngineFailureKind::Filesystem,
+        "file_in_use" => EngineFailureKind::FileInUse,
         "permission_denied" | "directory_move_permission_denied" => {
             EngineFailureKind::PermissionDenied
         }

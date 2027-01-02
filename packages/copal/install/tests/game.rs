@@ -339,11 +339,39 @@ async fn a_broken_file_in_use_stops_a_repair_before_it_replaces_any() {
     assert_eq!(
         error.to_string(),
         format!(
-            "could not replace {}, because another program has it open. Close the games and servers that use it and try again",
+            "could not read or replace {}, because another program has it open. Close the games and servers that use it and try again",
             client.display()
         )
     );
     assert_eq!(fs::read(&library).unwrap(), b"broken");
+}
+
+#[cfg(windows)]
+#[tokio::test]
+async fn a_repair_unpacks_natives_beside_those_a_running_game_has_loaded() {
+    let folder = tempfile::tempdir().unwrap();
+    let folders = Folders::new(folder.path());
+    let version = version_with_hashes();
+    let mut files = files();
+    let natives = jar(&[("a.dll", "a"), ("b.dll", "b")]);
+    files.files.insert(NATIVES, natives);
+    let keep = install(&folders, &version, Existing::Keep);
+    keep.game(&files, &|_, _| ()).await.unwrap();
+    let [a, b] = ["a.dll", "b.dll"].map(|it| folders.natives("1.0").join(it));
+    let _running = open_as_java(&a);
+    fs::write(&b, "broken").unwrap();
+
+    let repair = install(&folders, &version, Existing::Replace);
+    repair.game(&files, &|_, _| ()).await.unwrap();
+    assert_eq!(fs::read(&b).unwrap(), b"b");
+
+    fs::write(&b, "broken").unwrap();
+    let _also_running = open_as_java(&b);
+    let error = repair.game(&files, &|_, _| ()).await.unwrap_err();
+    assert!(matches!(
+        error,
+        InstallError::Download(DownloadError::InUse { path, .. }) if path == b
+    ));
 }
 
 #[tokio::test]
