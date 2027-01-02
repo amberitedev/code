@@ -182,6 +182,47 @@ const PERSISTENT_ENVIRONMENT: &[(&str, &str)] = &[
 /// to play for.
 const MAX_LAUNCHER_JAR_AGE: Duration = Duration::from_secs(7 * 24 * 60 * 60);
 
+/// Everything that the Java in `home` needs to read. Some installations have links to elsewhere: Arch for
+/// whole folders, such as `conf`, and Debian for single files in them.
+///
+/// Not what a link leads to when it is in one of the folders that the sandbox may write: an earlier run can
+/// have put it there.
+pub fn java_folders(home: &Path, writable: &[PathBuf]) -> Vec<PathBuf> {
+    let real = |path: &Path| dunce::canonicalize(path).unwrap_or(path.into());
+    let inside = |path: &Path| {
+        writable.iter().any(|folder| {
+            path.starts_with(folder) || path.starts_with(real(folder))
+        })
+    };
+    let mut found = vec![home.to_owned()];
+    if inside(&real(home)) {
+        return found;
+    }
+    if inside(home) {
+        return Vec::new();
+    }
+    let mut folders = vec![home.to_owned()];
+    while let Some(folder) = folders.pop() {
+        for entry in std::fs::read_dir(folder).into_iter().flatten().flatten() {
+            let Ok(kind) = entry.file_type() else {
+                continue;
+            };
+            if kind.is_dir() {
+                folders.push(entry.path());
+            } else if kind.is_symlink()
+                && let Ok(real) = dunce::canonicalize(entry.path())
+                && !found.iter().any(|known| real.starts_with(known))
+            {
+                if real.is_dir() {
+                    folders.push(real.clone());
+                }
+                found.push(real);
+            }
+        }
+    }
+    found
+}
+
 pub async fn setup_minecraft_command(
     minecraft: MinecraftCommand,
 ) -> Result<SandboxCommand> {
@@ -215,23 +256,8 @@ pub async fn setup_minecraft_command(
 
     let skins_path = minecraft.assets_path.join("skins");
     let mut classpath = minecraft.classpath;
-    let mut shared_read_only_paths = vec![
-        minecraft.jre_path.clone(),
-        minecraft.natives_path.clone(),
-        minecraft.assets_path,
-    ];
-
-    // Some java installations will contain symlinks to external folders (e.g. arch symlinks conf, legal and man)
-    for folder in [
-        "bin", "conf", "demo", "include", "jmods", "legal", "lib", "man",
-    ] {
-        let real_dir = minecraft.jre_path.join(folder).canonicalize();
-        if let Ok(real_dir) = real_dir
-            && !real_dir.starts_with(&minecraft.jre_path)
-        {
-            shared_read_only_paths.push(real_dir);
-        }
-    }
+    let mut shared_read_only_paths =
+        vec![minecraft.natives_path.clone(), minecraft.assets_path];
 
     shared_read_only_paths.extend(classpath.clone());
 
@@ -335,7 +361,7 @@ pub async fn setup_minecraft_command(
     let mut extra_environment = minecraft.extra_environment;
     extra_environment.extend([
         ("INSIDE_MODRINTH_SANDBOX".into(), "1".into()),
-        ("JAVA_HOME".into(), minecraft.jre_path.into()),
+        ("JAVA_HOME".into(), minecraft.jre_path.clone().into()),
     ]);
     extra_environment.extend(
         persistent_environment
@@ -401,6 +427,9 @@ pub async fn setup_minecraft_command(
             Err(err) => tracing::warn!("ignoring read-write path: {err:#}"),
         }
     }
+
+    shared_read_only_paths
+        .extend(java_folders(&minecraft.jre_path, &read_write_paths));
 
     let mut on_start: Vec<Box<dyn FnOnce(&mut SandboxChild) + Send + Sync>> =
         Vec::new();
@@ -615,4 +644,50 @@ fn replace_path_placeholder(argument: &str, path: &Path) -> OsString {
     result.push(path);
     result.push(suffix);
     result
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use std::os::unix::fs::symlink;
+
+    use super::*;
+
+    #[test]
+    fn a_java_has_what_it_links_to() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        let (java, etc) = (root.join("java"), root.join("etc"));
+        std::fs::create_dir_all(java.join("lib/security")).unwrap();
+        std::fs::create_dir_all(etc.join("conf")).unwrap();
+        let [settings, certificates] =
+            ["java.security", "cacerts"].map(|file| etc.join(file));
+        for file in [&settings, &certificates, &java.join("LICENSE")] {
+            std::fs::write(file, "").unwrap();
+        }
+        symlink(etc.join("conf"), java.join("conf")).unwrap();
+        symlink(&settings, etc.join("conf/java.security")).unwrap();
+        symlink(&certificates, java.join("lib/security/cacerts")).unwrap();
+        symlink(java.join("LICENSE"), java.join("lib/LICENSE")).unwrap();
+        symlink(root.join("gone"), java.join("lib/gone")).unwrap();
+
+        let mut found = java_folders(&java, &[root.join("instance")]);
+        found.sort();
+        assert_eq!(
+            found,
+            [certificates, etc.join("conf"), settings, java.clone()]
+        );
+
+        // What a mod can change, also by another name.
+        let link = dir.path().join("link");
+        symlink(&root, &link).unwrap();
+        for writable in [&root, &link] {
+            let writable = [writable.clone()];
+            assert_eq!(java_folders(&java, &writable), [&*java]);
+        }
+        let instance = root.join("instance");
+        std::fs::create_dir(&instance).unwrap();
+        symlink(&java, instance.join("java")).unwrap();
+        let found = java_folders(&instance.join("java"), &[instance]);
+        assert!(found.is_empty());
+    }
 }

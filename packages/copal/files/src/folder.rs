@@ -5,8 +5,6 @@
 //! without blocking, and read only once the handle is a plain file, so a planted FIFO cannot hang
 //! the reader. Paths from outside are also checked by [`clean`] first, so they fail with a clear
 //! reason and mean the same thing on every OS.
-//!
-//! Files and folders created here stay writable by the folder's group.
 
 use std::{
     collections::HashMap,
@@ -350,17 +348,14 @@ impl Folder {
         }
     }
 
-    /// Create `path` and the folders above it, writable by the group, and open it.
+    /// Create `path` and the folders above it, and open it.
     pub fn create_dir_all(&self, path: &str) -> io::Result<Dir> {
         let mut dir = self.dir.try_clone()?;
         for part in path.split('/') {
             #[cfg(any(test, feature = "crash-test"))]
             crate::crash_test::step();
             match dir.create_dir(part) {
-                Ok(()) => {
-                    shared(&dir, Path::new(part), true)?;
-                    sync_dir(&dir)?;
-                }
+                Ok(()) => sync_dir(&dir)?,
                 Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
                 Err(error) => return Err(error),
             }
@@ -396,7 +391,6 @@ impl Folder {
         crate::crash_test::step();
         let mut file = staged.dir.create(&staged.staged)?;
         let written = io::copy(reader, &mut file)?;
-        shared(&staged.dir, Path::new(&staged.staged), false)?;
         file.sync_all()?;
         Ok((staged, written))
     }
@@ -554,21 +548,6 @@ pub(crate) fn sync_dir(dir: &Dir) -> io::Result<()> {
             Mode::empty(),
         )?;
         std::fs::File::from(readable).sync_all()?;
-    }
-    Ok(())
-}
-
-/// Unix: the umask keeps what a program creates from its group, but whoever shares the folder must
-/// be able to change what is placed here, as they would their own files. Windows inherits the folder's permissions.
-#[cfg_attr(windows, allow(unused_variables))]
-pub(crate) fn shared(dir: &Dir, path: &Path, folder: bool) -> io::Result<()> {
-    #[cfg(unix)]
-    {
-        use cap_std::fs::{Permissions, PermissionsExt};
-        dir.set_permissions(
-            path,
-            Permissions::from_mode(if folder { 0o2770 } else { 0o660 }),
-        )?;
     }
     Ok(())
 }

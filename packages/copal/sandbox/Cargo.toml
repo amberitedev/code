@@ -25,6 +25,7 @@ async_zip = { workspace = true, features = [
 ] }
 bitflags = { workspace = true, features = ["serde"] }
 derive_more = { workspace = true, features = ["debug"] }
+dunce = { workspace = true }
 enum_dispatch = { workspace = true }
 futures = { workspace = true }
 hex = { workspace = true }

@@ -1,27 +1,21 @@
 //! Small wrappers over the Win32 calls more than one module needs: wide strings, handles, account
-//! ids (SIDs), security descriptors written as SDDL, privileges, the registry, and running a
+//! ids (SIDs), security descriptors written as SDDL, the registry, and running a
 //! program as admin.
 
 use std::{ffi::OsStr, io, os::windows::ffi::OsStrExt, path::Path, ptr};
 
 use windows_sys::Win32::{
-    Foundation::{
-        CloseHandle, ERROR_CANCELLED, ERROR_NOT_ALL_ASSIGNED, GetLastError,
-        HANDLE, LUID, LocalFree,
-    },
+    Foundation::{CloseHandle, ERROR_CANCELLED, HANDLE, LocalFree},
     Security::{
-        AdjustTokenPrivileges,
         Authorization::{
             ConvertSidToStringSidW,
             ConvertStringSecurityDescriptorToSecurityDescriptorW,
             SDDL_REVISION_1, SE_FILE_OBJECT, SetNamedSecurityInfoW,
         },
         DACL_SECURITY_INFORMATION, GetSecurityDescriptorDacl,
-        GetTokenInformation, LUID_AND_ATTRIBUTES, LookupAccountNameW,
-        LookupPrivilegeValueW, PROTECTED_DACL_SECURITY_INFORMATION,
-        PSECURITY_DESCRIPTOR, PSID, SE_PRIVILEGE_ENABLED, SECURITY_ATTRIBUTES,
-        TOKEN_ADJUST_PRIVILEGES, TOKEN_PRIVILEGES, TOKEN_QUERY, TOKEN_USER,
-        TokenUser,
+        GetTokenInformation, LookupAccountNameW,
+        PROTECTED_DACL_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, PSID,
+        SECURITY_ATTRIBUTES, TOKEN_QUERY, TOKEN_USER, TokenUser,
     },
     System::{
         Console::{STD_ERROR_HANDLE, STD_OUTPUT_HANDLE, SetStdHandle},
@@ -262,49 +256,6 @@ pub fn set_path_permissions(path: &Path, sddl: &str) -> io::Result<()> {
             ptr::null(),
         )
     })
-}
-
-/// Turn on privileges this process already holds. `CreateProcessAsUser` needs "replace a
-/// process level token" and "adjust memory quotas" turned on.
-pub fn enable_privileges(names: &[&str]) -> io::Result<()> {
-    let token = process_token(TOKEN_ADJUST_PRIVILEGES | TOKEN_QUERY)?;
-    for name in names {
-        let mut luid = LUID::default();
-        // SAFETY: a valid privilege name.
-        check(unsafe {
-            LookupPrivilegeValueW(
-                ptr::null(),
-                wide(name).as_ptr(),
-                &raw mut luid,
-            )
-        })?;
-        let privileges = TOKEN_PRIVILEGES {
-            PrivilegeCount: 1,
-            Privileges: [LUID_AND_ATTRIBUTES {
-                Luid: luid,
-                Attributes: SE_PRIVILEGE_ENABLED,
-            }],
-        };
-        // SAFETY: a valid token and privilege list.
-        check(unsafe {
-            AdjustTokenPrivileges(
-                token.0,
-                0,
-                &raw const privileges,
-                0,
-                ptr::null_mut(),
-                ptr::null_mut(),
-            )
-        })?;
-        // AdjustTokenPrivileges succeeds even when the token lacks the privilege.
-        // SAFETY: reads the thread's last error.
-        if unsafe { GetLastError() } == ERROR_NOT_ALL_ASSIGNED {
-            return Err(io::Error::other(format!(
-                "this account does not hold {name}"
-            )));
-        }
-    }
-    Ok(())
 }
 
 /// Write a `REG_DWORD` value, creating the key when missing.

@@ -187,7 +187,7 @@ mod tests {
     fn only_core_and_the_owner_may_use_the_socket() {
         assert!(peer_allowed(990, 990, 1000));
         assert!(peer_allowed(1000, 990, 1000));
-        // amberite-servers, or any other account on the machine.
+        // Any other account on the machine.
         assert!(!peer_allowed(991, 990, 1000));
         assert!(!peer_allowed(0, 990, 1000));
     }

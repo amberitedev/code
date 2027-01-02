@@ -1274,8 +1274,7 @@ async fn copy_directory(
     Ok(())
 }
 
-/// Creates the folder `target` with the access `source` gives: a server's programs write to its
-/// folders as their group, which Core's umask would keep out.
+/// Creates the folder `target` with the access `source` gives, which its owner may have chosen.
 async fn create_directory_like(
     source: &Path,
     target: &Path,

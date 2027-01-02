@@ -45,7 +45,7 @@ pub async fn server_command(
         &context.instance.path,
         &engine.directories,
     )?;
-    let folders = engine.directories.game_folders();
+    let folders = engine.directories.resolved().game_folders();
     let _installing = engine.content_store.runtime_cache_lock.read().await;
     let game = engine
         .games
