@@ -24,12 +24,29 @@ use uuid::Uuid;
 const THESEUS_MINECRAFT_LAUNCHER_MAIN_CLASS: &str =
     "com.modrinth.theseus.MinecraftLaunch";
 /// The one Windows identity of every sandbox, because two can't connect to each other.
-const SANDBOX_NAME: &str = "AmberiteMinecraftSandbox";
+pub(crate) const SANDBOX_NAME: &str = "AmberiteMinecraftSandbox";
 
 static LOGIN_HANDLER: LazyLock<Arc<SimpleLoginHandler>> =
     LazyLock::new(Default::default);
 static SERVICE: LazyLock<SandboxApiService> =
     LazyLock::new(|| SandboxApiService::new(LOGIN_HANDLER.clone()));
+
+/// The service runs on the runtime that it first started on, which ends with one test while others still
+/// use it. So this starts it on one that stays.
+#[cfg(test)]
+pub(crate) fn serve_every_test() {
+    static SERVING: LazyLock<(tokio::runtime::Runtime, SandboxApiChild)> =
+        LazyLock::new(|| {
+            crate::install_crypto_provider();
+            let runtime = tokio::runtime::Runtime::new().unwrap();
+            let child = {
+                let _runtime = runtime.enter();
+                SERVICE.clone().start(Uuid::nil()).unwrap()
+            };
+            (runtime, child)
+        });
+    LazyLock::force(&SERVING);
+}
 
 #[derive(Default)]
 struct SimpleLoginHandler {
@@ -110,6 +127,15 @@ pub(crate) async fn resume(
         }
     }
     Ok(Some(resumed))
+}
+
+/// Ends the sandbox of a game and everything in it, also when a mod closed the game to us. `false` when
+/// the game itself has to be ended, such as one without a sandbox.
+pub(crate) async fn end(file: PathBuf) -> crate::Result<bool> {
+    tokio::task::spawn_blocking(move || {
+        SavedSandbox::load(&file)?.map_or(Ok(false), |saved| saved.kill())
+    })
+    .await?
 }
 
 /// Cleans up after the sandbox of a game that has ended. Fails when the game turns out to still run,
@@ -372,7 +398,7 @@ pub(crate) mod tests {
     pub(crate) fn command_for(
         directories: &DirectoryInfo,
         (instance_id, instance_path): (&str, PathBuf),
-        java: PathBuf,
+        (java, java_version): (PathBuf, u32),
         main_class: &str,
         rpc_server: &RpcServer,
         sandboxed: bool,
@@ -414,14 +440,16 @@ pub(crate) mod tests {
         let session =
             prepare_session(Uuid::nil(), "token".to_owned(), sandboxed)
                 .unwrap();
+        let game_args =
+            vec!["--accessToken".to_owned(), session.access_token.clone()];
         prepare_command(
             session,
             CommandInput {
                 instance_id,
                 directories,
                 java: &JavaVersion {
-                    parsed_version: 21,
-                    version: "21".to_owned(),
+                    parsed_version: java_version,
+                    version: java_version.to_string(),
                     architecture: "test".to_owned(),
                     path: java.to_string_lossy().into_owned(),
                 },
@@ -433,7 +461,7 @@ pub(crate) mod tests {
                 rpc_token: rpc_server.token(),
                 instance_path,
                 jvm_args: Vec::new(),
-                game_args: Vec::new(),
+                game_args,
                 granted_paths: GrantedPaths::default(),
                 // Only Windows can ask a game without it to close.
                 allow_network: !cfg!(windows),

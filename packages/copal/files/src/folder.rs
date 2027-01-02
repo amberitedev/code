@@ -102,6 +102,21 @@ pub fn fold_case(path: &str) -> String {
 /// without end, for whoever walks them to run out of stack or time.
 const MAX_DEPTH: usize = 256;
 
+/// The largest file to hash. A program can make one of any size that takes no room on disk, and
+/// whoever reads it then waits for hours.
+pub const LARGEST_HASHED: u64 = 16 * 1024 * 1024 * 1024;
+
+/// Refuses a file over [`LARGEST_HASHED`]. `path` names it in the error.
+pub fn can_be_hashed(size: u64, path: &str) -> io::Result<()> {
+    if size > LARGEST_HASHED {
+        return Err(io::Error::new(
+            io::ErrorKind::FileTooLarge,
+            format!("{path} is larger than 16 GiB"),
+        ));
+    }
+    Ok(())
+}
+
 /// A folder, opened so no path can leave it or pass through a link.
 pub struct Folder {
     dir: Dir,
@@ -406,11 +421,14 @@ impl Folder {
         }
     }
 
-    /// The SHA-1 of the file at `path`, or `None` when there is no plain file there.
+    /// The SHA-1 of the file at `path`, or `None` when there is no plain file there. One over
+    /// [`LARGEST_HASHED`] is an error, and what is added while it is read is left out.
     pub fn sha1(&self, path: &str) -> io::Result<Option<String>> {
         match self.open_file(path) {
             Ok(Some(file)) => {
-                let mut reader = Hashing::new(file);
+                let size = file.metadata()?.len();
+                can_be_hashed(size, path)?;
+                let mut reader = Hashing::new(file.take(size));
                 io::copy(&mut reader, &mut io::sink())?;
                 Ok(Some(reader.finish()))
             }

@@ -14,6 +14,9 @@ use crate::api::instance::{
 };
 use crate::api::pack::install_from::CreatePackLocation;
 use crate::api::pack::install_mrpack::remove_file;
+use crate::api::pack::sandboxed_install::{
+    remove_server_pack, server_pack_files,
+};
 use crate::instances::files::InstanceFileWriter;
 use crate::state::Engine;
 use crate::util::fetch::{DownloadReason, REQWEST_CLIENT};
@@ -625,6 +628,9 @@ async fn shared_modpack_toggles(
         return Ok(SharedModpackChanges::default());
     };
     let inherited = shared_modpack_files(&modpack.version_id, state).await?;
+    if metadata.instance.kind.is_server() {
+        return server_modpack_changes(metadata, data, inherited, state).await;
+    }
     let entries = content_rows::get_content_entries(
         &metadata.applied_content_set.id,
         &state.pool,
@@ -638,12 +644,8 @@ async fn shared_modpack_toggles(
             .collect::<HashMap<_, _>>();
     let mut changes = SharedModpackChanges::default();
     for inherited in inherited {
-        let overridden = data.external_files.iter().any(|file| {
-            sharing::install::content_path(&file.file_type, &file.file_name)
-                .is_some_and(|path| path == inherited.path)
-        });
         let removed = inherited.is_removed(&data.removed_files);
-        let enabled = !removed && !overridden;
+        let enabled = !removed && !replaces(data, &inherited.path);
         let current = entries
             .iter()
             .filter(|entry| {
@@ -675,6 +677,52 @@ async fn shared_modpack_toggles(
         } else if enabled {
             // An explicit file can replace the pack's entry at the same path. Reinstall the pack to restore its bytes.
             changes.missing = true;
+        }
+    }
+    Ok(changes)
+}
+
+/// Whether the share has its own file in place of the modpack's at `path`.
+fn replaces(data: &SharedInstanceInstallData, path: &str) -> bool {
+    data.external_files.iter().any(|file| {
+        sharing::install::content_path(&file.file_type, &file.file_name)
+            .is_some_and(|own| own == path)
+    })
+}
+
+/// [`shared_modpack_toggles`] of a server, which leaves out what only players need and may have its
+/// own version of a file.
+async fn server_modpack_changes(
+    metadata: &::instances::InstanceMetadata,
+    data: &SharedInstanceInstallData,
+    inherited: Vec<sharing::install::ModpackFile>,
+    state: &Engine,
+) -> crate::Result<SharedModpackChanges> {
+    let mut changes = SharedModpackChanges::default();
+    let Some(wanted) = server_pack_files(state, metadata).await? else {
+        changes.missing = true;
+        return Ok(changes);
+    };
+    let placed =
+        content_rows::tracked_files(&state.pool, &metadata.instance.id)
+            .await?
+            .into_iter()
+            .filter(|(row, _)| row.by_pack())
+            .map(|(row, sides)| (row.relative_path, (row.sha1, sides.enabled)))
+            .collect::<HashMap<_, _>>();
+    for file in inherited {
+        let Some(sha1) = wanted.get(&file.path) else {
+            continue;
+        };
+        let removed = file.is_removed(&data.removed_files);
+        let enabled = !removed && !replaces(data, &file.path);
+        match placed.get(&file.path).filter(|(placed, _)| placed == sha1) {
+            Some(_) if removed => changes.removals.push(file.path),
+            Some((_, on)) if *on != enabled => {
+                changes.toggles.push((file.path, enabled));
+            }
+            None if enabled => changes.missing = true,
+            _ => {}
         }
     }
     Ok(changes)
@@ -938,6 +986,24 @@ async fn apply_shared_instance_content_inner(
     .await
 }
 
+/// Leaves the configs the share has its own of and the update does not write: nothing would put the
+/// person's back over the pack's, or after the pack took its own away.
+fn keep_shared_configs(worlds: &NewWorlds, data: &SharedInstanceInstallData) {
+    let written: HashSet<_> = data
+        .external_files
+        .iter()
+        .map(|file| &file.file_name)
+        .collect();
+    let shared = data.applied_files.iter();
+    worlds.keep(
+        shared
+            .filter(|file| file.file_type == CONFIG_FILE_TYPE)
+            .map(|file| &file.file_name)
+            .filter(|path| !written.contains(path))
+            .map(String::as_str),
+    );
+}
+
 async fn install_shared_instance_base(
     report: &RunProgress,
     state: &Engine,
@@ -946,21 +1012,7 @@ async fn install_shared_instance_base(
     worlds: &NewWorlds,
 ) -> crate::Result<()> {
     if let Some(modpack) = data.modpack.clone() {
-        // The share has its own of these and the update does not write them, so the pack's would
-        // stay over the player's.
-        let written: HashSet<_> = data
-            .external_files
-            .iter()
-            .map(|file| &file.file_name)
-            .collect();
-        let shared = data.applied_files.iter();
-        worlds.keep(
-            shared
-                .filter(|file| file.file_type == CONFIG_FILE_TYPE)
-                .map(|file| &file.file_name)
-                .filter(|path| !written.contains(path))
-                .map(String::as_str),
-        );
+        keep_shared_configs(worlds, data);
         state
             .instances
             .edit(
@@ -1136,10 +1188,12 @@ async fn remove_existing_shared_instance_content(
         .into_iter()
         .map(|file| (file.id.clone(), file))
         .collect::<HashMap<_, _>>();
+    // What replaces a server's pack goes by the files it tracks, so those stay until then.
+    let is_server = metadata.instance.kind.is_server();
     let managed_ids = entries
         .iter()
         .filter(|entry| {
-            entry.source_kind.is_shared_instance_managed()
+            (entry.source_kind.is_shared_instance_managed() && !is_server)
                 || entry
                     .file_id
                     .as_ref()
@@ -1161,6 +1215,11 @@ async fn remove_existing_shared_instance_content(
                 .remove_project(instance_id, &file.relative_path)
                 .await?;
         }
+    }
+    if is_server && data.modpack.is_none() {
+        let worlds = NewWorlds::of(state, instance_id).await?;
+        keep_shared_configs(&worlds, data);
+        remove_server_pack(state, &metadata, &worlds).await?;
     }
     Ok(())
 }

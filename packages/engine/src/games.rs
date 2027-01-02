@@ -3,6 +3,7 @@
 mod downloads;
 mod install;
 mod java;
+mod steps;
 
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -12,6 +13,7 @@ use copal_install::download::Existing;
 use copal_install::loaders::{self, Loader, PickedLoader};
 use copal_install::meta::minecraft::{Catalog, Version};
 use copal_install::version::{ResolvedVersion, VersionInfo, installed_id};
+use copal_sandbox::SandboxEnv;
 use rsfx::sql_sqlite::SqliteClient;
 use shared::Side;
 
@@ -21,7 +23,7 @@ use crate::ErrorKind;
 use crate::api::metadata::GameVersions;
 use crate::feeds::Feeds;
 use crate::saved::Freshness;
-use crate::state::DirectoryInfo;
+use crate::state::{DirectoryInfo, Host, InstanceHooks};
 use ::instances::{
     ContentSet, InstanceInstallStage, ModLoader, content_store::ContentStore,
 };
@@ -53,6 +55,10 @@ pub struct Games {
     pub(crate) feeds: Feeds,
     pub(crate) downloads: LimitedDownloads,
     pub(crate) versions: GameVersions,
+    pub(crate) host: Host,
+    pub(crate) hooks: Arc<dyn InstanceHooks>,
+    /// Or why this computer has none.
+    pub(crate) sandbox_env: Result<SandboxEnv, String>,
 }
 
 /// A version of Minecraft with the loader version an instance has on it.

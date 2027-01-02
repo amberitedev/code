@@ -12,13 +12,15 @@ use async_trait::async_trait;
 use derive_more::Debug;
 
 use crate::{
-    ExposedPath, LocalPrograms, SandboxCommand, SandboxExitStatus,
-    SandboxRules, SavedSandbox,
+    ExposedPath, SandboxCommand, SandboxExitStatus, SandboxRules, SavedSandbox,
     backend::{
-        Backend, SandboxChild, SandboxChildOp, SandboxEnv, SandboxHandleOp,
+        Backend, Helpers, SandboxChild, SandboxChildOp, SandboxEnv,
+        SandboxHandleOp,
         pathset::ReadWritePathSet,
+        relay,
         unix::{self, UnixChild},
     },
+    local_programs::LocalProgram,
     path_access::{PathPermission, PathRules},
     util::{RawStringVec, resolve_path},
 };
@@ -52,8 +54,12 @@ impl SandboxEnv for MacosEnv {
         command: SandboxCommand,
     ) -> Result<crate::SandboxChild> {
         let env = self.clone();
-        crate::backend::run_on_spawn_thread(move || spawn(&env, command))
-            .await?
+        let runtime = tokio::runtime::Handle::current();
+        crate::backend::run_on_spawn_thread(move || {
+            let _runtime = runtime.enter();
+            spawn(&env, command)
+        })
+        .await?
     }
 }
 
@@ -97,6 +103,12 @@ fn spawn(
         let mut java_temp_argument = OsString::from("-Djava.io.tmpdir=");
         java_temp_argument.push(&temp_path);
         command.args.insert(0, java_temp_argument.into());
+        if !internet {
+            // Java says `::ffff:127.0.0.1` otherwise, which `localhost` in a rule is not.
+            command
+                .args
+                .insert(0, "-Djava.net.preferIPv4Stack=true".into());
+        }
     }
 
     let environment = command.take_environment();
@@ -107,11 +119,19 @@ fn spawn(
     if desktop {
         sandbox_profile.push(DESKTOP);
     }
+    let relay = relay::start(&mut command, &temp_root)?;
+    let programs = relay.as_ref().map(|relay| &*relay.saved.programs);
     sandbox_profile.push(&network(
         internet,
         this_computer,
-        &command.local_programs,
+        programs.unwrap_or_default(),
     ));
+    if let Some(relay) = &relay {
+        // Only what is there already: it can't make, replace or delete anything
+        sandbox_profile.push("(allow file-read* file-write-data (subpath ");
+        sandbox_profile.push_path(relay.folder.path().as_os_str().into());
+        sandbox_profile.push("))\n");
+    }
     sandbox_profile.push(&closed_ports(&never_listen));
 
     if command.is_jvm {
@@ -166,12 +186,19 @@ fn spawn(
     )
     .context("spawning child")?;
 
-    let leftovers = vec![temp_dir.keep()];
+    let mut leftovers = vec![temp_dir.keep()];
+    let (relay, saved_relay) = relay
+        .map(|relay| {
+            leftovers.push(relay.folder.keep());
+            (relay.task, relay.saved)
+        })
+        .unzip();
     let saved = SavedSandbox {
         path_set,
         path_rules,
         leftovers: leftovers.clone(),
         api: None,
+        relay: saved_relay,
     };
     let mut child = crate::SandboxChild {
         stdin: pipes.stdin,
@@ -182,7 +209,10 @@ fn spawn(
         handle: resume(&saved),
         // Nothing on macOS ends it with this program, whatever `die_with_parent` says.
         saved: Some(saved),
-        imp: SandboxChild::Macos(MacosChild { child }),
+        imp: SandboxChild::Macos(MacosChild {
+            child,
+            _helpers: Helpers { _relay: relay },
+        }),
     };
 
     for on_start in command.on_start {
@@ -192,7 +222,6 @@ fn spawn(
     Ok(child)
 }
 
-/// Nothing of it runs in the program that started it.
 pub fn resume(saved: &SavedSandbox) -> SandboxHandle {
     SandboxHandle::Macos(MacosSandboxHandle {
         path_set: Arc::new(saved.path_set.clone()),
@@ -203,6 +232,7 @@ pub fn resume(saved: &SavedSandbox) -> SandboxHandle {
 #[derive(Debug)]
 pub struct MacosChild {
     child: UnixChild,
+    _helpers: Helpers,
 }
 
 #[async_trait]
@@ -493,7 +523,7 @@ static PROTECT: &str = r#"
 fn network(
     internet: bool,
     this_computer: bool,
-    local_programs: &LocalPrograms,
+    programs: &[LocalProgram],
 ) -> String {
     let mut profile = String::new();
     if internet {
@@ -503,7 +533,6 @@ fn network(
         profile.push_str(THIS_COMPUTER);
         return profile;
     }
-    let programs = &local_programs.programs;
     // `INTERNET` has it too. After the rule below, macOS would ignore the ports that are allowed.
     if !internet && !programs.is_empty() {
         profile.push_str("(system-network)\n");
@@ -511,10 +540,12 @@ fn network(
     // The last rule that matches a connection counts.
     profile.push_str("(deny network-outbound (remote ip \"localhost:*\"))\n");
     for program in programs {
-        let port = program.real.port();
+        // Where our agent listens for it
+        let port = program.inside.port();
         _ = writeln!(
             profile,
-            "(allow network-outbound (remote ip \"localhost:{port}\"))"
+            "(allow network-outbound (remote ip \"localhost:{port}\"))\n\
+             (allow network-bind network-inbound (local ip \"localhost:{port}\"))"
         );
     }
     profile

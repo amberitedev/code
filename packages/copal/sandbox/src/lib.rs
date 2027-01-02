@@ -281,8 +281,9 @@ pub struct SandboxCommand {
     /// files. Created if missing, and has to be this sandbox's alone.
     pub private_dir: PathBuf,
     /// (Windows only) Where a copy of [the helper](helper) goes, which looks after the connections to
-    /// this computer until the sandbox ends. Other programs in it are deleted, and the sandbox may not
-    /// write there. Without it, a sandbox starts without [`SandboxRules::this_computer`].
+    /// this computer and keeps what [`SavedSandbox::kill`] needs, until the sandbox ends. Other programs
+    /// in it are deleted, and the sandbox may not write there. Without it, a sandbox starts without
+    /// [`SandboxRules::this_computer`], and can keep a later run of this program from ending it.
     pub helper_dir: PathBuf,
     /// (Windows only) Programs that [`SandboxRules::this_computer`] does not open, wherever they listen,
     /// such as the launcher itself.
@@ -302,6 +303,10 @@ pub struct SandboxCommand {
     /// If set, performs some extra platform-specific setup to get the JVM to
     /// work.
     pub is_jvm: bool,
+    /// How many of the last [`args`](Self::args) are the main class of Java and what it gets. With
+    /// [`local_programs`](Self::local_programs), these and our own options are not on the command line on
+    /// macOS, where other sandboxes can read it.
+    pub java_main_args: usize,
     /// Whether the spawned child should terminate when the parent process
     /// terminates. macOS has nothing for this, so there it runs on.
     pub die_with_parent: bool,
@@ -382,6 +387,7 @@ impl Default for SandboxCommand {
             extra_environment: BTreeMap::new(),
             local_programs: LocalPrograms::default(),
             is_jvm: false,
+            java_main_args: 0,
             die_with_parent: false,
             memory_limit: None,
             stdin: SandboxStdio::Null,

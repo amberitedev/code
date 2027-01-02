@@ -10,7 +10,7 @@ use crate::instances::worlds::{LocalServerLists, ServerLists, Worlds};
 use crate::modrinth_content::{Installed, ModrinthContent};
 use crate::util::fetch::FetchSemaphore;
 use ::instances::{
-    InstanceLocks, Instances,
+    InstanceLocks, Instances, SandboxMode,
     content::{ContentFiles, FileHashes},
     content_groups::ContentGroups,
     content_store,
@@ -131,6 +131,11 @@ pub trait InstanceHooks: Send + Sync {
         _account: Uuid,
     ) -> BoxFuture<'a, crate::Result<Option<String>>> {
         Box::pin(async { Ok(None) })
+    }
+
+    /// The sandbox of an instance that chooses none itself.
+    fn sandbox_mode(&self) -> BoxFuture<'_, crate::Result<SandboxMode>> {
+        Box::pin(async { Ok(SandboxMode::Always) })
     }
 
     /// `copy` was made as a duplicate of `source`, whose files it gets next. A copy that stopped
@@ -388,10 +393,20 @@ impl Engine {
         // The sandbox helper re-runs the current binary; only the App's
         // main handles that.
         let sandbox_env = match host {
-            Host::App => SandboxEnv::new().await.map_err(|error| {
-                tracing::error!("Failed to set up sandboxing: {error:?}");
-                format!("{error:#}")
-            }),
+            Host::App => {
+                #[expect(
+                    clippy::cfg_not_test,
+                    reason = "a test program is its own helper in another way"
+                )]
+                #[cfg(not(test))]
+                let env = SandboxEnv::new();
+                #[cfg(test)]
+                let env = SandboxEnv::with_helper(tests::sandbox_helper);
+                env.await.map_err(|error| {
+                    tracing::error!("Failed to set up sandboxing: {error:?}");
+                    format!("{error:#}")
+                })
+            }
             Host::Core => {
                 Err("Sandboxing is only available in the App".to_owned())
             }
@@ -421,7 +436,17 @@ impl Engine {
                 api_semaphore.clone(),
                 sessions.clone(),
             ),
+            host,
+            hooks: Arc::clone(&hooks),
+            sandbox_env: sandbox_env.clone(),
         };
+        // No install runs yet, so these are of one that a crash cut off.
+        let left = directories.loader_installs_dir();
+        if let Err(error) = tokio::fs::remove_dir_all(&left).await
+            && error.kind() != std::io::ErrorKind::NotFound
+        {
+            tracing::warn!("Could not delete {}: {error}", left.display());
+        }
         let installs = Arc::new(Installs::default());
         let workflows = crate::workflows::Workflows::new(&pool).await?;
         let uploads = Uploads::new(folders.staging.clone());
@@ -755,6 +780,27 @@ pub(crate) mod tests {
 
     pub(crate) async fn engine(dir: PathBuf) -> Arc<Engine> {
         Engine::new(config(dir).await).await.unwrap()
+    }
+
+    /// This test program, in which the test below is what the App does first.
+    pub(super) fn sandbox_helper() -> std::process::Command {
+        let program = std::env::current_exe().unwrap();
+        let mut command = std::process::Command::new(program);
+        command.args(["--exact", SANDBOX_HELPER]);
+        command
+    }
+
+    const SANDBOX_HELPER: &str = "state::tests::is_a_sandbox_helper";
+
+    #[test]
+    fn is_a_sandbox_helper() {
+        let ours: Vec<_> = std::env::args_os()
+            .skip_while(|argument| argument != SANDBOX_HELPER)
+            .skip(1)
+            .collect();
+        if !ours.is_empty() {
+            assert!(copal_sandbox::helper::run_with_args(ours).unwrap());
+        }
     }
 
     /// Make `link` a link to the folder `target`: a symlink on Unix, a junction on Windows, which

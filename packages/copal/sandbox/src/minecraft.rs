@@ -317,6 +317,7 @@ pub async fn setup_minecraft_command(
 
     args.push(CLASSPATH_JVM_ARGUMENT.into());
     args.push(std::env::join_paths(&classpath)?.into());
+    let java_main_args = 1 + minecraft.main_class_args.len();
     args.push(minecraft.main_class);
     args.extend(minecraft.main_class_args);
 
@@ -433,6 +434,7 @@ pub async fn setup_minecraft_command(
         extra_environment,
         local_programs,
         is_jvm: true,
+        java_main_args,
         die_with_parent: minecraft.die_with_parent,
         memory_limit: None,
         stdin: minecraft.stdin,

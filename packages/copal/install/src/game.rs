@@ -64,7 +64,7 @@ impl Install<'_> {
     ) -> Result<(), InstallError> {
         let index = self.asset_index(downloads).await?;
         let mut jobs = self.libraries(self.version.libraries.iter())?;
-        let client = self.file(DownloadType::Client)?;
+        let client = self.version.file(DownloadType::Client)?;
         self.add(&mut jobs, client, self.folders.client_jar(&self.version.id));
         self.add_log_config(&mut jobs);
         self.add_assets(&mut jobs, &index);
@@ -84,7 +84,7 @@ impl Install<'_> {
                 .iter()
                 .filter(|library| !library.is_native()),
         )?;
-        let server = self.file(DownloadType::Server)?;
+        let server = self.version.file(DownloadType::Server)?;
         self.add(&mut jobs, server, self.folders.server_jar(game_version));
         run(downloads, jobs, self.existing, progress).await
     }
@@ -126,17 +126,14 @@ impl Install<'_> {
         Ok(self.folders.libraries().join(path))
     }
 
-    fn file(&self, kind: DownloadType) -> Result<&Download, InstallError> {
-        self.version.downloads.get(&kind).ok_or_else(|| {
-            InstallError::NotPublished {
-                version: self.version.id.to_string(),
-                what: if kind == DownloadType::Server {
-                    "server"
-                } else {
-                    "client"
-                },
-            }
-        })
+    /// Whether a server starts with `library` by name. Mojang's rules are for the game, which has
+    /// another version of some libraries on macOS.
+    fn server_names(&self, library: &Library) -> Result<bool, InstallError> {
+        let Some(arguments) = &self.version.server_arguments else {
+            return Ok(false);
+        };
+        let path = get_path_from_artifact(&library.name)?;
+        Ok(arguments.iter().any(|argument| argument.contains(&path)))
     }
 
     fn wants(&self, path: &Path) -> bool {
@@ -238,9 +235,10 @@ impl Install<'_> {
     ) -> Result<Vec<Job>, InstallError> {
         let mut jobs = Vec::new();
         for library in libraries {
-            if !library.applies(self.java_arch, self.minecraft_updated)
-                || !library.downloadable
-            {
+            let needed = self.server_names(library)?;
+            let wanted = needed
+                || library.applies(self.java_arch, self.minecraft_updated);
+            if !wanted || !library.downloadable {
                 continue;
             }
             if let Some(native) = library.native_download(self.java_arch)? {
@@ -291,7 +289,11 @@ impl Install<'_> {
                         max_bytes: None,
                     },
                     bytes: 0,
-                    to: Target::Guess(path),
+                    to: if needed {
+                        Target::File(path)
+                    } else {
+                        Target::Guess(path)
+                    },
                 },
             });
         }

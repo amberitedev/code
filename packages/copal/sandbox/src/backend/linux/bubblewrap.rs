@@ -21,13 +21,14 @@ use uuid::Uuid;
 use crate::{
     ExposedPath, ForbiddenBy, SandboxError, SandboxRules, SavedSandbox,
     backend::{
-        SandboxChild, SandboxChildOp, SandboxCommand, SandboxEnv,
+        Helpers, SandboxChild, SandboxChildOp, SandboxCommand, SandboxEnv,
         SandboxExitStatus, SandboxHandle, SandboxHandleOp, Surroundings,
         linux::{
             WritableMemoryFile, dbus_proxy::DbusProxy,
             file_sharing::FileSharing, find_command,
         },
         pathset::{PathSet, ReadWritePathSet},
+        relay,
         unix::{self, UnixChild},
     },
     path_access::{PathPermission, PathRules},
@@ -78,8 +79,12 @@ impl SandboxEnv for BubblewrapEnv {
     ) -> Result<crate::SandboxChild> {
         super::ensure_valid_command(&command).await?;
         let env = self.clone();
-        crate::backend::run_on_spawn_thread(move || spawn(&env, command))
-            .await?
+        let runtime = tokio::runtime::Handle::current();
+        crate::backend::run_on_spawn_thread(move || {
+            let _runtime = runtime.enter();
+            spawn(&env, command)
+        })
+        .await?
     }
 }
 
@@ -488,6 +493,17 @@ fn spawn(
         }
     }
 
+    // Inside, `/tmp` is another one, so no rule gives a sandbox that of this computer
+    let relay_parent = desktop
+        .as_ref()
+        .map_or_else(std::env::temp_dir, |it| it.runtime_dir.clone());
+    let relay = relay::start(&mut command, &relay_parent)?;
+    if let Some(relay) = &relay {
+        // Linux lets it write to a pipe in there all the same
+        builder
+            .bind_if_exists(BindBehaviour::NoFollowRead, relay.folder.path());
+    }
+
     // Bind executable
     builder.bind_if_exists(BindBehaviour::FollowRead, &command.executable);
 
@@ -616,11 +632,18 @@ fn spawn(
         .ok()
         .map(|BubblewrapInfo { child_pid }| child_pid);
 
+    let (relay, saved_relay) = relay
+        .map(|relay| {
+            leftovers.push(relay.folder.keep());
+            (relay.task, relay.saved)
+        })
+        .unzip();
     let saved = SavedSandbox {
         path_set,
         path_rules,
         leftovers: leftovers.clone(),
         api: None,
+        relay: saved_relay,
     };
     let mut child = crate::SandboxChild {
         stdin: pipes.stdin,
@@ -630,6 +653,7 @@ fn spawn(
             child,
             inside,
             _dbus_proxy: dbus_proxy,
+            _helpers: Helpers { _relay: relay },
         }),
         handle: SandboxHandle::Bubblewrap(BubblewrapSandboxHandle {
             file_sharing,
@@ -901,6 +925,7 @@ pub(crate) struct BubblewrapChild {
     /// The first process of the sandbox. `None` when Bubblewrap could not start one.
     inside: Option<libc::pid_t>,
     _dbus_proxy: Option<DbusProxy>,
+    _helpers: Helpers,
 }
 
 #[async_trait]
