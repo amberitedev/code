@@ -59,7 +59,7 @@ const PACKS: [ContentSourceKind; 2] = [
 ];
 
 /// The folder in a server for the files an install replaced that someone had edited.
-const REPLACED_FILES: &str = "replaced-files";
+pub(crate) const REPLACED_FILES: &str = "replaced-files";
 
 /// How often a change is tried when the server changes while its files are downloaded.
 const TRIES: usize = 3;

@@ -615,7 +615,10 @@ async fn write_rows(
             continue;
         };
         let mut file = file.clone();
+        // When it is both on and off, this can be the one that is off.
         let ready = written.get(path);
+        let ready =
+            ready.filter(|ready| ready.sha1.eq_ignore_ascii_case(&file.sha1));
         if let Some(ready) = ready {
             file.size = ready.size;
         }
