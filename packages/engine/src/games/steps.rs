@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, bail};
 use copal_install::download::BoxError;
 use copal_install::processor::{Ended, RunsSteps, StepProgram};
+use copal_sandbox::minecraft::java_folders;
 use copal_sandbox::{SandboxCommand, SandboxEnv, SandboxRules, SandboxStdio};
 use uuid::Uuid;
 
@@ -133,7 +134,7 @@ impl StepRunner {
         command.shared_read_only_paths = step.reads;
         command
             .shared_read_only_paths
-            .extend(java_folders(&self.java)?);
+            .extend(java_folders(java_home(&self.java)?));
         command.read_write_paths = vec![step.folder.clone()];
         // A new name each time, so that no step prepares it for the next one.
         command.private_dir =
@@ -171,31 +172,11 @@ impl RunsSteps for StepRunner {
     }
 }
 
-/// The folder of `java`, and what links in there lead to: some Linux systems keep parts of Java,
-/// such as `conf`, elsewhere.
-fn java_folders(java: &Path) -> crate::Result<Vec<PathBuf>> {
-    let home = java
+fn java_home(java: &Path) -> crate::Result<&Path> {
+    Ok(java
         .parent()
         .and_then(Path::parent)
-        .with_context(|| format!("{} is in no folder", java.display()))?;
-    let mut folders = vec![home.to_owned()];
-    for entry in std::fs::read_dir(home)? {
-        if let Ok(real) = dunce::canonicalize(entry?.path())
-            && !real.starts_with(home)
-        {
-            folders.push(real);
-        }
-    }
-    Ok(folders)
-}
-
-fn read_end(mut errors: File) -> io::Result<String> {
-    let size = errors.seek(SeekFrom::End(0))?;
-    errors.seek(SeekFrom::Start(size.saturating_sub(MAX_ERRORS)))?;
-    let mut end = Vec::new();
-    // What still runs could go on writing.
-    errors.take(MAX_ERRORS).read_to_end(&mut end)?;
-    Ok(String::from_utf8_lossy(&end).into_owned())
+        .with_context(|| format!("{} is in no folder", java.display()))?)
 }
 
 #[cfg(test)]

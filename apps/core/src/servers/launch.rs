@@ -195,15 +195,13 @@ fn set_address(
     };
     #[cfg(windows)]
     let local_only = {
-        let owners = super::properties::values(&text)
-            .remove("server-ip")
-            .and_then(|ip| ip.trim().parse().ok());
-        local_only.or(owners).filter(|ip| {
-            local_only.is_some()
-                || *ip == IpAddr::V4(std::net::Ipv4Addr::LOCALHOST)
-        })
-    }
-    .map(|_| IpAddr::V4(super::here::MINECRAFT));
+        let owners = super::properties::values(&text).remove("server-ip");
+        let here = owners.is_some_and(|ip| {
+            ["127.0.0.1", "localhost", "::1"].contains(&ip.trim())
+        });
+        (here || local_only.is_some())
+            .then_some(IpAddr::V4(super::here::MINECRAFT))
+    };
     let ours = |key: &str| {
         key == "server-port" || (key == "server-ip" && local_only.is_some())
     };
@@ -333,7 +331,7 @@ mod tests {
         let local = format!("motd=Hi\nserver-port=25570\nserver-ip={ip}\n");
         assert_eq!(std::fs::read_to_string(&path).unwrap(), local);
         // As an owner can write it on a Core for everybody.
-        let owners = "motd=Hi\nserver-ip=127.0.0.1\nserver-port=25570\n";
+        let owners = "motd=Hi\nserver-ip=localhost\nserver-port=25570\n";
         std::fs::write(&path, owners).unwrap();
         set_address(dir.path(), 25570, None).unwrap();
         assert_eq!(

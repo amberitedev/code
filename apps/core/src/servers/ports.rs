@@ -49,22 +49,27 @@ fn read(folder: &Folder, file: &str) -> io::Result<Option<String>> {
     Ok(Some(launch::server_file_text(bytes)))
 }
 
+/// The port that `server.properties` in the server folder `dir` names in `port`, if it turns that on with
+/// `enabled`.
+fn turned_on(dir: &Path, enabled: &str, port: &str) -> Option<u16> {
+    let properties = properties::read(dir).ok()?;
+    (properties.get(enabled)?.trim() == "true")
+        .then(|| properties.get(port)?.trim().parse().ok())?
+}
+
+/// Where the server in `dir` tells other programs about itself. Over UDP.
+pub fn query(dir: &Path) -> Option<u16> {
+    turned_on(dir, "enable-query", "query.port")
+}
+
 /// What the files in the server folder `dir` have it listen on, besides `game`.
 fn extra(dir: &Path, game: u16) -> BTreeSet<u16> {
-    let properties = properties::read(dir).unwrap_or_default();
-    let on = |enabled: &str, port: &str| {
-        (properties.get(enabled)?.trim() == "true")
-            .then(|| properties.get(port)?.trim().parse().ok())?
-    };
-    [
-        on("enable-rcon", "rcon.port"),
-        on("enable-query", "query.port"),
-        voice(dir, game),
-    ]
-    .into_iter()
-    .flatten()
-    .filter(|port| *port != game)
-    .collect()
+    let rcon = turned_on(dir, "enable-rcon", "rcon.port");
+    [rcon, query(dir), voice(dir, game)]
+        .into_iter()
+        .flatten()
+        .filter(|port| *port != game)
+        .collect()
 }
 
 /// What a server on `game` may not listen on. `extra` is what else it has, `claimed` what Core and the
@@ -88,11 +93,25 @@ fn closed(
 }
 
 impl Servers {
+    /// Core's port, and the one for Minecraft of every server but `id`.
+    pub(super) async fn claimed_ports(
+        &self,
+        id: &str,
+    ) -> Result<BTreeSet<u16>> {
+        let servers = server_rows::list(&self.db, &self.engine).await?;
+        Ok(servers
+            .iter()
+            .filter(|server| server.id != id)
+            .filter_map(|server| u16::try_from(server.port).ok())
+            .chain([self.core_port])
+            .collect())
+    }
+
     /// Every port that the server `id` may not listen on, as it starts.
     pub(super) async fn closed_ports(&self, id: &str) -> Result<BTreeSet<u16>> {
         let servers = server_rows::list(&self.db, &self.engine).await?;
         let live: Vec<String> = self.live().keys().cloned().collect();
-        let mut claimed = BTreeSet::from([self.core_port]);
+        let claimed = self.claimed_ports(id).await?;
         let mut running = BTreeSet::new();
         let mut stopped = BTreeSet::new();
         let mut own = (0, BTreeSet::new());
@@ -105,7 +124,6 @@ impl Servers {
                 own = (game, extra());
                 continue;
             }
-            claimed.insert(game);
             if live.contains(&server.id) {
                 running.extend(extra());
             } else {

@@ -46,7 +46,7 @@ pub struct Launch {
 /// Why Java did not start. Ready to print.
 #[derive(Debug, thiserror::Error)]
 pub enum NotStarted {
-    #[error("servers only start in a sandbox, and {0}")]
+    #[error("{0}")]
     NoSandbox(Problem),
     #[error(
         "{} is not in the folder of a Java, so a sandbox cannot run it. Choose the `java` in the `bin` folder of an installed Java, or let Amberite choose one",
@@ -54,10 +54,20 @@ pub enum NotStarted {
     )]
     NotAJava(PathBuf),
     #[error(
+        "the Java at {} is gone. Choose another one, or let Amberite choose",
+        .0.display()
+    )]
+    NoJava(PathBuf),
+    #[error(
         "Windows lets only an administrator give a sandbox access to {}. Let Amberite choose the Java, or choose one in Program Files",
         .0.display()
     )]
     ClosedJava(PathBuf),
+    #[error(
+        "Windows lets only an administrator give a sandbox access to {}. Give the account that runs Amberite Core full control of that folder",
+        .0.display()
+    )]
+    ClosedFolder(PathBuf),
     #[error("{0:#}")]
     Sandbox(anyhow::Error),
     #[error(transparent)]
@@ -66,12 +76,20 @@ pub enum NotStarted {
 
 impl From<anyhow::Error> for NotStarted {
     fn from(error: anyhow::Error) -> Self {
-        match error.downcast_ref() {
-            Some(SandboxError::ElevationNeeded(path)) => {
-                Self::ClosedJava(path.clone())
-            }
-            _ => Self::Sandbox(error),
+        Self::Sandbox(error)
+    }
+}
+
+/// Why there is no sandbox for the Java in `home`.
+fn no_sandbox(error: anyhow::Error, home: &Path) -> NotStarted {
+    match error.downcast_ref() {
+        Some(SandboxError::ElevationNeeded(path)) if path.starts_with(home) => {
+            NotStarted::ClosedJava(path.clone())
         }
+        Some(SandboxError::ElevationNeeded(path)) => {
+            NotStarted::ClosedFolder(path.clone())
+        }
+        _ => NotStarted::Sandbox(error),
     }
 }
 
@@ -109,8 +127,15 @@ async fn start_in_sandbox(
     command.memory_limit = Some(launch.memory_limit_mb * 1024 * 1024);
     command.working_directory = Some(launch.dir.clone());
     command.read_write_paths = vec![launch.dir.clone(), own.clone()];
-    command.shared_read_only_paths = java_folders(&home);
-    command.shared_read_only_paths.push(paths.meta());
+    let meta = dunce::canonicalize(paths.meta()).map_err(StartError::Io)?;
+    command.shared_read_only_paths = vec![meta];
+    // A mod can write links in the server's folder, so a Java in there has no others.
+    let owned = |folder: &Path| {
+        dunce::canonicalize(folder).is_ok_and(|folder| home.starts_with(folder))
+    };
+    if !owned(&launch.dir) && !owned(&own) {
+        command.shared_read_only_paths.extend(java_folders(&home));
+    }
     command.rules.never_listen = launch.never_listen;
     // Before the owner's own flags, which win that way.
     let mut args = for_the_sandbox(&mut command, &own);
@@ -168,7 +193,7 @@ async fn start_in_sandbox(
     };
     let child = spawned.lock().expect("not poisoned").take();
     match (started, child) {
-        (_, Some(Err(error))) => Err(error.into()),
+        (_, Some(Err(error))) => Err(no_sandbox(error, &home)),
         (Ok(server), child) => {
             if let Some(Ok(mut child)) = child {
                 tokio::spawn(async move {
@@ -220,7 +245,8 @@ fn for_the_sandbox(command: &mut SandboxCommand, own: &Path) -> Vec<String> {
 /// Where the `java` really is, and the folder of the Java that it is from.
 fn installed(java: &Path) -> Result<(PathBuf, PathBuf), NotStarted> {
     let not_a_java = || NotStarted::NotAJava(java.to_owned());
-    let real = dunce::canonicalize(java).map_err(|_| not_a_java())?;
+    let real = dunce::canonicalize(java)
+        .map_err(|_| NotStarted::NoJava(java.to_owned()))?;
     // The sandbox may read the whole folder, so it has to be a Java and not, say, `/usr`.
     let home = real
         .parent()
