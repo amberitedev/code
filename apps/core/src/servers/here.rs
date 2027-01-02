@@ -5,25 +5,27 @@
 //! included. From elsewhere they connect to Minecraft itself.
 
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeMap, BTreeSet, HashMap},
     io,
-    net::{IpAddr, Ipv4Addr, SocketAddrV4},
-    path::Path,
-    sync::Arc,
+    net::{IpAddr, Ipv4Addr, SocketAddr, SocketAddrV4},
+    path::{Path, PathBuf},
+    sync::{Arc, MutexGuard},
     time::Duration,
 };
 
 use color_eyre::eyre::{Result, eyre};
-use copal_run::Server;
+use copal_run::{Output, Server};
 use ring::rand::{SecureRandom, SystemRandom};
 use tokio::{
-    net::{TcpListener, TcpStream, UdpSocket},
+    net::{TcpListener, TcpSocket, TcpStream, UdpSocket},
     task::JoinSet,
 };
 use tracing::{debug, warn};
 
 use super::{
-    Servers, ports, properties,
+    ServerError, Servers,
+    java::{FROM_CORE, NotStarted},
+    ports, properties,
     server_rows::{self, ServerRow},
 };
 
@@ -78,6 +80,16 @@ pub struct Door {
     /// Where its Minecraft listens.
     pub at: Ipv4Addr,
     pub key: [u8; 32],
+    /// What the server prints into.
+    pub run_folder: PathBuf,
+}
+
+/// The ports of a [`Door`] at 127.0.0.1, which Core takes before Java starts. Otherwise another server
+/// can take them while this one is stopped, and get who joins at `localhost`.
+#[derive(Default)]
+pub struct Doorway {
+    game: Option<TcpSocket>,
+    udp: BTreeMap<u16, std::net::UdpSocket>,
 }
 
 impl Door {
@@ -87,20 +99,28 @@ impl Door {
         self,
         game: u16,
         udp: impl IntoIterator<Item = u16>,
+        mut doorway: Doorway,
     ) -> JoinSet<()> {
         let mut open = JoinSet::new();
         for port in udp {
-            open.spawn(self.clone().udp(port));
+            let socket = doorway.udp.remove(&port);
+            open.spawn(self.clone().udp(port, socket));
         }
-        open.spawn(self.tcp(game));
+        open.spawn(self.tcp(game, doorway.game));
         open
     }
 
-    async fn tcp(self, port: u16) {
+    async fn tcp(self, port: u16, taken: Option<TcpSocket>) {
         let door = Arc::new(self);
-        let listener = door
-            .listens(port, || TcpListener::bind((Ipv4Addr::LOCALHOST, port)))
-            .await;
+        let listener = match taken.map(|taken| taken.listen(1024)) {
+            Some(Ok(listener)) => listener,
+            _ => {
+                door.listens(port, || {
+                    TcpListener::bind((Ipv4Addr::LOCALHOST, port))
+                })
+                .await
+            }
+        };
         let mut players = JoinSet::new();
         loop {
             tokio::select! {
@@ -135,10 +155,20 @@ impl Door {
         }
     }
 
-    async fn udp(self, port: u16) {
-        let socket = self
-            .listens(port, || UdpSocket::bind((Ipv4Addr::LOCALHOST, port)))
-            .await;
+    async fn udp(self, port: u16, taken: Option<std::net::UdpSocket>) {
+        let taken = taken.map(|taken| {
+            taken.set_nonblocking(true)?;
+            UdpSocket::from_std(taken)
+        });
+        let socket = match taken {
+            Some(Ok(socket)) => socket,
+            _ => {
+                self.listens(port, || {
+                    UdpSocket::bind((Ipv4Addr::LOCALHOST, port))
+                })
+                .await
+            }
+        };
         let minecraft = SocketAddrV4::new(self.at, port);
         loop {
             let Err(error) =
@@ -161,6 +191,14 @@ impl Door {
                 Err(error) if !told => {
                     told = true;
                     warn!(server = %self.id, port, %error, "nobody on this computer can join: 127.0.0.1 has no place for the server");
+                    let line = format!(
+                        "{FROM_CORE}Something else has port {port} at 127.0.0.1, so who joins this server at localhost ends up there. End it, and localhost works again."
+                    );
+                    if let Err(error) =
+                        Output::add(&self.run_folder, &line).await
+                    {
+                        debug!(server = %self.id, %error, "could not write to the console");
+                    }
                 }
                 Err(_) => {}
             }
@@ -218,18 +256,61 @@ impl Servers {
             .await?
             .ok_or_else(|| eyre!("it is gone"))?;
         let game = u16::try_from(row.port)?;
-        let claimed = self.claimed_ports(id).await?;
-        let udp = [ports::voice(&dir, game), ports::query(&dir)];
-        let udp = may_have(udp.into_iter().flatten(), &claimed)
-            .chain([game])
-            .collect::<BTreeSet<_>>();
+        let udp = self.door_udp(id, &dir, game).await?;
         let door = Door {
             id: id.to_owned(),
             java: Arc::clone(java),
             at,
             key: key(&self.paths.relay_key(id))?,
+            run_folder: self.paths.minecraft(id),
         };
-        Ok(door.open(game, udp))
+        let doorway = self.doorways().remove(id).unwrap_or_default();
+        Ok(door.open(game, udp, doorway))
+    }
+
+    /// The UDP ports that the server `id` has a door for.
+    async fn door_udp(
+        &self,
+        id: &str,
+        dir: &Path,
+        game: u16,
+    ) -> Result<BTreeSet<u16>> {
+        let claimed = self.claimed_ports(id).await?;
+        let udp = [ports::voice(dir, game), ports::query(dir)];
+        Ok(may_have(udp.into_iter().flatten(), &claimed)
+            .chain([game])
+            .collect())
+    }
+
+    /// Takes what the door of `server` needs, whose files are ready for its start.
+    pub(super) async fn take_doorway(
+        &self,
+        server: &ServerRow,
+    ) -> Result<Doorway, ServerError> {
+        let dir = self.paths.server(&server.id);
+        if reached_at(&dir).is_none() {
+            return Ok(Doorway::default());
+        }
+        let here = |port| SocketAddr::from((Ipv4Addr::LOCALHOST, port));
+        let taken = |taken| {
+            ServerError::StartFailed(NotStarted::PortTaken(taken).to_string())
+        };
+        let game = u16::try_from(server.port).map_err(|error| eyre!(error))?;
+        let mut doorway = Doorway {
+            game: copal_sandbox::take_tcp(here(game)).await.map_err(taken)?,
+            udp: BTreeMap::new(),
+        };
+        for port in self.door_udp(&server.id, &dir, game).await? {
+            let socket =
+                copal_sandbox::take_udp(here(port)).await.map_err(taken)?;
+            doorway.udp.extend(socket.map(|socket| (port, socket)));
+        }
+        Ok(doorway)
+    }
+
+    /// Of the servers that start and are not ready yet.
+    pub(super) fn doorways(&self) -> MutexGuard<'_, HashMap<String, Doorway>> {
+        self.doorways.lock().expect("not poisoned")
     }
 }
 

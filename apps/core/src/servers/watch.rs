@@ -563,7 +563,10 @@ impl Servers {
             }
         };
         #[cfg(windows)]
-        drop(door);
+        {
+            drop(door);
+            self.doorways().remove(&id);
+        }
         self.clean_up_sandbox(&id).await;
         // Recorded before the server counts as stopped, so a restart that waits for that cannot
         // start the next run first.

@@ -84,6 +84,7 @@ use crate::{
         ACTIONS, DENIED, Fixture, INSIDE, LONG, OK, action, local_program,
         next_result, read, write,
     },
+    take_tcp, take_udp,
 };
 
 /// What Windows knows about a [`Fixture`].
@@ -531,7 +532,7 @@ async fn no_sandbox_takes_a_port_that_is_kept_for_another() {
             };
             KeptPorts::keep(tcp, udp, true).await
         };
-        for address in ["127.0.0.1", "127.0.0.2", "::1", &network] {
+        for address in ["127.0.0.2", "::1", &network] {
             for how in ["plain", "reuse"] {
                 let free = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
                 let port = free.local_addr().unwrap().port();
@@ -564,6 +565,55 @@ async fn no_sandbox_takes_a_port_that_is_kept_for_another() {
     }
 }
 
+/// For a server that listens everywhere, and for one that only listens at 127.0.0.2, which leaves
+/// 127.0.0.1 open to anybody.
+#[ignore = "listens at every address, which the firewall can ask about"]
+#[tokio::test(flavor = "multi_thread")]
+async fn no_sandbox_takes_127_0_0_1_from_us() {
+    let fixture = Fixture::new();
+    let mut server = Asking::ports(&fixture, "server").await;
+    let mut thief = Asking::ports(&fixture, "thief").await;
+    for protocol in ["tcp", "udp"] {
+        let take = async |port| {
+            let address = (Ipv4Addr::LOCALHOST, port).into();
+            match protocol {
+                "tcp" => take_tcp(address)
+                    .await
+                    .map(|it| Box::new(it.unwrap()) as Box<dyn std::any::Any>),
+                _ => take_udp(address)
+                    .await
+                    .map(|it| Box::new(it.unwrap()) as Box<dyn std::any::Any>),
+            }
+        };
+        for address in ["0.0.0.0", "127.0.0.2"] {
+            for how in ["plain", "reuse"] {
+                let free = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+                let port = free.local_addr().unwrap().port();
+                drop(free);
+                let listen = format!("open {protocol} {address} {port} plain");
+                let steal = format!("open {protocol} 127.0.0.1 {port} {how}");
+
+                let ours = take(port).await.unwrap();
+                assert_ne!(thief.act(&steal), OK, "{steal}, before {address}");
+                assert_eq!(server.act(&listen), OK, "{listen}");
+                assert_ne!(thief.act(&steal), OK, "{steal}, after {address}");
+                let who =
+                    server.act(&format!("ask {protocol} 127.0.0.2 {port}"));
+                assert_eq!(who, "server", "{listen}");
+                server.act("close");
+                drop(ours);
+
+                assert_eq!(thief.act(&steal), OK, "{steal}, when it is free");
+                assert!(take(port).await.is_err(), "{steal}");
+                thief.act("close");
+            }
+        }
+    }
+    for mut program in [server, thief] {
+        program.child.take().unwrap().kill().await.unwrap();
+    }
+}
+
 #[ignore]
 #[tokio::test(flavor = "multi_thread")]
 async fn measure_close() {
@@ -573,7 +623,12 @@ async fn measure_close() {
     let folder = fixture.folder("close");
     let source = folder.join("Close.java");
     std::fs::write(&source, include_str!("tests/Close.java")).unwrap();
-    for way in ["server-channel", "udp-channel", "server-socket", "udp-socket"] {
+    for way in [
+        "server-channel",
+        "udp-channel",
+        "server-socket",
+        "udp-socket",
+    ] {
         for _ in 0..3 {
             let outside = Command::new(&program)
                 .arg(&source)

@@ -46,7 +46,7 @@ use futures::future::BoxFuture;
 
 pub use backend::SandboxExitStatus;
 #[cfg(windows)]
-pub use backend::{KeptPorts, PortTaken};
+pub use backend::{KeptPorts, PortTaken, take_tcp, take_udp};
 pub use error::{ForbiddenBy, SandboxError};
 pub use local_programs::LocalPrograms;
 pub use path_access::{PathPermission, PathRule};

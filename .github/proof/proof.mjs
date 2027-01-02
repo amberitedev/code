@@ -479,18 +479,24 @@ await part('a Java of Debian', async () => {
 	await call('SetJava', { serverId, path: null })
 })
 
+const listensAt = async (host) => {
+	const waits = net.createServer(() => {})
+	await new Promise((done, fail) => waits.once('error', fail).listen(ports[serverId], host, done))
+	return () => new Promise((done) => waits.close(done))
+}
+const refusedWhile = async (host) => {
+	const end = await listensAt(host)
+	const said = await setPower('start').then(() => 'it started', String)
+	check(`the start is refused while another has ${host}`, /uses port/.test(said) && said.includes(host), said.slice(0, 400))
+	check('no Java runs', !javaOf(serverId))
+	await end()
+}
+
 await part('a program that waits for the port', async () => {
 	if (!windows) return
 	await until('it to stop', async () => (await power()) === 'stopped', 90)
 	const lan = Object.values(os.networkInterfaces()).flat().find((it) => it.family === 'IPv4' && !it.internal).address
-	for (const host of ['127.0.0.2', '::1', lan]) {
-		const waits = net.createServer(() => {})
-		await new Promise((done, fail) => waits.once('error', fail).listen(ports[serverId], host, done))
-		const said = await setPower('start').then(() => 'it started', String)
-		check(`the start is refused while another has ${host}`, /uses port/.test(said) && said.includes(host), said.slice(0, 400))
-		check('no Java runs', !javaOf(serverId))
-		await new Promise((done) => waits.close(done))
-	}
+	for (const host of ['127.0.0.1', '127.0.0.2', '::1', lan]) await refusedWhile(host)
 	await setPower('start')
 	await ready()
 	await joins('a player can join once it is gone', serverId)
@@ -573,11 +579,24 @@ await part('a Core for this computer alone', async () => {
 	await joins('a player on this computer can join')
 	const lan = Object.values(os.networkInterfaces()).flat().find((one) => one.family === 'IPv4' && !one.internal)?.address
 	check('nobody else can', await knock(ports[serverId], 1, lan).then(() => false, () => true), lan)
+	check('and at localhost', await knock(ports[serverId], 1, 'localhost').then(() => true, () => false))
+	if (windows) {
+		service('stop')
+		const end = await until('its door to close', () => listensAt('127.0.0.1').catch(() => false), 20)
+		service('start')
+		await coreIsUp()
+		const output = path.join(dataDir, 'runs', serverId, 'minecraft', 'java', 'output.log')
+		await until('the console to say so', () => /Something else has port/.test(read(output)), 30).then(() => true, () => false)
+		check('the console says who has localhost after a restart of the Core', /Something else has port/.test(read(output)), read(output).split('\n').slice(-3).join(' '))
+		await end()
+		await joins('a player can join again once it is gone')
+	}
 	await setPower('stop')
 	await until('it to stop', async () => (await power()) === 'stopped', 90)
+	if (windows) await refusedWhile('127.0.0.1')
 })
 
-await part('what the Core wrote', async () => {
+await part('what the Core wrote' async () => {
 	console.log(sh(core, ['logs', '--debug', '-n', '80']).out)
 })
 

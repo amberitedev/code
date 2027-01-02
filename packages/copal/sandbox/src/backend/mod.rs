@@ -43,7 +43,7 @@ pub(crate) use windows::{
     Helpers, SavedAppContainer, appcontainer::sid, lock::create_private,
 };
 #[cfg(windows)]
-pub use windows::{KeptPorts, PortTaken};
+pub use windows::{KeptPorts, PortTaken, take_tcp, take_udp};
 
 #[cfg(unix)]
 pub(crate) use relay::SavedRelay;

@@ -53,7 +53,7 @@ enum Socket {
 impl KeptPorts {
     /// (Windows only) Takes these ports for a program in a sandbox that will listen there on every
     /// address. Without `networks` only at the addresses for this computer alone, as Windows can ask the
-    /// person about others.
+    /// person about others. Never at 127.0.0.1, where the caller listens itself: see [`take_tcp`].
     ///
     /// # Errors
     ///
@@ -64,16 +64,14 @@ impl KeptPorts {
         udp: &BTreeSet<u16>,
         networks: bool,
     ) -> Result<Self, PortTaken> {
-        let mut addresses: Vec<SocketAddr> = [
-            IpAddr::V4(Ipv4Addr::LOCALHOST),
-            localhost::ITSELF,
-            Ipv6Addr::LOCALHOST.into(),
-        ]
-        .map(|ip| SocketAddr::new(ip, 0))
-        .into();
+        let mut addresses: Vec<SocketAddr> =
+            [localhost::ITSELF, Ipv6Addr::LOCALHOST.into()]
+                .map(|ip| SocketAddr::new(ip, 0))
+                .into();
         if networks {
             addresses.extend(localhost::our_addresses());
         }
+        addresses.retain(|address| address.ip() != Ipv4Addr::LOCALHOST);
         addresses.sort_unstable();
         addresses.dedup();
 
@@ -88,13 +86,19 @@ impl KeptPorts {
                 }
                 for address in &mut addresses {
                     address.set_port(*port);
-                    if let Some(socket) = take(protocol, *address).await? {
-                        kept.push(Kept {
-                            protocol,
-                            port: *port,
-                            _socket: socket,
-                        });
-                    }
+                    let socket = match protocol {
+                        Protocol::Tcp => {
+                            take_tcp(*address).await?.map(Socket::Tcp)
+                        }
+                        Protocol::Udp => {
+                            take_udp(*address).await?.map(Socket::Udp)
+                        }
+                    };
+                    kept.extend(socket.map(|socket| Kept {
+                        protocol,
+                        port: *port,
+                        _socket: socket,
+                    }));
                 }
             }
         }
@@ -131,13 +135,42 @@ impl KeptPorts {
     }
 }
 
-/// `None` when this program has it already or nobody can have it.
-async fn take(
+/// (Windows only) Takes `address` before a sandbox can, for this program to listen there later. `None`
+/// when this program has it already.
+///
+/// # Errors
+///
+/// When another program has it.
+pub async fn take_tcp(
+    address: SocketAddr,
+) -> Result<Option<TcpSocket>, PortTaken> {
+    take(Protocol::Tcp, address, || {
+        // Without listening, which would take the visitors, and which the firewall can ask about.
+        let socket = if address.is_ipv4() {
+            TcpSocket::new_v4()?
+        } else {
+            TcpSocket::new_v6()?
+        };
+        socket.bind(address)?;
+        Ok(socket)
+    })
+    .await
+}
+
+/// (Windows only) [`take_tcp`] for UDP.
+pub async fn take_udp(
+    address: SocketAddr,
+) -> Result<Option<UdpSocket>, PortTaken> {
+    take(Protocol::Udp, address, || UdpSocket::bind(address)).await
+}
+
+async fn take<T>(
     protocol: Protocol,
     address: SocketAddr,
-) -> Result<Option<Socket>, PortTaken> {
+    bind: impl Fn() -> io::Result<T>,
+) -> Result<Option<T>, PortTaken> {
     for _ in 0..20 {
-        let error = match bind(protocol, address) {
+        let error = match bind() {
             Ok(socket) => return Ok(Some(socket)),
             Err(error) => error,
         };
@@ -146,7 +179,7 @@ async fn take(
             ErrorKind::AddrInUse | ErrorKind::PermissionDenied
         ) {
             // Such as IPv6 on a computer without it.
-            tracing::debug!("unable to keep {address}: {error}");
+            tracing::debug!("unable to take {address}: {error}");
             return Ok(None);
         }
         let ours = has(protocol, |ip, port, by| {
@@ -161,22 +194,6 @@ async fn take(
         sleep(LOOK_EVERY).await;
     }
     Ok(None)
-}
-
-/// Without listening, which would take the visitors, and which the firewall can ask about.
-fn bind(protocol: Protocol, address: SocketAddr) -> io::Result<Socket> {
-    Ok(match protocol {
-        Protocol::Tcp => {
-            let socket = if address.is_ipv4() {
-                TcpSocket::new_v4()?
-            } else {
-                TcpSocket::new_v6()?
-            };
-            socket.bind(address)?;
-            Socket::Tcp(socket)
-        }
-        Protocol::Udp => Socket::Udp(UdpSocket::bind(address)?),
-    })
 }
 
 /// Whether somebody listens of whom `is` says yes to the address, the port and the process.

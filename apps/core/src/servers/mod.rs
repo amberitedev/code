@@ -184,6 +184,8 @@ pub struct Servers {
     insight: Mutex<HashMap<String, watch::Watched>>,
     /// Servers that crashed too often to start again. Cleared by the next start.
     gave_up: Mutex<HashSet<String>>,
+    #[cfg(windows)]
+    doorways: Mutex<HashMap<String, here::Doorway>>,
     /// Crash restarts waiting to start: server to the run that crashed and the owner-action
     /// generation it was queued under. See `watch`.
     retries: Mutex<HashMap<String, (String, u64)>>,
@@ -265,6 +267,8 @@ impl Servers {
             events: broadcast::channel(64).0,
             insight: Mutex::default(),
             gave_up: Mutex::default(),
+            #[cfg(windows)]
+            doorways: Mutex::default(),
             retries: Mutex::default(),
             owner_actions: Mutex::default(),
             owner_stops: Mutex::default(),
@@ -732,11 +736,17 @@ impl Servers {
         if Server::find(&run_folder).await?.is_some() {
             return Err(ServerError::AlreadyRunning);
         }
+        #[cfg(windows)]
+        let doorway = self.take_doorway(server).await?;
         // What an earlier run printed must not be mistaken for why this one fails.
         if_present(std::fs::remove_file(Output::file(&run_folder)))?;
         server_rows::start_run(&self.db, id, run_id, now()).await?;
         match java::start(launch, &self.sandboxes).await {
-            Ok(java) => Ok(java),
+            Ok(java) => {
+                #[cfg(windows)]
+                self.doorways().insert(id.to_owned(), doorway);
+                Ok(java)
+            }
             Err(error) => {
                 self.clean_up_sandbox(id).await;
                 let said = match error {
