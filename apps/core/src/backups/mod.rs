@@ -47,7 +47,7 @@ use uuid::Uuid;
 
 use copal_files::{Folder, TxError, TxFileSystem, archive};
 use engine::disk_room::LIMITS;
-use instances::{io::sync_dir, server_files};
+use instances::{content::ContentError, io::sync_dir, server_files};
 use rsfx::{PlatformError, SystemErrorTag};
 
 use crate::{
@@ -247,7 +247,7 @@ impl Backups {
             "A restore that was cut short is being undone. Try again in a moment."
                 .into(),
         );
-        match settled(&self.paths.server(&server_id)).await {
+        match self.settled(&server_id).await {
             Ok(_) => {
                 info!(server = %server_id, "cleared up a restore Core stopped during")
             }
@@ -257,6 +257,29 @@ impl Backups {
                 self.keep_stopped(hold, &error);
             }
         }
+    }
+
+    /// Ends an install that was cut short in the server's folder. Only the engine knows whether that
+    /// one was finished, and a restore would undo it.
+    async fn end_install(&self, server_id: &str) -> Result<(), Error> {
+        let engine = self.servers.engine();
+        match engine::install::settle_files(engine, server_id).await {
+            // `settled` tells what is wrong, and undoes nothing either.
+            Err(ContentError::Transaction(TxError::Unfinished(error)))
+                if error.tag() == Some(SystemErrorTag::InvalidData) =>
+            {
+                Ok(())
+            }
+            ended => ended.map_err(|error| Error::HalfRestored(format!(
+                "An install on this server stopped halfway, and its files could not be put right yet. Nothing was deleted, and the server stays stopped until this works. Close every program that uses the server's folder, then restore the backup again or restart Core. ({error})"
+            ))),
+        }
+    }
+
+    /// The server's folder with an install and a restore that were cut short finished or undone.
+    async fn settled(&self, server_id: &str) -> Result<TxFileSystem, Error> {
+        self.end_install(server_id).await?;
+        settled(&self.paths.server(server_id)).await
     }
 
     /// Hold a server that a restore left half done, and say so when someone starts it.
@@ -678,7 +701,7 @@ impl Backups {
     async fn run_restore(&self, operation: &Operation) -> Result<(), Error> {
         let server_id = &operation.server_id;
         let root = self.paths.server(server_id);
-        let hold = match self.unstuck(server_id, &root).await? {
+        let hold = match self.unstuck(server_id).await? {
             // It has no whole world to back up. What it has is kept instead.
             Some(hold) => hold,
             None => {
@@ -699,6 +722,7 @@ impl Backups {
             let restoring = async {
                 // One may have started and failed since.
                 self.not_installing(server_id)?;
+                self.end_install(server_id).await?;
                 restore(&root, &zip).await
             };
             engine::install::between(
@@ -712,7 +736,7 @@ impl Backups {
         match &result {
             Ok(()) => {}
             Err(mixed @ Error::Mixed(_)) => self.keep_stopped(hold, mixed),
-            Err(failed) => match settled(&root).await {
+            Err(failed) => match self.settled(server_id).await {
                 Err(error) => self.keep_stopped(hold, &error),
                 Ok(_) if matches!(failed, Error::HalfRestored(_)) => {
                     return Err(Error::Conflict(
@@ -728,17 +752,13 @@ impl Backups {
 
     /// The hold on a server whose last restore can neither be finished nor undone. `None` when the
     /// server is as it should be, also when that only came true now.
-    async fn unstuck(
-        &self,
-        server_id: &str,
-        root: &Path,
-    ) -> Result<Option<Hold>, Error> {
+    async fn unstuck(&self, server_id: &str) -> Result<Option<Hold>, Error> {
         let Some(hold) =
             self.stuck.lock().expect("not poisoned").remove(server_id)
         else {
             return Ok(None);
         };
-        match settled(root).await {
+        match self.settled(server_id).await {
             Ok(_) => Ok(None),
             Err(Error::Mixed(_)) => Ok(Some(hold)),
             Err(error) => {

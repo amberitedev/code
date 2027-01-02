@@ -32,6 +32,12 @@ pub async fn prepare(
     local_only: Option<IpAddr>,
 ) -> Result<Launch> {
     platform.ok_or(NotReady::NotInstalled)?;
+    // Before anything here writes in its folder.
+    engine::install::settle_files(engine, &server.id)
+        .await
+        .map_err(|error| {
+            eyre!("An install on this server stopped halfway, and its files could not be put right yet. Close every program that uses the server's folder, then start it again. ({error})")
+        })?;
 
     let dir = paths.server(&server.id);
     folders::create_server_folder(&dir)?;
