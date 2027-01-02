@@ -86,11 +86,19 @@ impl Downloads for Files {
 }
 
 fn jar(entries: &[(&str, &str)]) -> Vec<u8> {
+    let entries: Vec<_> = entries
+        .iter()
+        .map(|(name, content)| (*name, content.as_bytes()))
+        .collect();
+    jar_of_bytes(&entries)
+}
+
+fn jar_of_bytes(entries: &[(&str, &[u8])]) -> Vec<u8> {
     let mut jar = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
     for (name, content) in entries {
         jar.start_file(*name, zip::write::SimpleFileOptions::default())
             .unwrap();
-        jar.write_all(content.as_bytes()).unwrap();
+        jar.write_all(content).unwrap();
     }
     jar.finish().unwrap().into_inner()
 }
@@ -346,32 +354,76 @@ async fn a_broken_file_in_use_stops_a_repair_before_it_replaces_any() {
     assert_eq!(fs::read(&library).unwrap(), b"broken");
 }
 
+/// A DLL that is loaded, as a game loads its natives, until this is dropped.
+#[cfg(windows)]
+struct Loaded(*mut std::ffi::c_void);
+
+#[cfg(windows)]
+#[link(name = "kernel32")]
+unsafe extern "system" {
+    fn LoadLibraryW(path: *const u16) -> *mut std::ffi::c_void;
+    fn FreeLibrary(library: *mut std::ffi::c_void) -> i32;
+}
+
+#[cfg(windows)]
+impl Loaded {
+    fn new(path: &Path) -> Self {
+        use std::os::windows::ffi::OsStrExt;
+        let wide: Vec<u16> =
+            path.as_os_str().encode_wide().chain([0]).collect();
+        // SAFETY: `wide` ends with a zero, and lives until the call returns.
+        let library = unsafe { LoadLibraryW(wide.as_ptr()) };
+        let error = std::io::Error::last_os_error();
+        assert!(!library.is_null(), "{}: {error}", path.display());
+        Self(library)
+    }
+}
+
+#[cfg(windows)]
+impl Drop for Loaded {
+    fn drop(&mut self) {
+        // SAFETY: it was loaded in `new`, and nothing uses its code.
+        unsafe { FreeLibrary(self.0) };
+    }
+}
+
 #[cfg(windows)]
 #[tokio::test]
 async fn a_repair_unpacks_natives_beside_those_a_running_game_has_loaded() {
+    let system = std::env::var_os("SystemRoot").unwrap();
+    let dll =
+        fs::read(Path::new(&system).join("System32/version.dll")).unwrap();
     let folder = tempfile::tempdir().unwrap();
     let folders = Folders::new(folder.path());
     let version = version_with_hashes();
     let mut files = files();
-    let natives = jar(&[("a.dll", "a"), ("b.dll", "b")]);
+    let natives = jar_of_bytes(&[("a.dll", &dll[..]), ("b.dll", &b"b"[..])]);
     files.files.insert(NATIVES, natives);
     let keep = install(&folders, &version, Existing::Keep);
     keep.game(&files, &|_, _| ()).await.unwrap();
     let [a, b] = ["a.dll", "b.dll"].map(|it| folders.natives("1.0").join(it));
-    let _running = open_as_java(&a);
+    let right = Loaded::new(&a);
     fs::write(&b, "broken").unwrap();
 
     let repair = install(&folders, &version, Existing::Replace);
     repair.game(&files, &|_, _| ()).await.unwrap();
     assert_eq!(fs::read(&b).unwrap(), b"b");
 
-    fs::write(&b, "broken").unwrap();
-    let _also_running = open_as_java(&b);
+    // A DLL that loads, but is not the one in the jar.
+    fs::write(&b, &dll).unwrap();
+    let wrong = Loaded::new(&b);
     let error = repair.game(&files, &|_, _| ()).await.unwrap_err();
-    assert!(matches!(
-        error,
-        InstallError::Download(DownloadError::InUse { path, .. }) if path == b
-    ));
+    assert!(
+        matches!(
+            &error,
+            InstallError::Download(DownloadError::InUse { path, .. }) if *path == b
+        ),
+        "{error:?}"
+    );
+
+    drop((right, wrong));
+    repair.game(&files, &|_, _| ()).await.unwrap();
+    assert_eq!(fs::read(&b).unwrap(), b"b");
 }
 
 #[tokio::test]

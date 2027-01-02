@@ -231,15 +231,11 @@ pub(crate) async fn write(
     place(file, to, existing).await
 }
 
-/// [`write`] in place of what is there, for a thread that may wait.
-pub(crate) fn write_now(from: &mut impl io::Read, to: &Path) -> io::Result<()> {
-    let folder = to.parent().unwrap_or(to);
-    std::fs::create_dir_all(folder)?;
-    replace(on_disk(from, folder)?, to)
-}
-
 /// Writes what `from` holds to a new file in `folder`.
-fn on_disk(from: &mut impl io::Read, folder: &Path) -> io::Result<TempPath> {
+pub(crate) fn on_disk(
+    from: &mut impl io::Read,
+    folder: &Path,
+) -> io::Result<TempPath> {
     let mut file = tempfile::NamedTempFile::new_in(folder)?;
     io::copy(from, &mut file)?;
     file.as_file().sync_all()?;
@@ -276,7 +272,7 @@ async fn place(
 
 /// Renames `file` over `to`. Not with `persist`, which Windows refuses while anyone reads `to`.
 /// When `to` cannot be replaced but holds the same already, it stays.
-fn replace(file: TempPath, to: &Path) -> io::Result<()> {
+pub(crate) fn replace(file: TempPath, to: &Path) -> io::Result<()> {
     let file = file.keep().map_err(|error| error.error)?;
     std::fs::rename(&file, to).or_else(|error| {
         let new = sha1(&file);

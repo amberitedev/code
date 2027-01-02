@@ -11,7 +11,7 @@ use zip::result::{ZipError, ZipResult};
 use crate::InstallError;
 use crate::download::{
     DownloadError, Downloads, Existing, Hash, Source, copy, download, is_right,
-    write_now,
+    on_disk, replace,
 };
 use crate::folders::Folders;
 use crate::meta::minecraft::{
@@ -465,11 +465,31 @@ fn unpack_files(
             continue;
         }
         let to = folder.join(name);
-        if let Err(error) = write_now(&mut entry, &to) {
-            return Ok(Err(DownloadError::disk(&to, error)));
+        let parent = to.parent().unwrap_or(folder);
+        let written = std::fs::create_dir_all(parent)
+            .and_then(|()| on_disk(&mut entry, parent));
+        let file = match written {
+            Ok(file) => file,
+            Err(error) => return Ok(Err(DownloadError::disk(&to, error))),
+        };
+        if let Err(source) = replace(file, &to) {
+            return Ok(Err(if is_loaded(&to, &source) {
+                DownloadError::InUse { path: to, source }
+            } else {
+                DownloadError::disk(&to, source)
+            }));
         }
     }
     Ok(Ok(()))
+}
+
+/// Whether `error`, from replacing `path`, means that a program has loaded it as native code. Windows
+/// then denies access, as it does for a read-only file, and lets others open it as usual.
+fn is_loaded(path: &Path, error: &std::io::Error) -> bool {
+    cfg!(windows)
+        && error.kind() == std::io::ErrorKind::PermissionDenied
+        && std::fs::metadata(path)
+            .is_ok_and(|it| it.is_file() && !it.permissions().readonly())
 }
 
 fn exists(path: &Path) -> Result<bool, DownloadError> {
