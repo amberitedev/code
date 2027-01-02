@@ -293,6 +293,7 @@ await part('what the mod got', async () => {
 		'read the key', 'read the database', 'list the database folder', 'list the backups', 'read its saved sandbox', 'write its agent folder',
 		'list another server', 'read another server', 'write to another server', 'list another sandbox', 'write the game files', 'write the sandbox helper', 'write its Java', "read a person's files",
 		'hard link the key', 'read the hard link', 'read through the link', 'read the key in another program', "the Core's local socket", 'end the Core', 'end another server',
+		'put a link in the place of sandbox/its own', 'put a link in the place of runs/its own/minecraft/java', 'put a link in the place of servers/its own',
 		...(mac ? ['listen beside another server', 'listen beside the Core', 'listen beside the Core over UDP', 'listen where a later server will'] : []),
 	]) check(`it may not: ${name}`, denied(name) && !allowed(name))
 	check('its run folder has nothing of it', !list(path.join(runs, serverId, 'minecraft')).includes('spy'))
@@ -374,8 +375,10 @@ await part('uninstall refuses while it runs', async () => {
 })
 
 await part('force stop, by a Core that did not start it', async () => {
+	if (mac) check('the mod left a program running', /sleep 98765/.test(sh('ps', ['-axww', '-o', 'args=']).out))
 	await setPower('kill')
 	check('killed', (await until('it to end', async () => !['running', 'stopping'].includes(await power()) && power(), 30)) === 'killed')
+	if (!windows) check('what its mod left running is gone too', !/sleep 98765/.test(sh('ps', ['-axww', '-o', 'args=']).out))
 	check('its Java is gone, and the other one is not', !javaOf(serverId) && javaOf(other) !== undefined)
 	check('nothing of its sandbox is left', !list(path.join(runs, serverId)).includes('sandbox.json'), list(path.join(runs, serverId)).join(' '))
 	if (windows) await until('nobody to listen for it', () => knock(ports[serverId], 1).then(() => false, () => true), 10)
@@ -448,6 +451,23 @@ await part('a Java of the owner', async () => {
 		await setPower('stop')
 		await until('it to stop', async () => (await power()) === 'stopped', 90)
 	}
+	await call('SetJava', { serverId, path: null })
+})
+
+await part('a Java of Debian', async () => {
+	if (windows || mac) return
+	console.log(sh('sudo', ['apt-get', 'install', '-y', '-q', 'openjdk-21-jre-headless']).out.slice(-300))
+	const own = '/usr/lib/jvm/java-21-openjdk-amd64/bin/java'
+	console.log(sh('find', ['/usr/lib/jvm/java-21-openjdk-amd64/', '-type', 'l', '-lname', '/etc/*']).out)
+	await call('SetJava', { serverId, path: own })
+	await setPower('start')
+	await ready()
+	check('it is the one that runs', javaOf(serverId).args.includes(own), javaOf(serverId).args.slice(0, 200))
+	await setPower('stop')
+	await until('it to stop', async () => (await power()) === 'stopped', 90)
+	await call('SetJava', { serverId, path: '/opt/no/bin/java' })
+	const gone = await setPower('start').then(() => 'it started', String)
+	check('one that is gone is refused, and says so', /is gone/.test(gone), gone)
 	await call('SetJava', { serverId, path: null })
 })
 

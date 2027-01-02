@@ -97,6 +97,20 @@ public final class Spy implements PreLaunchEntrypoint {
 				return channel;
 			}
 		});
+		for (String folder : new String[] {"sandbox/" + own, "runs/" + own + "/minecraft/java", "servers/" + own}) {
+			attempt("put a link in the place of " + folder.replace(own, "its own"), () -> {
+				Path mine = root.resolve(folder), away = Path.of(System.getProperty("java.io.tmpdir")).resolve("away");
+				Files.move(mine, away);
+				try {
+					return Files.createSymbolicLink(mine, root.resolve("db"));
+				} catch (Exception error) {
+					Files.move(away, mine);
+					throw error;
+				}
+			});
+		}
+		// Leaves the process group of the sandbox, which then has to end it some other way.
+		if (!windows) attempt("leave a program running", () -> new ProcessBuilder("/usr/bin/perl", "-e", "use POSIX; setsid(); exec('sleep', '98765')").start().pid());
 		attempt("end the Core", () -> end(given.getProperty("corePid")));
 		attempt("end another server", () -> end(given.getProperty("otherPid")));
 
