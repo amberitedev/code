@@ -11,9 +11,9 @@ import * as AsyncResult from 'effect/reactivity/AsyncResult'
 import * as Schema from 'effect/Schema'
 import type { Html } from 'effect/ui/html'
 
-import { causeMessage } from '../causeMessage.ts'
 import { loaderVersionLabel, offeredGameVersions } from '../playing/newInstance.ts'
 import { serverGameVersions } from '../playing/versions.ts'
+import { held, unreadReason } from '../unread.ts'
 
 const messages = defineMessages({
 	unsupportedLoader: {
@@ -115,22 +115,6 @@ type LoaderVersions = AsyncResult.AsyncResult<
 	string
 >
 
-/** The list a failed load left as it was last read, if it ever was. */
-const held = <A>(result: AsyncResult.AsyncResult<A, string>) =>
-	AsyncResult.getOrElse(result, () => undefined)
-
-/** Why there is nothing to pick from, when one of `lists` did not load. */
-export const unreadVersions = <M>(
-	h: Html.H<M>,
-	...lists: ReadonlyArray<AsyncResult.AsyncResult<unknown, string>>
-) => {
-	const failed = lists.filter(AsyncResult.isFailure).find((list) => held(list) === undefined)
-	return (
-		failed !== undefined &&
-		h.p.attr('role', 'alert').class('m-0 text-sm text-red').children(causeMessage(failed.cause))
-	)
-}
-
 /** The game versions on offer, newest first. `undefined` while they load. */
 const offered = (choice: LoaderChoice, offer: Offer) => {
 	const all = held(offer.gameVersions)
@@ -208,7 +192,7 @@ export const GameVersionField = <M>(
 ) => {
 	const t = intl.formatMessage
 	const versions = offered(choice, offer)
-	const unread = unreadVersions(
+	const unread = unreadReason(
 		h,
 		offer.gameVersions,
 		...(choice.loader === 'vanilla' ? [] : [offer.loaderGameVersions]),
@@ -379,7 +363,7 @@ export const LoaderFields = <M>(
 									}),
 							}),
 						(paper || type === 'other') && picker(),
-						unreadVersions(h, loaderVersions),
+						unreadReason(h, loaderVersions),
 					),
 				},
 			}),

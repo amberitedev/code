@@ -1,3 +1,4 @@
+import { current } from '@amberite/client-runtime/calls'
 import { Engine } from '@amberite/client-runtime/engine'
 import { AccountCores } from '@amberite/client-runtime/queries/cores'
 import { CoreServers } from '@amberite/client-runtime/servers'
@@ -8,7 +9,6 @@ import * as Effect from 'effect/Effect'
 import * as Layer from 'effect/Layer'
 import * as Option from 'effect/Option'
 import * as Schema from 'effect/Schema'
-import * as Stream from 'effect/Stream'
 import { Command, Component, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
@@ -53,7 +53,7 @@ export class FindShare extends Command.Service<FindShare>()('sharing/FindShare',
 			(engine) =>
 				({ instanceId }) =>
 					Effect.gen(function* () {
-						const instances = yield* Stream.runHead(engine.WatchInstances())
+						const instances = yield* current(engine.WatchInstances())
 						const share =
 							Option.getOrElse(instances, () => []).find(({ id }) => id === instanceId)
 								?.sharedInstance ?? (yield* engine.EnsureSharedInstance({ instanceId }))

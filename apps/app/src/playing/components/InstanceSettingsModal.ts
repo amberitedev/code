@@ -47,6 +47,7 @@ import { InstanceIcon } from '../../components/InstanceIcon.ts'
 import { JavaVersions, RecommendedJava, windowless } from '../../java/java.ts'
 import { JavaSelector } from '../../java/JavaSelector.ts'
 import { MemorySlider } from '../../java/memory-slider.ts'
+import { held, unreadReason } from '../../unread.ts'
 import { SettingsTab } from '../../settings/message.ts'
 import { InstanceTroubleshooting } from '../../troubleshooting/InstanceTroubleshooting.ts'
 import { troubleshootingMessages } from '../../troubleshooting/messages.ts'
@@ -322,10 +323,10 @@ const defaultJava = ({
 }: {
 	readonly recommendedJava: AsyncResult.AsyncResult<number, unknown>
 	readonly javaVersions: AsyncResult.AsyncResult<ReadonlyArray<JavaVersion>, unknown>
-}) =>
-	AsyncResult.isSuccess(recommendedJava) && AsyncResult.isSuccess(javaVersions)
-		? (javaVersions.value.find((java) => java.parsedVersion === recommendedJava.value)?.path ?? '')
-		: ''
+}) => {
+	const recommended = held(recommendedJava)
+	return held(javaVersions)?.find((java) => java.parsedVersion === recommended)?.path ?? ''
+}
 
 /** Only its owner manages a share, and a locked instance's is out of reach. */
 const managesShare = ({ sharedInstance, quarantined }: Instance) =>
@@ -694,9 +695,7 @@ export const InstanceSettingsModalNoDeps = Html.component({
 					.class('flex flex-col')
 					.children(heading(title), h.div.class('pt-3').children(control))
 			const memory = model.memory ?? instance.memory?.maximum ?? shared?.memory.maximum ?? 512
-			const recommended = AsyncResult.isSuccess(h.queries.recommendedJava)
-				? h.queries.recommendedJava.value
-				: null
+			const recommended = held(h.queries.recommendedJava)
 			return sourced(
 				'java',
 				t(messages.javaHeading),
@@ -716,12 +715,12 @@ export const InstanceSettingsModalNoDeps = Html.component({
 						.class('flex flex-col gap-1')
 						.children(
 							heading(t(messages.javaInstallation)),
-							recommended !== null &&
+							recommended !== undefined &&
 								h.p
 									.class('m-0 text-secondary')
 									.children(t(messages.recommendedJava, { version: recommended })),
 						),
-					h.div.class('pt-3').children(
+					h.div.class('flex flex-col gap-2 pt-3').children(
 						JavaSelector(h, {
 							key: 'java-path',
 							props: {
@@ -734,6 +733,8 @@ export const InstanceSettingsModalNoDeps = Html.component({
 								Cleared: () => Message.Changed({ update: { javaPath: null } }),
 							},
 						}),
+						instance.javaPath === null &&
+							unreadReason(h, h.queries.recommendedJava, h.queries.javaVersions),
 					),
 				),
 				javaSection(

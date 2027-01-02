@@ -8,6 +8,7 @@ import * as Schema from 'effect/Schema'
 import { Component, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
+import { unreadReason } from '../unread.ts'
 import { RefreshSystemMemory, SystemMemory } from './java.ts'
 
 const MIN_MEMORY_MB = 512
@@ -94,7 +95,14 @@ export const MemorySlider = Html.component({
 					onChange: (value) => Message.Rested({ value }),
 				})
 			return AsyncResult.isFailure(memory) && !AsyncResult.isWaiting(memory)
-				? Button(h).on('click', Message.ClickedRefresh()).children(t(commonMessages.refreshButton))
+				? h.div
+						.class('flex flex-col items-start gap-3')
+						.children(
+							unreadReason(h, memory),
+							Button(h)
+								.on('click', Message.ClickedRefresh())
+								.children(t(commonMessages.refreshButton)),
+						)
 				: h.div
 						.attrs({ role: 'status', 'aria-label': t(commonMessages.loadingLabel) })
 						.class('h-10 rounded-lg bg-surface-3')

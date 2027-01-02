@@ -27,7 +27,7 @@ import * as Stream from 'effect/Stream'
 import { Component, Subscription, UiSchema, type View } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
-import { unreadVersions } from '../creation/LoaderFields.ts'
+import { unreadReason } from '../unread.ts'
 import { AppRoute } from '../routes.ts'
 import {
 	loaderVersionLabel,
@@ -660,7 +660,7 @@ export const InstallationSettings = Html.component({
 					h.div
 						.class('flex flex-col gap-2.5')
 						.children(h.span.class('font-semibold text-contrast').children(label), control, unread)
-				const unreadGameVersions = unreadVersions(
+				const unreadGameVersions = unreadReason(
 					h,
 					h.queries.gameVersions,
 					...(draft.loader === 'vanilla' ? [] : [h.queries.loaderGameVersions]),
@@ -746,7 +746,7 @@ export const InstallationSettings = Html.component({
 											FooterClicked: () => undefined,
 										},
 									}),
-									unreadVersions(h, h.queries.loaderVersions),
+									unreadReason(h, h.queries.loaderVersions),
 								),
 							h.div.class('flex flex-wrap gap-2').children(
 								explained(

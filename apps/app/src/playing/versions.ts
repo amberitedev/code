@@ -5,9 +5,9 @@ import * as DateTime from 'effect/DateTime'
 import * as Effect from 'effect/Effect'
 import { HttpClient, HttpClientResponse } from 'effect/http'
 import * as Schema from 'effect/Schema'
-import * as AsyncResult from 'effect/reactivity/AsyncResult'
 import { Query } from 'effect/ui'
 
+import { readAgain } from '../unread.ts'
 import { loaderVersionsFor } from './newInstance.ts'
 
 /** Why there are no versions of `name`, for the user. The log has what Modrinth, PaperMC or the engine said. */
@@ -15,13 +15,9 @@ const unread = (name: string) => (error: unknown) =>
 	Effect.andThen(
 		Effect.logWarning(`Could not read the versions of ${name}`, error),
 		Effect.fail(
-			`Could not load the ${name} versions. Check your connection. Amberite keeps trying.`,
+			`Could not load the ${name} versions. Amberite keeps trying. If this stays, check your connection.`,
 		),
 	)
-
-/** A list that did not load is read again while a page shows it. */
-const readAgain = (result: AsyncResult.AsyncResult<unknown, unknown>) =>
-	AsyncResult.isFailure(result) ? ('15 seconds' as const) : undefined
 
 /** Modrinth's Minecraft versions, newest first. */
 export class GameVersions extends Query.Service<GameVersions>()('playing/GameVersions', {

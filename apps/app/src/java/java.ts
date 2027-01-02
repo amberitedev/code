@@ -6,6 +6,8 @@ import * as Effect from 'effect/Effect'
 import * as Schema from 'effect/Schema'
 import { Command, Query } from 'effect/ui'
 
+import { readAgain } from '../unread.ts'
+
 /** The major versions Settings picks a Java for, newest first. */
 export const JAVA_MAJOR_VERSIONS = [25, 21, 17, 8] as const
 
@@ -86,6 +88,7 @@ export class JavaVersions extends Query.Service<JavaVersions>()('java/JavaVersio
 	success: Schema.Array(JavaVersion),
 	error: JavaFailed,
 	staleTime: 0,
+	refetchInterval: readAgain,
 }) {
 	static readonly layer = this.toLayer(
 		Effect.map(Engine, (engine) => () => engine.GetJavaVersions().pipe(Effect.mapError(failed))),
@@ -230,6 +233,7 @@ export class RecommendedJava extends Query.Service<RecommendedJava>()('java/Reco
 	success: Schema.Number,
 	error: JavaFailed,
 	staleTime: '1 hour',
+	refetchInterval: readAgain,
 }) {
 	static readonly layer = this.toLayer(
 		Effect.map(

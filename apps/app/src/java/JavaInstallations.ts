@@ -3,12 +3,11 @@ import { defineMessages } from '@amberite/ui/composables/i18n'
 import { I18n } from '@amberite/ui/providers/i18n'
 import { NotificationChange, Notifications } from '@amberite/ui/providers/notifications'
 import * as Layer from 'effect/Layer'
-import * as AsyncResult from 'effect/reactivity/AsyncResult'
 import * as Schema from 'effect/Schema'
 import { Command, Component, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
-import { causeMessage } from '../causeMessage.ts'
+import { held, unreadReason } from '../unread.ts'
 import { JAVA_MAJOR_VERSIONS, JavaVersions, SetJavaVersion } from './java.ts'
 import { JavaSelector } from './JavaSelector.ts'
 
@@ -64,9 +63,9 @@ const JavaInstallationsView = Html.component({
 	view: (h) => {
 		const intl = h.reads.intl
 		const { versions } = h.queries
-		if (AsyncResult.isFailure(versions))
-			return h.p.attr('role', 'alert').class('m-0 text-red').children(causeMessage(versions.cause))
-		const chosen = AsyncResult.isSuccess(versions) ? versions.value : []
+		const unread = unreadReason(h, versions)
+		if (unread !== false) return unread
+		const chosen = held(versions) ?? []
 		return h.div.class('flex flex-col gap-4').children(
 			JAVA_MAJOR_VERSIONS.map((version) =>
 				h.div

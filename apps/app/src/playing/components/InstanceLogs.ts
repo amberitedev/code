@@ -1,4 +1,5 @@
 import { Cores } from '@amberite/client-runtime/core'
+import { current } from '@amberite/client-runtime/calls'
 import { Engine } from '@amberite/client-runtime/engine'
 import { engineAt, feedKeys, Where } from '@amberite/client-runtime/instances'
 import { Processes } from '@amberite/client-runtime/queries/playing/Processes'
@@ -215,7 +216,7 @@ export class AnalyseLog extends Command.Service<AnalyseLog>()('playing/AnalyseLo
 			const http = yield* HttpClient.HttpClient
 			return ({ instanceId }: { readonly instanceId: string }) =>
 				Effect.gen(function* () {
-					const first = yield* Stream.runHead(engine.WatchLiveLog({ instanceId }))
+					const first = yield* current(engine.WatchLiveLog({ instanceId }))
 					const lines =
 						first._tag === 'Some' && first.value._tag === 'Buffered'
 							? textLines(first.value.output)

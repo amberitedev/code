@@ -30,6 +30,7 @@ import * as Schema from 'effect/Schema'
 import { Command, Component, UiSchema } from 'effect/ui'
 import { Html, HtmlCommand } from 'effect/ui/html'
 
+import { unreadReason } from '../unread.ts'
 import {
 	BrowseJava,
 	CopyJavaPath,
@@ -166,8 +167,9 @@ const JavaDetectionModalNoDeps = Html.component({
 						AsyncResult.isFailure(installs) && !AsyncResult.isWaiting(installs)
 							? h.div
 									.key('failed')
-									.class('p-4')
+									.class('flex flex-col items-start gap-3 p-4')
 									.children(
+										unreadReason(h, installs),
 										Button(h)
 											.on('click', DetectionMessage.ClickedRefresh())
 											.children(intl.formatMessage(commonMessages.refreshButton)),

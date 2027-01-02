@@ -1,3 +1,4 @@
+import { current } from '@amberite/client-runtime/calls'
 import { Cores } from '@amberite/client-runtime/core'
 import { Engine } from '@amberite/client-runtime/engine'
 import { engineAt, Where } from '@amberite/client-runtime/instances'
@@ -20,7 +21,6 @@ import * as Layer from 'effect/Layer'
 import * as Option from 'effect/Option'
 import * as AsyncResult from 'effect/reactivity/AsyncResult'
 import * as Schema from 'effect/Schema'
-import * as Stream from 'effect/Stream'
 import { Command, Component, Query, UiSchema } from 'effect/ui'
 import { Html } from 'effect/ui/html'
 
@@ -96,11 +96,11 @@ class InstancesWithServer extends Query.Service<InstancesWithServer>()(
 			(engine) =>
 				({ address }) =>
 					Effect.gen(function* () {
-						const instances = yield* Stream.runHead(engine.WatchInstances())
+						const instances = yield* current(engine.WatchInstances())
 						return yield* Effect.filter(
 							Option.getOrElse(instances, () => []).map(({ id }) => id),
 							(instanceId) =>
-								Stream.runHead(engine.WatchInstanceWorlds({ instanceId })).pipe(
+								current(engine.WatchInstanceWorlds({ instanceId })).pipe(
 									Effect.map(
 										Option.exists((worlds) =>
 											worlds.some(({ kind }) => kind._tag === 'Server' && kind.address === address),

@@ -31,6 +31,7 @@ import { RpcClientError } from 'effect/rpc'
 import { Query } from 'effect/ui'
 
 import { Backend } from '../backend.ts'
+import { current } from '../calls.ts'
 import { Cores } from '../core.ts'
 import { Desktop } from '../desktop.ts'
 import { Engine } from '../engine.ts'
@@ -216,7 +217,7 @@ export class ShareJoinPreview extends Query.Service<ShareJoinPreview>()(
 									}),
 								),
 						})
-						const instances = yield* Stream.runHead(engine.WatchInstances()).pipe(
+						const instances = yield* current(engine.WatchInstances()).pipe(
 							Effect.map(Option.getOrElse(() => [])),
 						)
 						const installed = instances.find(

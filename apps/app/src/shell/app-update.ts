@@ -1,5 +1,6 @@
 import './app-update.css'
 
+import { current } from '@amberite/client-runtime/calls'
 import { Desktop } from '@amberite/client-runtime/desktop'
 import { GetAppInfo, WatchAppUpdate } from '@amberite/client-runtime/queries/desktop'
 import type { AppUpdate } from '@amberite/contracts/host'
@@ -107,7 +108,7 @@ export class RestartApp extends Command.Service<RestartApp>()('app/RestartApp', 
 const updateChecks = Stream.unwrap(
 	Effect.map(Desktop, (desktop) => {
 		const check = desktop.CheckForUpdate().pipe(
-			Effect.andThen(Stream.runHead(desktop.WatchAppUpdate())),
+			Effect.andThen(current(desktop.WatchAppUpdate())),
 			Effect.andThen((update) =>
 				Option.isSome(update) && update.value._tag === 'Available'
 					? Effect.asSome(desktop.CheckNetworkMetered())

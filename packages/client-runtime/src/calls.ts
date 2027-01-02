@@ -79,6 +79,13 @@ const refused = (callee: Callee, defect: unknown) => {
 	})
 }
 
+/**
+ * What a feed is at now, or nothing when it ends first. A refusal our own Rust does not declare is
+ * a defect in its feeds; nothing starts this one again, so here it fails with a `CallFailed`.
+ */
+export const current = <A, E, R>(feed: Stream.Stream<A, E, R>) =>
+	Stream.runHead(feed).pipe(Effect.catchDefect((defect) => Effect.fail(refused('app', defect))))
+
 const isCall = (value: unknown): value is (...args: ReadonlyArray<unknown>) => unknown =>
 	typeof value === 'function'
 

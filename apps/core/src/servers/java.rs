@@ -58,7 +58,7 @@ pub enum NotStarted {
     )]
     NotAJava(PathBuf),
     #[error(
-        "there is no Java at {}. Choose another one, or let Amberite choose",
+        "There is no Java at {}. Choose another one, or let Amberite choose",
         .0.display()
     )]
     NoJava(PathBuf),
@@ -356,6 +356,12 @@ mod tests {
         let other = root.join("usr/bin/keytool");
         std::fs::write(&other, "").unwrap();
         assert!(matches!(installed(&other), Err(NotStarted::NotAJava(_))));
+
+        for name in ["java.exe", "javaw.exe", "JAVA.EXE"] {
+            let java = root.join("usr/bin").join(name);
+            std::fs::write(&java, "").unwrap();
+            assert!(installed(&java).is_ok(), "{name}");
+        }
 
         #[cfg(unix)]
         {

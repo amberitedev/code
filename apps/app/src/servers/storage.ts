@@ -13,7 +13,8 @@ export class ServerStorage extends Query.Service<ServerStorage>()('servers/Serve
 	args: { coreId: Schema.String, serverId: Schema.String },
 	success: Schema.NullOr(Schema.Number),
 	error: Schema.String,
-	staleTime: '1 minute',
+	// For a switch between tabs. No first start makes a world in less.
+	staleTime: '10 seconds',
 }) {
 	static readonly layer = this.toLayer(
 		Effect.map(

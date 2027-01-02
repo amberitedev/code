@@ -53,7 +53,8 @@ it.effect('a mod picked in Browse asks for a loader first, and Back closes', () 
 )
 
 it.effect('says why there is no version to pick when the list did not load', () => {
-	const why = 'Could not load the Minecraft versions. Check your connection. Amberite keeps trying.'
+	const why =
+		'Could not load the Minecraft versions. Amberite keeps trying. If this stays, check your connection.'
 	return Effect.map(
 		HtmlScene.make(ServerSetup, {
 			open: true,

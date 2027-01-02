@@ -18,12 +18,21 @@ import { HttpClient, HttpClientError, HttpClientRequest } from 'effect/http'
 import { HttpApiClient } from 'effect/http-api'
 import { Persistable, Persistence, RateLimiter } from 'effect/persistence'
 
+const BROKE = 'Modrinth ran into a problem. Try again in a moment.'
+
 /** A call that Modrinth did not answer, or answered with an error, as a sentence for the user. */
 class ModrinthFailed extends HttpClientError.HttpClientError {
 	override get message(): string {
 		return this.response === undefined
 			? 'Could not reach Modrinth. Check your connection and try again.'
-			: 'Modrinth ran into a problem. Try again in a moment.'
+			: BROKE
+	}
+}
+
+/** An answer of Modrinth's that is not what its docs say, as a sentence for the user. */
+class ModrinthUnreadable extends Schema.SchemaError {
+	override get message(): string {
+		return BROKE
 	}
 }
 
@@ -32,6 +41,11 @@ const explained = <A, E, R>(call: Effect.Effect<A, E, R>) =>
 		error instanceof HttpClientError.HttpClientError
 			? new ModrinthFailed({ reason: error.reason })
 			: error,
+	)
+
+const readable = <A, E, R>(answer: Effect.Effect<A, E, R>) =>
+	Effect.mapError(explained(answer), (error) =>
+		Schema.isSchemaError(error) ? new ModrinthUnreadable(error.issue) : error,
 	)
 
 interface GetProject extends Request.Request<
@@ -105,7 +119,7 @@ export class Modrinth extends Context.Service<
 				const limiter = yield* RateLimiter.RateLimiter
 				const api = yield* HttpApiClient.make(ModrinthApi, {
 					baseUrl: 'https://api.modrinth.com',
-					transformResponse: explained,
+					transformResponse: readable,
 					transformClient: (client) =>
 						client.pipe(
 							HttpClient.mapRequest(HttpClientRequest.setHeader('user-agent', options.userAgent)),

@@ -24,7 +24,7 @@ it.effect.each([
 	([loader, name]) =>
 		Effect.gen(function* () {
 			expect(yield* Effect.flip(LoaderGameVersions.get({ loader }))).toBe(
-				`Could not load the ${name} versions. Check your connection. Amberite keeps trying.`,
+				`Could not load the ${name} versions. Amberite keeps trying. If this stays, check your connection.`,
 			)
 		}).pipe(
 			Effect.provide(

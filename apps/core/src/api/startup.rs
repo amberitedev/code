@@ -136,7 +136,7 @@ impl Core {
             if !path.is_absolute() {
                 return Err(invalid(ApiError::new(
                     ErrorCode::InvalidInput,
-                    "A custom Java is an absolute path to its java binary on the Core's machine.",
+                    "Give the whole path of the java file, from the start of the disk of the Core's machine.",
                 )));
             }
             // What the next start would refuse, while its owner is still here to choose another.

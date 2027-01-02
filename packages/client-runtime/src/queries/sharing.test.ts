@@ -205,3 +205,26 @@ it.effect('an invite opened again sees that its share was installed since', () =
 		expect(yield* opened).toEqual({ id: 'local:1', name: 'Skyblock' })
 	}).pipe(Effect.provide(layer))
 })
+
+it.effect('opening a share fails with the reason when the instances are refused', () => {
+	const engine = Layer.succeed(Engine, {
+		GetSharedInstanceInstallPreview: () =>
+			Effect.succeed({ modCount: 0, contentVersionIds: [], externalFiles: [] }),
+		WatchInstances: () => Stream.die('The database is locked.'),
+	} as unknown as Engine['Service'])
+	return Effect.gen(function* () {
+		const failed = yield* Effect.flip(
+			ShareJoinPreview.get({
+				source: { _tag: 'Joined', share: { ...share('share', 'me'), owned: true } },
+			}),
+		)
+		expect(failed.message).toBe('The database is locked.')
+	}).pipe(
+		Effect.provide(
+			Layer.merge(ShareJoinPreview.layer, Query.layer()).pipe(
+				Layer.provideMerge(engine),
+				Layer.provideMerge(Layer.succeed(Backend, {} as Backend['Service'])),
+			),
+		),
+	)
+})

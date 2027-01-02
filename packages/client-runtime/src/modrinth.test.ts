@@ -212,8 +212,9 @@ it.effect('says in a sentence that Modrinth was not reached, or broke', () =>
 		expect(yield* said(Effect.never)).toBe(
 			'Could not reach Modrinth. Check your connection and try again.',
 		)
-		expect(yield* said(Effect.sync(() => new Response('', { status: 503 })))).toBe(
-			'Modrinth ran into a problem. Try again in a moment.',
-		)
+		for (const answer of [() => new Response('', { status: 503 }), () => Response.json({})])
+			expect(yield* said(Effect.sync(answer))).toBe(
+				'Modrinth ran into a problem. Try again in a moment.',
+			)
 	}),
 )
