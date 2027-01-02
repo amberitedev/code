@@ -288,7 +288,7 @@ mod tests {
 
         std::fs::write(root.join("usr/lib/modules"), "").unwrap();
         let (real, home) = installed(&java).unwrap();
-        assert_eq!((real, home), (java.clone(), root.join("usr")));
+        assert_eq!((&real, home), (&java, root.join("usr")));
 
         #[cfg(unix)]
         {
