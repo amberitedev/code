@@ -120,8 +120,9 @@ public class Game {
         }
     }
 
-    /// Of every program that this one can see. Java 8 has nothing for it, and compiles this too.
+    /// Of every program that this one can see. Java 8 cannot tell.
     static String commandLines() throws ReflectiveOperationException {
+        if (System.getProperty("java.version").startsWith("1.")) return "";
         Class<?> program = Class.forName("java.lang.ProcessHandle");
         StringBuilder lines = new StringBuilder();
         Stream<?> all = (Stream<?>) program.getMethod("allProcesses").invoke(null);
