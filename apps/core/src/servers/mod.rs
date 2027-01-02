@@ -517,7 +517,7 @@ impl Servers {
 
     /// Start a server and wait until its Java runs. Replaces a pending crash restart.
     pub async fn start(&self, id: &str) -> Result<(), ServerError> {
-        self.start_inner(id, None).await
+        self.start_inner(id, None, false).await
     }
 
     /// Start a server again that was stopped for an update, unless a stop or a kill came since.
@@ -525,7 +525,7 @@ impl Servers {
         &self,
         id: &str,
     ) -> Result<(), ServerError> {
-        self.start_inner(id, Some(Again::Updated)).await
+        self.start_inner(id, Some(Again::Updated), true).await
     }
 
     async fn starts_after(&self, id: &str) -> sqlx::Result<bool> {
@@ -562,12 +562,13 @@ impl Servers {
         Ok(taken.rows_affected() > 0)
     }
 
-    /// [`start`](Self::start), or with `again`, one by Core itself, which does nothing when it was
-    /// cancelled meanwhile.
+    /// [`start`](Self::start), or with `again`, one that does nothing when it was cancelled meanwhile.
+    /// `by_core` when nobody asked for it and hears why it fails: see [`launch`](Self::launch).
     async fn start_inner(
         &self,
         id: &str,
         again: Option<Again<'_>>,
+        by_core: bool,
     ) -> Result<(), ServerError> {
         let server = loop {
             let updated = matches!(again, Some(Again::Updated));
@@ -654,7 +655,7 @@ impl Servers {
             warn!(server = %id, %error, "could not record that the server starts");
         }
         let run_id = uuid::Uuid::new_v4().to_string();
-        match self.launch(&server, &run_id).await {
+        match self.launch(&server, &run_id, by_core).await {
             Ok(java) => {
                 self.on_running(id, run_id, java, false);
                 self.set_phase(id, Phase::Running);
@@ -697,10 +698,13 @@ impl Servers {
         engine::install::installing(&self.engine, id)
     }
 
+    /// Starts Java, as run `run_id`. A start that is refused for a port is no run, except one `by_core`:
+    /// that is recorded and tried again like a crash.
     async fn launch(
         &self,
         server: &server_rows::ServerRow,
         run_id: &str,
+        by_core: bool,
     ) -> Result<Server, ServerError> {
         let id = server.id.as_str();
         if crate::api::eula::accepted_at(&self.db).await?.is_none() {
@@ -736,14 +740,17 @@ impl Servers {
         if Server::find(&run_folder).await?.is_some() {
             return Err(ServerError::AlreadyRunning);
         }
+        if by_core {
+            self.begin_run(id, run_id).await?;
+        }
         #[cfg(windows)]
         let doorway = {
             launch.kept_ports = self.keep_ports(server).await?;
             self.take_doorway(server).await?
         };
-        // What an earlier run printed must not be mistaken for why this one fails.
-        if_present(std::fs::remove_file(Output::file(&run_folder)))?;
-        server_rows::start_run(&self.db, id, run_id, now()).await?;
+        if !by_core {
+            self.begin_run(id, run_id).await?;
+        }
         match java::start(launch, &self.sandboxes).await {
             Ok(java) => {
                 #[cfg(windows)]
@@ -765,6 +772,18 @@ impl Servers {
                 }))
             }
         }
+    }
+
+    async fn begin_run(
+        &self,
+        id: &str,
+        run_id: &str,
+    ) -> Result<(), ServerError> {
+        // What an earlier run printed must not be mistaken for why this one fails.
+        let output = Output::file(&self.paths.minecraft(id));
+        if_present(std::fs::remove_file(output))?;
+        server_rows::start_run(&self.db, id, run_id, now()).await?;
+        Ok(())
     }
 
     /// The running server. All of Core asks it over one connection.
@@ -1004,7 +1023,7 @@ impl Servers {
             self.restarting().remove(id);
             return Err(error);
         }
-        self.start_once_stopped(id).await
+        self.start_once_stopped(id, false).await
     }
 
     /// [`restart`](Self::restart) for run `run` only, from `watch`'s numbering. Core's own
@@ -1040,12 +1059,16 @@ impl Servers {
             self.set_phase(id, Phase::Running);
             return Err(error);
         }
-        self.start_once_stopped(id).await
+        self.start_once_stopped(id, true).await
     }
 
     /// Wait until a stopping server has stopped, then start it, unless a stop or a kill came. When a
     /// version waited for that stop, its update starts the server.
-    async fn start_once_stopped(&self, id: &str) -> Result<(), ServerError> {
+    async fn start_once_stopped(
+        &self,
+        id: &str,
+        by_core: bool,
+    ) -> Result<(), ServerError> {
         self.until(|servers| servers.phase(id).is_none()).await;
         // Read first: a stop leaves `restarting` and then counts, so one of the two shows it.
         let stops = self.owner_stops(id);
@@ -1064,7 +1087,7 @@ impl Servers {
             return Ok(());
         }
         if updates.rows_affected() == 0 {
-            return self.start(id).await;
+            return self.start_inner(id, None, by_core).await;
         }
         // The update may have given up just before it was told to start the server.
         let _ = self.events.send(Lifecycle::Ended(id.into()));
