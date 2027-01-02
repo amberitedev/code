@@ -87,6 +87,27 @@ const installs = (...runs: ReadonlyArray<WorkflowRun>): Fields => ({
 	survival: survival({ installStage: 'minecraftInstalling' }),
 	engine: { WatchWorkflows: () => still(runs) },
 })
+const download = (over: Partial<WorkflowRun>, seconds: number): WorkflowRun => ({
+	...install({ _tag: 'Running' }),
+	progress: { current: 90_000_000 + seconds * 4_200_000, total: 420_000_000 },
+	...over,
+})
+/** The engine's list a second apart, so downloads move and one can leave it. */
+const everySecond = (runs: (second: number) => ReadonlyArray<WorkflowRun>): Fields => ({
+	engine: {
+		WatchWorkflows: () =>
+			Stream.concat(
+				Stream.make(0),
+				Stream.fromSchedule(Schedule.spaced('1 second')).pipe(Stream.map((n) => n + 1)),
+			).pipe(Stream.take(40), Stream.map(runs), Stream.concat(Stream.never)),
+	},
+})
+const failedInstall: WorkflowRun = {
+	...install(failed),
+	executionId: 'failed',
+	instanceId: 'vanilla',
+	title: 'Plain vanilla',
+}
 const exporting: LoadingBar = {
 	id: 'export',
 	message: 'Exporting',
@@ -169,22 +190,34 @@ export const SHELL_STATES: Readonly<Record<string, State>> = {
 	'shell-installing': home(installs(install({ _tag: 'Running' }))),
 	'shell-install-failed': home(installs(install(failed))),
 	'shell-downloads': home({
-		...installs(install({ _tag: 'Running' }), {
-			...install(failed),
-			executionId: 'failed',
-			instanceId: 'vanilla',
-			title: 'Plain vanilla',
-		}),
+		...installs(install({ _tag: 'Running' }), failedInstall),
 		engine: {
-			...installs(install({ _tag: 'Running' }), {
-				...install(failed),
-				executionId: 'failed',
-				instanceId: 'vanilla',
-				title: 'Plain vanilla',
-			}).engine,
+			...installs(install({ _tag: 'Running' }), failedInstall).engine,
 			WatchLoadingBars: () => still([exporting]),
 		},
 	}),
+	/** One install, done after four seconds. */
+	'shell-task-finishes': home(everySecond((second) => (second < 4 ? [download({}, second)] : []))),
+	/** One failed, two downloading, and one that finished. */
+	'shell-tasks': home(
+		everySecond((second) => [
+			download({}, second),
+			{
+				...download({}, second),
+				executionId: 'content',
+				workflow: 'InstallPackToExistingInstance',
+				instanceId: 'modpack',
+				title: 'Fabulously Optimized',
+				phase: 'downloading_content',
+				details: { type: 'empty' },
+				progress: { current: 12 + second, total: 48 },
+			},
+			failedInstall,
+			...(second < 1
+				? [{ ...download({}, second), executionId: 'done', title: 'Weekend adventure' }]
+				: []),
+		]),
+	),
 	'shell-friends': home(friends({})),
 	'shell-friends-empty': home(friends({ friends: [] })),
 	'shell-friends-offline': home(friends({ connection: 'offline' })),

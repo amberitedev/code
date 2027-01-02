@@ -3,7 +3,6 @@ import * as DateTime from 'effect/DateTime'
 import * as Effect from 'effect/Effect'
 import { Component } from 'effect/ui'
 import { HtmlLocator, HtmlScene } from 'effect/ui/html/testing'
-import { Popover } from 'effect/ui/kit'
 import { Locator } from 'effect/ui/testing'
 import { it } from '@effect/vitest'
 
@@ -13,7 +12,7 @@ import { InstanceTrayNoDeps } from './InstanceTray.ts'
 
 const scene = (steps: (scene: HtmlScene.Steps<typeof InstanceTrayNoDeps>) => void) =>
 	Effect.map(HtmlScene.make(InstanceTrayNoDeps, {}), (scene) =>
-		steps(scene.shared(I18n, englishIntl)),
+		steps(scene.shared(I18n, englishIntl).keepPending('instances')),
 	)
 
 const running = (stop: 'ask' | 'asked' | 'force') => [
@@ -29,15 +28,11 @@ const running = (stop: 'ask' | 'asked' | 'force') => [
 
 it.effect('says when no instance is running', () =>
 	scene((s) =>
-		s
-			.loaded('processes', [])
-			.loaded('crashes', [])
-			.expect(Locator.text('No instances running'))
-			.toExist(),
+		s.loaded('processes', []).loaded('crashes', []).expect(Locator.text('Not playing')).toExist(),
 	),
 )
 
-it.effect('shows the newest game and stops it, then a crash made primary and dismisses it', () =>
+it.effect('shows the newest game and stops it, then a crash the user picked and dismisses it', () =>
 	scene((s) =>
 		s
 			.loaded('processes', running('ask'))
@@ -50,18 +45,12 @@ it.effect('shows the newest game and stops it, then a crash made primary and dis
 			])
 			.expect(HtmlLocator.role('link', { name: 'Survival' }))
 			.toExist()
-			.click(HtmlLocator.role('button', { name: 'Stop' }))
+			.click(HtmlLocator.role('button', { name: 'Stop instance' }))
 			.expectExact(StopInstance)
 			.resolve(StopInstance, Component.noop)
-			.childEmit(Popover, 'more', {
-				_tag: 'RequestedOpen',
-				triggerId: null,
-				reason: 'trigger-press',
-			})
-			.click(HtmlLocator.role('button', { name: 'CreativeCrashed' }))
+			.click(HtmlLocator.role('button', { name: 'Show Creative' }))
 			.expect(HtmlLocator.role('link', { name: 'Creative' }))
 			.toExist()
-			.childEmit(Popover, 'more', { _tag: 'RequestedClose', reason: 'outside-press' })
 			.click(HtmlLocator.role('button', { name: 'Dismiss' }))
 			.expectExact(DismissCrash)
 			.resolve(DismissCrash, Component.noop),

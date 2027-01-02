@@ -1,0 +1,58 @@
+/* A spring of stiffness 260 and damping 32, which CSS can only draw as points. */
+.tasks-button {
+	transition: width 550ms
+		linear(0, 0.194, 0.481, 0.699, 0.835, 0.914, 0.956, 0.978, 0.989, 0.995, 0.998, 1);
+}
+
+.tasks-button-fill {
+	transform-origin: left;
+	transition:
+		transform 300ms ease-out,
+		opacity 300ms ease-out;
+}
+
+.tasks-button-arc {
+	transition: stroke-dasharray 400ms ease-out;
+}
+
+.tasks-button-title-enter-active,
+.tasks-button-title-leave-active,
+.tasks-button-icon-enter-active,
+.tasks-button-icon-leave-active {
+	transition:
+		transform 200ms ease-out,
+		opacity 160ms ease-out;
+}
+
+.tasks-button-title-leave-active {
+	position: absolute;
+	inset: 0;
+}
+
+.tasks-button-title-enter-from {
+	transform: translateY(6px);
+	opacity: 0;
+}
+
+.tasks-button-title-leave-to {
+	transform: translateY(-6px);
+	opacity: 0;
+}
+
+.tasks-button-icon-enter-from,
+.tasks-button-icon-leave-to {
+	transform: scale(0.55);
+	opacity: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.tasks-button,
+	.tasks-button-fill,
+	.tasks-button-arc,
+	.tasks-button-title-enter-active,
+	.tasks-button-title-leave-active,
+	.tasks-button-icon-enter-active,
+	.tasks-button-icon-leave-active {
+		transition: none;
+	}
+}
