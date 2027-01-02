@@ -34,7 +34,6 @@ use ::instances::{
     paths::validate_relative,
     server_files,
 };
-use anyhow::bail;
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use std::future::Future;
