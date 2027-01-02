@@ -15,5 +15,11 @@ export { stack } from './stack.ts'
 export { friends } from '../kit/friends.ts'
 export { instance, type Instance } from '../kit/instance.ts'
 export { linkMinecraft, minecraftAccounts } from '../kit/minecraft.ts'
+export {
+	cloneModrinthInstances,
+	linkRealMinecraft,
+	modrinthAppAccount,
+	type ModrinthAppAccount,
+} from '../kit/modrinth-app.ts'
 export { server, type Server, watchServer } from '../kit/server.ts'
 export { days } from '../kit/time.ts'

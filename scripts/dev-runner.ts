@@ -1373,9 +1373,23 @@ function processStarted(pid: number): Promise<string | undefined> {
 	)
 }
 
-/** Whether a program answers: its port is open, or an App's rsfx dev server is. */
-async function programAnswers(label: string, status: Status): Promise<boolean> {
-	if (label === 'backend') return portIsOpen(status.ports.backend)
+/**
+ * Whether a program answers: its port is open, or an App's rsfx dev server is. The backend answers
+ * a request, since wrangler opens its port before the Worker is there. Asked only while it starts.
+ */
+export async function programAnswers(
+	label: string,
+	status: Pick<Status, 'ports' | 'urls' | 'apps' | 'cores'>,
+): Promise<boolean> {
+	if (label === 'backend') {
+		try {
+			const response = await fetch(status.urls.backend, { signal: AbortSignal.timeout(5_000) })
+			await response.body?.cancel()
+			return true
+		} catch {
+			return false
+		}
+	}
 	if (label === 'app-frontend') return portIsOpen(status.ports.app)
 	const core = status.cores.find((core) => `core:${core.index}` === label)
 	if (core) return portIsOpen(Number(new URL(core.url).port))
