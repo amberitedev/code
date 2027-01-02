@@ -1105,7 +1105,7 @@ pub(crate) async fn place_turned_on(
 }
 
 /// What a pack install does to a server's folder. Installs and updates both read the pack the
-/// server keeps and run through `repair_content`, which needs no network for these packs: their
+/// server keeps and run through `install_kept_pack`, which needs no network for these packs: their
 /// downloads are client only or already on disk.
 #[cfg(test)]
 mod server_pack_tests {
@@ -1206,12 +1206,6 @@ mod server_pack_tests {
         /// Make the pack with index `files` and archive `entries` the one the server follows,
         /// and install it.
         async fn install(&self, files: &str, entries: &[(&str, &[u8])]) {
-            self.follow(files, entries);
-            repair_content(&self.state, ID).await.unwrap();
-        }
-
-        /// As [`Self::install`], the way a pack is installed or updated and not repaired.
-        async fn update(&self, files: &str, entries: &[(&str, &[u8])]) {
             self.follow(files, entries);
             let metadata =
                 super::instance_metadata(&self.state, ID).await.unwrap();
@@ -1379,6 +1373,7 @@ mod server_pack_tests {
             ("overrides/mods/helper.jar", b"pack"),
         ];
         server.install("", &entries).await;
+        repair_content(&server.state, ID).await.unwrap();
         assert_eq!(server.read("mods/added.jar").as_deref(), Some("added"));
         assert_eq!(server.read("mods/both.jar").as_deref(), Some("share"));
         assert_eq!(server.read("mods/helper.jar").as_deref(), Some("pack"));
@@ -1591,14 +1586,14 @@ mod server_pack_tests {
      {
         let server = server().await;
         let one = [("overrides/config/a.toml", b"one" as &[u8])];
-        server.update("", &one).await;
+        server.install("", &one).await;
         server.write("config/a.toml", "mine");
 
-        server.update("", &one).await;
+        server.install("", &one).await;
         assert_eq!(server.read("config/a.toml").as_deref(), Some("mine"));
         // It is still the pack's: a version of the pack that changes it brings it.
         server
-            .update("", &[("overrides/config/a.toml", b"two")])
+            .install("", &[("overrides/config/a.toml", b"two")])
             .await;
         assert_eq!(server.read("config/a.toml").as_deref(), Some("two"));
 

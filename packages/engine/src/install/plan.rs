@@ -192,7 +192,7 @@ impl Current {
                 };
                 let sha1 = match hashed {
                     // Forgotten, an old mod would stay beside the new one. A wanted file is
-                    // written over.
+                    // written over, or stays when the pack did not change it.
                     Err(error) if !wanted.files.contains_key(file) => {
                         return Err(error);
                     }
@@ -334,8 +334,11 @@ pub(crate) fn plan(current: &Current, wanted: &Wanted) -> Plan {
         // The project a row names stays with the file it was recorded for.
         let known = row.filter(|row| row.sha1 == want.sha1);
         let stays = !wanted.repair && known.is_some_and(TrackedFile::by_pack);
-        let is_right =
-            on_disk.is_some_and(|(_, sha1, _)| stays || sha1 == want.sha1);
+        // Also what could not be read: a link to a file the owner keeps elsewhere is an edit too.
+        let is_there =
+            current.is_there(path) || current.is_there(&turned_off(path));
+        let is_right = (stays && is_there)
+            || on_disk.is_some_and(|(_, sha1, _)| sha1 == want.sha1);
         let (project_id, version_id) = match &want.project {
             Some((project, version)) if !is_right => {
                 (Some(project.clone()), Some(version.clone()))
@@ -544,6 +547,28 @@ mod tests {
         assert_eq!(plan.rows["mods/kept.jar"], Some(rows[3].clone()));
         assert_eq!(plan.rows["config/tuned.toml"], Some(rows[5].clone()));
         assert!(!plan.rows.contains_key("mods/mine.jar"));
+    }
+
+    #[test]
+    fn a_link_in_place_of_a_file_stays_while_the_pack_did_not_change_it() {
+        let current = Current {
+            rows: vec![row("config/a.toml", KIND, "a1")],
+            disk: HashMap::from([("config/a.toml".into(), OnDisk::Other)]),
+            level_name: "world".into(),
+            ignores_case: false,
+        };
+        let plan = |sha1, repair| {
+            let wanted = Wanted {
+                files: [("config/a.toml".to_owned(), want(sha1))].into(),
+                by: KIND,
+                shared: false,
+                repair,
+            };
+            plan(&current, &wanted).files
+        };
+        assert!(plan("a1", false).is_empty());
+        assert_eq!(plan("a1", true), [write("config/a.toml", "a1")]);
+        assert_eq!(plan("a2", false), [write("config/a.toml", "a2")]);
     }
 
     #[test]
