@@ -141,7 +141,8 @@ An administrator has to allow one thing: reading something shared, such as Java 
 No sandbox is let into the top of a drive or `C:\Users`, and nobody is asked for a folder above the sandbox's own that belongs to an administrator, such as a `D:\Games` that an installer made. Java looks in all of them to resolve a path, so on Windows every program with `is_jvm` gets our Java agent. It is told exactly which folders above this sandbox's paths are closed, resolved again at every start, and takes those from there instead of looking. This gives no access: Windows still refuses everything else in them. What is below is resolved and checked by Java as before, links too. What still works differently in a sandbox:
 
 - A link inside a folder that a sandbox was given can't be resolved, so give it real paths. An administrator's permission does not help.
-- Java can't look at the top of a drive itself, and `Files.getFileStore` fails. `File.getUsableSpace` works.
+- Java can't look at the top of a drive itself. Our agent gives `File.getUsableSpace` and `Files.getFileStore` the right space, but the drive has no name and is always called NTFS.
+- Windows refuses WMI and performance counters. Minecraft's crash reports ask both through OSHI, which then knows no processor ID and no use of the page file. Our agent keeps it from warning about that.
 - `File.getCanonicalPath` keeps upper and lower case as they were typed. So does `Path.toRealPath` for the name directly in a closed folder, also when it is a short one such as `RUNNER~1`.
 
 # Ending a sandbox after the launcher restarted
