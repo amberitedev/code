@@ -246,6 +246,11 @@ impl DirectoryInfo {
         self.config_dir.join(CACHES_FOLDER_NAME)
     }
 
+    /// Holds a folder for each loader that is installing itself. Its programs can write to it.
+    pub fn loader_installs_dir(&self) -> PathBuf {
+        self.caches_dir().join("loader-installs")
+    }
+
     /// Finishes a pending move of the data directory from `previous` to `destination`.
     /// `commit` records `destination` as the data directory; until then the move can be
     /// cancelled.

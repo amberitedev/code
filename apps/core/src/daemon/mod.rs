@@ -337,6 +337,11 @@ pub async fn start_engine(
         logs_dir: None,
         metadata_dir: Some(paths.meta()),
         host: engine::Host::Core,
+        sandbox_env: sandbox::Sandboxes::new(paths.clone())
+            .env()
+            .await
+            .cloned()
+            .map_err(|error| format!("{error:#}")),
         max_concurrent_downloads: 10,
         max_concurrent_writes: 10,
         feeds: engine::Feeds::new(),

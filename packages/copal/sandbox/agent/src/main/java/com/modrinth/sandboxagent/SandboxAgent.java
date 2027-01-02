@@ -23,12 +23,11 @@ public class SandboxAgent {
 	}
 
 	private static void instrument(Instrumentation inst) {
-        if (System.getProperty(Relay.PIPE) != null) {
-            try {
-                Relay.start();
-            } catch (IOException e) {
-                throw new UncheckedIOException("The sandbox could not listen for connections to its launcher", e);
-            }
+        try {
+            CommandLine.load();
+            Relay.start();
+        } catch (IOException e) {
+            throw new UncheckedIOException("The sandbox could not listen for connections to its launcher", e);
         }
 
         TransformerMap transformerMap = new TransformerMap();

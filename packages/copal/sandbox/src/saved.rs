@@ -23,10 +23,6 @@ use crate::{
 ///
 /// [Save](Self::save) it where no sandbox can read it, and until the sandbox has ended. Whoever has it can
 /// ask the launcher for what the sandbox may. The real token of the account is not in it.
-///
-/// On Linux and macOS, another sandbox that reaches this computer can take the port of the launcher's
-/// service while no launcher runs. It then learns the secret of this one, and can ask the next launcher
-/// for what this one may.
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct SavedSandbox {
     pub(crate) path_set: ReadWritePathSet,
@@ -36,6 +32,9 @@ pub struct SavedSandbox {
     pub(crate) leftovers: Vec<PathBuf>,
     #[debug(skip)]
     pub(crate) api: Option<SavedApiChild>,
+    #[cfg(unix)]
+    #[debug(skip)]
+    pub(crate) relay: Option<backend::SavedRelay>,
     #[cfg(windows)]
     #[debug(skip)]
     pub(crate) windows: backend::SavedAppContainer,
@@ -72,16 +71,16 @@ impl SavedSandbox {
     }
 
     /// Does again what the program that started it did: serve its requests, and on Windows let the
-    /// player drop files on it. Other [`LocalPrograms`](crate::LocalPrograms) stay closed on Windows,
-    /// because anything can have their ports by now. On Linux, files that the player drops or chooses
-    /// stay closed too.
+    /// player drop files on it. Other [`LocalPrograms`](crate::LocalPrograms) stay closed, because
+    /// anything can have their ports by now. On Linux, files that the player drops or chooses stay closed
+    /// too.
     ///
     /// Only for one that still runs. Has to be called inside of a Tokio runtime.
     ///
     /// # Errors
     ///
-    /// On Linux and macOS when another program has the port of the service by now. Then a game can't
-    /// open links or join servers that ask who the player is.
+    /// When nothing can reach the sandbox anymore, such as when its folder is gone on Linux and macOS.
+    /// Then a game can't open links or join servers that ask who the player is.
     pub fn resume(&self, service: SandboxApiService) -> Result<ResumedSandbox> {
         let api = self
             .api

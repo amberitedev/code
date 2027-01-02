@@ -1,7 +1,8 @@
 //! Installing the Minecraft an instance runs on, with its loader.
 
 use std::future::Future;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use anyhow::Context;
@@ -17,7 +18,7 @@ use crate::install::{
     InstallProgressReporter,
 };
 use crate::launcher::read_protocol_version_from_jar;
-use ::instances::{InstanceInstallStage, InstanceLaunchContext, ModLoader, io};
+use ::instances::{InstanceInstallStage, InstanceLaunchContext, ModLoader};
 
 const PROGRESS_STEP_BYTES: u64 = 256 * 1024;
 
@@ -112,11 +113,6 @@ impl Games {
             });
             reporter.show(phase, progress, details.clone());
         };
-        let instance = io::canonicalize(
-            self.directories
-                .instances_dir()
-                .join(&context.instance.path),
-        )?;
 
         // One after the other, so a failure names the one that failed.
         show(InstallPhaseId::ResolvingMinecraft, None);
@@ -150,6 +146,12 @@ impl Games {
         let info = self.info(&game, existing).await?;
         let progress = JavaProgress::Install(reporter);
         let java = self.java_for(context, info.java_major(), progress).await?;
+        // First, so that nothing is downloaded for a loader that can't be installed.
+        let runner = if info.has_steps() {
+            Some(Arc::new(self.step_runner(context, &java).await?))
+        } else {
+            None
+        };
 
         tracing::info!("Downloading Minecraft {}", info.id);
         show(InstallPhaseId::DownloadingMinecraft, None);
@@ -195,23 +197,27 @@ impl Games {
             .await?;
         }
 
-        let steps = Steps {
-            folders: &folders,
-            version: &info,
-            game_version,
-            side: install_side(side),
-            instance: &instance,
-            java: Path::new(&java.path),
-            java_arch: &java.architecture,
-        };
-        steps
-            .run(&|done, total| {
-                show(
-                    InstallPhaseId::RunningLoaderProcessors,
-                    Some((done as u64, total as u64)),
-                );
-            })
-            .await?;
+        if let Some(runner) = runner {
+            let steps = Steps {
+                folders: &folders,
+                version: &info,
+                game_version,
+                side: install_side(side),
+                java_arch: &java.architecture,
+                work: &self.directories.loader_installs_dir(),
+                existing,
+                downloads: &self.downloads,
+                runner,
+            };
+            steps
+                .run(&|done, total| {
+                    show(
+                        InstallPhaseId::RunningLoaderProcessors,
+                        Some((done as u64, total as u64)),
+                    );
+                })
+                .await?;
+        }
 
         let jar: PathBuf = match side {
             Side::Client => folders.client_jar(&info.id),
