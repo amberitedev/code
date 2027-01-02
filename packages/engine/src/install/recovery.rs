@@ -742,10 +742,11 @@ pub(crate) async fn restore_instance_update(
         return Ok(());
     }
     let _lease = state.content_store.lease().await;
-    state.process_manager.check_not_running(
-        instance_id,
-        "stop this instance before restoring its content",
-    )?;
+    if state.process_manager.is_running(instance_id) {
+        bail!(ErrorKind::InputError(
+            "stop this instance before restoring its content".to_string(),
+        ));
+    }
     state.content_store.recover(Some(instance_id)).await?;
     let snapshot = serde_json::from_slice::<SharedInstanceUpdateRollback>(
         &::instances::io::read(staging_dir.join(SHARED_INSTANCE_ROLLBACK_FILE))
