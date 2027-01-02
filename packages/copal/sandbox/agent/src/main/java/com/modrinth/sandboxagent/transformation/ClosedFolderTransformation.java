@@ -185,7 +185,7 @@ public class ClosedFolderTransformation {
         return true;
     }
 
-    // Returns what `Drive` has to say first, if anything. Java's own code runs otherwise, and throws what it always did.
+    // Asks `DriveOf` first. Java's own code runs if that knows nothing, and throws what it always did.
     private static boolean transformFileStore(ListIterator<AbstractInsnNode> it) {
         String store = "java/nio/file/FileStore";
         LabelNode isUnknown = new LabelNode();
