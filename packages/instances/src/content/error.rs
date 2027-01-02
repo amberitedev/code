@@ -1,7 +1,9 @@
 use crate::ContentProblem;
 use crate::RecordError;
 use crate::content_store::{PathError, StoreError};
+use crate::instances::InstanceError;
 use crate::io::IOError;
+use copal_files::TxError;
 use rsfx::persistence::PersistenceError;
 use rsfx::sql::SqlError;
 use zip::result::ZipError;
@@ -43,6 +45,36 @@ pub enum ContentError {
     Saved(#[from] PersistenceError),
     #[error(transparent)]
     Store(#[from] StoreError),
+    #[error(transparent)]
+    Transaction(#[from] TxError),
+    #[error(transparent)]
+    Archive(#[from] ZipError),
+    #[error(transparent)]
+    Instance(InstanceError),
+    /// An install asked for a change in a world that is there.
+    #[error("{0} is in a world, which an install does not change")]
+    InWorld(String),
+    #[error(
+        "{0} is in the way of a file that an install places; move or rename it"
+    )]
+    InTheWay(String),
+    #[error("{0} was changed while it was being replaced; try again")]
+    EditedMeanwhile(String),
+    #[error("a backup is not put back whole yet; restore it again first")]
+    HalfRestored,
+}
+
+impl From<InstanceError> for ContentError {
+    fn from(error: InstanceError) -> Self {
+        match error {
+            InstanceError::Records(error) => Self::Records(error),
+            InstanceError::Path(error) => Self::Path(error),
+            InstanceError::Files(error) => Self::Files(error),
+            InstanceError::Content(problem) => Self::Problem(problem),
+            InstanceError::Store(error) => Self::Store(error),
+            error => Self::Instance(error),
+        }
+    }
 }
 
 impl From<SqlError> for ContentError {

@@ -354,8 +354,8 @@ pub async fn launch_minecraft(
         #[cfg(windows)]
         repair::undo_unfinished(&state.directories).await?;
         state
-            .content_store
-            .recover(Some(&instance.id))
+            .content_files
+            .settle(&instance.id)
             .await
             .context("recovering interrupted content changes")?;
         if state.process_manager.is_running(&instance.id) {

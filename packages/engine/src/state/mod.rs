@@ -580,6 +580,7 @@ impl Engine {
         let in_place = true;
         // Else a file that is not back yet looks deleted. Each change of an instance recovers it too.
         if in_place {
+            state.content_files.settle_all().await?;
             state.content_store.recover(None).await?;
             state
                 .content_store

@@ -18,6 +18,9 @@ mod remote_icon;
 pub(crate) mod runner;
 pub(crate) mod shared_instance;
 
+#[cfg(test)]
+mod apply_tests;
+
 #[cfg(any(test, feature = "testing"))]
 pub use crate::workflows::stub;
 pub use crate::workflows::{
@@ -33,4 +36,5 @@ pub use model::{
     SharedInstanceInstallData, SharedInstanceInstallModpack,
     SharedInstanceRemovedConfig,
 };
+pub use recovery::settle_files;
 pub(crate) use shared_instance::instance_has_shared_file;

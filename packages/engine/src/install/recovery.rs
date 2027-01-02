@@ -8,11 +8,13 @@ use crate::workflows::Runs;
 use ::instances::{
     ContentSetRemoteRef, ContentSetRemoteRefType, ContentSetSyncProvider,
     ContentSetSyncState, InstanceFile, InstanceMetadata, ProjectType,
+    RecordError,
     adapters::sqlite::{
         content_rows::{self, ContentEntryRow},
         instance_rows,
     },
     addon_files::server_addon_type,
+    content::ContentError,
     content_store::ContentStore,
     io::{IoSemaphore, sync_files},
     paths::{PathError, file_path_on_disk, is_content_path},
@@ -63,6 +65,19 @@ struct SharedInstanceUpdateRollback {
 async fn on_disk(root: &Path, paths: Vec<PathBuf>) -> std::io::Result<()> {
     let root = root.to_owned();
     tokio::task::spawn_blocking(move || sync_files(&root, &paths)).await?
+}
+
+/// Ends what a program that stopped left half done in the instance's files, for whoever reads or
+/// changes them outside of an install. One that is not there has none.
+pub async fn settle_files(
+    engine: &Engine,
+    instance_id: &str,
+) -> Result<(), ContentError> {
+    let settled = engine.content_files.settle(instance_id);
+    match engine.instance_locks.content(instance_id, settled).await {
+        Err(ContentError::Records(RecordError::NoInstance)) => Ok(()),
+        settled => settled,
+    }
 }
 
 /// Backs the instance up for an update by `owner`, a run. With `scoped_paths`, only
@@ -749,7 +764,7 @@ pub(crate) async fn restore_instance_update(
             "stop this instance before restoring its content".to_string(),
         ));
     }
-    state.content_store.recover(Some(instance_id)).await?;
+    state.content_files.settle(instance_id).await?;
     let snapshot = serde_json::from_slice::<SharedInstanceUpdateRollback>(
         &::instances::io::read(staging_dir.join(SHARED_INSTANCE_ROLLBACK_FILE))
             .await?,

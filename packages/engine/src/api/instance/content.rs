@@ -316,8 +316,8 @@ pub async fn set_content_side(
     server_only(&metadata)?;
     server_first(&metadata)?;
     state
-        .instance_locks
-        .content(instance_id, async {
+        .content_files
+        .locked(instance_id, async {
             let folder = open_folder(&instance_dir(state, &metadata)).await?;
             if side == ContentSide::Server {
                 if enabled
@@ -390,8 +390,8 @@ pub(super) async fn toggle_off_the_server(
     }
     let path = path.trim_end_matches(".disabled");
     state
-        .instance_locks
-        .content(instance_id, async {
+        .content_files
+        .locked(instance_id, async {
             let folder = open_folder(&instance_dir(state, &metadata)).await?;
             let mut sides = sides(state, instance_id, path).await?;
             if !sides.off_for_server() || folder.exists(path) {
@@ -421,8 +421,8 @@ pub async fn set_content_sides_unlocked(
     server_only(&metadata)?;
     server_first(&metadata)?;
     state
-        .instance_locks
-        .content(instance_id, async {
+        .content_files
+        .locked(instance_id, async {
             let folder = open_folder(&instance_dir(state, &metadata)).await?;
             let (path, _) = locate(&folder, &path)?;
             let mut sides = sides(state, instance_id, &path).await?;
