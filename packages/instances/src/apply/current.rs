@@ -14,7 +14,8 @@ use crate::{ProjectType, paths};
 /// The most of a `server.properties` that is read.
 const MAX_PROPERTIES: u64 = 1024 * 1024;
 
-/// What is at `path`, without its bytes. An error when a folder above it is a link or a file.
+/// What is at `path`, without its bytes: nothing when there is a file where it has a folder. An error
+/// when that is a link.
 pub(super) fn look(
     folder: &Folder,
     path: &str,
@@ -22,9 +23,26 @@ pub(super) fn look(
     match folder.metadata(path) {
         Ok(found) => Ok(Some(found)),
         Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
+        Err(error)
+            if error.kind() == ErrorKind::InvalidInput
+                && folders_of(path).any(|above| {
+                    folder.metadata(above).is_ok_and(|found| found.is_file())
+                }) =>
+        {
+            Ok(None)
+        }
         Err(error) => {
             Err(io::Error::new(error.kind(), format!("{path}: {error}")))
         }
+    }
+}
+
+/// What is there, when its bytes are not read.
+fn unread(found: &cap_std::fs::Metadata) -> OnDisk {
+    if found.is_dir() {
+        OnDisk::Folder
+    } else {
+        OnDisk::Other
     }
 }
 
@@ -34,7 +52,7 @@ fn read_file(folder: &Folder, path: &str) -> io::Result<Option<OnDisk>> {
         return Ok(None);
     };
     if !found.is_file() {
-        return Ok(Some(OnDisk::Other));
+        return Ok(Some(unread(&found)));
     }
     let sha1 = folder
         .sha1(path)
@@ -117,14 +135,14 @@ impl Current {
             .collect();
         // Sorted, so a world comes before the folders in it.
         for path in folders {
-            match look(folder, path) {
+            let found = match look(folder, path) {
                 Ok(None) => continue,
                 // Behind a link, where nothing is looked at or changed.
-                Err(error) if error.kind() == ErrorKind::InvalidInput => {}
-                found => {
-                    found?;
+                Err(error) if error.kind() == ErrorKind::InvalidInput => {
+                    OnDisk::Other
                 }
-            }
+                found => found?.as_ref().map_or(OnDisk::Other, unread),
+            };
             let key = current.key(path);
             let is_world = current.world_of(path).is_none()
                 && match side {
@@ -137,7 +155,7 @@ impl Current {
             if is_world {
                 current.worlds.insert(key.clone());
             }
-            current.disk.insert(key, OnDisk::Other);
+            current.disk.insert(key, found);
         }
         for path in &paths {
             // A world can be many gigabytes, and no plan compares its files.
@@ -198,7 +216,7 @@ impl Current {
                     sha1,
                     size: *size,
                 }),
-                OnDisk::Other => None,
+                OnDisk::Folder | OnDisk::Other => None,
             }
         })
     }
