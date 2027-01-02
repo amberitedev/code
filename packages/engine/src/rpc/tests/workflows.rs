@@ -1721,7 +1721,7 @@ async fn a_small_share_update_that_became_a_reinstall_is_undone_whole() {
     watch_until(&client, |rows| failed_with(rows, &execution_id).is_some())
         .await;
     assert_eq!(read("kubejs/own.js").as_deref(), Some("pack"));
-    assert_eq!(read("options.txt").as_deref(), Some("pack"));
+    assert_eq!(read("options.txt").as_deref(), Some("mine"));
 
     client
         .call(CancelWorkflow {

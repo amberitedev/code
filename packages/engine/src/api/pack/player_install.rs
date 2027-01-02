@@ -53,6 +53,19 @@ pub(crate) async fn install_pack(
     reporter: &InstallProgressReporter,
     worlds: &NewWorlds,
 ) -> crate::Result<()> {
+    let id = pack.description.instance_id.clone();
+    place(state, pack, over, reporter, worlds).await?;
+    state.games.install_for(&id, reporter).await
+}
+
+/// Gives the instance everything of `pack` but its new worlds and the game.
+async fn place(
+    state: &Engine,
+    pack: CreatePack,
+    over: Over,
+    reporter: &InstallProgressReporter,
+    worlds: &NewWorlds,
+) -> crate::Result<()> {
     let CreatePack { file, description } = pack;
     let id = description.instance_id.as_str();
     let show = |phase, progress| {
@@ -110,7 +123,7 @@ pub(crate) async fn install_pack(
     if brings_icon && tokio::fs::try_exists(&icon).await? {
         crate::api::instance::edit_icon(state, id, Some(&icon)).await?;
     }
-    state.games.install_for(id, reporter).await
+    Ok(())
 }
 
 fn download_meta(
@@ -246,4 +259,254 @@ fn bytes_of(pack: &Path, entry: &str) -> crate::Result<Vec<u8>> {
     let mut bytes = Vec::new();
     entry.take(MAX_SYNCED).read_to_end(&mut bytes)?;
     Ok(bytes)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io::Write;
+    use std::path::PathBuf;
+    use std::sync::Arc;
+
+    use super::*;
+    use crate::api::pack::install_from::CreatePackFile;
+    use crate::api::pack::sandboxed_install::REPLACED_FILES;
+    use crate::state::tests::{add_instance, engine};
+
+    type Entries<'a> = &'a [(&'a str, &'a str)];
+
+    const ID: &str = "local:a";
+
+    struct Player {
+        _tmp: tempfile::TempDir,
+        state: Arc<Engine>,
+        dir: PathBuf,
+    }
+
+    /// The pack with these entries, for the instance `id`.
+    fn pack(id: &str, entries: Entries) -> CreatePack {
+        let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        let options = zip::write::SimpleFileOptions::default();
+        let index = r#"{"formatVersion":1,"game":"minecraft","versionId":"1","name":"Pack","files":[],"dependencies":{"minecraft":"1.21.1"}}"#;
+        for (path, text) in
+            [("modrinth.index.json", index)].iter().chain(entries)
+        {
+            zip.start_file(*path, options).unwrap();
+            zip.write_all(text.as_bytes()).unwrap();
+        }
+        CreatePack {
+            file: CreatePackFile::Bytes(
+                zip.finish().unwrap().into_inner().into(),
+            ),
+            description: CreatePackDescription {
+                icon: None,
+                override_title: None,
+                project_id: None,
+                version_id: None,
+                instance_id: id.to_owned(),
+                source_filename: Some("a.mrpack".to_owned()),
+            },
+        }
+    }
+
+    async fn player() -> Player {
+        crate::install_crypto_provider();
+        let tmp = tempfile::tempdir().unwrap();
+        let state = engine(tmp.path().join("app")).await;
+        add_instance(&state, ID, "a").await;
+        let dir = state.directories.instances_dir().join("a");
+        std::fs::create_dir_all(&dir).unwrap();
+        Player {
+            _tmp: tmp,
+            state,
+            dir,
+        }
+    }
+
+    impl Player {
+        async fn install(&self, new: Entries<'_>, old: Option<Entries<'_>>) {
+            self.install_in(ID, new, old, false).await;
+        }
+
+        async fn install_in(
+            &self,
+            id: &str,
+            new: Entries<'_>,
+            old: Option<Entries<'_>>,
+            repair: bool,
+        ) {
+            let over = Over {
+                reason: DownloadReason::Modpack,
+                ignore_servers: false,
+                keep_icon: true,
+                old: old.map(|old| pack(id, old)),
+                repair,
+            };
+            let progress = self.state.workflows.runs.progress(id);
+            let reporter = InstallProgressReporter::run(progress);
+            let worlds = NewWorlds::of(&self.state, id).await.unwrap();
+            place(&self.state, pack(id, new), over, &reporter, &worlds)
+                .await
+                .unwrap();
+            worlds.move_in(&self.state).await.unwrap();
+        }
+
+        fn read(&self, path: &str) -> Option<String> {
+            std::fs::read_to_string(self.dir.join(path)).ok()
+        }
+
+        fn write(&self, path: &str, text: &str) {
+            let path = self.dir.join(path);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text).unwrap();
+        }
+    }
+
+    const ONE: Entries = &[
+        ("overrides/config/a.toml", "x = 1\ny = 1\n"),
+        ("overrides/kubejs/dropped.js", "one"),
+        ("overrides/kubejs/edited.js", "one"),
+        ("overrides/mods/a.jar", "one"),
+        ("overrides/mods/off.jar", "one"),
+        ("overrides/options.txt", "fov:1"),
+    ];
+
+    const TWO: Entries = &[
+        ("overrides/config/a.toml", "x = 1\ny = 2\n"),
+        ("overrides/mods/a.jar", "two"),
+        ("overrides/mods/off.jar", "two"),
+        ("overrides/options.txt", "fov:2"),
+        ("overrides/saves/New/level.dat", "made"),
+    ];
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn an_update_replaces_what_the_old_pack_placed_and_leaves_the_players()
+     {
+        let player = player().await;
+        player.install(ONE, None).await;
+        assert_eq!(player.read("options.txt").as_deref(), Some("fov:1"));
+        player.write("config/a.toml", "x = 5\ny = 1\n");
+        player.write("kubejs/edited.js", "mine");
+        player.write("mods/mine.jar", "mine");
+        player.write("options.txt", "fov:mine");
+        let off = player.dir.join("mods/off.jar");
+        std::fs::rename(&off, off.with_extension("jar.disabled")).unwrap();
+
+        player.install(TWO, Some(ONE)).await;
+
+        for (path, text) in [
+            ("config/a.toml", Some("x = 5\ny = 2\n")),
+            ("kubejs/dropped.js", None),
+            ("kubejs/edited.js", Some("mine")),
+            ("mods/a.jar", Some("two")),
+            ("mods/off.jar", None),
+            ("mods/off.jar.disabled", Some("two")),
+            ("mods/mine.jar", Some("mine")),
+            ("options.txt", Some("fov:mine")),
+            ("saves/New/level.dat", Some("made")),
+        ] {
+            assert_eq!(player.read(path).as_deref(), text, "{path}");
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_repair_puts_back_what_the_player_edited_and_keeps_theirs() {
+        let player = player().await;
+        player.install(ONE, None).await;
+        player.write("kubejs/edited.js", "mine");
+        std::fs::remove_file(player.dir.join("mods/a.jar")).unwrap();
+
+        player.install_in(ID, ONE, None, true).await;
+
+        assert_eq!(player.read("kubejs/edited.js").as_deref(), Some("one"));
+        assert_eq!(player.read("mods/a.jar").as_deref(), Some("one"));
+        let kept = std::fs::read_dir(player.dir.join(REPLACED_FILES)).unwrap();
+        let kept: Vec<_> = kept.map(|folder| folder.unwrap().path()).collect();
+        assert_eq!(kept.len(), 1);
+        let theirs = kept[0].join("kubejs/edited.js");
+        assert_eq!(std::fs::read_to_string(theirs).unwrap(), "mine");
+    }
+
+    /// As after an import: the files are there, and nobody wrote down that the pack placed them.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn an_update_finds_the_old_packs_files_where_nobody_wrote_them_down()
+    {
+        let player = player().await;
+        for (path, text) in ONE {
+            player.write(path.strip_prefix("overrides/").unwrap(), text);
+        }
+        player.write("kubejs/edited.js", "mine");
+
+        player.install(TWO, Some(ONE)).await;
+
+        assert_eq!(player.read("mods/a.jar").as_deref(), Some("two"));
+        assert_eq!(player.read("kubejs/dropped.js"), None);
+        assert_eq!(player.read("kubejs/edited.js").as_deref(), Some("mine"));
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_copy_knows_which_files_its_pack_placed() {
+        const COPY: &str = "local:b";
+        let player = player().await;
+        player.install(ONE, None).await;
+        add_instance(&player.state, COPY, "b").await;
+        let worlds = NewWorlds::of(&player.state, COPY).await.unwrap();
+        let progress = player.state.workflows.runs.progress(COPY);
+        crate::api::pack::import::copy_dotminecraft_with_reporter(
+            &player.state,
+            COPY,
+            player.dir.clone(),
+            &player.state.io_semaphore,
+            InstallProgressReporter::run(progress),
+            InstallPhaseDetails::Empty,
+            &worlds,
+        )
+        .await
+        .unwrap();
+
+        player.install_in(COPY, TWO, Some(ONE), false).await;
+
+        let copy = player.dir.with_file_name("b");
+        assert!(!copy.join("kubejs/dropped.js").exists());
+        let mod_a = std::fs::read_to_string(copy.join("mods/a.jar"));
+        assert_eq!(mod_a.unwrap(), "two");
+        assert_eq!(player.read("mods/a.jar").as_deref(), Some("one"));
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn settings_sync_gets_what_the_pack_has_for_players() {
+        let player = player().await;
+        let of = async |entries: Entries<'_>, ignore_servers| {
+            let CreatePack { file, description } = pack(ID, entries);
+            let state = &player.state;
+            let pack = hold_pack_file(state, ID, &file).await.unwrap();
+            let files = read(state, &pack, &description, false).await;
+            let files = files.unwrap().files;
+            synced(&pack, &files, ignore_servers).await.unwrap()
+        };
+        let given = of(
+            &[
+                ("overrides/config/yosbr/options.txt", "for all"),
+                ("client-overrides/config/yosbr/options.txt", "for players"),
+                ("overrides/config/yosbr/servers.dat", "servers"),
+            ],
+            false,
+        )
+        .await;
+        let options = given.game_options.unwrap();
+        assert_eq!(options.source, Options::ClientOverridesYosbr);
+        assert_eq!(options.document.as_deref(), Some(&b"for players"[..]));
+        assert!(matches!(
+            given.servers,
+            PackServers::Pack(Some(list)) if list == b"servers"
+        ));
+
+        let keys = ("overrides/config/defaultoptions/keybindings.txt", "keys");
+        let given = of(&[keys, ("overrides/servers.dat", "servers")], true);
+        let given = given.await;
+        let options = given.game_options.unwrap();
+        assert_eq!(options.source, Options::OverridesDefaultOptions);
+        assert_eq!(options.document, None);
+        assert_eq!(options.keybindings.as_deref(), Some(&b"keys"[..]));
+        assert!(matches!(given.servers, PackServers::Ignored));
+    }
 }
