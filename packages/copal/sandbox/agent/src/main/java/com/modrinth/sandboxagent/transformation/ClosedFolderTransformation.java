@@ -324,7 +324,7 @@ public class ClosedFolderTransformation {
             } catch (Throwable t) {
                 Path absolute = path.toAbsolutePath();
                 return absolute.getRoot() != null && new Space().apply(absolute.toFile(), Drive.TOTAL) > 0
-                        ? new Drive(absolute)
+                        ? new Drive(Files.isDirectory(absolute) ? absolute : absolute.getParent())
                         : null;
             }
         }
@@ -336,17 +336,18 @@ public class ClosedFolderTransformation {
         private static final int FREE = 1;
         private static final int USABLE = 2;
 
-        private final Path path;
+        /** Not the file that was asked about, which can be gone by the next question. */
+        private final Path folder;
 
-        Drive(Path path) {
-            this.path = path;
+        Drive(Path folder) {
+            this.folder = folder;
         }
 
         private long space(int kind) throws IOException {
-            if (!Files.exists(path)) {
-                throw new NoSuchFileException(path.toString());
+            if (!Files.exists(folder)) {
+                throw new NoSuchFileException(folder.toString());
             }
-            return new Space().apply(path.toFile(), kind);
+            return new Space().apply(folder.toFile(), kind);
         }
 
         @Override
@@ -413,17 +414,17 @@ public class ClosedFolderTransformation {
 
         @Override
         public boolean equals(Object other) {
-            return other instanceof Drive && path.getRoot().equals(((Drive) other).path.getRoot());
+            return other instanceof Drive && folder.getRoot().equals(((Drive) other).folder.getRoot());
         }
 
         @Override
         public int hashCode() {
-            return path.getRoot().hashCode();
+            return folder.getRoot().hashCode();
         }
 
         @Override
         public String toString() {
-            return "(" + path.getRoot() + ")";
+            return "(" + folder.getRoot() + ")";
         }
     }
 }

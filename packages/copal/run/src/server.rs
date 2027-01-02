@@ -817,23 +817,38 @@ fn spawn_detached(command: &mut Command) -> io::Result<Child> {
 /// and nobody could open a file that is for one program at a time.
 #[cfg(windows)]
 pub fn spawn_without_our_output(command: &mut Command) -> io::Result<Child> {
-    use std::sync::Mutex;
+    use windows_sys::Win32::Foundation::HANDLE_FLAG_INHERIT;
 
+    // One at a time, or another start could switch them back on too early.
+    static SWITCHING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _guard = SWITCHING.lock().unwrap_or_else(|error| error.into_inner());
+
+    let ours = inheritable_output();
+    set_inheritable(&ours, 0);
+    let child = command.spawn();
+    set_inheritable(&ours, HANDLE_FLAG_INHERIT);
+    child
+}
+
+/// For a program that starts another one which then uses [`spawn_without_our_output`]. That one gets a
+/// copy of our output, and can't let go of the original, which Windows hands on beside it. Call it
+/// before anything is started. A child that is meant to have our output still gets it.
+#[cfg(windows)]
+pub fn never_hand_on_our_output() {
+    set_inheritable(&inheritable_output(), 0);
+}
+
+#[cfg(windows)]
+fn inheritable_output() -> Vec<windows_sys::Win32::Foundation::HANDLE> {
     use windows_sys::Win32::{
-        Foundation::{
-            GetHandleInformation, HANDLE_FLAG_INHERIT, SetHandleInformation,
-        },
+        Foundation::{GetHandleInformation, HANDLE_FLAG_INHERIT},
         System::Console::{
             GetStdHandle, STD_ERROR_HANDLE, STD_INPUT_HANDLE, STD_OUTPUT_HANDLE,
         },
     };
 
-    // One at a time, or another start could switch them back on too early.
-    static SWITCHING: Mutex<()> = Mutex::new(());
-    let _guard = SWITCHING.lock().unwrap_or_else(|error| error.into_inner());
-
     // SAFETY: these calls accept any handle, and fail on one that is not valid.
-    let ours: Vec<_> = [STD_INPUT_HANDLE, STD_OUTPUT_HANDLE, STD_ERROR_HANDLE]
+    [STD_INPUT_HANDLE, STD_OUTPUT_HANDLE, STD_ERROR_HANDLE]
         .into_iter()
         .map(|which| unsafe { GetStdHandle(which) })
         .filter(|&handle| {
@@ -842,17 +857,22 @@ pub fn spawn_without_our_output(command: &mut Command) -> io::Result<Child> {
                 unsafe { GetHandleInformation(handle, &raw mut flags) } != 0;
             known && flags & HANDLE_FLAG_INHERIT != 0
         })
-        .collect();
-    let inherit = |flag| {
-        for &handle in &ours {
-            // SAFETY: as above.
-            unsafe { SetHandleInformation(handle, HANDLE_FLAG_INHERIT, flag) };
-        }
+        .collect()
+}
+
+#[cfg(windows)]
+fn set_inheritable(
+    handles: &[windows_sys::Win32::Foundation::HANDLE],
+    flag: u32,
+) {
+    use windows_sys::Win32::Foundation::{
+        HANDLE_FLAG_INHERIT, SetHandleInformation,
     };
-    inherit(0);
-    let child = command.spawn();
-    inherit(HANDLE_FLAG_INHERIT);
-    child
+
+    for &handle in handles {
+        // SAFETY: it accepts any handle, and fails on one that is not valid.
+        unsafe { SetHandleInformation(handle, HANDLE_FLAG_INHERIT, flag) };
+    }
 }
 
 #[cfg(test)]

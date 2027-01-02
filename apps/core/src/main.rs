@@ -32,6 +32,9 @@ use clap::{CommandFactory, FromArgMatches, error::ErrorKind};
 use cli::{Cli, Command};
 
 fn main() -> ExitCode {
+    // `core-cli run` starts the Core itself, whose servers outlive both.
+    #[cfg(windows)]
+    copal_run::never_hand_on_our_output();
     // A copy of this program looks after the sandboxes on Windows.
     match copal_sandbox::helper::run_default() {
         Ok(true) => return ExitCode::SUCCESS,

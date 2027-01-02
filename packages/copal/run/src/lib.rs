@@ -35,6 +35,6 @@ pub use output::Output;
 pub use pipe::Pipe;
 pub use process::{CannotTell, Process};
 pub use remote::{Event, Events, RemoteError, State, Stats};
-#[cfg(windows)]
-pub use server::spawn_without_our_output;
 pub use server::{FindError, Launch, Server, Start, StartError};
+#[cfg(windows)]
+pub use server::{never_hand_on_our_output, spawn_without_our_output};
