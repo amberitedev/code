@@ -118,21 +118,51 @@ impl ContentFiles {
         )
         .await?
         .ok_or(ContentProblem::NotFound)?;
-        // Only for one whose file is gone.
-        let stored = match self.content_store.file_content(&row).await? {
-            FileContent::Stored { stored_file, .. } => Some(stored_file),
-            FileContent::Damaged(_) | FileContent::Unmanaged => None,
+        let copy = match self.content_store.file_content(&row).await? {
+            FileContent::Stored { stored_file, .. } => Some(LibraryCopy {
+                stored: stored_file,
+                adopted: None,
+            }),
+            FileContent::Damaged(_) => None,
+            FileContent::Unmanaged => self.adopt(instance_id, &path).await?,
         };
         let asked = BTreeSet::from([path.clone()]);
         let at = path.clone();
         self.apply_to_one(instance_id, asked, move |current, listed| {
-            let stored = stored.as_ref();
+            let copy = copy.as_ref();
             let plan =
-                plan_switch(current, listed, &at, desired_enabled, stored)?;
+                plan_switch(current, listed, &at, desired_enabled, copy)?;
             Ok((plan, ()))
         })
         .await?;
         Ok(path)
+    }
+
+    /// Puts the file someone added at `path` in the library, on or off. `None` when there is none.
+    async fn adopt(
+        &self,
+        instance_id: &str,
+        path: &str,
+    ) -> Result<Option<LibraryCopy>, ContentError> {
+        let instance =
+            instance_rows::get_instance_by_id(instance_id, &self.pool)
+                .await?
+                .ok_or(RecordError::NoInstance)?;
+        for on in [true, false] {
+            let place = self
+                .content_store
+                .instance_place(&instance.path, &file_path_on_disk(path, on))
+                .await?;
+            if place.metadata().await?.is_some_and(|found| found.is_file()) {
+                let stored =
+                    self.content_store.store_instance_file(&place).await?;
+                let (_, sha1) =
+                    crate::content_hash::sha1_file_async(stored.path()).await?;
+                let adopted = Some(sha1);
+                return Ok(Some(LibraryCopy { stored, adopted }));
+            }
+        }
+        Ok(None)
     }
 
     /// Turns off a mod or pack whose file is gone, so there is only its row to change. False when
@@ -151,6 +181,11 @@ impl ContentFiles {
             )
             .await?
             .ok_or(ContentProblem::NotFound)?;
+            // On a server, a missing one is a file of its pack for players only.
+            let is_server = instance.kind.is_server();
+            if is_server && row.missing {
+                return Err(ContentProblem::NotFound.into());
+            }
             if desired_enabled.unwrap_or(!row.enabled) {
                 return Ok(false);
             }
@@ -166,7 +201,7 @@ impl ContentFiles {
             }
             let row = InstanceFile {
                 enabled: false,
-                missing: true,
+                missing: !is_server,
                 modified_at: Utc::now(),
                 ..row
             };
@@ -284,16 +319,6 @@ fn plan_install(
     {
         return Err(ContentError::NameTaken);
     }
-    let was_on = row.map(|row| row.file.enabled);
-    let on = wanted.on.unwrap_or_else(|| match previous {
-        Some(_) => was_on.unwrap_or(false),
-        None => {
-            !wanted.requested.ends_with(".disabled") && was_on.unwrap_or(true)
-        }
-    });
-
-    let mut plan = no_change();
-    let place = file_path_on_disk(path, on);
     let old = row.map_or_else(
         || wanted.requested.clone(),
         |row| content_file_path(&row.file),
@@ -307,6 +332,19 @@ fn plan_install(
     } else {
         None
     };
+    let was_on = row.map(|row| {
+        old.as_ref()
+            .map_or(row.file.enabled, |old| !old.ends_with(".disabled"))
+    });
+    let on = wanted.on.unwrap_or_else(|| match previous {
+        Some(_) => was_on.unwrap_or(false),
+        None => {
+            !wanted.requested.ends_with(".disabled") && was_on.unwrap_or(true)
+        }
+    });
+
+    let mut plan = no_change();
+    let place = file_path_on_disk(path, on);
     let file = ready(&wanted.stored, &wanted.file.sha1)?;
     plan.files.push(match old {
         Some(old) => FileChange::Replace {
@@ -338,13 +376,19 @@ fn plan_install(
     Ok(plan)
 }
 
-/// `stored` is its copy in the library, for when its file is gone.
+/// The library's copy of a mod or pack that is switched.
+struct LibraryCopy {
+    stored: StoredFileHandle,
+    /// The SHA-1 of a file the library did not know yet.
+    adopted: Option<String>,
+}
+
 fn plan_switch(
     current: &Current,
     listed: &[Listed],
     path: &str,
     desired: Option<bool>,
-    stored: Option<&StoredFileHandle>,
+    copy: Option<&LibraryCopy>,
 ) -> Result<Plan, ContentError> {
     let row = find(listed, path).ok_or(ContentProblem::NotFound)?;
     super::sync::project_type_for_file(&row.file)
@@ -361,7 +405,11 @@ fn plan_switch(
     match (is_there(true)?, is_there(false)?) {
         (true, true) => return Err(ContentProblem::Damaged.into()),
         (false, false) if on => {
-            let stored = stored.ok_or(ContentProblem::Damaged)?;
+            let LibraryCopy { stored, adopted } =
+                copy.ok_or(ContentProblem::Damaged)?;
+            if let Some(sha1) = adopted {
+                file.sha1.clone_from(sha1);
+            }
             file.size = stored.size();
             plan.files.push(FileChange::Add {
                 path: path.to_owned(),
@@ -372,10 +420,27 @@ fn plan_switch(
         (false, false) => {
             return Err(ContentError::EditedMeanwhile(path.to_owned()));
         }
-        (is_on, _) if is_on != on => plan.files.push(FileChange::Switch {
-            path: file_path_on_disk(path, is_on),
-            on,
-        }),
+        (is_on, _) if is_on != on => {
+            let from = file_path_on_disk(path, is_on);
+            let found = current.file(path).map(|found| found.sha1);
+            let adopted = copy.filter(|copy| {
+                copy.adopted.is_some() && copy.adopted.as_deref() == found
+            });
+            plan.files.push(match (adopted, found) {
+                // Placed from the library, so its row names the copy there from now on.
+                (Some(LibraryCopy { stored, .. }), Some(sha1)) => {
+                    file.sha1 = sha1.to_owned();
+                    file.size = stored.size();
+                    FileChange::Replace {
+                        path: file_path_on_disk(path, on),
+                        file: ready(stored, sha1)?,
+                        moved_from: Some(from),
+                        old: Old::Gone,
+                    }
+                }
+                _ => FileChange::Switch { path: from, on },
+            });
+        }
         _ => {}
     }
     revive(&mut plan, &row.file, path);
@@ -409,7 +474,15 @@ fn plan_removal(
             .filter(|row| content_file_path(&row.file) == path)
     });
     let row = row.map(|row| &row.file);
-    let at = row.map_or_else(|| path.to_owned(), content_file_path);
+    let mut at = row.map_or_else(|| path.to_owned(), content_file_path);
+    // Someone may have turned it on or off by hand.
+    let other = file_path_on_disk(&at, at.ends_with(".disabled"));
+    let is_other_listed = listed
+        .iter()
+        .any(|row| content_file_path(&row.file) == other);
+    if row.is_some() && !is_other_listed && !is_file(current, &at)? {
+        at = other;
+    }
     let mut plan = no_change();
     if is_file(current, &at)? {
         plan.files.push(FileChange::Remove {
@@ -418,8 +491,9 @@ fn plan_removal(
         });
     }
     // Added again by hand, it is theirs and not the pack's.
-    if current.placed.contains_key(canonical) {
-        plan.rows.placed.insert(canonical.to_owned(), None);
+    let placed = row.map_or(canonical, |row| &row.relative_path);
+    if current.placed.contains_key(placed) {
+        plan.rows.placed.insert(placed.to_owned(), None);
     }
     if let Some(row) = row {
         let path = row.relative_path.clone();

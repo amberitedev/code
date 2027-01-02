@@ -5,18 +5,23 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use ::instances::adapters::sqlite::content_rows::tracked_files;
 use ::instances::apply::{Placed, placed_files, set_placed_file};
 use ::instances::content::{ContentError, InstallContent};
 use ::instances::{ContentSourceKind, InstanceFile, ProjectType};
 
 use crate::Engine;
-use crate::state::tests::{add_instance, engine};
+use crate::state::tests::{add_instance, add_server, engine};
 
 const ID: &str = "local:one";
 
 async fn with_mod(dir: &Path) -> (Arc<Engine>, PathBuf) {
     let engine = engine(dir.to_owned()).await;
     add_instance(&engine, ID, "One").await;
+    add_mod(engine).await
+}
+
+async fn add_mod(engine: Arc<Engine>) -> (Arc<Engine>, PathBuf) {
     let mods = engine.directories.instances_dir().join("One/mods");
     let added = engine.content_files.add_project_bytes(
         ID,
@@ -177,4 +182,42 @@ async fn a_removed_mod_is_no_longer_the_packs() {
 
     engine.content_files.remove_project(ID, path).await.unwrap();
     assert!(placed_files(&engine.pool, ID).await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn a_mod_someone_switched_by_hand_is_updated_as_it_is_and_removed() {
+    let dir = tempfile::tempdir().unwrap();
+    let (engine, mods) = with_mod(dir.path()).await;
+    let off = |name: &str| mods.join(format!("{name}.disabled"));
+    fs::rename(mods.join("a-1.jar"), off("a-1.jar")).unwrap();
+    update(&engine).await.unwrap();
+    assert_eq!(on_disk(&mods), files([("a-2.jar.disabled", "two")]));
+
+    fs::rename(off("a-2.jar"), mods.join("a-2.jar")).unwrap();
+    let content = &engine.content_files;
+    content.remove_project(ID, "mods/a-2.jar").await.unwrap();
+    assert!(on_disk(&mods).is_empty());
+}
+
+/// A server's row that is missing is a file of its pack for players only.
+#[tokio::test]
+async fn a_servers_mod_whose_file_is_gone_stays_its_own_when_turned_off() {
+    let dir = tempfile::tempdir().unwrap();
+    let engine = engine(dir.path().to_owned()).await;
+    add_server(&engine, ID, "One", 25565).await;
+    let (engine, mods) = add_mod(engine).await;
+    fs::remove_file(mods.join("a-1.jar")).unwrap();
+
+    let content = &engine.content_files;
+    let path = "mods/a-1.jar";
+    content
+        .toggle_disable_project(ID, path, Some(false))
+        .await
+        .unwrap();
+    let tracked = tracked_files(&engine.pool, ID).await.unwrap();
+    let [(file, sides)] = &tracked[..] else {
+        panic!("{tracked:?}");
+    };
+    assert_eq!(file.relative_path, path);
+    assert!(!sides.enabled);
 }
