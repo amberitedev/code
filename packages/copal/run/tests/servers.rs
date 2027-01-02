@@ -591,9 +591,9 @@ async fn a_cut_write_leaves_the_old_data(name: &'static str) {
     let file = test.saved("scoreboard.dat");
     let before = fs::read(&file).unwrap();
 
-    largest_file(server.pid(), 512);
+    largest_file(server.pid().unwrap(), 512);
     add(1, 300).await;
-    largest_file(server.pid(), libc::RLIM_INFINITY);
+    largest_file(server.pid().unwrap(), libc::RLIM_INFINITY);
     assert!(before.len() < 512, "{name}: {}", before.len());
     assert!(fs::read(&file).unwrap() == before, "{name} lost {file:?}");
 
@@ -783,41 +783,42 @@ async fn never_runs_without_a_record(name: &'static str) {
 async fn never_runs_beside_another(name: &'static str) {
     let test = Test::new(name);
     let first = test.start(Duration::ZERO).await;
-    test.wait(&first, "take a connection", async |server| {
-        server.state().await.is_ok()
-    })
-    .await;
     test.wait_until_ready(&first).await;
     fs::remove_file(test.run_folder().join("process")).unwrap();
 
     let second = test.launch(Duration::ZERO).start().await;
-    let ended = until(Duration::from_secs(60), async || match &second {
-        Ok(second) => !second.is_running().unwrap(),
-        Err(_) => true,
+    let found = Server::find(&test.run_folder()).await.unwrap();
+    // With a run folder of its own, only the lock in the folder of the server is left.
+    let other = test.folder.join("other-run");
+    let third = test.launch_in(&other, []).start().await.unwrap();
+    let ended = until(Duration::from_secs(60), async || {
+        !third.is_running().unwrap()
     })
     .await;
-    let printed = fs::read_to_string(Output::file(&test.run_folder()));
-    // Nobody can find it any more, so it goes before anything can fail.
-    let answer = first.run("list").await;
+    let printed = fs::read_to_string(Output::file(&other)).unwrap();
     // As a backup does.
     let lock = fs::read(test.folder.join("copal-run.lock"));
-    first.stop().await.unwrap();
-    test.wait(&first, "stop", async |server| !server.is_running().unwrap())
+    let refused = matches!(second, Err(StartError::AlreadyRunning));
+    let Some(found) = found else {
+        first.stop().await.unwrap();
+        panic!("{name}: nobody finds it");
+    };
+    let answer = found.run("list").await;
+    let killed = found.kill().await;
+    found.stop().await.unwrap();
+    test.wait(&found, "stop", async |server| !server.is_running().unwrap())
         .await;
+    assert!(refused, "{name}: a second one started");
+    assert_eq!(found.pid(), None, "{name}");
     assert!(answer.is_ok(), "{name}: {answer:?}");
+    assert!(killed.is_err(), "{name}");
     lock.unwrap();
-    match second {
-        Ok(_) => {}
-        // Java 8 lets nobody replace our jar there, so there is no second Java at all.
-        Err(StartError::Io(_)) if cfg!(windows) => return,
-        Err(error) => panic!("{name}: {error}"),
-    }
-    let printed = printed.unwrap();
     assert!(ended, "{name}: {printed}");
     assert!(printed.contains("Another server runs"), "{name}: {printed}");
     assert!(!printed.contains("minecraft server"), "{name}: {printed}");
-    // The first one ended later, and says nothing about the second.
-    assert_eq!(test.ended().await, End::NeverReady { report: None });
+    let end = Server::ended(&other).await.unwrap();
+    assert_eq!(end, Some(End::NeverReady { report: None }), "{name}");
+    assert_eq!(test.ended().await, End::Stopped, "{name}");
 }
 
 async fn takes_no_commands_in_its_last_save(name: &'static str) {
@@ -1019,10 +1020,18 @@ impl Test {
         &self,
         java_args: impl IntoIterator<Item = &'static str>,
     ) -> Start {
+        self.launch_in(&self.run_folder(), java_args)
+    }
+
+    fn launch_in(
+        &self,
+        run_folder: &Path,
+        java_args: impl IntoIterator<Item = &'static str>,
+    ) -> Start {
         let launch =
             fs::read_to_string(self.folder.join("launch.txt")).unwrap();
         let mut lines = launch.lines();
-        Start::new(lines.next().unwrap(), &self.folder, self.run_folder())
+        Start::new(lines.next().unwrap(), &self.folder, run_folder)
             .args(java_args)
             .args(lines)
             .idle_stop(Duration::ZERO)

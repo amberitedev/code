@@ -168,7 +168,7 @@ impl Servers {
         self.watched()
             .iter()
             .filter_map(|(id, watched)| {
-                Some((id.clone(), watched.java.as_ref()?.pid()))
+                Some((id.clone(), watched.java.as_ref()?.pid()?))
             })
             .collect()
     }

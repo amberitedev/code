@@ -1292,6 +1292,7 @@ impl Servers {
             Err(ServerError::Starting) if self.game(id) == Game::On => {
                 Err(ServerError::Unconfirmed)
             }
+            Err(ServerError::CannotTell) => Err(ServerError::Unconfirmed),
             Err(
                 ServerError::NotRunning
                 | ServerError::Starting

@@ -93,6 +93,67 @@ pub fn create_new(path: &Path) -> io::Result<File> {
     File::options().append(true).create_new(true).open(path)
 }
 
+/// The same, for a file that a program keeps open to write as long as it runs, so that [`has_writer`]
+/// sees that it does. On Unix that is a lock, which every copy of this file shares, also the one that
+/// another program is started with.
+pub fn create_held(path: &Path) -> io::Result<File> {
+    #[cfg(windows)]
+    {
+        create_new(path)
+    }
+    #[cfg(unix)]
+    {
+        // Locked before it has its name, as somebody who looks would be in the way.
+        let unnamed = path.with_added_extension("new");
+        let file = create_new(&unnamed)?;
+        file.try_lock()?;
+        remove(path)?;
+        fs::rename(&unnamed, path)?;
+        Ok(file)
+    }
+}
+
+/// Whether anybody still has this file of [`create_held`] open to write. The system lets go of it with
+/// the last program that has, however that one ended.
+pub fn has_writer(path: &Path) -> io::Result<bool> {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+
+        use windows_sys::Win32::{
+            Foundation::ERROR_SHARING_VIOLATION,
+            Storage::FileSystem::{FILE_SHARE_DELETE, FILE_SHARE_READ},
+        };
+
+        // Windows refuses this while somebody does what it does not share.
+        let mut alone = File::options();
+        alone
+            .read(true)
+            .share_mode(FILE_SHARE_READ | FILE_SHARE_DELETE);
+        match open_with(&mut alone, path) {
+            Err(error)
+                if error.raw_os_error()
+                    == Some(ERROR_SHARING_VIOLATION as i32) =>
+            {
+                Ok(true)
+            }
+            opened => found(opened).map(|_| false),
+        }
+    }
+    #[cfg(unix)]
+    {
+        let Some(file) = found(open_plain(path))? else {
+            return Ok(false);
+        };
+        // Shared, so that two who look at once do not see each other.
+        match file.try_lock_shared() {
+            Ok(()) => Ok(false),
+            Err(fs::TryLockError::WouldBlock) => Ok(true),
+            Err(fs::TryLockError::Error(error)) => Err(error),
+        }
+    }
+}
+
 /// A mod can make a folder where our file goes, so that goes too. What a link leads to stays.
 pub fn remove(path: &Path) -> io::Result<()> {
     let is_folder = fs::symlink_metadata(path).is_ok_and(|it| it.is_dir());

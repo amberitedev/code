@@ -93,6 +93,7 @@ fn describe(error: &Value) -> String {
         "ServerBusy" => match error["state"].as_str().unwrap_or_default() {
             "running" => "the server is already running",
             "notRunning" => "the server is not running",
+            "cannotTell" => "Core cannot tell whether the server still runs, so nothing may change it. If this stays, restart the computer that Core runs on",
             "starting" => "the server is still starting",
             "installing" => "the server is installing; it can start once that is done",
             _ => {

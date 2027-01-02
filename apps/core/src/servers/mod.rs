@@ -70,6 +70,11 @@ pub enum ServerError {
     AlreadyRunning,
     #[error("the server is not running")]
     NotRunning,
+    /// It counts as running until Core can. See [`Servers::look_again`].
+    #[error(
+        "Core cannot tell whether the server still runs, so nothing may change it. If this stays, restart the computer that Core runs on"
+    )]
+    CannotTell,
     #[error("the server is still starting")]
     Starting,
     #[error("the server is installing; it can start once that is done")]
@@ -771,7 +776,7 @@ impl Servers {
             Some(Phase::Starting) => Err(ServerError::Starting),
             Some(Phase::Installing) => Err(ServerError::Installing),
             Some(Phase::Running | Phase::Stopping) => {
-                Ok(self.java(id).ok_or(RemoteError::Unreachable)?)
+                self.java(id).ok_or(ServerError::CannotTell)
             }
         }
     }
@@ -1483,13 +1488,60 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_server_whose_record_is_lost_is_taken_over() {
+        use std::process::{Command, Stdio};
+
+        let (_dir, paths, db) = left_running().await;
+        let run_folder = paths.minecraft("a");
+        let (sender, started) = std::sync::mpsc::channel();
+        copal_run::Start::new("java", paths.server("a"), &run_folder)
+            .start_with(move |launch| {
+                // Runs until we close its input.
+                let mut java = if cfg!(windows) {
+                    let mut findstr = Command::new("findstr");
+                    findstr.arg("x");
+                    findstr
+                } else {
+                    Command::new("cat")
+                };
+                let java =
+                    java.stdin(Stdio::piped()).stdout(launch.output).spawn()?;
+                let pid = java.id();
+                sender.send(java).unwrap();
+                Ok(pid)
+            })
+            .await
+            .unwrap();
+        let mut java = started.recv().unwrap();
+        std::fs::remove_file(run_folder.join("process")).unwrap();
+
+        let servers = Servers::open_for_test(paths, db.clone()).await;
+        let runs = running(servers.paths()).await.unwrap();
+        let phase = servers.phase("a");
+        let held = servers.hold("a").err();
+        let deleted = servers.hold_for_deletion("a").err();
+        drop(java.stdin.take());
+        java.wait().unwrap();
+        assert_eq!(runs, ["a"]);
+        assert_eq!(phase, Some(Phase::Running));
+        assert!(matches!(held, Some(ServerError::AlreadyRunning)));
+        assert!(matches!(deleted, Some(ServerError::AlreadyRunning)));
+        servers.until(|servers| servers.phase("a").is_none()).await;
+        assert!(server_rows::open_runs(&db, "a").await.unwrap().is_empty());
+    }
+
+    #[tokio::test]
     async fn core_looks_until_it_can_tell_whether_a_server_runs() {
         let (_dir, paths, db) = left_running().await;
-        let unreadable = paths.minecraft("a").join("process");
+        let unreadable = Output::file(&paths.minecraft("a"));
         std::fs::create_dir_all(&unreadable).unwrap();
 
         let servers = Servers::open_for_test(paths, db.clone()).await;
         assert_eq!(servers.phase("a"), Some(Phase::Running));
+        assert!(matches!(
+            servers.stop("a").await,
+            Err(ServerError::CannotTell)
+        ));
         std::fs::remove_dir(&unreadable).unwrap();
         servers.until(|servers| servers.phase("a").is_none()).await;
         assert!(server_rows::open_runs(&db, "a").await.unwrap().is_empty());
@@ -1498,7 +1550,7 @@ mod tests {
     #[tokio::test]
     async fn core_looks_again_after_its_database_failed() {
         let (_dir, paths, db) = left_running().await;
-        let unreadable = paths.minecraft("a").join("process");
+        let unreadable = Output::file(&paths.minecraft("a"));
         std::fs::create_dir_all(&unreadable).unwrap();
         let servers = Servers::open_for_test(paths, db.clone()).await;
         let rename = |from, to| {

@@ -220,7 +220,9 @@ async fn start_in_sandbox(
         (_, Some(Err(error))) => Err(no_sandbox(error, &home)),
         (Ok(server), child) => {
             #[cfg(windows)]
-            tokio::spawn(kept.hand_over(server.pid()));
+            if let Some(java) = server.pid() {
+                tokio::spawn(kept.hand_over(java));
+            }
             if let Some(Ok(mut child)) = child {
                 tokio::spawn(async move {
                     let _ = child.wait().await;

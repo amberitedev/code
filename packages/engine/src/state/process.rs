@@ -54,6 +54,9 @@ const SAVE_PLAYTIME_EVERY: Duration = Duration::from_secs(60);
 /// A big world can take longer to save, so only a person decides to end the game after this.
 const FORCE_STOP_AFTER: Duration = Duration::from_secs(10);
 
+/// About an instance in [`ProcessManager::unsure`].
+const CANNOT_TELL: &str = "Minecraft is still starting in this instance, or the computer does not say whether it runs. Try again in a moment. If that does not help, close Minecraft yourself or restart the computer";
+
 /// What Java writes, beside the output, when it crashes itself.
 pub(crate) const JAVA_CRASH: &str = "java-crash.log";
 
@@ -1118,6 +1121,23 @@ impl ProcessManager {
                 .any(|process| process.metadata.instance_id == instance_id)
     }
 
+    /// Refuses what cannot be done while the instance runs, and says what helps.
+    pub(crate) fn check_not_running(
+        &self,
+        instance_id: &str,
+    ) -> crate::Result<()> {
+        if !self.is_running(instance_id) {
+            return Ok(());
+        }
+        bail!(ErrorKind::LauncherError(
+            if self.unsure.contains(instance_id) {
+                CANNOT_TELL.to_owned()
+            } else {
+                format!("instance {instance_id} is already running")
+            }
+        ))
+    }
+
     /// Has the instance count as running, without a game.
     #[cfg(test)]
     pub(crate) fn pretend_running(&self, instance_id: &str) {
@@ -1423,9 +1443,7 @@ impl ProcessManager {
             });
         let Some((metadata, server)) = running else {
             if self.unsure.contains(instance_id) {
-                bail!(ErrorKind::LauncherError(format!(
-                    "the game of {instance_id} cannot be stopped yet, as it is still starting or nobody can tell whether it runs"
-                )));
+                bail!(ErrorKind::LauncherError(CANNOT_TELL.to_owned()));
             }
             return Ok(());
         };

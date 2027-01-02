@@ -554,6 +554,13 @@ async fn a_game_whose_record_is_lost_is_a_normal_one_again() {
     assert!(engine.process_manager.is_running("local:a"));
     games(&engine, |games| games.len() == 1).await;
     printed(&engine, "game started").await;
+    let forced = engine.process_manager.stop("local:a", true).await;
+    assert!(
+        forced
+            .unwrap_err()
+            .to_string()
+            .contains("restart this computer")
+    );
 
     engine.process_manager.stop("local:a", false).await.unwrap();
     games(&engine, <[_]>::is_empty).await;
@@ -590,7 +597,7 @@ async fn a_game_that_ended_meanwhile_still_counts() {
     let run_folder = crate::state::dirs::run_folder(dir, "local:a");
     let server = copal_run::Server::find(&run_folder).await.unwrap().unwrap();
     say(dir, "quit");
-    ended(server.pid()).await;
+    ended(server.pid().unwrap()).await;
     assert!(!server.is_running().unwrap());
 
     let engine = engine(dir.to_owned()).await;
@@ -609,7 +616,7 @@ async fn play_time_that_cannot_be_saved_is_counted_later() {
     let run_folder = crate::state::dirs::run_folder(dir, "local:a");
     let server = copal_run::Server::find(&run_folder).await.unwrap().unwrap();
     say(dir, "quit");
-    ended(server.pid()).await;
+    ended(server.pid().unwrap()).await;
     sqlx::query(
         "CREATE TRIGGER full BEFORE UPDATE OF recent_time_played ON instances BEGIN SELECT RAISE(ABORT, 'full'); END",
     )
@@ -651,7 +658,7 @@ async fn a_java_whose_owner_is_gone_before_the_game_starts_ends() {
     leave_a_game(dir, true).await;
     let run_folder = crate::state::dirs::run_folder(dir, "local:a");
     if let Some(server) = copal_run::Server::find(&run_folder).await.unwrap() {
-        ended(server.pid()).await;
+        ended(server.pid().unwrap()).await;
     }
 
     let engine = engine(dir.to_owned()).await;
@@ -675,7 +682,7 @@ async fn a_java_that_never_got_to_start_the_game_is_ended() {
     let engine = engine(dir.to_owned()).await;
     assert!(engine.process_manager.get_all().is_empty());
     assert!(!engine.process_manager.is_running("local:a"));
-    ended(server.pid()).await;
+    ended(server.pid().unwrap()).await;
     assert!(!server.is_running().unwrap());
     assert_eq!(seconds_played(&engine).await, 0);
 }
@@ -893,7 +900,7 @@ async fn a_sandboxed_game_that_ended_meanwhile_is_cleaned_up() {
         serde_json::from_value(saved["leftovers"].clone()).unwrap();
     assert!(!leftovers.is_empty());
     say(dir, "quit");
-    ended(server.pid()).await;
+    ended(server.pid().unwrap()).await;
 
     let engine = engine(dir.to_owned()).await;
     assert!(!engine.process_manager.is_running("local:a"));
@@ -1209,15 +1216,16 @@ async fn a_sandboxed_game_that_seems_to_have_ended_is_not_killed() {
     let run_folder = crate::state::dirs::run_folder(dir, "local:a");
     let server = copal_run::Server::find(&run_folder).await.unwrap().unwrap();
     let process = run_folder.join("process");
-    let hidden = run_folder.join("hidden");
-    std::fs::rename(&process, &hidden).unwrap();
+    let record = std::fs::read(&process).unwrap();
+    let other = format!("{} 1\n", server.pid().unwrap());
+    std::fs::write(&process, other).unwrap();
 
     let engine = engine(dir.to_owned()).await;
     assert!(engine.process_manager.get_all().is_empty());
     assert!(engine.process_manager.is_running("local:a"));
     assert!(server.is_running().unwrap());
 
-    std::fs::rename(&hidden, &process).unwrap();
+    std::fs::write(&process, record).unwrap();
     games(&engine, |games| games.len() == 1).await;
     engine.process_manager.stop("local:a", false).await.unwrap();
     games(&engine, <[_]>::is_empty).await;

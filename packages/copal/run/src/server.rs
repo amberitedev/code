@@ -26,7 +26,10 @@ use crate::{
     End, Events, Output, RemoteError, State, Stats,
     dial::{Invitation, NOTE, random},
     end::{JAVA_CRASH, LEFTOVERS, LOADED},
-    files::{blocking, create_new, found, lock, read_plain, remove},
+    files::{
+        blocking, create_held, create_new, found, has_writer, lock, read_plain,
+        remove,
+    },
     output::{JAVA_FOLDER, OUTPUT},
     process::{CannotTell, Process},
     remote::{Remote, most},
@@ -326,8 +329,9 @@ impl Start {
             Some(path) => path.replace('%', "%%").into(),
             None => crash_file.into_os_string(),
         });
-        // For appending, so the server goes on at the start when the agent empties it.
-        let output = create_new(&java_folder.join(OUTPUT))?;
+        // For appending, so the server goes on at the start when the agent empties it. Java has it open
+        // until it ends, which says that it runs when its record is lost.
+        let output = create_held(&java_folder.join(OUTPUT))?;
         let mut args = vec![option, crash];
         args.extend(UTF_8.map(OsString::from));
         args.extend(self.args);
@@ -368,7 +372,7 @@ impl Start {
             let _ = process.kill();
             return Err(error.into());
         }
-        Ok(Server::new(run_folder, process))
+        Ok(Server::new(run_folder, Some(process)))
     }
 }
 
@@ -386,7 +390,7 @@ pub struct Launch {
     /// In the run folder too, where it writes about itself.
     pub java_folder: PathBuf,
     /// For both its output and its errors. Open for appending, which it has to stay: the agent
-    /// empties it when it gets too big.
+    /// empties it when it gets too big. Keep no copy: whoever has it open may be taken for the server.
     pub output: File,
 }
 
@@ -396,7 +400,8 @@ pub struct Launch {
 /// connection breaks, the next call makes a new one.
 pub struct Server {
     run_folder: PathBuf,
-    process: Process,
+    /// `None` when its record is lost, and only the output that it has open says that it runs.
+    process: Option<Process>,
     remote: tokio::sync::Mutex<Option<Arc<Remote>>>,
     /// Our name for pauses, once we have asked for one. Nobody else has it. Locked until the answer,
     /// as only that says whether the name counts.
@@ -414,7 +419,7 @@ struct Settings {
 }
 
 impl Server {
-    fn new(run_folder: PathBuf, process: Process) -> Self {
+    fn new(run_folder: PathBuf, process: Option<Process>) -> Self {
         Self {
             run_folder,
             process,
@@ -426,20 +431,18 @@ impl Server {
         }
     }
 
-    /// The server running in `run_folder`, if there is one.
+    /// The server running in `run_folder`, if there is one. Also when the record of its process is
+    /// lost: then everything works but [`kill`](Self::kill).
     pub async fn find(run_folder: &Path) -> Result<Option<Self>, FindError> {
         let run_folder = run_folder.to_owned();
-        blocking(move || Self::find_now(&run_folder)).await
+        Ok(blocking(move || Self::find_now(&run_folder)).await?)
     }
 
-    fn find_now(run_folder: &Path) -> Result<Option<Self>, FindError> {
-        let recorded = found(read_plain(&run_folder.join("process")))?;
-        match recorded.and_then(|text| Process::from_text(&text)) {
-            Some(process) if process.is_running()? => {
-                Ok(Some(Self::new(run_folder.to_owned(), process)))
-            }
-            _ => Ok(None),
-        }
+    fn find_now(run_folder: &Path) -> Result<Option<Self>, CannotTell> {
+        let process =
+            record(run_folder).and_then(|text| Process::from_text(&text));
+        Ok(runs(run_folder, process.as_ref())?
+            .then(|| Self::new(run_folder.to_owned(), process)))
     }
 
     /// How the last server in `run_folder` ended, no matter which program started it. `None` while
@@ -450,18 +453,21 @@ impl Server {
     }
 
     fn ended_now(run_folder: &Path) -> Result<Option<End>, FindError> {
-        let recorded = || found(read_plain(&run_folder.join("process")));
-        let before = recorded()?;
-        if before.is_none() || Self::find_now(run_folder)?.is_some() {
+        let java_folder = run_folder.join(JAVA_FOLDER);
+        // A start takes these two away before anything else.
+        let run = || (record(run_folder), java_folder.join(LOADED).exists());
+        let before = run();
+        if before == (None, false) || Self::find_now(run_folder)?.is_some() {
             return Ok(None);
         }
-        let end = End::read(&run_folder.join(JAVA_FOLDER))?;
+        let end = End::read(&java_folder)?;
         // Another program may have started it again in the middle of this.
-        Ok((before == recorded()?).then_some(end))
+        Ok((before == run()).then_some(end))
     }
 
-    pub fn pid(&self) -> u32 {
-        self.process.pid
+    /// `None` when the record of its process is lost.
+    pub fn pid(&self) -> Option<u32> {
+        Some(self.process.as_ref()?.pid)
     }
 
     /// The file with everything the server prints. [`Output`](crate::Output) reads it.
@@ -473,7 +479,7 @@ impl Server {
         // Only its parent knows the exact moment.
         match self.child().map(|mut child| child.try_wait()) {
             Some(Ok(status)) => Ok(status.is_none()),
-            _ => self.process.is_running(),
+            _ => runs(&self.run_folder, self.process.as_ref()),
         }
     }
 
@@ -565,9 +571,18 @@ impl Server {
         self.remote().await?.stop().await
     }
 
-    /// Ends the server and everything it started at once, without saving.
+    /// Ends the server and everything it started at once, without saving. Fails when the record of its
+    /// process is lost: then it can only be stopped.
     pub async fn kill(&self) -> io::Result<()> {
-        let process = self.process.clone();
+        let Some(process) = self.process.clone() else {
+            return if self.is_running().map_err(io::Error::other)? {
+                Err(io::Error::other(
+                    "the record of which process this is got lost, so it cannot be ended by force. Stop it normally, close Minecraft yourself, or restart this computer",
+                ))
+            } else {
+                Ok(())
+            };
+        };
         blocking(move || process.kill()).await
     }
 
@@ -648,7 +663,7 @@ impl Server {
                 &run_folder.join(AGENT_FOLDER).join(SETTINGS),
             ))?;
             // After reading, or the token could be that of the next server in this folder.
-            if !process.is_running().map_err(io::Error::other)? {
+            if !runs(&run_folder, process.as_ref()).map_err(io::Error::other)? {
                 return Ok(None);
             }
             io::Result::Ok(settings)
@@ -682,6 +697,24 @@ impl Server {
             .await
             .map_err(|_| RemoteError::Unreachable)??)
     }
+}
+
+/// What we wrote down about the last start. `None` when that is lost: gone, or not to be read.
+fn record(run_folder: &Path) -> Option<String> {
+    read_plain(&run_folder.join("process")).ok()
+}
+
+/// Whether this process runs, or without one, whatever started here last.
+fn runs(
+    run_folder: &Path,
+    process: Option<&Process>,
+) -> Result<bool, CannotTell> {
+    let Some(process) = process else {
+        let output = Output::file(run_folder);
+        return has_writer(&output)
+            .map_err(|source| CannotTell::Output { output, source });
+    };
+    process.is_running()
 }
 
 /// Nothing that could panic halfway happens while one of these is locked.
@@ -856,7 +889,7 @@ mod tests {
 
     fn reached(remote: Remote) -> Server {
         let us = Process::running(std::process::id()).unwrap().unwrap();
-        let mut server = Server::new(PathBuf::new(), us);
+        let mut server = Server::new(PathBuf::new(), Some(us));
         server.remote = tokio::sync::Mutex::new(Some(Arc::new(remote)));
         server
     }
@@ -915,17 +948,18 @@ mod tests {
         let run_folder = folder.join("run");
         let record = run_folder.join("process");
         // Runs until we close its input.
-        let (program, args) = if cfg!(windows) {
-            ("findstr", ["x"].as_slice())
+        let mut waits = if cfg!(windows) {
+            let mut findstr = Command::new("findstr");
+            findstr.arg("x");
+            findstr
         } else {
-            ("cat", [].as_slice())
+            Command::new("cat")
         };
         let java = Arc::new(Mutex::new(None));
         let started = Arc::clone(&java);
         Start::game("java", &folder, &run_folder)
             .start_with(move |launch| {
-                let child = Command::new(program)
-                    .args(args)
+                let child = waits
                     .stdin(Stdio::piped())
                     .stdout(launch.output.try_clone()?)
                     .stderr(launch.output)
@@ -947,16 +981,21 @@ mod tests {
             if let Some(left) = left {
                 fs::write(&record, left).unwrap();
             }
-            runs.push((left, find().await.is_some()));
+            let found = find().await;
+            runs.push((left, found.is_some_and(|it| it.pid().is_none())));
         }
         fs::create_dir(&record).unwrap();
-        runs.push((Some("a folder"), find().await.is_some()));
+        let found = find().await;
+        runs.push((Some("a folder"), found.is_some()));
         let second = Start::game("java", &folder, &run_folder)
             .start_with(|_| Err(io::Error::other("it starts a second one")));
         let second = second.await.err().unwrap();
 
+        let killed = found.unwrap().kill().await;
+
         drop(java.stdin.take());
         java.wait().unwrap();
+        killed.unwrap_err();
         assert!(runs.iter().all(|(_, runs)| *runs), "{runs:?}");
         assert!(matches!(second, StartError::AlreadyRunning), "{second}");
         assert!(find().await.is_none());
@@ -1059,7 +1098,7 @@ mod tests {
 
         let process = run_folder.join("process");
         symlink(&ours, &process).unwrap();
-        Server::ended(&run_folder).await.unwrap_err();
+        assert_eq!(Server::ended(&run_folder).await.unwrap(), None);
         fs::remove_file(&process).unwrap();
         fs::write(&process, "of a server that is gone").unwrap();
 

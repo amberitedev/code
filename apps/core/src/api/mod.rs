@@ -77,6 +77,7 @@ impl From<ServerError> for ApiError {
             ServerError::NoPorts => ErrorCode::NoPorts,
             ServerError::Eula => ErrorCode::EulaNotAccepted,
             ServerError::NotRunning
+            | ServerError::CannotTell
             | ServerError::Starting
             | ServerError::BackingUp
             | ServerError::NotReady(_)
@@ -279,6 +280,7 @@ where
         ServerError::NotFound(_) => return not_found(server),
         ServerError::AlreadyRunning => ServerState::Running,
         ServerError::NotRunning => ServerState::NotRunning,
+        ServerError::CannotTell => ServerState::CannotTell,
         ServerError::Starting => ServerState::Starting,
         ServerError::Installing => ServerState::Installing,
         ServerError::BackingUp => ServerState::BackingUp,

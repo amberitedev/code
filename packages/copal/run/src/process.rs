@@ -1,13 +1,15 @@
 //! Who a process is. A pid can be reused, so it only counts together with when it started.
 
-use std::io;
+use std::{io, path::PathBuf};
 
-/// The computer did not say whether a process runs. It may well do, so never start another for it.
+/// The computer did not say whether a server or game runs. It may well do, so never start another for it.
 #[derive(Debug, thiserror::Error)]
-#[error("could not see whether process {pid} runs")]
-pub struct CannotTell {
-    pub pid: u32,
-    pub source: io::Error,
+pub enum CannotTell {
+    #[error("could not see whether process {pid} runs")]
+    Process { pid: u32, source: io::Error },
+    /// The record of the process is lost, and so is this.
+    #[error("could not see whether anything still prints to {}", .output.display())]
+    Output { output: PathBuf, source: io::Error },
 }
 
 /// One process, and never another that has its pid later.
@@ -26,7 +28,7 @@ impl Process {
         }
         match platform::started(pid) {
             Ok(started) => Ok(started.map(|started| Self { pid, started })),
-            Err(source) => Err(CannotTell { pid, source }),
+            Err(source) => Err(CannotTell::Process { pid, source }),
         }
     }
 
@@ -53,12 +55,13 @@ impl Process {
         }
     }
 
+    /// Ends with a line break, by which [`from_text`](Self::from_text) knows that all of it is there.
     pub fn to_text(&self) -> String {
-        format!("{} {}", self.pid, self.started)
+        format!("{} {}\n", self.pid, self.started)
     }
 
     pub fn from_text(text: &str) -> Option<Self> {
-        let (pid, started) = text.trim().split_once(' ')?;
+        let (pid, started) = text.strip_suffix('\n')?.split_once(' ')?;
         Some(Self {
             pid: pid.parse().ok()?,
             started: started.to_owned(),
@@ -430,8 +433,11 @@ mod tests {
             unsafe { libc::setrlimit(libc::RLIMIT_NOFILE, &raw const none) },
             0
         );
-        let error = us.is_running().unwrap_err();
-        assert_eq!(error.source.raw_os_error(), Some(libc::EMFILE));
+        let CannotTell::Process { source, .. } = us.is_running().unwrap_err()
+        else {
+            panic!("it looked at something else");
+        };
+        assert_eq!(source.raw_os_error(), Some(libc::EMFILE));
         us.kill().unwrap_err();
     }
 }
