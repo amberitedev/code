@@ -19,10 +19,13 @@ import java.util.List;
 /**
  * For each line {@code open <tcp|udp> <address> <port> <plain|reuse>} says {@code ok} or why not, and from then on its
  * {@code NAME} to everybody who comes there. {@code ask <tcp|udp> <address> <port>} says who answers.
+ * {@code switch <tcp|udp> <port>} has the port everywhere, then only at 127.0.0.2, and so on until {@code close}.
  */
 public class Ports {
     private static final int TIMEOUT_MILLIS = 1000;
+    private static final long SWITCH_MILLIS = 5;
     private static final List<NetworkChannel> OPEN = new ArrayList<>();
+    private static Thread switching;
 
     public static void main(String[] args) throws Exception {
         System.out.println("result:ready");
@@ -44,6 +47,18 @@ public class Ports {
                 channel.close();
             }
             OPEN.clear();
+            if (switching != null) {
+                switching.interrupt();
+                switching.join();
+                switching = null;
+            }
+            return "ok";
+        }
+        if (line[0].equals("switch")) {
+            boolean isTcp = line[1].equals("tcp");
+            int port = Integer.parseInt(line[2]);
+            switching = new Thread(() -> keepSwitching(isTcp, port));
+            switching.start();
             return "ok";
         }
         InetAddress address = InetAddress.getByName(line[2]);
@@ -52,10 +67,19 @@ public class Ports {
         if (line[0].equals("ask")) {
             return isTcp ? askTcp(at) : askUdp(at);
         }
-        // As Netty does it for Minecraft
+        NetworkChannel channel = open(isTcp, at, line[4].equals("reuse"));
+        OPEN.add(channel);
+        Thread thread = new Thread(() -> answer(channel));
+        thread.setDaemon(true);
+        thread.start();
+        return "ok";
+    }
+
+    /** As Netty does it for Minecraft. */
+    private static NetworkChannel open(boolean isTcp, InetSocketAddress at, boolean isShared) throws Exception {
         NetworkChannel channel = isTcp ? ServerSocketChannel.open() : DatagramChannel.open();
         try {
-            if (line[4].equals("reuse")) {
+            if (isShared) {
                 channel.setOption(StandardSocketOptions.SO_REUSEADDR, true);
             }
             channel.bind(at);
@@ -64,34 +88,50 @@ public class Ports {
             channel.close();
             throw e;
         }
-        OPEN.add(channel);
-        Thread thread = new Thread(() -> answer(channel));
-        thread.setDaemon(true);
-        thread.start();
-        return "ok";
+        return channel;
+    }
+
+    private static void keepSwitching(boolean isTcp, int port) {
+        while (!Thread.currentThread().isInterrupted()) {
+            for (String address : new String[] {"0.0.0.0", "127.0.0.2"}) {
+                try (NetworkChannel channel = open(isTcp, new InetSocketAddress(address, port), false)) {
+                    Thread.sleep(SWITCH_MILLIS);
+                    answerOne(channel);
+                } catch (InterruptedException e) {
+                    return;
+                } catch (Exception e) {
+                    // Somebody else has it
+                }
+            }
+        }
     }
 
     private static void answer(NetworkChannel channel) {
-        byte[] name = System.getenv("NAME").getBytes();
         try {
             while (true) {
-                if (channel instanceof ServerSocketChannel) {
-                    try (SocketChannel player = ((ServerSocketChannel) channel).accept()) {
-                        if (player != null) {
-                            player.write(ByteBuffer.wrap(name));
-                        }
-                    }
-                } else {
-                    DatagramChannel udp = (DatagramChannel) channel;
-                    SocketAddress player = udp.receive(ByteBuffer.allocate(100));
-                    if (player != null) {
-                        udp.send(ByteBuffer.wrap(name), player);
-                    }
-                }
+                answerOne(channel);
                 Thread.sleep(5);
             }
         } catch (Exception e) {
             // Closed
+        }
+    }
+
+    /** If somebody is there. */
+    private static void answerOne(NetworkChannel channel) throws Exception {
+        byte[] name = System.getenv("NAME").getBytes();
+        if (channel instanceof ServerSocketChannel) {
+            try (SocketChannel player = ((ServerSocketChannel) channel).accept()) {
+                if (player != null) {
+                    player.write(ByteBuffer.wrap(name));
+                }
+            }
+        } else {
+            DatagramChannel udp = (DatagramChannel) channel;
+            SocketAddress player = udp.receive(ByteBuffer.allocate(100));
+            if (player != null) {
+                udp.send(ByteBuffer.wrap(name), player);
+            }
         }
     }
 

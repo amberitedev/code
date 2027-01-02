@@ -57,7 +57,7 @@ fn port_taken(PortTaken(at): PortTaken, game: u16) -> ServerError {
         "choose another port for its rcon, query or voice chat in the server's files"
     };
     ServerError::StartFailed(format!(
-        "Another program has port {} at {}, or Windows keeps it for itself. End that program, or {instead}",
+        "Another program or server has port {} at {}, or Windows keeps it for itself. End it, or {instead}",
         at.port(),
         at.ip()
     ))
@@ -257,12 +257,7 @@ impl Servers {
             .await?
             .ok_or_else(|| eyre!("it is gone"))?;
         let game = u16::try_from(row.port)?;
-        let doorway = self.doorways().remove(id);
-        let udp = match &doorway {
-            // Without those that the door of another server had first.
-            Some(doorway) => doorway.udp.keys().copied().collect(),
-            None => self.door_udp(id, &dir, game).await?,
-        };
+        let udp = self.door_udp(id, &dir, game).await?;
         let door = Door {
             id: id.to_owned(),
             java: Arc::clone(java),
@@ -270,7 +265,8 @@ impl Servers {
             key: key(&self.paths.relay_key(id))?,
             run_folder: self.paths.minecraft(id),
         };
-        Ok(door.open(game, udp, doorway.unwrap_or_default()))
+        let doorway = self.doorways().remove(id).unwrap_or_default();
+        Ok(door.open(game, udp, doorway))
     }
 
     /// The UDP ports that the server `id` has a door for.
