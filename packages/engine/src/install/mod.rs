@@ -23,6 +23,8 @@ pub(crate) mod wanted;
 
 #[cfg(test)]
 mod apply_tests;
+#[cfg(test)]
+mod one_mod_tests;
 
 #[cfg(any(test, feature = "testing"))]
 pub use crate::workflows::stub;

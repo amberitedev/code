@@ -16,8 +16,8 @@ use ::instances::apply::{
     Bytes, Current, FileChange, NewWorld, Old, Placed, Plan, Ready, RowChanges,
     placed_files, set_placed_file,
 };
-use ::instances::content::ContentError;
-use ::instances::{ContentSourceKind, EditInstance};
+use ::instances::content::{ContentError, InstallContent};
+use ::instances::{ContentSourceKind, EditInstance, ProjectType};
 use copal_files::crash_test::{DIE_AT, DIED, die_at};
 use copal_files::{Folder, TX_FOLDER, TxFileSystem};
 use serde_json::{Value, json};
@@ -315,6 +315,8 @@ async fn a_change_that_cannot_be_made_whole_changes_nothing() {
 
 const DIR: &str = "AMBERITE_APPLY_IN";
 const AT: &str = "AMBERITE_APPLY_DIES_AT";
+/// Set when it updates one mod, and does not make [`change`].
+const ONE_MOD: &str = "AMBERITE_APPLY_ONE_MOD";
 const SEEN: &str = "seen.json";
 
 /// The program that [`child`] starts. Makes the instance, changes it when it is told where to stop,
@@ -331,8 +333,23 @@ async fn the_change_that_is_stopped() {
     }
     let engine = engine(dir.to_owned()).await;
     if let Ok(at) = std::env::var(AT) {
+        let new = engine.content_store.store_bytes("new").await.unwrap();
         die_at(at.parse().unwrap());
-        apply(&engine, |_| change()).await.unwrap();
+        if std::env::var_os(ONE_MOD).is_some() {
+            let request = InstallContent {
+                requested_path: "mods/new.jar",
+                stored_file: &new,
+                project_type: ProjectType::Mod,
+                source_kind: ContentSourceKind::Local,
+                origin: None,
+                enabled_override: None,
+                previous_path: Some("mods/gone.jar"),
+            };
+            let content = &engine.content_files;
+            content.install_stored_file(ID, request).await.unwrap();
+        } else {
+            apply(&engine, |_| change()).await.unwrap();
+        }
         die_at(usize::MAX);
     }
     let seen = look(&engine).await.to_string();
@@ -375,6 +392,17 @@ fn copy_all(from: &Path, to: &Path) {
 
 #[test]
 fn a_change_stopped_anywhere_leaves_everything_old_or_everything_new() {
+    stopped_anywhere(&[]);
+}
+
+#[test]
+fn an_update_of_one_mod_stopped_anywhere_leaves_it_old_or_new() {
+    stopped_anywhere(&[(ONE_MOD, 1)]);
+}
+
+fn stopped_anywhere(what: &[(&str, usize)]) {
+    let child =
+        |dir: &Path, vars: &[(&str, usize)]| child(dir, &[vars, what].concat());
     let root = tempfile::tempdir().unwrap();
     let start = root.path().join("start");
     fs::create_dir(&start).unwrap();

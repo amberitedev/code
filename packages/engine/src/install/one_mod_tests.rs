@@ -1,0 +1,156 @@
+//! Adding, updating, switching and removing one mod: its files and rows change together.
+
+use std::collections::BTreeMap;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use ::instances::content::{ContentError, InstallContent};
+use ::instances::{ContentSourceKind, InstanceFile, ProjectType};
+
+use crate::Engine;
+use crate::state::tests::{add_instance, engine};
+
+const ID: &str = "local:one";
+
+async fn with_mod(dir: &Path) -> (Arc<Engine>, PathBuf) {
+    let engine = engine(dir.to_owned()).await;
+    add_instance(&engine, ID, "One").await;
+    let mods = engine.directories.instances_dir().join("One/mods");
+    let added = engine.content_files.add_project_bytes(
+        ID,
+        "a-1.jar",
+        "one".into(),
+        None,
+        Some(ProjectType::Mod),
+        ContentSourceKind::Local,
+        None,
+        None,
+    );
+    assert_eq!(added.await.unwrap(), "mods/a-1.jar");
+    (engine, mods)
+}
+
+async fn update(engine: &Engine) -> Result<String, ContentError> {
+    let stored = engine.content_store.store_bytes("two").await.unwrap();
+    let request = InstallContent {
+        requested_path: "mods/a-2.jar",
+        stored_file: &stored,
+        project_type: ProjectType::Mod,
+        source_kind: ContentSourceKind::Local,
+        origin: None,
+        enabled_override: None,
+        previous_path: Some("mods/a-1.jar"),
+    };
+    engine.content_files.install_stored_file(ID, request).await
+}
+
+fn on_disk(mods: &Path) -> BTreeMap<String, String> {
+    let files = fs::read_dir(mods).unwrap().map(|file| {
+        let file = file.unwrap();
+        let name = file.file_name().into_string().unwrap();
+        (name, fs::read_to_string(file.path()).unwrap())
+    });
+    files.collect()
+}
+
+fn files<const N: usize>(files: [(&str, &str); N]) -> BTreeMap<String, String> {
+    files.map(|(name, text)| (name.into(), text.into())).into()
+}
+
+async fn scan(engine: &Engine) -> Vec<InstanceFile> {
+    let scanned = engine.content_files.sync_content_files(ID).await;
+    scanned.unwrap()
+}
+
+async fn is_kept(engine: &Engine, text: &str) -> bool {
+    let sha512 = copal_library::Sha512::of(text.as_bytes()).to_string();
+    let kept = engine.content_store.lookup(&sha512).await.unwrap();
+    kept.is_some()
+}
+
+#[tokio::test]
+async fn a_new_version_stays_off_and_frozen_as_the_old_one_was() {
+    let dir = tempfile::tempdir().unwrap();
+    let (engine, mods) = with_mod(dir.path()).await;
+    let content = &engine.content_files;
+    content
+        .toggle_disable_project(ID, "mods/a-1.jar", None)
+        .await
+        .unwrap();
+    assert_eq!(on_disk(&mods), files([("a-1.jar.disabled", "one")]));
+    content
+        .set_project_locked(ID, "mods/a-1.jar", true)
+        .await
+        .unwrap();
+
+    assert_eq!(update(&engine).await.unwrap(), "mods/a-2.jar");
+    assert_eq!(on_disk(&mods), files([("a-2.jar.disabled", "two")]));
+    assert!(content.is_project_locked(ID, "mods/a-2.jar").await.unwrap());
+    let rows = scan(&engine).await;
+    let rows: Vec<_> = rows
+        .iter()
+        .map(|row| (&*row.relative_path, row.enabled, row.missing))
+        .collect();
+    assert_eq!(rows, [("mods/a-2.jar", false, false)]);
+}
+
+#[tokio::test]
+async fn a_new_version_does_not_go_over_someones_own_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let (engine, mods) = with_mod(dir.path()).await;
+    fs::write(mods.join("a-2.jar"), "mine").unwrap();
+
+    let error = update(&engine).await.unwrap_err();
+    assert!(matches!(error, ContentError::InTheWay(_)), "{error}");
+    assert_eq!(
+        on_disk(&mods),
+        files([("a-1.jar", "one"), ("a-2.jar", "mine")])
+    );
+}
+
+#[tokio::test]
+async fn a_mod_whose_file_is_gone_is_switched_and_removed() {
+    let dir = tempfile::tempdir().unwrap();
+    let (engine, mods) = with_mod(dir.path()).await;
+    let content = &engine.content_files;
+    let path = "mods/a-1.jar";
+    fs::remove_file(mods.join("a-1.jar")).unwrap();
+    assert!(scan(&engine).await[0].missing);
+
+    content
+        .toggle_disable_project(ID, path, Some(false))
+        .await
+        .unwrap();
+    let row = scan(&engine).await.remove(0);
+    assert!(row.missing && !row.enabled);
+
+    content
+        .toggle_disable_project(ID, path, Some(true))
+        .await
+        .unwrap();
+    assert_eq!(on_disk(&mods), files([("a-1.jar", "one")]));
+    let back = scan(&engine).await.remove(0);
+    assert!(!back.missing && back.enabled);
+    assert_eq!(back.id, row.id, "what names the row still finds it");
+
+    fs::remove_file(mods.join("a-1.jar")).unwrap();
+    scan(&engine).await;
+    content.remove_project(ID, path).await.unwrap();
+    assert!(scan(&engine).await.is_empty());
+}
+
+#[tokio::test]
+async fn a_removed_mod_that_someone_edited_is_kept_in_the_library() {
+    let dir = tempfile::tempdir().unwrap();
+    let (engine, mods) = with_mod(dir.path()).await;
+    fs::write(mods.join("a-1.jar"), "edited").unwrap();
+
+    engine
+        .content_files
+        .remove_project(ID, "mods/a-1.jar")
+        .await
+        .unwrap();
+    assert!(on_disk(&mods).is_empty());
+    assert!(is_kept(&engine, "edited").await);
+}
