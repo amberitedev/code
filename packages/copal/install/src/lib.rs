@@ -10,7 +10,7 @@
 use std::io;
 use std::path::PathBuf;
 
-use download::DownloadError;
+use download::{BoxError, DownloadError};
 use meta::util::BadArtifact;
 
 pub mod download;
@@ -84,8 +84,8 @@ pub enum InstallError {
     },
     #[error("the install step {0} does not name what it runs")]
     NoMainClass(String),
-    #[error("could not start {}", java.display())]
-    Java { java: PathBuf, source: io::Error },
+    #[error("could not run the install step {jar}")]
+    StepNotRun { jar: String, source: BoxError },
     #[error("the install step {jar} failed: {output}")]
     StepFailed { jar: String, output: String },
     #[error("an install step was stopped")]

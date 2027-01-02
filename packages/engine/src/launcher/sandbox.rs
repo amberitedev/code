@@ -24,7 +24,7 @@ use uuid::Uuid;
 const THESEUS_MINECRAFT_LAUNCHER_MAIN_CLASS: &str =
     "com.modrinth.theseus.MinecraftLaunch";
 /// The one Windows identity of every sandbox, because two can't connect to each other.
-const SANDBOX_NAME: &str = "AmberiteMinecraftSandbox";
+pub(crate) const SANDBOX_NAME: &str = "AmberiteMinecraftSandbox";
 
 static LOGIN_HANDLER: LazyLock<Arc<SimpleLoginHandler>> =
     LazyLock::new(Default::default);

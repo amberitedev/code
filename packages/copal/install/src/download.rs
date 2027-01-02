@@ -1,7 +1,7 @@
 //! Getting one file from the internet and putting it in its place.
 
 use std::future::Future;
-use std::io::{self, Write};
+use std::io;
 use std::path::{Path, PathBuf};
 
 use serde::de::DeserializeOwned;
@@ -9,6 +9,9 @@ use tempfile::TempPath;
 
 use crate::InstallError;
 use crate::meta::util::Sha1;
+
+/// What went wrong in the program that uses this crate.
+pub type BoxError = Box<dyn std::error::Error + Send + Sync>;
 
 /// How the program downloads a file. It decides how many run at once and how often one is tried
 /// again.
@@ -45,10 +48,7 @@ pub enum Hash {
 pub enum DownloadError {
     /// Nothing answered, the connection broke, or the answer was an error.
     #[error("could not download {url}")]
-    NoAnswer {
-        url: String,
-        source: Box<dyn std::error::Error + Send + Sync>,
-    },
+    NoAnswer { url: String, source: BoxError },
     #[error(
         "{url} is not the file it should be: its hash is {found}, not {expected}"
     )]
@@ -134,15 +134,7 @@ pub(crate) async fn save(
     bytes: Vec<u8>,
     to: &Path,
 ) -> Result<(), DownloadError> {
-    let folder = folder_of(to).await?.to_owned();
-    let file = blocking(to, move || {
-        let mut file = tempfile::NamedTempFile::new_in(folder)?;
-        file.write_all(&bytes)?;
-        file.as_file().sync_all()?;
-        Ok(file.into_temp_path())
-    })
-    .await?;
-    place(file, to, Existing::Replace).await
+    write(io::Cursor::new(bytes), to, Existing::Replace).await
 }
 
 /// Copies `from` to `to`, as whole as [`download`] does.
@@ -151,11 +143,21 @@ pub(crate) async fn copy(
     to: &Path,
     existing: Existing,
 ) -> Result<(), DownloadError> {
+    let opened = from.to_owned();
+    let file = blocking(from, move || std::fs::File::open(opened)).await?;
+    write(file, to, existing).await
+}
+
+/// Writes what `from` holds to `to`, as whole as [`download`] does.
+pub(crate) async fn write(
+    mut from: impl io::Read + Send + 'static,
+    to: &Path,
+    existing: Existing,
+) -> Result<(), DownloadError> {
     let folder = folder_of(to).await?.to_owned();
-    let from = from.to_owned();
     let file = blocking(to, move || {
         let mut file = tempfile::NamedTempFile::new_in(folder)?;
-        io::copy(&mut std::fs::File::open(from)?, &mut file)?;
+        io::copy(&mut from, &mut file)?;
         file.as_file().sync_all()?;
         Ok(file.into_temp_path())
     })
@@ -199,8 +201,8 @@ fn replace(file: TempPath, to: &Path) -> io::Result<()> {
     })
 }
 
-/// Runs `work`, which writes `path`, away from the async threads.
-async fn blocking<T: Send + 'static>(
+/// Runs `work`, which reads or writes `path`, away from the async threads.
+pub(crate) async fn blocking<T: Send + 'static>(
     path: &Path,
     work: impl FnOnce() -> io::Result<T> + Send + 'static,
 ) -> Result<T, DownloadError> {

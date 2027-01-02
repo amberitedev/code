@@ -13,7 +13,7 @@ use engine::{
     },
     server_list::{DesyncServerMode, ServerListError, ServerRecord},
 };
-use instances::InstanceMetadata;
+use instances::{InstanceMetadata, SandboxMode};
 use quartz_nbt::NbtCompound;
 use sync::SyncedOptions;
 use uuid::Uuid;
@@ -78,6 +78,14 @@ impl InstanceHooks for DesktopHooks {
             let account =
                 Credentials::renewed(account, &self.state.accounts).await?;
             Ok(account.map(|account| account.access_token))
+        })
+    }
+
+    fn sandbox_mode(&self) -> BoxFuture<'_, engine::Result<SandboxMode>> {
+        Box::pin(async {
+            let engine = self.engine();
+            let settings = crate::settings::client(engine.pool()).await?;
+            Ok(crate::launch::sandbox(settings.sandbox).mode)
         })
     }
 
