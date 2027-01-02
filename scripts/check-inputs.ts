@@ -126,7 +126,7 @@ export function hashInputs(
 export function environment(root: string): ReadonlyArray<unknown> {
 	const installed = NodePath.join(root, 'node_modules', '.pnpm', 'lock.yaml')
 	const names =
-		/^(?:CI|TZ|PORT_OFFSET|(?:ACCOUNT|AMBERITE|CLOUDFLARE|DEV|MODRINTH|NODE|TAURI|VITE|VITEST)_.*)$/
+		/^(?:CI|TZ|PORT_OFFSET|(?:ACCOUNT|AMBERITE|CLOUDFLARE|DEV|GIT_CONFIG|MODRINTH|NODE|TAURI|VITE|VITEST)_.*)$/
 	return [
 		process.version,
 		NodeFS.existsSync(installed)

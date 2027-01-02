@@ -118,4 +118,24 @@ describe('heavyStepsAtOnce', () => {
 			}
 		}),
 	)
+	it.effect('starts more once memory frees up', () =>
+		Effect.gen(function* () {
+			let running = 0
+			let done = 0
+			const most: number[] = []
+			yield* runAll(
+				Array.from({ length: 5 }, (_, index) => ({ name: `${index}`, heavy: true })),
+				(step) =>
+					Effect.gen(function* () {
+						most.push(++running)
+						yield* Effect.yieldNow
+						running--
+						done++
+						return pass(step.name)
+					}),
+				() => (done === 0 ? 1 : 4) - running,
+			)
+			expect(most).toEqual([1, 1, 2, 3, 4])
+		}),
+	)
 })
