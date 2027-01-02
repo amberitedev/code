@@ -7,7 +7,7 @@
 //! sandbox that may reach the programs on this computer.
 //!
 //! A sandbox that may outlive this program has one more copy beside it, which makes sure that a later
-//! run can end the sandbox.
+//! run can end the sandbox. Another one can keep the ports of a server until it listens there.
 //!
 //! [`crate::SandboxEnv::new`] relaunches the current executable by default. Use
 //! [`crate::SandboxEnv::with_helper`] when another executable or additional
