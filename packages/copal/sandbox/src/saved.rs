@@ -116,9 +116,8 @@ impl SavedSandbox {
         Ok(false)
     }
 
-    /// Deletes what a sandbox leaves behind. On Windows it also ends what the sandbox started and left
-    /// running, because the next sandbox takes back its folders. That can take seconds, and blocks. Only
-    /// for one whose first process has ended.
+    /// Deletes what a sandbox leaves behind, and ends what it started and left running. That can take
+    /// seconds, and blocks. Only for one whose first process has ended.
     ///
     /// # Errors
     ///
@@ -132,6 +131,12 @@ impl SavedSandbox {
 }
 
 pub(crate) fn remove(leftovers: &[PathBuf]) {
+    #[cfg(all(target_os = "macos", feature = "os-sandbox"))]
+    if let Some(temporary) = leftovers.first()
+        && let Err(err) = backend::end_all(temporary)
+    {
+        tracing::warn!("unable to end what a sandbox started: {err:#}");
+    }
     for path in leftovers {
         let removed = if path.is_dir() {
             std::fs::remove_dir_all(path)

@@ -485,6 +485,8 @@ impl Servers {
         // Whoever is online on a server that ran before this Core has joined already.
         let mut known = !earlier;
         let mut ready = false;
+        #[cfg(windows)]
+        let mut door = None;
         let mut players_checked: Option<Instant> = None;
         let mut answered_at: Option<Instant> = None;
         let mut tick = tokio::time::interval(EVERY);
@@ -509,6 +511,10 @@ impl Servers {
             let state = if ready { None } else { java.state().await.ok() };
             ready =
                 ready || matches!(state, Some(State::Ready | State::Misfit(_)));
+            #[cfg(windows)]
+            if ready && door.is_none() {
+                door = Some(self.open_door(&id, &java).await);
+            }
             let stats = java.stats().await;
             if stats.is_ok() {
                 answered_at = Some(Instant::now());
@@ -556,6 +562,12 @@ impl Servers {
                 tokio::spawn(async move { me.check_players(&id).await });
             }
         };
+        #[cfg(windows)]
+        {
+            drop(door);
+            self.doorways().remove(&id);
+        }
+        self.clean_up_sandbox(&id).await;
         // Recorded before the server counts as stopped, so a restart that waits for that cannot
         // start the next run first.
         self.finish(&id, &run_id, &end, now(), None).await;
@@ -1046,6 +1058,7 @@ mod tests {
             servers.paths.clone(),
             servers.db.clone(),
             Arc::clone(&servers.engine),
+            crate::servers::CORE_PORT,
             None,
         )
         .await

@@ -649,9 +649,7 @@ async fn files_are_listed_after_the_save_so_what_it_wrote_is_kept() {
         std::fs::write(&flushed, "flushed").unwrap();
         Ok(None)
     };
-    copy(folder, &destination, |_| {}, save, || Ok(()))
-        .await
-        .unwrap();
+    copy(folder, &destination, |_| {}, save).await.unwrap();
     assert!(entries(&destination).contains(&"world/region/r.1.0.mca".into()));
 }
 
@@ -662,7 +660,7 @@ async fn a_copy_that_would_outlast_the_hold_fails_and_leaves_nothing() {
         Arc::new(Folder::open(&setup.paths.server(&setup.server)).unwrap());
     let destination = setup.paths.backups().join("late.zip");
     let save = async { Ok(Some(Instant::now())) };
-    let result = copy(folder, &destination, |_| {}, save, || Ok(())).await;
+    let result = copy(folder, &destination, |_| {}, save).await;
     assert!(matches!(result, Err(Error::Conflict(_))));
     assert!(!destination.exists());
     assert!(!destination.with_extension("zip.part").exists());
@@ -684,38 +682,12 @@ async fn a_copy_that_may_not_be_on_disk_fails_and_leaves_nothing() {
     // Files can be made in it, but it cannot be opened to sync it.
     std::fs::set_permissions(&backups, std::fs::Permissions::from_mode(0o300))
         .unwrap();
-    let result = copy(
-        folder,
-        &backups.join("x.zip"),
-        |_| {},
-        async { Ok(None) },
-        || Ok(()),
-    )
-    .await;
+    let result =
+        copy(folder, &backups.join("x.zip"), |_| {}, async { Ok(None) }).await;
     std::fs::set_permissions(&backups, std::fs::Permissions::from_mode(0o700))
         .unwrap();
     assert!(matches!(result, Err(Error::Io(_))));
     assert_eq!(std::fs::read_dir(&backups).unwrap().count(), 0);
-}
-
-#[cfg(unix)]
-#[tokio::test]
-async fn a_file_that_became_private_during_the_copy_is_in_it() {
-    use std::os::unix::fs::PermissionsExt;
-
-    let setup = setup().await;
-    let dir = setup.paths.server(&setup.server);
-    let folder = Folder::open(&dir).unwrap();
-    let listing = files(&folder).unwrap();
-    let level = dir.join("world/level.dat");
-    let set = |mode| {
-        std::fs::set_permissions(&level, std::fs::Permissions::from_mode(mode))
-    };
-    set(0o000).unwrap();
-    let path = setup.paths.backups().join("private.zip");
-    write_zip(&folder, &listing, &path, None, &|_| {}, &|| Ok(set(0o600)?))
-        .unwrap();
-    assert!(entries(&path).contains(&"world/level.dat".into()));
 }
 
 #[tokio::test]
@@ -745,7 +717,7 @@ async fn a_file_that_grows_past_its_listed_size_fails_the_copy() {
     }
     let path = setup.paths.backups().join("grown.zip");
     assert!(matches!(
-        write_zip(&folder, &listing, &path, None, &|_| {}, &|| Ok(())),
+        write_zip(&folder, &listing, &path, None, &|_| {}),
         Err(Error::Conflict(_))
     ));
 }

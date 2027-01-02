@@ -1,11 +1,12 @@
-//! What a sandbox for servers needs from this computer, and whether it works here.
+//! The sandboxes that servers run in, what they need from this computer, and whether they work here.
 //!
-//! Only Linux needs something. The Core brings its own Bubblewrap, because Ubuntu 24.04 and later
+//! Only Linux needs something. There the Core brings its own Bubblewrap, because Ubuntu 24.04 and later
 //! let only programs that an administrator named make a sandbox, and because one from before 0.12
 //! can be tricked into making files outside. `core-cli setup` names it once, in an AppArmor
 //! profile for its path, and the Core replaces the file itself when an update brings a newer one.
 
 use std::{
+    fmt,
     fs::File,
     io,
     path::{Path, PathBuf},
@@ -15,6 +16,7 @@ use color_eyre::eyre::{Result, bail, eyre};
 use copal_sandbox::{
     ForbiddenBy, SandboxCommand, SandboxEnv, SandboxError, SandboxRules,
 };
+use tokio::sync::OnceCell;
 
 use super::{config, paths::Paths};
 
@@ -45,8 +47,8 @@ fn mode(mode: u32) -> impl FnOnce(&File) -> io::Result<()> {
     }
 }
 
-/// What `doctor` says a sandbox is, next to a warning about it.
-pub const MEANING: &str = "keeps servers away from the rest of this computer. They still run without one for now";
+/// What `doctor` says a sandbox is, next to why there is none.
+pub const MEANING: &str = "keeps servers away from the rest of this computer, and they only start in one";
 
 /// Why servers cannot have a sandbox on this computer. Ready to print.
 #[derive(Debug, PartialEq, Eq)]
@@ -57,26 +59,77 @@ pub struct Problem {
     pub output: Option<String>,
 }
 
-/// Start this program in a sandbox with a server's rules, to see whether that works here.
-pub async fn check(paths: &Paths) -> Result<(), Problem> {
-    try_it(paths).await.map_err(|error| explain(&error, paths))
+impl fmt::Display for Problem {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}", self.what)?;
+        if let Some(output) = &self.output
+            && self.fix.is_empty()
+        {
+            write!(f, ": {output}")?;
+        }
+        write!(f, ".")?;
+        self.fix.iter().try_for_each(|fix| write!(f, " {fix}"))
+    }
 }
 
-async fn try_it(paths: &Paths) -> anyhow::Result<()> {
-    let bubblewrap = BUBBLEWRAP.map(|_| paths.bubblewrap());
-    let env = SandboxEnv::without_desktop(bubblewrap).await?;
-    let program = std::env::current_exe()?;
-    let mut command = SandboxCommand::default();
-    command.executable.clone_from(&program);
-    command.args = vec!["--version".into()];
-    command.read_only_paths = vec![program];
-    command.private_dir = paths.sandbox("check");
-    command.rules = SandboxRules::server();
-    command.label = "check".into();
-    command.may_elevate = false;
-    command.app_container_name = "dev.amberite.core".into();
-    command.app_container_description = "Amberite Core's servers".into();
-    env.check(command).await
+/// Makes the sandboxes of one Core's servers.
+pub struct Sandboxes {
+    paths: Paths,
+    env: OnceCell<SandboxEnv>,
+}
+
+impl Sandboxes {
+    pub fn new(paths: Paths) -> Self {
+        Self {
+            paths,
+            env: OnceCell::new(),
+        }
+    }
+
+    pub fn paths(&self) -> &Paths {
+        &self.paths
+    }
+
+    /// What starts them. Looks again each time until this computer has what it needs.
+    pub async fn env(&self) -> anyhow::Result<&SandboxEnv> {
+        let bubblewrap = || BUBBLEWRAP.map(|_| self.paths.bubblewrap());
+        self.env
+            .get_or_try_init(|| SandboxEnv::without_desktop(bubblewrap()))
+            .await
+    }
+
+    /// What every sandbox of the Core starts from. `label` is the server's id.
+    pub fn command(&self, label: &str) -> SandboxCommand {
+        let mut command = SandboxCommand::default();
+        command.private_dir = self.paths.sandbox(label);
+        command.helper_dir = self.paths.sandbox_helper();
+        command.rules = SandboxRules::server();
+        command.label = label.to_owned().into();
+        // Nobody is there to answer Windows.
+        command.may_elevate = false;
+        command.app_container_name = "dev.amberite.core".into();
+        command.app_container_description = "Amberite Core's servers".into();
+        command
+    }
+
+    /// Start this program in a sandbox with a server's rules, to see whether that works here.
+    pub async fn check(&self) -> Result<(), Problem> {
+        self.try_it()
+            .await
+            .map_err(|error| explain(&error, &self.paths))
+    }
+
+    async fn try_it(&self) -> anyhow::Result<()> {
+        let env = self.env().await?;
+        let program = std::env::current_exe()?;
+        let mut command = self.command("check");
+        command.executable.clone_from(&program);
+        command.args = vec!["--version".into()];
+        command.read_only_paths = vec![program];
+        // The helper can only look after Java.
+        command.helper_dir = PathBuf::new();
+        env.check(command).await
+    }
 }
 
 fn explain(error: &anyhow::Error, paths: &Paths) -> Problem {
@@ -94,7 +147,10 @@ fn explain(error: &anyhow::Error, paths: &Paths) -> Problem {
         ),
         Some(SandboxError::NoBubblewrap) => problem(
             "Bubblewrap is not installed, and servers need it to run in a sandbox",
-            vec!["Install the package bubblewrap.".into()],
+            vec![
+                "Install the package bubblewrap, then restart Amberite Core."
+                    .into(),
+            ],
             None,
         ),
         Some(SandboxError::Forbidden { by, output }) => {
@@ -114,7 +170,7 @@ fn explain(error: &anyhow::Error, paths: &Paths) -> Problem {
                     in_a_container(paths),
                 ),
                 ForbiddenBy::System => (
-                    "this computer does not let programs make a sandbox",
+                    "this computer does not let Amberite Core run servers in a sandbox",
                     vec![
                         "A sandbox needs \"user namespaces\", which are probably off here. On most systems this turns them on until the next restart: sudo sysctl -w user.max_user_namespaces=10000".into(),
                         "On an older Debian: sudo sysctl -w kernel.unprivileged_userns_clone=1".into(),
@@ -124,7 +180,9 @@ fn explain(error: &anyhow::Error, paths: &Paths) -> Problem {
             problem(what, fix, Some(output))
         }
         Some(SandboxError::ProgramFailed { status, output }) => problem(
-            &format!("a program did not start in the sandbox ({status})"),
+            &format!(
+                "a program did not start in the sandbox that servers need ({status})"
+            ),
             vec![],
             Some(output),
         ),
