@@ -63,6 +63,7 @@ public class Ports {
             boolean isTcp = line[1].equals("tcp");
             int port = Integer.parseInt(line[2]);
             switching = new Thread(() -> keepSwitching(isTcp, port));
+            switching.setDaemon(true);
             switching.start();
             return "ok";
         }

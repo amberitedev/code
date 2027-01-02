@@ -69,8 +69,9 @@ pub fn everywhere(dir: &Path, game: u16) -> (BTreeSet<u16>, BTreeSet<u16>) {
     });
     let voice = voice.and_then(|settings| voice_port(&settings, game));
     let query = server.then(|| query(dir)).flatten();
+    let rcon = server.then(|| rcon(dir)).flatten();
     (
-        server.then_some(game).into_iter().collect(),
+        server.then_some(game).into_iter().chain(rcon).collect(),
         [voice, query].into_iter().flatten().collect(),
     )
 }
@@ -98,10 +99,14 @@ pub fn query(dir: &Path) -> Option<u16> {
     turned_on(dir, "enable-query", "query.port")
 }
 
+/// Where the server in `dir` takes commands from other programs. Over TCP.
+fn rcon(dir: &Path) -> Option<u16> {
+    turned_on(dir, "enable-rcon", "rcon.port")
+}
+
 /// What the files in the server folder `dir` have it listen on, besides `game`.
 fn extra(dir: &Path, game: u16) -> BTreeSet<u16> {
-    let rcon = turned_on(dir, "enable-rcon", "rcon.port");
-    [rcon, query(dir), voice(dir, game)]
+    [rcon(dir), query(dir), voice(dir, game)]
         .into_iter()
         .flatten()
         .filter(|port| *port != game)
@@ -140,6 +145,19 @@ impl Servers {
             .filter(|server| server.id != id)
             .filter_map(|server| u16::try_from(server.port).ok())
             .chain([self.core_port])
+            .collect())
+    }
+
+    /// What the files of all servers have them listen on, besides the ports for Minecraft.
+    pub(super) async fn extra_ports(&self) -> Result<BTreeSet<u16>> {
+        let servers = server_rows::list(&self.db, &self.engine).await?;
+        Ok(servers
+            .iter()
+            .filter_map(|server| {
+                let game = u16::try_from(server.port).ok()?;
+                Some(extra(&self.paths.server(&server.id), game))
+            })
+            .flatten()
             .collect())
     }
 
@@ -204,14 +222,14 @@ mod tests {
         let voice = dir.path().join("config/voicechat");
         std::fs::create_dir_all(&voice).unwrap();
         for (server_ip, voice_ip, tcp, udp) in [
-            ("", "", vec![25565], vec![24454, 25570]),
-            ("0.0.0.0", "", vec![25565], vec![24454, 25570]),
+            ("", "", vec![25565, 25575], vec![24454, 25570]),
+            ("0.0.0.0", "", vec![25565, 25575], vec![24454, 25570]),
             ("127.0.0.2", "", vec![], vec![]),
             ("127.0.0.2", "*", vec![], vec![24454]),
-            ("", "192.168.1.5", vec![25565], vec![25570]),
+            ("", "192.168.1.5", vec![25565, 25575], vec![25570]),
         ] {
             let properties = format!(
-                "server-ip={server_ip}\nenable-query=true\nquery.port=25570\n"
+                "server-ip={server_ip}\nenable-query=true\nquery.port=25570\nenable-rcon=true\nrcon.port=25575\n"
             );
             std::fs::write(dir.path().join("server.properties"), properties)
                 .unwrap();

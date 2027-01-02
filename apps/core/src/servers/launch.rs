@@ -72,7 +72,7 @@ fn launch(
         memory_limit_mb: memory_limit(server.memory_mb),
         never_listen: BTreeSet::new(),
         #[cfg(windows)]
-        ports: super::here::Ports::default(),
+        kept_ports: copal_sandbox::KeptPorts::default(),
         warnings,
     }
 }
@@ -97,12 +97,16 @@ fn worlds_elsewhere(dir: &Path) -> Vec<(String, PathBuf)> {
         .into_iter()
         .filter_map(|dimension| {
             let name = format!("{level}{dimension}");
-            let target = std::fs::read_link(dir.join(&name)).ok()?;
-            let inside = dir.join(&target).starts_with(dir)
-                && !target
-                    .components()
-                    .any(|part| part == Component::ParentDir);
-            (!inside).then_some((name, target))
+            let link = dir.join(&name);
+            let target = std::fs::read_link(&link).ok()?;
+            let mut leads_to = link.parent()?.to_owned();
+            for part in target.components() {
+                match part {
+                    Component::ParentDir => _ = leads_to.pop(),
+                    part => leads_to.push(part),
+                }
+            }
+            (!leads_to.starts_with(dir)).then_some((name, target))
         })
         .collect()
 }
@@ -195,9 +199,16 @@ fn set_address(
     };
     #[cfg(windows)]
     let local_only = {
+        use std::net::{Ipv4Addr, Ipv6Addr};
+
         let owners = super::properties::values(&text).remove("server-ip");
         let here = owners.is_some_and(|ip| {
-            ["127.0.0.1", "localhost", "::1"].contains(&ip.trim())
+            let ip = ip.trim();
+            ip.eq_ignore_ascii_case("localhost")
+                || ip.parse::<IpAddr>().is_ok_and(|ip| {
+                    let ip = ip.to_canonical();
+                    ip == Ipv4Addr::LOCALHOST || ip == Ipv6Addr::LOCALHOST
+                })
         });
         (here || local_only.is_some())
             .then_some(IpAddr::V4(super::here::MINECRAFT))
@@ -331,13 +342,16 @@ mod tests {
         let local = format!("motd=Hi\nserver-port=25570\nserver-ip={ip}\n");
         assert_eq!(std::fs::read_to_string(&path).unwrap(), local);
         // As an owner can write it on a Core for everybody.
-        let owners = "motd=Hi\nserver-ip=localhost\nserver-port=25570\n";
-        std::fs::write(&path, owners).unwrap();
-        set_address(dir.path(), 25570, None).unwrap();
-        assert_eq!(
-            std::fs::read_to_string(&path).unwrap(),
-            if cfg!(windows) { &local } else { owners }
-        );
+        for ip in ["localhost", "0:0:0:0:0:0:0:1"] {
+            let owners =
+                format!("motd=Hi\nserver-ip={ip}\nserver-port=25570\n");
+            std::fs::write(&path, &owners).unwrap();
+            set_address(dir.path(), 25570, None).unwrap();
+            assert_eq!(
+                std::fs::read_to_string(&path).unwrap(),
+                if cfg!(windows) { local.clone() } else { owners }
+            );
+        }
     }
 
     #[test]
@@ -446,19 +460,23 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let root = dunce::canonicalize(dir.path()).unwrap();
         let [server, disk] = ["server", "disk"].map(|name| root.join(name));
-        for folder in [&server.join("moved"), &server.join("games"), &disk] {
+        for folder in [&server.join("moved"), &server.join("worlds"), &disk] {
             std::fs::create_dir_all(folder).unwrap();
         }
-        std::fs::write(server.join("server.properties"), "level-name=games\n")
-            .unwrap();
+        std::fs::write(
+            server.join("server.properties"),
+            "level-name=worlds/main\n",
+        )
+        .unwrap();
         let link = |to: &Path, name: &str| {
             std::os::unix::fs::symlink(to, server.join(name)).unwrap();
         };
-        link(&server.join("moved"), "games_nether");
-        link(&disk, "games_the_end");
+        link(&server.join("moved"), "worlds/main");
+        link(Path::new("../moved"), "worlds/main_nether");
+        link(&disk, "worlds/main_the_end");
         assert_eq!(
             worlds_elsewhere(&server),
-            [("games_the_end".to_owned(), disk)]
+            [("worlds/main_the_end".to_owned(), disk)]
         );
     }
 
