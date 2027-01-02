@@ -487,7 +487,7 @@ const listensAt = async (host) => {
 const refusedWhile = async (host) => {
 	const end = await listensAt(host)
 	const said = await setPower('start').then(() => 'it started', String)
-	check(`the start is refused while another has ${host}`, /uses port/.test(said) && said.includes(host), said.slice(0, 400))
+	check(`the start is refused while another has ${host}`, /has port/.test(said) && said.includes(host), said.slice(0, 400))
 	check('no Java runs', !javaOf(serverId))
 	await end()
 }
