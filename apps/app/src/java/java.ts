@@ -28,7 +28,7 @@ export const javaStatus = (
 				? 'valid'
 				: 'invalid'
 
-/** Minecraft launches `javaw.exe` on Windows, so no console window opens beside it. */
+/** The engine names every Java on Windows by its `javaw.exe`, so this is how two paths compare. */
 export const windowless = (path: string) => path.replace('java.exe', 'javaw.exe')
 
 /** Why a Java action did not happen, as the user reads it. */
