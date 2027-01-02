@@ -606,11 +606,13 @@ async fn a_port_that_changes_hands_is_the_servers_or_refused() {
         };
         assert_eq!(thief.act(&format!("switch {protocol} {port}")), OK);
         let mut started = 0;
-        for start in 0..20 {
+        for start in 0..30 {
             let Ok(kept) = KeptPorts::keep(tcp, udp, true).await else {
                 continue;
             };
             let handed = tokio::spawn(kept.hand_over(process));
+            // Each time at another moment of the thief's.
+            server.act(&format!("start {}", start * 7));
             let listen = format!("open {protocol} 0.0.0.0 {port} plain");
             if server.act(&listen) != OK {
                 handed.abort();
