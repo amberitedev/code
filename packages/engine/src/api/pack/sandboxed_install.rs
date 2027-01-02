@@ -17,6 +17,7 @@ use crate::install::configs::MergedConfigs;
 use crate::install::new_worlds::NewWorlds;
 use crate::install::plan::{is_properties, plan};
 use crate::install::ready::{NotReady, OWNER_KIND, get_ready};
+use crate::install::recovery::note_properties;
 use crate::install::wanted::{FileState, Replaces, Source, Wanted, WantedFile};
 use crate::install::{
     InstallPhaseDetails, InstallPhaseId, InstallProgressReporter,
@@ -784,6 +785,16 @@ async fn change(
                 }
             )
         });
+        let properties = plan.files.iter().find_map(|change| {
+            let file = change.writes()?;
+            is_properties(change.path()).then(|| file.sha1.clone())
+        });
+        if metadata.instance.kind.is_server()
+            && let Some(new) = properties
+        {
+            note_properties(state, id, current.properties.as_deref(), &new)
+                .await?;
+        }
         if let Some(worlds) = worlds {
             let new = ready.fill(plan)?.worlds;
             gather(state, id, worlds, &folder, new).await?;
@@ -1082,6 +1093,14 @@ mod server_pack_tests {
         /// Make the pack with index `files` and archive `entries` the one the server follows,
         /// and install it.
         async fn install(&self, files: &str, entries: &[(&str, &[u8])]) {
+            self.try_install(files, entries).await.unwrap();
+        }
+
+        async fn try_install(
+            &self,
+            files: &str,
+            entries: &[(&str, &[u8])],
+        ) -> crate::Result<()> {
             let kept = self
                 .state
                 .directories
@@ -1102,9 +1121,9 @@ mod server_pack_tests {
             let install = super::Install::Over(before);
             let gathers = Some(&worlds);
             super::install_kept_pack(&self.state, &metadata, gathers, install)
-                .await
-                .unwrap();
+                .await?;
             worlds.move_in(&self.state).await.unwrap();
+            Ok(())
         }
 
         fn read(&self, path: &str) -> Option<String> {
@@ -1671,6 +1690,28 @@ mod server_pack_tests {
                 "kubejs/a.js"
             ]
         );
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_pack_turns_a_file_into_a_folder_unless_someone_edited_it() {
+        let server = server().await;
+        let old: (&str, &[u8]) = ("overrides/config/foo", b"old");
+        let new: (&str, &[u8]) = ("overrides/config/foo/bar.toml", b"new");
+        server.install("", &[old]).await;
+        server.install("", &[new]).await;
+        assert_eq!(server.read("config/foo/bar.toml").as_deref(), Some("new"));
+
+        // Not the other way round yet, but it says so.
+        let error = server.try_install("", &[old]).await.unwrap_err();
+        assert!(format!("{error:#}").contains("config/foo is in the way"));
+        assert_eq!(server.read("config/foo/bar.toml").as_deref(), Some("new"));
+
+        std::fs::remove_dir_all(server.dir.join("config/foo")).unwrap();
+        server.install("", &[old]).await;
+        server.write("config/foo", "mine");
+        let error = server.try_install("", &[new]).await.unwrap_err();
+        assert!(format!("{error:#}").contains("config/foo is in the way"));
+        assert_eq!(server.read("config/foo").as_deref(), Some("mine"));
     }
 
     /// The world may hold blocks a dropped script adds, and Repair installs the kept pack.
