@@ -1,5 +1,5 @@
 //! `CopyInstance` duplicates an instance: makes one with the source's versions, then copies the
-//! source's files into it and installs Minecraft.
+//! source's files into it, installs Minecraft, and copies the worlds last.
 
 use std::sync::Arc;
 
@@ -7,7 +7,7 @@ use rsfx::workflow::WorkflowInstance;
 
 use super::runs::{phase_details, phase_id};
 use super::{Kind, RunProgress, Steps, new_instance};
-use crate::install::new_worlds::NewWorlds;
+use crate::install::copied::Source;
 use crate::install::runner::NewInstance;
 use crate::install::{
     InstallPhaseDetails as Details, InstallPhaseId as Phase,
@@ -120,39 +120,16 @@ async fn copy(
                 return step.run().await;
             }
             progress.update(Phase::PreparingInstance, None, Details::Empty);
-            let from = crate::api::instance::get_full_path(
-                engine,
-                &payload.source_instance_id,
-            )
-            .await?;
-            let worlds = NewWorlds::of(engine, id).await?;
-            crate::api::pack::import::copy_dotminecraft_with_reporter(
-                engine,
-                id,
-                from,
-                &engine.io_semaphore,
-                InstallProgressReporter::run(progress.clone()),
-                Details::Empty,
-                &worlds,
-            )
-            .await?;
-            let context = ::instances::commands::get_instance_launch_context(
-                id,
-                &engine.pool,
-            )
-            .await?
-            .ok_or(ErrorKind::InputError("unknown instance".to_string()))?;
-            engine
-                .games
-                .install(
-                    &context,
-                    false,
-                    &InstallProgressReporter::run(progress),
-                )
+            let reporter = InstallProgressReporter::run(progress);
+            let source =
+                Source::instance(engine, &payload.source_instance_id).await?;
+            source
+                .copy_files(engine, id, &reporter, &Details::Empty)
                 .await?;
-            worlds.move_in(engine).await?;
-            ::instances::changes::instance(&engine.pool, id);
-            Ok(())
+            engine.games.install_for(id, &reporter).await?;
+            source
+                .copy_worlds(engine, id, &reporter, &Details::Empty)
+                .await
         })
         .await
 }

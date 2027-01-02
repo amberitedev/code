@@ -10,6 +10,7 @@ use rsfx::platform_error::Cause;
 use rsfx::sql::Transaction as SqlTransaction;
 use rsfx::sql_sqlite::SqliteClient;
 use sqlx::Sqlite;
+use tokio_util::sync::CancellationToken;
 
 use super::current::look;
 use super::sources::Sources;
@@ -40,8 +41,9 @@ impl ContentFiles {
     }
 
     /// Changes the instance as `plan` says for what it has now: all of its files and rows, or none.
-    /// `asked` are the paths the plan may be about. It goes on to its end when nobody waits for it, so
-    /// whoever undoes it takes the instance's content lock first. Do not hold that lock here.
+    /// `asked` are the paths the plan may be about. When nobody waits for it any more it stops before
+    /// the first file moves, and after that goes on to its end, so whoever undoes it takes the
+    /// instance's content lock first. Do not hold that lock here.
     pub async fn apply_plan<E>(
         self: &Arc<Self>,
         instance_id: &str,
@@ -52,8 +54,10 @@ impl ContentFiles {
         E: From<ContentError> + Send + 'static,
     {
         let (content, id) = (Arc::clone(self), instance_id.to_owned());
+        let cancelled = CancellationToken::new();
+        let _cancels = cancelled.clone().drop_guard();
         let applied = tokio::spawn(async move {
-            let work = content.apply_locked(&id, &asked, &plan);
+            let work = content.apply_locked(&id, &asked, &plan, &cancelled);
             content.instance_locks.content(&id, work).await
         });
         match applied.await {
@@ -67,6 +71,7 @@ impl ContentFiles {
         instance_id: &str,
         asked: &BTreeSet<String>,
         plan: &(impl Fn(&Current) -> Result<Plan, E> + Sync),
+        cancelled: &CancellationToken,
     ) -> Result<(), E> {
         let instance = self.instance(instance_id).await?;
         settle(self, &instance).await?;
@@ -74,7 +79,9 @@ impl ContentFiles {
         for tries_left in (0..TRIES).rev() {
             let current = self.read(&instance, asked).await?;
             let plan = plan(&current)?;
-            match self.change(&instance, &files, &current, plan).await {
+            let change =
+                self.change(&instance, &files, &current, plan, cancelled);
+            match change.await {
                 Err(ContentError::EditedMeanwhile(path)) if tries_left > 0 => {
                     tracing::info!(%instance_id, path, "Planning a change again, as a file of it was edited");
                 }
@@ -189,6 +196,7 @@ impl ContentFiles {
         files: &'a TxFileSystem,
         current: &'a Current,
         plan: Plan,
+        cancelled: &'a CancellationToken,
     ) -> BoxFuture<'a, Result<(), ContentError>> {
         Box::pin(async move {
             let paths = plan.files.iter().map(FileChange::path);
@@ -224,9 +232,10 @@ impl ContentFiles {
                 rows::begin(&self.pool, &instance.id).await?;
                 let done = files
                     .with_transaction(async |tx| {
-                        place(tx, &plan, &sources).await?;
+                        place(tx, &plan, &sources, cancelled).await?;
                         // After the transaction noted each file: what changes from here on it sees itself.
                         unchanged(&folder, current, &plan).await?;
+                        go_on(cancelled)?;
                         let id = tx.apply().await.map_err(or_edited_last)?;
                         change.write(&self.pool, Some(id)).await
                     })
@@ -404,11 +413,19 @@ fn nothing_is_lost(current: &Current, plan: &Plan) -> Result<(), ContentError> {
     Ok(())
 }
 
+fn go_on(cancelled: &CancellationToken) -> Result<(), ContentError> {
+    if cancelled.is_cancelled() {
+        return Err(ContentError::Cancelled);
+    }
+    Ok(())
+}
+
 /// Plans every move of `plan`. What goes comes first: a new file may get the name of an old one.
 async fn place(
     tx: &mut Transaction,
     plan: &Plan,
     sources: &Sources,
+    cancelled: &CancellationToken,
 ) -> Result<(), ContentError> {
     for (path, old) in plan.taken() {
         match old {
@@ -420,6 +437,7 @@ async fn place(
         .map_err(or_edited(path))?;
     }
     for change in &plan.files {
+        go_on(cancelled)?;
         match change {
             FileChange::Add { path, file }
             | FileChange::Replace { path, file, .. } => {
@@ -437,8 +455,10 @@ async fn place(
     }
     for world in &plan.worlds {
         let (sources, files) = (sources.clone(), world.files.clone());
+        let cancelled = cancelled.clone();
         tx.write_directory(&world.folder, move |folder| {
             for (path, file) in files {
+                go_on(&cancelled)?;
                 folder.write(&path, &mut sources.open(&file)?)?;
             }
             Ok::<_, ContentError>(())

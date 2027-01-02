@@ -4,6 +4,7 @@ use std::io::{self, ErrorKind, Read, Seek};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
+use copal_files::held_elsewhere;
 use copal_library::Sha512;
 use zip::ZipArchive;
 use zip::result::ZipError;
@@ -11,6 +12,7 @@ use zip::result::ZipError;
 use super::{Bytes, Ready};
 use crate::content::ContentError;
 use crate::content_store::{ContentStore, StoreError, StoredFileHandle};
+use crate::io::open_instance_folder;
 
 /// An entry of a zip that is read into memory whole. A larger one goes through a temporary file.
 const IN_MEMORY: usize = 1024 * 1024;
@@ -84,6 +86,10 @@ impl Sources {
                     .ok_or_else(|| StoreError::Damaged(sha512.to_string()))?;
                 Box::new(File::open(stored.path())?)
             }
+            Bytes::File { root, path } => {
+                let found = open_instance_folder(root)?.open_file(path)?;
+                Box::new(found.ok_or_else(|| changed(path))?.into_std())
+            }
             Bytes::Archive { file: zip, entry } => {
                 self.unpack(zip, entry, file.size)?
             }
@@ -94,6 +100,10 @@ impl Sources {
             sha1: sha1_smol::Sha1::new(),
             left: file.size,
             expected: file.sha1.clone(),
+            path: match &file.from {
+                Bytes::File { path, .. } => Some(path.clone()),
+                _ => None,
+            },
         })
     }
 
@@ -120,23 +130,39 @@ impl Sources {
     }
 }
 
+fn changed(path: &str) -> io::Error {
+    io::Error::new(
+        ErrorKind::InvalidData,
+        format!(
+            "{path} changed while it was copied. Close whatever uses it and try again."
+        ),
+    )
+}
+
 /// A file's bytes, checked at their end: whoever writes them fails before the file is in its place.
 struct Checked {
     content: Box<dyn Read + Send>,
     sha1: sha1_smol::Sha1,
     left: u64,
     expected: String,
+    /// Of a [`Bytes::File`], which a game can change at any time.
+    path: Option<String>,
 }
 
 impl Read for Checked {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
-        let wrong = || {
-            io::Error::new(
+        let path = self.path.as_deref();
+        let wrong = || match path {
+            Some(path) => changed(path),
+            None => io::Error::new(
                 ErrorKind::InvalidData,
                 "the file does not have the content it should have",
-            )
+            ),
         };
-        let read = self.content.read(buf)?;
+        let read = self.content.read(buf).map_err(|error| match path {
+            Some(path) => held_elsewhere(error, path),
+            None => error,
+        })?;
         self.left = self.left.checked_sub(read as u64).ok_or_else(wrong)?;
         self.sha1.update(&buf[..read]);
         let is_whole = || {

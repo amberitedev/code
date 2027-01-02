@@ -689,9 +689,9 @@ async fn pack_in_library(
     Ok(stored.sha512.parse()?)
 }
 
-/// Where the files go that someone edited and the pack has a new version of: a folder of its own for
+/// Where the files go that someone edited and an install, such as of `version`, has other ones of: a folder of its own for
 /// each install, outside of `config/`, where a mod could read them.
-fn aside(version: &str) -> String {
+pub(crate) fn aside(version: &str) -> String {
     let now = chrono::Local::now().format("%Y-%m-%d %H.%M.%S");
     let version: String = version
         .chars()

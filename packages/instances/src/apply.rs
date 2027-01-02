@@ -251,6 +251,12 @@ pub struct Ready {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Bytes {
     Library(Sha512),
+    /// The file at `path` in the folder `root`, such as the instance this one is copied from. A link in
+    /// there is not followed.
+    File {
+        root: PathBuf,
+        path: String,
+    },
     /// An entry of a zip, by its decoded name.
     Archive {
         file: PathBuf,

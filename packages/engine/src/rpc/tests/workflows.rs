@@ -958,8 +958,8 @@ async fn a_copy_that_did_not_finish_has_no_worlds_yet() {
     watch_until(&client, |rows| failed_with(rows, &execution_id).is_some())
         .await;
     let saves = engine.directories.instances_dir().join("Unfinished/saves");
-    assert!(saves.join(".amberite-installing/Mine/level.dat").exists());
-    assert!(!saves.join("Mine").exists());
+    assert!(!saves.exists());
+    std::fs::create_dir_all(&saves).unwrap();
     std::fs::write(saves.join(".DS_Store"), "macOS").unwrap();
 
     client

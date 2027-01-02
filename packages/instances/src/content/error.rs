@@ -60,6 +60,8 @@ pub enum ContentError {
     InTheWay(String),
     #[error("{0} was changed while it was being replaced; try again")]
     EditedMeanwhile(String),
+    #[error("the change was stopped before it began")]
+    Cancelled,
     #[error("a backup is not put back whole yet; restore it again first")]
     HalfRestored,
 }

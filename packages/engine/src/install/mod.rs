@@ -9,6 +9,7 @@
 
 pub(crate) mod configs;
 pub(crate) mod control;
+pub(crate) mod copied;
 pub(crate) mod diagnostics;
 pub mod events;
 pub mod model;
